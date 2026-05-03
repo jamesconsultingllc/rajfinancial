@@ -26,9 +26,19 @@ namespace RajFinancial.Api.Services.Ai.Abstractions;
 /// </para>
 /// <para>
 /// <b>Foundation-PR scope (Feature #396):</b> the factory resolves clients only. It does
-/// <i>not</i> attach AIFunctions, register MCP tools, or apply safety middleware. Those
-/// concerns layer on top of <see cref="IChatClient"/> in subsequent Features and must not
-/// leak into this contract.
+/// <i>not</i> register MCP tools or apply safety middleware. Safety concerns layer on top
+/// of <see cref="IChatClient"/> in subsequent Features and must not leak into this
+/// contract.
+/// </para>
+/// <para>
+/// When an <c>IAiToolRegistry</c> with at least one registered tool is bound, the factory
+/// transparently applies <c>UseFunctionInvocation()</c> on top of the provider's pipeline
+/// so the model's tool-call responses are dispatched to the registered <see cref="AIFunction"/>s.
+/// Per-tool telemetry is emitted by a decorator wrapping each tool, independent of the
+/// chat-client middleware order. Note: installing the middleware is automatic, but
+/// callers must still advertise the available tools to the model on each request by
+/// populating <c>ChatOptions.Tools</c> (typically with <c>IAiToolRegistry.GetByScope(scope)</c>);
+/// without that, the model has nothing to call and the middleware is a no-op.
 /// </para>
 /// </remarks>
 public interface IChatClientFactory
