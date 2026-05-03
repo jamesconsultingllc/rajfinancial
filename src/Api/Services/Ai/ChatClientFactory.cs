@@ -136,7 +136,11 @@ internal sealed partial class ChatClientFactory : IChatClientFactory, IDisposabl
                         }
 
                         // Apply tool-calling middleware iff at least one tool is registered.
-                        // This sits OUTSIDE the provider's own pipeline (which already wraps
+                        // The registry's IsEmpty/Count gate decides whether to install
+                        // FunctionInvokingChatClient; the tools themselves are supplied
+                        // PER CALL by consumers via ChatOptions.Tools (typically by passing
+                        // _toolRegistry.GetByScope(scope) at the call site). The middleware
+                        // sits OUTSIDE the provider's own pipeline (which already wraps
                         // OpenTelemetry + ConfigureOptions); per-tool telemetry is emitted
                         // independently by TelemetryAIFunction so middleware ordering here
                         // does not affect tool-call observability.

@@ -36,7 +36,8 @@ internal sealed partial class TableStorageRateLimitStore : IRateLimitStore
     private readonly IOptionsMonitor<RateLimitOptions> optionsMonitor;
     private readonly ILogger<TableStorageRateLimitStore> logger;
     private readonly TimeProvider timeProvider;
-    private readonly Lazy<Task<TableClient>> tableClient;
+    private readonly SemaphoreSlim initLock = new(1, 1);
+    private TableClient? cachedClient;
 
     public TableStorageRateLimitStore(
         TableServiceClient tableServiceClient,
@@ -53,7 +54,29 @@ internal sealed partial class TableStorageRateLimitStore : IRateLimitStore
         this.optionsMonitor = optionsMonitor;
         this.logger = logger;
         this.timeProvider = timeProvider;
-        this.tableClient = new Lazy<Task<TableClient>>(InitializeTableClientAsync);
+    }
+
+    /// <summary>
+    ///     Returns the cached <see cref="TableClient" />, initializing it on first use.
+    ///     Unlike <c>Lazy&lt;Task&lt;TableClient&gt;&gt;</c>, only the SUCCESS path is cached:
+    ///     a transient failure during initialization (e.g., Storage/Azurite briefly down at startup)
+    ///     leaves <see cref="cachedClient" /> null so the next request retries init rather than
+    ///     replaying the original exception forever.
+    /// </summary>
+    private async Task<TableClient> GetTableClientAsync(CancellationToken cancellationToken)
+    {
+        if (cachedClient is not null) return cachedClient;
+        await initLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            if (cachedClient is not null) return cachedClient;
+            cachedClient = await InitializeTableClientAsync().ConfigureAwait(false);
+            return cachedClient;
+        }
+        finally
+        {
+            initLock.Release();
+        }
     }
 
     public async Task<RateLimitDecision> TryConsumeAsync(
@@ -76,7 +99,7 @@ internal sealed partial class TableStorageRateLimitStore : IRateLimitStore
             TableClient client;
             try
             {
-                client = await tableClient.Value.ConfigureAwait(false);
+                client = await GetTableClientAsync(cancellationToken).ConfigureAwait(false);
             }
             catch (RequestFailedException ex)
             {
@@ -278,7 +301,7 @@ internal sealed partial class TableStorageRateLimitStore : IRateLimitStore
         TableClient client;
         try
         {
-            client = await tableClient.Value.ConfigureAwait(false);
+            client = await GetTableClientAsync(cancellationToken).ConfigureAwait(false);
         }
         catch (RequestFailedException ex)
         {
