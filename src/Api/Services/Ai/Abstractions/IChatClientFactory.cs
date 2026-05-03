@@ -33,9 +33,12 @@ namespace RajFinancial.Api.Services.Ai.Abstractions;
 /// <para>
 /// When an <c>IAiToolRegistry</c> with at least one registered tool is bound, the factory
 /// transparently applies <c>UseFunctionInvocation()</c> on top of the provider's pipeline
-/// so the model can call the registered <see cref="AIFunction"/>s. Per-tool telemetry is
-/// emitted by a decorator wrapping each tool, independent of the chat-client middleware
-/// order; consumers do not need to do anything.
+/// so the model's tool-call responses are dispatched to the registered <see cref="AIFunction"/>s.
+/// Per-tool telemetry is emitted by a decorator wrapping each tool, independent of the
+/// chat-client middleware order. Note: installing the middleware is automatic, but
+/// callers must still advertise the available tools to the model on each request by
+/// populating <c>ChatOptions.Tools</c> (typically with <c>IAiToolRegistry.GetByScope(scope)</c>);
+/// without that, the model has nothing to call and the middleware is a no-op.
 /// </para>
 /// </remarks>
 public interface IChatClientFactory

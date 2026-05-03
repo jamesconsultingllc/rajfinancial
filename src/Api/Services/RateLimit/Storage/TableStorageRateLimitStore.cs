@@ -70,7 +70,7 @@ internal sealed partial class TableStorageRateLimitStore : IRateLimitStore
         try
         {
             if (cachedClient is not null) return cachedClient;
-            cachedClient = await InitializeTableClientAsync().ConfigureAwait(false);
+            cachedClient = await InitializeTableClientAsync(cancellationToken).ConfigureAwait(false);
             return cachedClient;
         }
         finally
@@ -288,11 +288,11 @@ internal sealed partial class TableStorageRateLimitStore : IRateLimitStore
             ? RateLimitDecision.RejectFailClosed(TimeSpan.FromSeconds(60))
             : RateLimitDecision.AllowFailOpen();
 
-    private async Task<TableClient> InitializeTableClientAsync()
+    private async Task<TableClient> InitializeTableClientAsync(CancellationToken cancellationToken)
     {
         var options = optionsMonitor.CurrentValue;
         var client = tableServiceClient.GetTableClient(options.TableName);
-        await client.CreateIfNotExistsAsync().ConfigureAwait(false);
+        await client.CreateIfNotExistsAsync(cancellationToken).ConfigureAwait(false);
         return client;
     }
 
