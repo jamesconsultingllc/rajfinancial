@@ -1,7 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 
-namespace RajFinancial.Api.Services.RateLimit.Storage;
+namespace RajFinancial.Api.Services.RateLimit;
 
 /// <summary>
 ///     Stable, opaque hash of a user identifier suitable for use as an Azure Table partition key.

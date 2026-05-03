@@ -4,7 +4,6 @@ using Microsoft.Azure.Functions.Worker.Middleware;
 using Microsoft.Extensions.Logging;
 using RajFinancial.Api.Middleware.Exception;
 using RajFinancial.Api.Services.RateLimit;
-using RajFinancial.Api.Services.RateLimit.Storage;
 
 namespace RajFinancial.Api.Middleware.RateLimit;
 

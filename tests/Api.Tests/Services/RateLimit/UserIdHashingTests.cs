@@ -1,5 +1,5 @@
 using FluentAssertions;
-using RajFinancial.Api.Services.RateLimit.Storage;
+using RajFinancial.Api.Services.RateLimit;
 
 namespace RajFinancial.Api.Tests.Services.RateLimit;
 

@@ -37,7 +37,12 @@ public interface IAiToolRegistry
 
     /// <summary>
     /// Tools registered under <paramref name="scope"/> in registration order.
-    /// Returns an empty list for unknown scopes.
+    /// Returns an empty list for unknown (but non-blank) scopes.
     /// </summary>
+    /// <exception cref="ArgumentException">
+    /// Thrown if <paramref name="scope"/> is null, empty, or whitespace.
+    /// Scope is a programmer-supplied constant, so blank values indicate a wiring bug
+    /// rather than a missing registration — fail fast.
+    /// </exception>
     IReadOnlyList<AIFunction> GetByScope(string scope);
 }
