@@ -140,6 +140,14 @@ internal sealed class AiToolRegistry : IAiToolRegistry
 
     private static void ValidateSingleDescriptor(AiToolDescriptor descriptor)
     {
+        // Validate the most basic invariants FIRST so error messages point at
+        // the root cause. Kind/Scope/pairing validation below assumes Name and
+        // Scope are non-empty; without these checks, a malformed descriptor
+        // would surface as a confusing pairing or duplicate-key error instead
+        // of "Name is missing".
+        ArgumentException.ThrowIfNullOrWhiteSpace(descriptor.Scope);
+        ArgumentException.ThrowIfNullOrWhiteSpace(descriptor.Name);
+
         if (descriptor.Kind == AiToolKind.Unknown)
         {
             throw new InvalidOperationException(

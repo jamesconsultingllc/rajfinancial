@@ -25,6 +25,14 @@ internal sealed class AiProviderCapabilities : IAiProviderCapabilities
         ArgumentException.ThrowIfNullOrWhiteSpace(model);
 
         var matrix = _options.CurrentValue.ProviderCapabilities;
+        if (matrix is null)
+        {
+            throw new InvalidOperationException(
+                "Ai:ProviderCapabilities is not configured (matrix is null). " +
+                "Startup validation should have caught this — check Ai:ProviderCapabilities. " +
+                "This can occur in test hosts or under config reload that bypasses ValidateOnStart.");
+        }
+
         if (!matrix.TryGetValue(provider, out var rows) || rows is null || rows.Count == 0)
         {
             throw new InvalidOperationException(
