@@ -146,6 +146,7 @@ internal sealed partial class SafetyAIFunction : AIFunction
         {
             { AiSafetyTelemetry.TagSafetyInvariant, AiSafetyTelemetry.InvariantEntityScope },
             { AiSafetyTelemetry.TagToolName, _inner.Name },
+            { AiSafetyTelemetry.TagToolScope, _descriptor.Scope },
             { AiSafetyTelemetry.TagErrorType, reason },
         };
         AiSafetyTelemetry.EntityScopeBlocked.Add(1, tags);

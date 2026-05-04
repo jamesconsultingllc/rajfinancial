@@ -222,6 +222,19 @@ internal sealed class AiToolRegistry : IAiToolRegistry
                 $"AI tool '{descriptor.Name}' (Kind=WritePreview) references ConfirmToolName='{descriptor.ConfirmToolName}', " +
                 $"but that tool has Kind={confirmDescriptor.Kind} (expected Kind=Confirm).");
         }
+
+        // Confirm tool's EntityScope MUST match its WritePreview partner. A weaker
+        // scope on Confirm would let the model bypass the preview tool's authorization
+        // by jumping straight to confirm with a token that escaped the partner's
+        // entity-scope check. Fail fast at registry build with an actionable message.
+        if (confirmDescriptor.EntityScope != descriptor.EntityScope)
+        {
+            throw new InvalidOperationException(
+                $"AI tool '{descriptor.Name}' (Kind=WritePreview, EntityScope={descriptor.EntityScope}) references " +
+                $"ConfirmToolName='{descriptor.ConfirmToolName}', but that tool has " +
+                $"EntityScope={confirmDescriptor.EntityScope}. Confirm tools MUST declare the same EntityScope " +
+                $"as their WritePreview partner so the pair's authorization contract is consistent.");
+        }
     }
 
     public bool IsEmpty => _all.IsEmpty;

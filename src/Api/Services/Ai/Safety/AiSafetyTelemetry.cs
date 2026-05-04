@@ -30,7 +30,11 @@ namespace RajFinancial.Api.Services.Ai.Safety;
 /// <para>
 /// Metric tag policy: closed set only —
 /// <see cref="TagSafetyInvariant"/>, <see cref="TagToolName"/>,
-/// <see cref="TagProviderKey"/>, and <see cref="TagErrorType"/>. <c>TagErrorType</c>
+/// <see cref="TagToolScope"/>, <see cref="TagProviderKey"/>, and
+/// <see cref="TagErrorType"/>. Safety counters MUST tag both <c>tool.name</c>
+/// and <c>tool.scope</c> because the registry permits the same tool name to
+/// exist in multiple scopes; without scope, dashboards silently aggregate
+/// unrelated tools. <c>TagErrorType</c>
 /// MUST be a low-cardinality value: either a fixed reason code from a small,
 /// enum-like set (e.g., <c>missing_entity_id_argument</c>,
 /// <c>entity_claim_mismatch</c>, <c>missing_household_claim</c>) or an exception
@@ -48,6 +52,7 @@ internal static class AiSafetyTelemetry
 
     internal const string TagSafetyInvariant = "safety.invariant";
     internal const string TagToolName = "tool.name";
+    internal const string TagToolScope = "tool.scope";
     internal const string TagProviderKey = "provider.key";
     internal const string TagErrorType = "error.type";
 
