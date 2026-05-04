@@ -30,9 +30,10 @@ namespace RajFinancial.Api.Services.Ai.Safety;
 /// <para>
 /// Metric tag policy: closed set only —
 /// <see cref="TagSafetyInvariant"/>, <see cref="TagToolName"/>,
-/// <see cref="TagProviderKey"/>. NEVER <c>entity_id</c>, <c>caller_subject</c>,
-/// or <c>token_id</c>; identity-bearing data goes on <see cref="Activity"/>
-/// tags only.
+/// <see cref="TagProviderKey"/>, and <see cref="TagErrorType"/> (low-cardinality:
+/// always an exception type's <c>FullName</c>, never a message). NEVER
+/// <c>entity_id</c>, <c>caller_subject</c>, or <c>token_id</c>; identity-bearing
+/// data goes on <see cref="Activity"/> tags only.
 /// </para>
 /// </remarks>
 internal static class AiSafetyTelemetry

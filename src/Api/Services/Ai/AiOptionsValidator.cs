@@ -103,9 +103,12 @@ internal sealed class AiOptionsValidator : IValidateOptions<AiOptions>
             return;
         }
 
+        // Exact-model match wins; only fall back to the wildcard '*' row if no
+        // exact-model row exists. Mirrors AiProviderCapabilities.GetStructuredOutputMode
+        // so a wildcard row ordered before an exact row cannot mask validation.
         var match = rows.FirstOrDefault(r =>
-            string.Equals(r?.Model, provider.Model, StringComparison.Ordinal)
-            || string.Equals(r?.Model, "*", StringComparison.Ordinal));
+                string.Equals(r?.Model, provider.Model, StringComparison.Ordinal))
+            ?? rows.FirstOrDefault(r => string.Equals(r?.Model, "*", StringComparison.Ordinal));
 
         if (match is null)
         {

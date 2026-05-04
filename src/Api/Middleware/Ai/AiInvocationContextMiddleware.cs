@@ -5,6 +5,7 @@ using Microsoft.Azure.Functions.Worker.Middleware;
 using Microsoft.Extensions.DependencyInjection;
 using RajFinancial.Api.Middleware;
 using RajFinancial.Api.Services.Ai.Safety;
+using RajFinancial.Api.Services.Auth;
 
 namespace RajFinancial.Api.Middleware.Ai;
 
@@ -59,9 +60,12 @@ public sealed class AiInvocationContextMiddleware : IFunctionsWorkerMiddleware
             return;
         }
 
-        var subject = principal.FindFirstValue(ClaimTypes.NameIdentifier)
-            ?? principal.FindFirstValue("sub")
-            ?? principal.FindFirstValue("oid");
+        // Mirror AuthenticationMiddleware.GetUserId: the canonical user identity is
+        // the Entra object id (oid). Hashing any other claim (NameIdentifier/sub)
+        // would produce a different CallerSubjectHash than the rest of the auth
+        // pipeline and break correlation across logs/traces.
+        var subject = principal.FindFirstValue(JwtClaimNames.ObjectIdLongForm)
+            ?? principal.FindFirstValue(JwtClaimNames.Oid);
 
         if (string.IsNullOrWhiteSpace(subject))
         {
