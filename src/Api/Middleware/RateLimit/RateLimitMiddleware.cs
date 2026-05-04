@@ -20,7 +20,7 @@ public partial class RateLimitMiddleware(
     ILogger<RateLimitMiddleware> logger)
     : IFunctionsWorkerMiddleware
 {
-    private static readonly string StoreUnhandledFailureReason = "unhandled_exception";
+    private const string StoreUnhandledFailureReason = "unhandled_exception";
     public async Task Invoke(FunctionContext context, FunctionExecutionDelegate next)
     {
         var policy = policyResolver.Resolve(context);
@@ -45,7 +45,7 @@ public partial class RateLimitMiddleware(
         activity?.SetTag(RateLimitTelemetry.CodeFunctionTag, context.FunctionDefinition.Name);
 
         var userIdHash = UserIdHashing.Hash(userId);
-        var decision = await ConsumeAsync(context, userIdHash, policy);
+        var decision = await ConsumeAsync(context, userIdHash, policy, activity);
 
         activity?.SetTag(RateLimitTelemetry.OutcomeTag, ResolveOutcomeTag(decision));
 
@@ -87,7 +87,8 @@ public partial class RateLimitMiddleware(
     private async Task<RateLimitDecision> ConsumeAsync(
         FunctionContext context,
         string userIdHash,
-        RateLimitPolicy policy)
+        RateLimitPolicy policy,
+        Activity? activity)
     {
         try
         {
@@ -99,8 +100,8 @@ public partial class RateLimitMiddleware(
         }
         catch (System.Exception ex)
         {
-            Activity.Current?.SetStatus(ActivityStatusCode.Error, StoreUnhandledFailureReason);
-            Activity.Current?.SetTag(RateLimitTelemetry.ErrorTypeTag, ex.GetType().Name);
+            activity?.SetStatus(ActivityStatusCode.Error, StoreUnhandledFailureReason);
+            activity?.SetTag(RateLimitTelemetry.ErrorTypeTag, ex.GetType().Name);
             RateLimitTelemetry.RecordStoreError(StoreUnhandledFailureReason);
             LogStoreUnhandled(ex, context.FunctionDefinition.Name, policy.FailureMode);
             return policy.FailureMode == RateLimitFailureMode.FailClosed

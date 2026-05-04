@@ -32,8 +32,8 @@ namespace RajFinancial.Api.Services.RateLimit.Storage;
 /// </remarks>
 internal sealed partial class TableStorageRateLimitStore : IRateLimitStore
 {
-    private static readonly string TableInitFailedReason = "table_init_failed";
-    private static readonly string RequestFailedReason = "request_failed";
+    private const string TableInitFailedReason = "table_init_failed";
+    private const string RequestFailedReason = "request_failed";
 
     private readonly TableServiceClient tableServiceClient;
     private readonly IOptionsMonitor<RateLimitOptions> optionsMonitor;
