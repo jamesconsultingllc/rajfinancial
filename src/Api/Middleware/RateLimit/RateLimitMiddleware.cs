@@ -20,6 +20,7 @@ public partial class RateLimitMiddleware(
     ILogger<RateLimitMiddleware> logger)
     : IFunctionsWorkerMiddleware
 {
+    private static readonly string StoreUnhandledFailureReason = "unhandled_exception";
     public async Task Invoke(FunctionContext context, FunctionExecutionDelegate next)
     {
         var policy = policyResolver.Resolve(context);
@@ -98,7 +99,9 @@ public partial class RateLimitMiddleware(
         }
         catch (System.Exception ex)
         {
-            RateLimitTelemetry.RecordStoreError(ex.GetType().Name);
+            Activity.Current?.SetStatus(ActivityStatusCode.Error, StoreUnhandledFailureReason);
+            Activity.Current?.SetTag(RateLimitTelemetry.ErrorTypeTag, ex.GetType().Name);
+            RateLimitTelemetry.RecordStoreError(StoreUnhandledFailureReason);
             LogStoreUnhandled(ex, context.FunctionDefinition.Name, policy.FailureMode);
             return policy.FailureMode == RateLimitFailureMode.FailClosed
                 ? RateLimitDecision.RejectFailClosed(TimeSpan.FromSeconds(60))

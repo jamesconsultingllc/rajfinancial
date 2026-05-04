@@ -32,8 +32,8 @@ namespace RajFinancial.Api.Services.RateLimit.Storage;
 /// </remarks>
 internal sealed partial class TableStorageRateLimitStore : IRateLimitStore
 {
-    private const string TABLE_INIT_FAILED_REASON = "table_init_failed";
-    private const string REQUEST_FAILED_REASON = "request_failed";
+    private static readonly string TableInitFailedReason = "table_init_failed";
+    private static readonly string RequestFailedReason = "request_failed";
 
     private readonly TableServiceClient tableServiceClient;
     private readonly IOptionsMonitor<RateLimitOptions> optionsMonitor;
@@ -106,7 +106,7 @@ internal sealed partial class TableStorageRateLimitStore : IRateLimitStore
             }
             catch (RequestFailedException ex)
             {
-                return HandleStoreFailure(activity, ex, policy, TABLE_INIT_FAILED_REASON);
+                return HandleStoreFailure(activity, ex, policy, TableInitFailedReason);
             }
 
             for (var attempt = 0; attempt < options.RetryAttempts; attempt++)
@@ -135,7 +135,7 @@ internal sealed partial class TableStorageRateLimitStore : IRateLimitStore
                 }
                 catch (RequestFailedException ex)
                 {
-                    return HandleStoreFailure(activity, ex, policy, REQUEST_FAILED_REASON);
+                    return HandleStoreFailure(activity, ex, policy, RequestFailedReason);
                 }
             }
 
