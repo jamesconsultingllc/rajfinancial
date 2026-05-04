@@ -28,6 +28,7 @@ internal static class RateLimitTelemetry
     internal const string OutcomeTag = "ratelimit.outcome";
     internal const string WindowTag = "ratelimit.window";
     internal const string FailureModeTag = "ratelimit.failure_mode";
+    internal const string FailureReasonTag = "ratelimit.failure_reason";
     internal const string ErrorTypeTag = "error.type";
     internal const string CodeFunctionTag = "code.function";
     internal const string CleanupOlderThanTag = "ratelimit.cleanup.older_than";
@@ -80,9 +81,9 @@ internal static class RateLimitTelemetry
         RequestsRejected.Add(1, tags);
     }
 
-    internal static void RecordStoreError(string errorType)
+    internal static void RecordStoreError(string failureReason)
     {
-        var tags = new TagList { { ErrorTypeTag, errorType } };
+        var tags = new TagList { { FailureReasonTag, failureReason } };
         StoreErrors.Add(1, tags);
     }
 

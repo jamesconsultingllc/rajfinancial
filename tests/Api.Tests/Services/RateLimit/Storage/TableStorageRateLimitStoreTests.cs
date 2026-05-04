@@ -12,13 +12,13 @@ namespace RajFinancial.Api.Tests.Services.RateLimit.Storage;
 
 public sealed class TableStorageRateLimitStoreTests
 {
-    private const string PII_EXCEPTION_MESSAGE = "Account=foo123;PartitionKey=user-AAA";
-    private const string TABLE_INIT_FAILED_REASON = "table_init_failed";
+    private const string PiiExceptionMessage = "Account=foo123;PartitionKey=user-AAA";
+    private const string TableInitFailedReason = "table_init_failed";
 
     [Fact]
     public async Task TryConsumeAsync_StoreFailure_RedactsActivityStatusButLogsException()
     {
-        var exception = new RequestFailedException(status: 500, message: PII_EXCEPTION_MESSAGE);
+        var exception = new RequestFailedException(status: 500, message: PiiExceptionMessage);
         var tableClient = new Mock<TableClient>();
         tableClient
             .Setup(c => c.CreateIfNotExistsAsync(It.IsAny<CancellationToken>()))
@@ -46,7 +46,7 @@ public sealed class TableStorageRateLimitStoreTests
 
         activity.Should().NotBeNull();
         activity!.Status.Should().Be(ActivityStatusCode.Error);
-        activity.StatusDescription.Should().Be(TABLE_INIT_FAILED_REASON);
+        activity.StatusDescription.Should().Be(TableInitFailedReason);
         activity.StatusDescription.Should().NotContain("foo123");
         activity.StatusDescription.Should().NotContain("user-AAA");
         activity.GetTagItem(RateLimitTelemetry.ErrorTypeTag).Should().Be(nameof(RequestFailedException));
