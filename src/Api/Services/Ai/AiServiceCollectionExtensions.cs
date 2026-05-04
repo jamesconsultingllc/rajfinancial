@@ -70,6 +70,10 @@ internal static class AiServiceCollectionExtensions
         // scope at invoke time.
         services.AddScoped<Safety.IAiToolInvocationContext, Safety.AiToolInvocationContext>();
 
+        // B2 (AB#649 AC2) — capability matrix lookup. Singleton because the matrix is
+        // bound from configuration once and the validator already guarantees completeness.
+        services.AddSingleton<Safety.IAiProviderCapabilities, Safety.AiProviderCapabilities>();
+
         return services;
     }
 }

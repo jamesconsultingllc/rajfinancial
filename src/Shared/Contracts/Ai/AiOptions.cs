@@ -46,4 +46,17 @@ public sealed class AiOptions
     /// converter.
     /// </summary>
     public Dictionary<AiProviderId, AiProviderOptions> Providers { get; set; } = new();
+
+    /// <summary>
+    /// (provider, model) capability matrix used by B2 safety invariants (AB#649 AC2).
+    /// Keyed by <see cref="AiProviderId"/>; each provider may carry multiple
+    /// <see cref="AiProviderCapabilityRow"/>s, one per model. The startup validator
+    /// fails closed if any configured (provider, model) lacks an entry.
+    /// </summary>
+    public Dictionary<AiProviderId, List<AiProviderCapabilityRow>> ProviderCapabilities { get; set; } = new();
+
+    /// <summary>
+    /// B2 safety tunables (citation retry budget, confirm-token TTL).
+    /// </summary>
+    public AiSafetyOptions Safety { get; set; } = new();
 }

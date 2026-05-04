@@ -19,6 +19,17 @@ public class AiOptionsValidatorTests
                 ApiKeyEnvVar = "ANTHROPIC_API_KEY",
             },
         },
+        ProviderCapabilities = new Dictionary<AiProviderId, List<AiProviderCapabilityRow>>
+        {
+            [AiProviderId.Anthropic] =
+            [
+                new AiProviderCapabilityRow
+                {
+                    Model = "claude-sonnet-4-5",
+                    StructuredOutputMode = AiStructuredOutputMode.SchemaBoundStructuredOutput,
+                },
+            ],
+        },
     };
 
     [Fact]
@@ -106,7 +117,9 @@ public class AiOptionsValidatorTests
         var result = _validator.Validate(name: null, options);
 
         result.Failed.Should().BeTrue();
-        result.Failures.Should().HaveCount(2);
+        result.Failures.Should().HaveCountGreaterThanOrEqualTo(2);
+        result.Failures.Should().Contain(f => f.Contains(":Model is required"));
+        result.Failures.Should().Contain(f => f.Contains(":ApiKeyEnvVar is required"));
     }
 
     [Fact]
@@ -130,5 +143,77 @@ public class AiOptionsValidatorTests
         var act = () => _validator.Validate(name: null, options: null!);
 
         act.Should().Throw<ArgumentNullException>();
+    }
+
+    [Fact]
+    public void Validate_fails_when_provider_capability_row_is_missing()
+    {
+        var options = ValidOptions();
+        options.ProviderCapabilities.Clear();
+
+        var result = _validator.Validate(name: null, options);
+
+        result.Failed.Should().BeTrue();
+        result.Failures.Should().Contain(f => f.Contains("ProviderCapabilities:Anthropic is required"));
+    }
+
+    [Fact]
+    public void Validate_fails_when_no_row_matches_configured_model()
+    {
+        var options = ValidOptions();
+        options.ProviderCapabilities[AiProviderId.Anthropic][0].Model = "claude-something-else";
+
+        var result = _validator.Validate(name: null, options);
+
+        result.Failed.Should().BeTrue();
+        result.Failures.Should().Contain(f => f.Contains("no row matching Model='claude-sonnet-4-5'"));
+    }
+
+    [Fact]
+    public void Validate_passes_when_wildcard_capability_row_matches()
+    {
+        var options = ValidOptions();
+        options.ProviderCapabilities[AiProviderId.Anthropic][0].Model = "*";
+
+        var result = _validator.Validate(name: null, options);
+
+        result.Succeeded.Should().BeTrue();
+    }
+
+    [Fact]
+    public void Validate_fails_when_capability_mode_is_unknown()
+    {
+        var options = ValidOptions();
+        options.ProviderCapabilities[AiProviderId.Anthropic][0].StructuredOutputMode =
+            AiStructuredOutputMode.Unknown;
+
+        var result = _validator.Validate(name: null, options);
+
+        result.Failed.Should().BeTrue();
+        result.Failures.Should().Contain(f => f.Contains("StructuredOutputMode=Unknown"));
+    }
+
+    [Fact]
+    public void Validate_fails_when_citation_retry_budget_is_negative()
+    {
+        var options = ValidOptions();
+        options.Safety.CitationRetryBudget = -1;
+
+        var result = _validator.Validate(name: null, options);
+
+        result.Failed.Should().BeTrue();
+        result.Failures.Should().Contain(f => f.Contains("CitationRetryBudget must be >= 0"));
+    }
+
+    [Fact]
+    public void Validate_fails_when_confirm_token_ttl_is_zero_or_negative()
+    {
+        var options = ValidOptions();
+        options.Safety.ConfirmTokenTtl = TimeSpan.Zero;
+
+        var result = _validator.Validate(name: null, options);
+
+        result.Failed.Should().BeTrue();
+        result.Failures.Should().Contain(f => f.Contains("ConfirmTokenTtl must be positive"));
     }
 }
