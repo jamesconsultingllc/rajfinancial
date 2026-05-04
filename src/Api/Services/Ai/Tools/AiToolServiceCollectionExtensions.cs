@@ -10,7 +10,7 @@ namespace RajFinancial.Api.Services.Ai.Tools;
 /// and are exposed to <c>RajFinancial.Api.Tests</c> / architecture tests via
 /// <c>InternalsVisibleTo</c>. Cross-assembly registration is not supported.
 /// </summary>
-public static class AiToolServiceCollectionExtensions
+internal static class AiToolServiceCollectionExtensions
 {
     /// <summary>
     /// Registers an <see cref="AIFunction"/> tool with the AI tool registry under
