@@ -64,6 +64,12 @@ internal static class AiServiceCollectionExtensions
         services.AddSingleton<IAiTelemetryRedactor, DefaultAiTelemetryRedactor>();
         services.AddSingleton<IAiToolRegistry, AiToolRegistry>();
 
+        // B2 (AB#649) — per-request invocation context for entity-scope enforcement.
+        // Scoped so each Functions invocation gets its own snapshot, populated by
+        // AiInvocationContextMiddleware. Tools resolve it via the InstanceServices
+        // scope at invoke time.
+        services.AddScoped<Safety.IAiToolInvocationContext, Safety.AiToolInvocationContext>();
+
         return services;
     }
 }
