@@ -32,6 +32,9 @@ namespace RajFinancial.Api.Services.RateLimit.Storage;
 /// </remarks>
 internal sealed partial class TableStorageRateLimitStore : IRateLimitStore
 {
+    private const string TableInitFailedReason = "table_init_failed";
+    private const string RequestFailedReason = "request_failed";
+
     private readonly TableServiceClient tableServiceClient;
     private readonly IOptionsMonitor<RateLimitOptions> optionsMonitor;
     private readonly ILogger<TableStorageRateLimitStore> logger;
@@ -103,7 +106,7 @@ internal sealed partial class TableStorageRateLimitStore : IRateLimitStore
             }
             catch (RequestFailedException ex)
             {
-                return HandleStoreFailure(activity, ex, policy, "table_init_failed");
+                return HandleStoreFailure(activity, ex, policy, TableInitFailedReason);
             }
 
             for (var attempt = 0; attempt < options.RetryAttempts; attempt++)
@@ -132,7 +135,7 @@ internal sealed partial class TableStorageRateLimitStore : IRateLimitStore
                 }
                 catch (RequestFailedException ex)
                 {
-                    return HandleStoreFailure(activity, ex, policy, "request_failed");
+                    return HandleStoreFailure(activity, ex, policy, RequestFailedReason);
                 }
             }
 
@@ -275,10 +278,11 @@ internal sealed partial class TableStorageRateLimitStore : IRateLimitStore
     }
 
     private RateLimitDecision HandleStoreFailure(
-        Activity? activity, RequestFailedException ex, RateLimitPolicy policy, string errorType)
+        Activity? activity, RequestFailedException ex, RateLimitPolicy policy, string failureReason)
     {
-        activity?.SetStatus(ActivityStatusCode.Error, ex.Message);
-        RateLimitTelemetry.RecordStoreError(errorType);
+        activity?.SetStatus(ActivityStatusCode.Error, failureReason);
+        activity?.SetTag(RateLimitTelemetry.ErrorTypeTag, ex.GetType().Name);
+        RateLimitTelemetry.RecordStoreError(failureReason);
         LogStoreUnavailable(ex);
         return ApplyFailureMode(policy);
     }
