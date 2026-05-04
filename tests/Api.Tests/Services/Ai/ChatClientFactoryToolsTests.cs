@@ -64,7 +64,8 @@ public class ChatClientFactoryToolsTests
         var registry = new AiToolRegistry(
             [d],
             new ServiceCollection().BuildServiceProvider(),
-            Redactor());
+            Redactor(),
+            NullLogger<SafetyAIFunction>.Instance);
 
         var factory = new ChatClientFactory(
             Microsoft.Extensions.Options.Options.Create(Options()),

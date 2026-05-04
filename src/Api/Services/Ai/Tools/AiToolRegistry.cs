@@ -1,6 +1,7 @@
 using System.Collections.Frozen;
 using System.Collections.Immutable;
 using Microsoft.Extensions.AI;
+using Microsoft.Extensions.Logging;
 using RajFinancial.Api.Services.Ai.Safety;
 using RajFinancial.Api.Services.Ai.Telemetry;
 
@@ -41,11 +42,13 @@ internal sealed class AiToolRegistry : IAiToolRegistry
     public AiToolRegistry(
         IEnumerable<AiToolDescriptor> descriptors,
         IServiceProvider rootServices,
-        IAiTelemetryRedactor redactor)
+        IAiTelemetryRedactor redactor,
+        ILogger<SafetyAIFunction> safetyLogger)
     {
         ArgumentNullException.ThrowIfNull(descriptors);
         ArgumentNullException.ThrowIfNull(rootServices);
         ArgumentNullException.ThrowIfNull(redactor);
+        ArgumentNullException.ThrowIfNull(safetyLogger);
 
         // Materialize once so we can do cross-descriptor validation (write/confirm pairing)
         // before invoking any factory. Factories can have side effects (resolving services),
@@ -82,7 +85,12 @@ internal sealed class AiToolRegistry : IAiToolRegistry
                     $"AI tool factory produced AIFunction.Name='{raw.Name}' but was registered as '{descriptor.Name}'.");
             }
 
-            var wrapped = new TelemetryAIFunction(raw, redactor, descriptor.Scope);
+            // Composition order locked by AGENTS.md observability rules: telemetry is the
+            // OUTERMOST wrapper so safety-invariant rejections surface as tool invocations
+            // with `error` outcomes in the AI tool metric. Inner-to-outer:
+            //   raw → SafetyAIFunction → TelemetryAIFunction
+            var guarded = new SafetyAIFunction(raw, descriptor, safetyLogger);
+            var wrapped = new TelemetryAIFunction(guarded, redactor, descriptor.Scope);
             allBuilder.Add(wrapped);
 
             if (!scopeBuilders.TryGetValue(descriptor.Scope, out var scopeList))

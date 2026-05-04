@@ -4,8 +4,9 @@ using Microsoft.Azure.Functions.Worker;
 using Microsoft.Azure.Functions.Worker.Middleware;
 using Microsoft.Extensions.DependencyInjection;
 using RajFinancial.Api.Middleware;
+using RajFinancial.Api.Services.Ai.Safety;
 
-namespace RajFinancial.Api.Services.Ai.Safety;
+namespace RajFinancial.Api.Middleware.Ai;
 
 /// <summary>
 /// Functions middleware that hydrates the per-request scoped

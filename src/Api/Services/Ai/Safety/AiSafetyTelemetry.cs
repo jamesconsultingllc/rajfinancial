@@ -1,0 +1,91 @@
+using System.Diagnostics;
+using System.Diagnostics.Metrics;
+using RajFinancial.Api.Services.Ai.Telemetry;
+
+namespace RajFinancial.Api.Services.Ai.Safety;
+
+/// <summary>
+/// Centralized OpenTelemetry primitives for AI safety invariants (B2 / AB#649).
+/// </summary>
+/// <remarks>
+/// <para>
+/// Reuses the <see cref="AiToolTelemetry.Meter"/> instance — per AGENTS.md
+/// "Centralized Interceptor Only" the <c>RajFinancial.Api.Ai</c> meter MUST NOT
+/// be re-declared. Re-declaring the same meter name causes counters to
+/// double-emit.
+/// </para>
+/// <para>
+/// EventId range reserved for safety logging: <b>8100–8199</b> (sub-range of
+/// the AI domain's 8000–8999 reservation). Specific reservations:
+/// <list type="bullet">
+///   <item><c>8101</c> ValidationRejectedFreeTextNumeric (citation/AC1)</item>
+///   <item><c>8102</c> ProviderCapabilityRejection (AC2)</item>
+///   <item><c>8103</c> EntityScopeViolation (AC3)</item>
+///   <item><c>8104</c> PreviewMissingForWriteTool (AC4)</item>
+///   <item><c>8105</c> ConfirmTokenReused (AC5, info)</item>
+///   <item><c>8106</c> ConfirmTokenExpired (AC5, warn)</item>
+///   <item><c>8107</c> BypassAttempt (AC8)</item>
+/// </list>
+/// </para>
+/// <para>
+/// Metric tag policy: closed set only —
+/// <see cref="TagSafetyInvariant"/>, <see cref="TagToolName"/>,
+/// <see cref="TagProviderKey"/>. NEVER <c>entity_id</c>, <c>caller_subject</c>,
+/// or <c>token_id</c>; identity-bearing data goes on <see cref="Activity"/>
+/// tags only.
+/// </para>
+/// </remarks>
+internal static class AiSafetyTelemetry
+{
+    internal const string SpanValidateResponse = "Ai.Safety.ValidateResponse";
+    internal const string SpanAuthorizeTool = "Ai.Safety.AuthorizeTool";
+    internal const string SpanIssueToken = "Ai.Safety.IssueToken";
+    internal const string SpanConsumeToken = "Ai.Safety.ConsumeToken";
+
+    internal const string TagSafetyInvariant = "safety.invariant";
+    internal const string TagToolName = "tool.name";
+    internal const string TagProviderKey = "provider.key";
+    internal const string TagErrorType = "error.type";
+
+    internal const string InvariantNumericTraceability = "numeric_traceability";
+    internal const string InvariantEntityScope = "entity_scope";
+    internal const string InvariantPreviewConfirm = "preview_confirm";
+    internal const string InvariantProviderCapability = "provider_capability";
+
+    internal static readonly ActivitySource ActivitySource = AiToolTelemetry.ActivitySource;
+
+    /// <summary>The AI-domain meter. Re-exposed (NOT re-declared) so callers don't import telemetry namespace directly.</summary>
+    internal static readonly Meter Meter = AiToolTelemetry.Meter;
+
+    internal static readonly Counter<long> CitationValidationFailed =
+        Meter.CreateCounter<long>("ai.safety.citation_validation_failed.count",
+            description: "Free-text numeric content rejected by citation validation (AC1).");
+
+    internal static readonly Counter<long> ProviderCapabilityRejected =
+        Meter.CreateCounter<long>("ai.safety.provider_capability_rejected.count",
+            description: "Requests rejected because the (provider, model) lacks structured-output capability (AC2).");
+
+    internal static readonly Counter<long> EntityScopeBlocked =
+        Meter.CreateCounter<long>("ai.safety.entity_scope_blocked.count",
+            description: "Tool invocations blocked by entity-scope enforcement (AC3).");
+
+    internal static readonly Counter<long> PreviewRequired =
+        Meter.CreateCounter<long>("ai.safety.preview_required.count",
+            description: "Write-tool invocations rejected because no prior preview/confirmation token was supplied (AC4).");
+
+    internal static readonly Counter<long> TokenIdempotentHit =
+        Meter.CreateCounter<long>("ai.safety.token_idempotent_hit.count",
+            description: "Confirmation-token reuses within TTL that returned the cached result (AC5).");
+
+    internal static readonly Counter<long> TokenExpired =
+        Meter.CreateCounter<long>("ai.safety.token_expired.count",
+            description: "Confirmation-token consumption attempts after TTL expiry (AC5).");
+
+    internal static readonly Counter<long> BypassAttempt =
+        Meter.CreateCounter<long>("ai.safety.bypass_attempt.count",
+            description: "Catch-all counter for any host-level safety invariant violation (AC8).");
+
+    internal static readonly Counter<long> CitationRetry =
+        Meter.CreateCounter<long>("ai.safety.citation_retry.count",
+            description: "Strict re-prompts issued during a single AI request when the first response failed citation validation.");
+}

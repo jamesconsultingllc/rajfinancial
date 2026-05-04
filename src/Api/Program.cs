@@ -88,7 +88,7 @@ builder.UseMiddleware<ValidationMiddleware>();
 // B2 (AB#649) — must run after auth so ClaimsPrincipal is available, and before any
 // AI endpoint that resolves the chat client + invokes tools. Anonymous requests are
 // skipped silently; tool wrappers throw if invoked without a populated context.
-builder.UseMiddleware<RajFinancial.Api.Services.Ai.Safety.AiInvocationContextMiddleware>();
+builder.UseMiddleware<RajFinancial.Api.Middleware.Ai.AiInvocationContextMiddleware>();
 
 // ============================================================================
 // Service registrations (grouped in ServiceCollectionExtensions)

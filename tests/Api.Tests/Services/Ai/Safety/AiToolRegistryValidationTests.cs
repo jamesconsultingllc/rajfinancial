@@ -28,7 +28,7 @@ public class AiToolRegistryValidationTests
         AIFunctionFactory.Create(() => "ok", name: name);
 
     private static AiToolRegistry Build(params AiToolDescriptor[] descriptors) =>
-        new(descriptors, RootServices(), Redactor());
+        new(descriptors, RootServices(), Redactor(), Microsoft.Extensions.Logging.Abstractions.NullLogger<SafetyAIFunction>.Instance);
 
     [Fact]
     public void Kind_Unknown_is_rejected()
