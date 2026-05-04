@@ -38,7 +38,12 @@ namespace RajFinancial.Api.Middleware.Ai;
 /// the middleware does NOT throw — it simply leaves the context unpopulated.
 /// Tools that read the context will throw, surfacing a precise error at the
 /// boundary that requires identity rather than corrupting telemetry with a
-/// half-populated context.
+/// half-populated context. The one exception is a missing
+/// <see cref="IAiToolInvocationContext"/> DI registration: that is a host-wiring
+/// bug (not a runtime condition), so we resolve via
+/// <see cref="ServiceProviderServiceExtensions.GetRequiredService{T}"/> and let
+/// the DI failure surface at the middleware boundary instead of several layers
+/// deeper in the chat pipeline.
 /// </para>
 /// </remarks>
 public sealed class AiInvocationContextMiddleware : IFunctionsWorkerMiddleware
@@ -74,8 +79,13 @@ public sealed class AiInvocationContextMiddleware : IFunctionsWorkerMiddleware
 
         // Resolve via the function execution scope so the lifetime of the populated context
         // exactly matches the request scope. context.InstanceServices is per-invocation.
-        var contextService = context.InstanceServices.GetService<IAiToolInvocationContext>();
-        if (contextService is null || contextService.IsPopulated)
+        // Use GetRequiredService here: by the time we reach this line we have an authenticated
+        // principal with a subject, so a missing IAiToolInvocationContext registration is a
+        // host-wiring bug, not a runtime condition. Failing loud at the middleware boundary
+        // points at Program.cs DI registration instead of surfacing as a confusing tool-side
+        // error several layers deeper in the chat pipeline.
+        var contextService = context.InstanceServices.GetRequiredService<IAiToolInvocationContext>();
+        if (contextService.IsPopulated)
         {
             return;
         }

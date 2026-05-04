@@ -125,8 +125,16 @@ internal sealed class AiToolRegistry : IAiToolRegistry
         foreach (var descriptor in descriptors)
         {
             ValidateSingleDescriptor(descriptor);
-            // First-win; full duplicate detection happens in the main constructor loop.
-            byScopedName.TryAdd((descriptor.Scope, descriptor.Name), descriptor);
+            // Detect duplicate (scope, name) registrations up-front so a duplicate fails as
+            // "Duplicate AI tool registration" before any pairing/Kind logic runs against
+            // the first-win entry. Without this, two descriptors that share a (scope, name)
+            // but differ in Kind could surface as a misleading pairing error (e.g.,
+            // "expected Kind=Confirm") because TryAdd would silently keep the first one.
+            if (!byScopedName.TryAdd((descriptor.Scope, descriptor.Name), descriptor))
+            {
+                throw new InvalidOperationException(
+                    $"Duplicate AI tool registration: scope='{descriptor.Scope}', name='{descriptor.Name}'.");
+            }
         }
 
         foreach (var descriptor in descriptors)
