@@ -1,5 +1,6 @@
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
+using RajFinancial.Api.Services.Ai.Safety;
 
 namespace RajFinancial.Api.Services.Ai.Tools;
 
@@ -26,12 +27,22 @@ public static class AiToolServiceCollectionExtensions
     /// per invocation — capturing scoped services in the factory closure leaks across
     /// invocations.
     /// </para>
+    /// <para>
+    /// All overloads require explicit <c>kind</c> + <c>entityScope</c> metadata. The
+    /// registry rejects descriptors with default (<c>Unknown</c>) values at startup; there
+    /// is no permissive default. <c>WritePreview</c> tools must additionally provide a
+    /// <c>confirmToolName</c> + <c>previewPayloadType</c>.
+    /// </para>
     /// </remarks>
-    public static IServiceCollection AddAiTool(
+    internal static IServiceCollection AddAiTool(
         this IServiceCollection services,
         string scope,
         string name,
-        Func<IServiceProvider, AIFunction> factory)
+        AiToolKind kind,
+        EntityScopeRequirement entityScope,
+        Func<IServiceProvider, AIFunction> factory,
+        string? confirmToolName = null,
+        Type? previewPayloadType = null)
     {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentException.ThrowIfNullOrWhiteSpace(scope);
@@ -39,7 +50,14 @@ public static class AiToolServiceCollectionExtensions
         ArgumentNullException.ThrowIfNull(factory);
 
         services.Add(
-            ServiceDescriptor.Singleton(new AiToolDescriptor(scope, name, factory)));
+            ServiceDescriptor.Singleton(new AiToolDescriptor(
+                scope,
+                name,
+                factory,
+                kind,
+                entityScope,
+                confirmToolName,
+                previewPayloadType)));
         return services;
     }
 }

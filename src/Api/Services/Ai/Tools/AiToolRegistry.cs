@@ -1,6 +1,7 @@
 using System.Collections.Frozen;
 using System.Collections.Immutable;
 using Microsoft.Extensions.AI;
+using RajFinancial.Api.Services.Ai.Safety;
 using RajFinancial.Api.Services.Ai.Telemetry;
 
 namespace RajFinancial.Api.Services.Ai.Tools;
@@ -15,6 +16,10 @@ namespace RajFinancial.Api.Services.Ai.Tools;
 /// <list type="number">
 ///   <item>Validates non-empty scope/name on each descriptor (defense-in-depth — the record
 ///   constructor already throws if the original registration uses null/whitespace).</item>
+///   <item>Validates B2 safety metadata: rejects <see cref="AiToolKind.Unknown"/> and
+///   <see cref="EntityScopeRequirement.Unknown"/>; enforces <see cref="AiToolKind.WritePreview"/>
+///   ↔ <see cref="AiToolKind.Confirm"/> pairing; forbids <see cref="EntityScopeRequirement.None"/>
+///   outside <see cref="AiToolKind.Diagnostic"/>.</item>
 ///   <item>Invokes each descriptor's <c>Factory</c> exactly once with the root
 ///   <see cref="IServiceProvider"/>. A factory returning <c>null</c> is a fatal
 ///   configuration bug and throws.</item>
@@ -42,11 +47,18 @@ internal sealed class AiToolRegistry : IAiToolRegistry
         ArgumentNullException.ThrowIfNull(rootServices);
         ArgumentNullException.ThrowIfNull(redactor);
 
+        // Materialize once so we can do cross-descriptor validation (write/confirm pairing)
+        // before invoking any factory. Factories can have side effects (resolving services),
+        // so failing fast on metadata is cheaper than failing late.
+        var descriptorList = descriptors.ToList();
+
+        ValidateDescriptorMetadata(descriptorList);
+
         var allBuilder = ImmutableArray.CreateBuilder<AIFunction>();
         var scopeBuilders = new Dictionary<string, ImmutableArray<AIFunction>.Builder>(StringComparer.Ordinal);
         var seen = new HashSet<(string Scope, string Name)>();
 
-        foreach (var descriptor in descriptors)
+        foreach (var descriptor in descriptorList)
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(descriptor.Scope);
             ArgumentException.ThrowIfNullOrWhiteSpace(descriptor.Name);
@@ -86,6 +98,114 @@ internal sealed class AiToolRegistry : IAiToolRegistry
             kv => kv.Key,
             kv => kv.Value.ToImmutable(),
             StringComparer.Ordinal);
+    }
+
+    /// <summary>
+    /// Cross-descriptor B2 safety validation. Runs before any factory is invoked so
+    /// metadata bugs surface at boot with a clear remediation message instead of leaking
+    /// into the chat-client pipeline as silent permissive behavior.
+    /// </summary>
+    private static void ValidateDescriptorMetadata(IReadOnlyList<AiToolDescriptor> descriptors)
+    {
+        var byName = new Dictionary<string, AiToolDescriptor>(StringComparer.Ordinal);
+
+        foreach (var descriptor in descriptors)
+        {
+            ValidateSingleDescriptor(descriptor);
+            // Only first occurrence of each name participates in pair-resolution; full
+            // duplicate detection happens in the main constructor loop with (scope, name).
+            byName.TryAdd(descriptor.Name, descriptor);
+        }
+
+        foreach (var descriptor in descriptors)
+        {
+            if (descriptor.Kind == AiToolKind.WritePreview)
+            {
+                ValidateWritePreviewPair(descriptor, byName);
+            }
+        }
+    }
+
+    private static void ValidateSingleDescriptor(AiToolDescriptor descriptor)
+    {
+        if (descriptor.Kind == AiToolKind.Unknown)
+        {
+            throw new InvalidOperationException(
+                $"AI tool '{descriptor.Name}' has Kind=Unknown. Set Kind explicitly to one of " +
+                $"{nameof(AiToolKind.Read)}, {nameof(AiToolKind.WritePreview)}, " +
+                $"{nameof(AiToolKind.Confirm)}, or {nameof(AiToolKind.Diagnostic)}.");
+        }
+
+        if (descriptor.EntityScope == EntityScopeRequirement.Unknown)
+        {
+            throw new InvalidOperationException(
+                $"AI tool '{descriptor.Name}' has EntityScope=Unknown. Set EntityScope explicitly to one of " +
+                $"{nameof(EntityScopeRequirement.None)} (Diagnostic only), " +
+                $"{nameof(EntityScopeRequirement.RequiresEntityClaim)}, or " +
+                $"{nameof(EntityScopeRequirement.RequiresHouseholdClaim)}.");
+        }
+
+        if (descriptor.EntityScope == EntityScopeRequirement.None
+            && descriptor.Kind != AiToolKind.Diagnostic)
+        {
+            throw new InvalidOperationException(
+                $"AI tool '{descriptor.Name}' has EntityScope=None but Kind={descriptor.Kind}. " +
+                $"EntityScope=None is permitted only for Kind=Diagnostic.");
+        }
+
+        ValidateKindSpecificMetadata(descriptor);
+    }
+
+    private static void ValidateKindSpecificMetadata(AiToolDescriptor descriptor)
+    {
+        if (descriptor.Kind == AiToolKind.WritePreview)
+        {
+            if (string.IsNullOrWhiteSpace(descriptor.ConfirmToolName))
+            {
+                throw new InvalidOperationException(
+                    $"AI tool '{descriptor.Name}' is Kind=WritePreview but has no ConfirmToolName. " +
+                    $"WritePreview tools must declare a partner Confirm tool.");
+            }
+            if (descriptor.PreviewPayloadType is null)
+            {
+                throw new InvalidOperationException(
+                    $"AI tool '{descriptor.Name}' is Kind=WritePreview but has no PreviewPayloadType. " +
+                    $"WritePreview tools must declare the structured payload type returned in the preview.");
+            }
+            return;
+        }
+
+        if (descriptor.ConfirmToolName is not null)
+        {
+            throw new InvalidOperationException(
+                $"AI tool '{descriptor.Name}' has Kind={descriptor.Kind} but specifies ConfirmToolName. " +
+                $"ConfirmToolName is only valid on Kind=WritePreview.");
+        }
+        if (descriptor.PreviewPayloadType is not null)
+        {
+            throw new InvalidOperationException(
+                $"AI tool '{descriptor.Name}' has Kind={descriptor.Kind} but specifies PreviewPayloadType. " +
+                $"PreviewPayloadType is only valid on Kind=WritePreview.");
+        }
+    }
+
+    private static void ValidateWritePreviewPair(
+        AiToolDescriptor descriptor,
+        IReadOnlyDictionary<string, AiToolDescriptor> byName)
+    {
+        if (!byName.TryGetValue(descriptor.ConfirmToolName!, out var confirmDescriptor))
+        {
+            throw new InvalidOperationException(
+                $"AI tool '{descriptor.Name}' (Kind=WritePreview) references ConfirmToolName='{descriptor.ConfirmToolName}', " +
+                $"but no tool by that name is registered.");
+        }
+
+        if (confirmDescriptor.Kind != AiToolKind.Confirm)
+        {
+            throw new InvalidOperationException(
+                $"AI tool '{descriptor.Name}' (Kind=WritePreview) references ConfirmToolName='{descriptor.ConfirmToolName}', " +
+                $"but that tool has Kind={confirmDescriptor.Kind} (expected Kind=Confirm).");
+        }
     }
 
     public bool IsEmpty => _all.IsEmpty;
