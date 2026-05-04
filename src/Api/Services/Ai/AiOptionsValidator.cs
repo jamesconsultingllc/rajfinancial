@@ -89,10 +89,13 @@ internal sealed class AiOptionsValidator : IValidateOptions<AiOptions>
     private static void ValidateCapabilityRow(
         AiProviderId id,
         AiProviderOptions provider,
-        IReadOnlyDictionary<AiProviderId, List<AiProviderCapabilityRow>> matrix,
+        IReadOnlyDictionary<AiProviderId, List<AiProviderCapabilityRow>>? matrix,
         List<string> failures)
     {
-        if (!matrix.TryGetValue(id, out var rows) || rows is null || rows.Count == 0)
+        // Treat a fully-null matrix as "missing" rather than throwing NRE during
+        // ValidateOnStart — the binder may bind Ai:ProviderCapabilities to null when
+        // the section is absent, mirroring the null-handling we apply for Providers.
+        if (matrix is null || !matrix.TryGetValue(id, out var rows) || rows is null || rows.Count == 0)
         {
             failures.Add(
                 $"{AiOptions.SectionName}:ProviderCapabilities:{id} is required (B2 AC2 fail-closed). " +

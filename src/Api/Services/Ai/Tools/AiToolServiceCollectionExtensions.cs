@@ -5,7 +5,10 @@ using RajFinancial.Api.Services.Ai.Safety;
 namespace RajFinancial.Api.Services.Ai.Tools;
 
 /// <summary>
-/// Public registration entry point for AI tools.
+/// Internal registration entry point for AI tools. Tool registration is intentionally
+/// internal-only: all registrations happen inside the <c>RajFinancial.Api</c> assembly
+/// and are exposed to <c>RajFinancial.Api.Tests</c> / architecture tests via
+/// <c>InternalsVisibleTo</c>. Cross-assembly registration is not supported.
 /// </summary>
 public static class AiToolServiceCollectionExtensions
 {

@@ -115,21 +115,23 @@ internal sealed class AiToolRegistry : IAiToolRegistry
     /// </summary>
     private static void ValidateDescriptorMetadata(IReadOnlyList<AiToolDescriptor> descriptors)
     {
-        var byName = new Dictionary<string, AiToolDescriptor>(StringComparer.Ordinal);
+        // Key by (scope, name) — the registry's true uniqueness constraint. Keying by
+        // Name alone would silently pair a WritePreview against a Confirm tool in a
+        // different scope when the same name is reused across scopes.
+        var byScopedName = new Dictionary<(string Scope, string Name), AiToolDescriptor>();
 
         foreach (var descriptor in descriptors)
         {
             ValidateSingleDescriptor(descriptor);
-            // Only first occurrence of each name participates in pair-resolution; full
-            // duplicate detection happens in the main constructor loop with (scope, name).
-            byName.TryAdd(descriptor.Name, descriptor);
+            // First-win; full duplicate detection happens in the main constructor loop.
+            byScopedName.TryAdd((descriptor.Scope, descriptor.Name), descriptor);
         }
 
         foreach (var descriptor in descriptors)
         {
             if (descriptor.Kind == AiToolKind.WritePreview)
             {
-                ValidateWritePreviewPair(descriptor, byName);
+                ValidateWritePreviewPair(descriptor, byScopedName);
             }
         }
     }
@@ -199,13 +201,17 @@ internal sealed class AiToolRegistry : IAiToolRegistry
 
     private static void ValidateWritePreviewPair(
         AiToolDescriptor descriptor,
-        IReadOnlyDictionary<string, AiToolDescriptor> byName)
+        IReadOnlyDictionary<(string Scope, string Name), AiToolDescriptor> byScopedName)
     {
-        if (!byName.TryGetValue(descriptor.ConfirmToolName!, out var confirmDescriptor))
+        // Confirm tool MUST live in the same scope as its WritePreview partner. This
+        // closes the cross-scope ambiguity where two scopes register the same Confirm
+        // name and pair-resolution silently picks the wrong one.
+        if (!byScopedName.TryGetValue((descriptor.Scope, descriptor.ConfirmToolName!), out var confirmDescriptor))
         {
             throw new InvalidOperationException(
-                $"AI tool '{descriptor.Name}' (Kind=WritePreview) references ConfirmToolName='{descriptor.ConfirmToolName}', " +
-                $"but no tool by that name is registered.");
+                $"AI tool '{descriptor.Name}' (Scope='{descriptor.Scope}', Kind=WritePreview) references " +
+                $"ConfirmToolName='{descriptor.ConfirmToolName}', but no tool by that name is registered " +
+                $"in the same scope. Confirm tools must be registered in the same scope as their WritePreview partner.");
         }
 
         if (confirmDescriptor.Kind != AiToolKind.Confirm)
