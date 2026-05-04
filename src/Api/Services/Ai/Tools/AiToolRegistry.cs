@@ -15,8 +15,10 @@ namespace RajFinancial.Api.Services.Ai.Tools;
 /// <para>
 /// At construction:
 /// <list type="number">
-///   <item>Validates non-empty scope/name on each descriptor (defense-in-depth — the record
-///   constructor already throws if the original registration uses null/whitespace).</item>
+///   <item>Validates non-empty scope/name on each descriptor (defense-in-depth — the
+///   <see cref="AiToolServiceCollectionExtensions.AddAiTool"/> entry point and the
+///   registry both reject null/whitespace; <see cref="AiToolDescriptor"/> itself is
+///   a plain record without invariant checks).</item>
 ///   <item>Validates B2 safety metadata: rejects <see cref="AiToolKind.Unknown"/> and
 ///   <see cref="EntityScopeRequirement.Unknown"/>; enforces <see cref="AiToolKind.WritePreview"/>
 ///   ↔ <see cref="AiToolKind.Confirm"/> pairing; forbids <see cref="EntityScopeRequirement.None"/>

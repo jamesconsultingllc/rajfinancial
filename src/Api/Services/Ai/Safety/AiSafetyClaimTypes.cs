@@ -19,6 +19,14 @@ internal static class AiSafetyClaimTypes
     /// <summary>Tool argument key inspected when <see cref="EntityScopeRequirement.RequiresEntityClaim"/> is set.</summary>
     internal const string EntityIdArgument = "entity_id";
 
-    /// <summary>Tool argument key inspected when <see cref="EntityScopeRequirement.RequiresHouseholdClaim"/> is set.</summary>
+    /// <summary>
+    /// Reserved tool-argument key for household-scoped invocations. Currently
+    /// <see cref="EntityScopeRequirement.RequiresHouseholdClaim"/> enforcement only
+    /// checks for the presence of a <see cref="HouseholdId"/> claim on the
+    /// principal; per-argument household-id inspection (cross-checking the tool's
+    /// argument against the claim) is deferred to a follow-up that lights up
+    /// multi-household cross-checks. Centralized here so future enforcement
+    /// doesn't introduce a magic string.
+    /// </summary>
     internal const string HouseholdIdArgument = "household_id";
 }

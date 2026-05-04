@@ -23,9 +23,10 @@ internal enum EntityScopeRequirement
     Unknown = 0,
 
     /// <summary>
-    /// No entity claim required. Restricted to host-only diagnostic/read
-    /// tools (e.g., ping, capability probes). Forbidden on
-    /// <c>WritePreview</c>/<c>Confirm</c> in production.
+    /// No entity claim required. Restricted exclusively to
+    /// <c>AiToolKind.Diagnostic</c> tools (e.g., ping, capability probes); the
+    /// registry rejects <see cref="None"/> on any other tool kind, including
+    /// <c>Read</c>. Forbidden on <c>WritePreview</c>/<c>Confirm</c> in production.
     /// </summary>
     None = 1,
 

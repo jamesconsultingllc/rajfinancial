@@ -17,9 +17,10 @@ namespace RajFinancial.Api.Services.Ai.Safety;
 /// once at host start and reused across requests. The wrapper needs the caller's
 /// identity to enforce <see cref="EntityScopeRequirement"/>, but that identity is
 /// per-request data. Threading <c>ClaimsPrincipal</c> through every tool method
-/// would couple every tool to <c>System.Security.Claims</c>; instead we resolve a
-/// scoped <see cref="IAiToolInvocationContext"/> at wrap time so the wrapper can
-/// read the principal at invoke time without arg-list pollution.
+/// would couple every tool to <c>System.Security.Claims</c>; instead the wrapper
+/// resolves a scoped <see cref="IAiToolInvocationContext"/> lazily from
+/// <c>AIFunctionArguments.Services</c> on each invocation, so the per-request
+/// scope is honored without arg-list pollution.
 /// </para>
 /// <para>
 /// <b>Lifetime contract.</b> Implementations MUST be registered scoped (one per AI
@@ -38,8 +39,10 @@ internal interface IAiToolInvocationContext
     ClaimsPrincipal Principal { get; }
 
     /// <summary>
-    /// Stable HMAC-style hash of the principal's subject claim, suitable for use
-    /// as a confirmation-token partition key without exposing the raw OID.
+    /// Stable SHA-256 hash (base64url-encoded) of the principal's subject claim,
+    /// suitable for use as a confirmation-token partition key without exposing the
+    /// raw OID. Computed by <c>CallerSubjectHasher</c>; not keyed (no HMAC) — this
+    /// is a privacy/redaction boundary, not an authentication boundary.
     /// </summary>
     string CallerSubjectHash { get; }
 
