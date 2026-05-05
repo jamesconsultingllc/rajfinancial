@@ -1,0 +1,39 @@
+namespace RajFinancial.Shared.Contracts.Ai;
+
+/// <summary>
+/// Stable error codes for AI safety-invariant violations (B2 / AB#649).
+/// </summary>
+/// <remarks>
+/// Returned in the API error envelope so the React client can map each
+/// violation to a localized message. The values are wire contract; do not
+/// rename without a coordinated client release.
+/// </remarks>
+public static class AiSafetyErrorCodes
+{
+    /// <summary>Free-text numeric content appeared in the response outside the typed citations[] block (AC1).</summary>
+    public const string CitationValidationFailed = "AI_CITATION_VALIDATION_FAILED";
+
+    /// <summary>The configured (provider, model) pair lacks structured-output capability (AC2).</summary>
+    public const string ProviderLacksStructuredOutput = "AI_PROVIDER_LACKS_STRUCTURED_OUTPUT";
+
+    /// <summary>Tool invocation failed entity-scope authorization (AC3).</summary>
+    public const string EntityScopeViolation = "AI_ENTITY_SCOPE_VIOLATION";
+
+    /// <summary>A write tool was invoked without a prior preview/confirmation token (AC4).</summary>
+    public const string WriteRequiresPreview = "AI_WRITE_REQUIRES_PREVIEW";
+
+    /// <summary>A confirmation token was presented after its TTL expired (AC5).</summary>
+    public const string ConfirmTokenExpired = "AI_CONFIRM_TOKEN_EXPIRED";
+
+    /// <summary>A confirmation token was reused within its TTL — caller receives the cached idempotent result (AC5).</summary>
+    public const string ConfirmTokenReused = "AI_CONFIRM_TOKEN_REUSED";
+
+    /// <summary>The structured payload presented at confirm time does not hash-match the payload that issued the token (AC5).</summary>
+    public const string ConfirmPreviewHashMismatch = "AI_CONFIRM_PREVIEW_HASH_MISMATCH";
+
+    /// <summary>A confirmation token is currently in-flight (another caller is executing the same write).</summary>
+    public const string ConfirmInFlight = "AI_CONFIRM_IN_FLIGHT";
+
+    /// <summary>Execution against the in-flight token did not complete; safe state cannot be inferred — caller must retry rather than re-execute (AC5).</summary>
+    public const string ConfirmExecutionIncomplete = "AI_CONFIRM_EXECUTION_INCOMPLETE";
+}

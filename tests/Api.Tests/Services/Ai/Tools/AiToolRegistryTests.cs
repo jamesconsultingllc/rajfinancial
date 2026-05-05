@@ -1,7 +1,9 @@
 using FluentAssertions;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using RajFinancial.Api.Services.Ai.Safety;
 using RajFinancial.Api.Services.Ai.Telemetry;
 using RajFinancial.Api.Services.Ai.Tools;
 
@@ -16,15 +18,21 @@ public class AiToolRegistryTests
             HmacPrefixLength = 12,
         }));
 
+    private static Microsoft.Extensions.Logging.ILogger<SafetyAIFunction> BuildSafetyLogger() =>
+        NullLogger<SafetyAIFunction>.Instance;
+
     private static IServiceProvider RootServices() => new ServiceCollection().BuildServiceProvider();
 
     private static AIFunction MakeTool(string name) =>
         AIFunctionFactory.Create((string input) => $"echo:{input}", name: name);
 
+    private static AiToolDescriptor Diag(string scope, string name, Func<IServiceProvider, AIFunction> factory) =>
+        new(scope, name, factory, AiToolKind.Diagnostic, EntityScopeRequirement.None);
+
     [Fact]
     public void Empty_descriptors_yields_empty_registry()
     {
-        var registry = new AiToolRegistry([], RootServices(), BuildRedactor());
+        var registry = new AiToolRegistry([], RootServices(), BuildRedactor(), BuildSafetyLogger());
 
         registry.IsEmpty.Should().BeTrue();
         registry.Count.Should().Be(0);
@@ -35,11 +43,11 @@ public class AiToolRegistryTests
     [Fact]
     public void Registers_tools_and_groups_by_scope()
     {
-        var d1 = new AiToolDescriptor(AiToolScopes.Diagnostics, "diag.ping", _ => MakeTool("diag.ping"));
-        var d2 = new AiToolDescriptor(AiToolScopes.Diagnostics, "diag.echo", _ => MakeTool("diag.echo"));
-        var d3 = new AiToolDescriptor(AiToolScopes.Assets, "assets.summary", _ => MakeTool("assets.summary"));
+        var d1 = Diag(AiToolScopes.Diagnostics, "diag.ping", _ => MakeTool("diag.ping"));
+        var d2 = Diag(AiToolScopes.Diagnostics, "diag.echo", _ => MakeTool("diag.echo"));
+        var d3 = Diag(AiToolScopes.Assets, "assets.summary", _ => MakeTool("assets.summary"));
 
-        var registry = new AiToolRegistry([d1, d2, d3], RootServices(), BuildRedactor());
+        var registry = new AiToolRegistry([d1, d2, d3], RootServices(), BuildRedactor(), BuildSafetyLogger());
 
         registry.IsEmpty.Should().BeFalse();
         registry.Count.Should().Be(3);
@@ -51,8 +59,8 @@ public class AiToolRegistryTests
     [Fact]
     public void Wraps_each_tool_in_TelemetryAIFunction()
     {
-        var d = new AiToolDescriptor(AiToolScopes.Diagnostics, "diag.ping", _ => MakeTool("diag.ping"));
-        var registry = new AiToolRegistry([d], RootServices(), BuildRedactor());
+        var d = Diag(AiToolScopes.Diagnostics, "diag.ping", _ => MakeTool("diag.ping"));
+        var registry = new AiToolRegistry([d], RootServices(), BuildRedactor(), BuildSafetyLogger());
 
         registry.GetAll().Single().Should().BeOfType<TelemetryAIFunction>();
     }
@@ -60,10 +68,10 @@ public class AiToolRegistryTests
     [Fact]
     public void Duplicate_scope_and_name_throws()
     {
-        var d1 = new AiToolDescriptor(AiToolScopes.Diagnostics, "diag.ping", _ => MakeTool("diag.ping"));
-        var d2 = new AiToolDescriptor(AiToolScopes.Diagnostics, "diag.ping", _ => MakeTool("diag.ping"));
+        var d1 = Diag(AiToolScopes.Diagnostics, "diag.ping", _ => MakeTool("diag.ping"));
+        var d2 = Diag(AiToolScopes.Diagnostics, "diag.ping", _ => MakeTool("diag.ping"));
 
-        var act = () => new AiToolRegistry([d1, d2], RootServices(), BuildRedactor());
+        var act = () => new AiToolRegistry([d1, d2], RootServices(), BuildRedactor(), BuildSafetyLogger());
 
         act.Should().Throw<InvalidOperationException>().WithMessage("*Duplicate AI tool registration*");
     }
@@ -71,10 +79,10 @@ public class AiToolRegistryTests
     [Fact]
     public void Same_name_in_different_scopes_is_allowed()
     {
-        var d1 = new AiToolDescriptor(AiToolScopes.Diagnostics, "ping", _ => MakeTool("ping"));
-        var d2 = new AiToolDescriptor(AiToolScopes.Assets, "ping", _ => MakeTool("ping"));
+        var d1 = Diag(AiToolScopes.Diagnostics, "ping", _ => MakeTool("ping"));
+        var d2 = Diag(AiToolScopes.Assets, "ping", _ => MakeTool("ping"));
 
-        var registry = new AiToolRegistry([d1, d2], RootServices(), BuildRedactor());
+        var registry = new AiToolRegistry([d1, d2], RootServices(), BuildRedactor(), BuildSafetyLogger());
 
         registry.Count.Should().Be(2);
     }
@@ -82,9 +90,9 @@ public class AiToolRegistryTests
     [Fact]
     public void Factory_returning_null_throws()
     {
-        var d = new AiToolDescriptor(AiToolScopes.Diagnostics, "diag.ping", _ => null!);
+        var d = Diag(AiToolScopes.Diagnostics, "diag.ping", _ => null!);
 
-        var act = () => new AiToolRegistry([d], RootServices(), BuildRedactor());
+        var act = () => new AiToolRegistry([d], RootServices(), BuildRedactor(), BuildSafetyLogger());
 
         act.Should().Throw<InvalidOperationException>().WithMessage("*returned null*");
     }
@@ -92,9 +100,9 @@ public class AiToolRegistryTests
     [Fact]
     public void Factory_producing_mismatched_name_throws()
     {
-        var d = new AiToolDescriptor(AiToolScopes.Diagnostics, "diag.ping", _ => MakeTool("not_ping"));
+        var d = Diag(AiToolScopes.Diagnostics, "diag.ping", _ => MakeTool("not_ping"));
 
-        var act = () => new AiToolRegistry([d], RootServices(), BuildRedactor());
+        var act = () => new AiToolRegistry([d], RootServices(), BuildRedactor(), BuildSafetyLogger());
 
         act.Should().Throw<InvalidOperationException>()
             .WithMessage("*AIFunction.Name='not_ping'*registered as 'diag.ping'*");
@@ -104,12 +112,12 @@ public class AiToolRegistryTests
     public void Factory_invoked_exactly_once_per_descriptor()
     {
         var calls = 0;
-        var d = new AiToolDescriptor(
+        var d = Diag(
             AiToolScopes.Diagnostics,
             "diag.ping",
             _ => { Interlocked.Increment(ref calls); return MakeTool("diag.ping"); });
 
-        var registry = new AiToolRegistry([d], RootServices(), BuildRedactor());
+        var registry = new AiToolRegistry([d], RootServices(), BuildRedactor(), BuildSafetyLogger());
 
         // Multiple reads of the snapshot must not re-invoke the factory.
         _ = registry.GetAll();
@@ -121,16 +129,16 @@ public class AiToolRegistryTests
     [Fact]
     public void Empty_or_whitespace_scope_throws()
     {
-        var d = new AiToolDescriptor(" ", "ping", _ => MakeTool("ping"));
-        var act2 = () => new AiToolRegistry([d], RootServices(), BuildRedactor());
+        var d = Diag(" ", "ping", _ => MakeTool("ping"));
+        var act2 = () => new AiToolRegistry([d], RootServices(), BuildRedactor(), BuildSafetyLogger());
         act2.Should().Throw<ArgumentException>();
     }
 
     [Fact]
     public void GetByScope_with_unknown_scope_returns_empty()
     {
-        var d = new AiToolDescriptor(AiToolScopes.Diagnostics, "diag.ping", _ => MakeTool("diag.ping"));
-        var registry = new AiToolRegistry([d], RootServices(), BuildRedactor());
+        var d = Diag(AiToolScopes.Diagnostics, "diag.ping", _ => MakeTool("diag.ping"));
+        var registry = new AiToolRegistry([d], RootServices(), BuildRedactor(), BuildSafetyLogger());
 
         registry.GetByScope("nonexistent").Should().BeEmpty();
     }

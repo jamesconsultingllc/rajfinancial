@@ -75,10 +75,78 @@ internal sealed class AiOptionsValidator : IValidateOptions<AiOptions>
             {
                 failures.Add($"{AiOptions.SectionName}:Providers:{id}:ApiKeyEnvVar is required.");
             }
+
+            ValidateCapabilityRow(id, provider, options.ProviderCapabilities, failures);
         }
+
+        ValidateSafetyOptions(options.Safety, failures);
 
         return failures.Count == 0
             ? ValidateOptionsResult.Success
             : ValidateOptionsResult.Fail(failures);
+    }
+
+    private static void ValidateCapabilityRow(
+        AiProviderId id,
+        AiProviderOptions provider,
+        IReadOnlyDictionary<AiProviderId, List<AiProviderCapabilityRow>>? matrix,
+        List<string> failures)
+    {
+        // Treat a fully-null matrix as "missing" rather than throwing NRE during
+        // ValidateOnStart — the binder may bind Ai:ProviderCapabilities to null when
+        // the section is absent, mirroring the null-handling we apply for Providers.
+        if (matrix is null || !matrix.TryGetValue(id, out var rows) || rows is null || rows.Count == 0)
+        {
+            failures.Add(
+                $"{AiOptions.SectionName}:ProviderCapabilities:{id} is required (B2 AC2 fail-closed). " +
+                $"Add a row with Model='{provider.Model}' and an explicit StructuredOutputMode.");
+            return;
+        }
+
+        // Exact-model match wins; only fall back to the wildcard '*' row if no
+        // exact-model row exists. Mirrors AiProviderCapabilities.GetStructuredOutputMode
+        // so a wildcard row ordered before an exact row cannot mask validation.
+        var match = rows.FirstOrDefault(r =>
+                string.Equals(r?.Model, provider.Model, StringComparison.Ordinal))
+            ?? rows.FirstOrDefault(r => string.Equals(r?.Model, "*", StringComparison.Ordinal));
+
+        if (match is null)
+        {
+            failures.Add(
+                $"{AiOptions.SectionName}:ProviderCapabilities:{id} has no row matching Model='{provider.Model}' " +
+                "and no wildcard '*' row. B2 fails closed: every configured (provider, model) MUST declare a capability.");
+            return;
+        }
+
+        if (match.StructuredOutputMode == AiStructuredOutputMode.Unknown)
+        {
+            failures.Add(
+                $"{AiOptions.SectionName}:ProviderCapabilities:{id} row for Model='{match.Model}' has " +
+                "StructuredOutputMode=Unknown. Set one of: SchemaBoundStructuredOutput, " +
+                "JsonModeWithValidationRetry, UnavailableForToolCalling.");
+        }
+    }
+
+    private static void ValidateSafetyOptions(AiSafetyOptions safety, List<string> failures)
+    {
+        if (safety is null)
+        {
+            failures.Add($"{AiOptions.SectionName}:{AiSafetyOptions.SectionName} is required.");
+            return;
+        }
+
+        if (safety.CitationRetryBudget < 0)
+        {
+            failures.Add(
+                $"{AiOptions.SectionName}:{AiSafetyOptions.SectionName}:CitationRetryBudget must be >= 0; " +
+                $"got {safety.CitationRetryBudget}.");
+        }
+
+        if (safety.ConfirmTokenTtl <= TimeSpan.Zero)
+        {
+            failures.Add(
+                $"{AiOptions.SectionName}:{AiSafetyOptions.SectionName}:ConfirmTokenTtl must be positive; " +
+                $"got {safety.ConfirmTokenTtl}.");
+        }
     }
 }

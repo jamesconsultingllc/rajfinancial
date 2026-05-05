@@ -1,6 +1,8 @@
 using System.Collections.Frozen;
 using System.Collections.Immutable;
 using Microsoft.Extensions.AI;
+using Microsoft.Extensions.Logging;
+using RajFinancial.Api.Services.Ai.Safety;
 using RajFinancial.Api.Services.Ai.Telemetry;
 
 namespace RajFinancial.Api.Services.Ai.Tools;
@@ -13,8 +15,14 @@ namespace RajFinancial.Api.Services.Ai.Tools;
 /// <para>
 /// At construction:
 /// <list type="number">
-///   <item>Validates non-empty scope/name on each descriptor (defense-in-depth — the record
-///   constructor already throws if the original registration uses null/whitespace).</item>
+///   <item>Validates non-empty scope/name on each descriptor (defense-in-depth — the
+///   <see cref="AiToolServiceCollectionExtensions.AddAiTool"/> entry point and the
+///   registry both reject null/whitespace; <see cref="AiToolDescriptor"/> itself is
+///   a plain record without invariant checks).</item>
+///   <item>Validates B2 safety metadata: rejects <see cref="AiToolKind.Unknown"/> and
+///   <see cref="EntityScopeRequirement.Unknown"/>; enforces <see cref="AiToolKind.WritePreview"/>
+///   ↔ <see cref="AiToolKind.Confirm"/> pairing; forbids <see cref="EntityScopeRequirement.None"/>
+///   outside <see cref="AiToolKind.Diagnostic"/>.</item>
 ///   <item>Invokes each descriptor's <c>Factory</c> exactly once with the root
 ///   <see cref="IServiceProvider"/>. A factory returning <c>null</c> is a fatal
 ///   configuration bug and throws.</item>
@@ -36,17 +44,26 @@ internal sealed class AiToolRegistry : IAiToolRegistry
     public AiToolRegistry(
         IEnumerable<AiToolDescriptor> descriptors,
         IServiceProvider rootServices,
-        IAiTelemetryRedactor redactor)
+        IAiTelemetryRedactor redactor,
+        ILogger<SafetyAIFunction> safetyLogger)
     {
         ArgumentNullException.ThrowIfNull(descriptors);
         ArgumentNullException.ThrowIfNull(rootServices);
         ArgumentNullException.ThrowIfNull(redactor);
+        ArgumentNullException.ThrowIfNull(safetyLogger);
+
+        // Materialize once so we can do cross-descriptor validation (write/confirm pairing)
+        // before invoking any factory. Factories can have side effects (resolving services),
+        // so failing fast on metadata is cheaper than failing late.
+        var descriptorList = descriptors.ToList();
+
+        ValidateDescriptorMetadata(descriptorList);
 
         var allBuilder = ImmutableArray.CreateBuilder<AIFunction>();
         var scopeBuilders = new Dictionary<string, ImmutableArray<AIFunction>.Builder>(StringComparer.Ordinal);
         var seen = new HashSet<(string Scope, string Name)>();
 
-        foreach (var descriptor in descriptors)
+        foreach (var descriptor in descriptorList)
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(descriptor.Scope);
             ArgumentException.ThrowIfNullOrWhiteSpace(descriptor.Name);
@@ -70,7 +87,12 @@ internal sealed class AiToolRegistry : IAiToolRegistry
                     $"AI tool factory produced AIFunction.Name='{raw.Name}' but was registered as '{descriptor.Name}'.");
             }
 
-            var wrapped = new TelemetryAIFunction(raw, redactor, descriptor.Scope);
+            // Composition order locked by AGENTS.md observability rules: telemetry is the
+            // OUTERMOST wrapper so safety-invariant rejections surface as tool invocations
+            // with `error` outcomes in the AI tool metric. Inner-to-outer:
+            //   raw → SafetyAIFunction → TelemetryAIFunction
+            var guarded = new SafetyAIFunction(raw, descriptor, safetyLogger);
+            var wrapped = new TelemetryAIFunction(guarded, redactor, descriptor.Scope);
             allBuilder.Add(wrapped);
 
             if (!scopeBuilders.TryGetValue(descriptor.Scope, out var scopeList))
@@ -86,6 +108,149 @@ internal sealed class AiToolRegistry : IAiToolRegistry
             kv => kv.Key,
             kv => kv.Value.ToImmutable(),
             StringComparer.Ordinal);
+    }
+
+    /// <summary>
+    /// Cross-descriptor B2 safety validation. Runs before any factory is invoked so
+    /// metadata bugs surface at boot with a clear remediation message instead of leaking
+    /// into the chat-client pipeline as silent permissive behavior.
+    /// </summary>
+    private static void ValidateDescriptorMetadata(IReadOnlyList<AiToolDescriptor> descriptors)
+    {
+        // Key by (scope, name) — the registry's true uniqueness constraint. Keying by
+        // Name alone would silently pair a WritePreview against a Confirm tool in a
+        // different scope when the same name is reused across scopes.
+        var byScopedName = new Dictionary<(string Scope, string Name), AiToolDescriptor>();
+
+        foreach (var descriptor in descriptors)
+        {
+            ValidateSingleDescriptor(descriptor);
+            // Detect duplicate (scope, name) registrations up-front so a duplicate fails as
+            // "Duplicate AI tool registration" before any pairing/Kind logic runs against
+            // the first-win entry. Without this, two descriptors that share a (scope, name)
+            // but differ in Kind could surface as a misleading pairing error (e.g.,
+            // "expected Kind=Confirm") because TryAdd would silently keep the first one.
+            if (!byScopedName.TryAdd((descriptor.Scope, descriptor.Name), descriptor))
+            {
+                throw new InvalidOperationException(
+                    $"Duplicate AI tool registration: scope='{descriptor.Scope}', name='{descriptor.Name}'.");
+            }
+        }
+
+        foreach (var descriptor in descriptors)
+        {
+            if (descriptor.Kind == AiToolKind.WritePreview)
+            {
+                ValidateWritePreviewPair(descriptor, byScopedName);
+            }
+        }
+    }
+
+    private static void ValidateSingleDescriptor(AiToolDescriptor descriptor)
+    {
+        // Validate the most basic invariants FIRST so error messages point at
+        // the root cause. Kind/Scope/pairing validation below assumes Name and
+        // Scope are non-empty; without these checks, a malformed descriptor
+        // would surface as a confusing pairing or duplicate-key error instead
+        // of "Name is missing".
+        ArgumentException.ThrowIfNullOrWhiteSpace(descriptor.Scope);
+        ArgumentException.ThrowIfNullOrWhiteSpace(descriptor.Name);
+
+        if (descriptor.Kind == AiToolKind.Unknown)
+        {
+            throw new InvalidOperationException(
+                $"AI tool '{descriptor.Name}' has Kind=Unknown. Set Kind explicitly to one of " +
+                $"{nameof(AiToolKind.Read)}, {nameof(AiToolKind.WritePreview)}, " +
+                $"{nameof(AiToolKind.Confirm)}, or {nameof(AiToolKind.Diagnostic)}.");
+        }
+
+        if (descriptor.EntityScope == EntityScopeRequirement.Unknown)
+        {
+            throw new InvalidOperationException(
+                $"AI tool '{descriptor.Name}' has EntityScope=Unknown. Set EntityScope explicitly to one of " +
+                $"{nameof(EntityScopeRequirement.None)} (Diagnostic only), " +
+                $"{nameof(EntityScopeRequirement.RequiresEntityClaim)}, or " +
+                $"{nameof(EntityScopeRequirement.RequiresHouseholdClaim)}.");
+        }
+
+        if (descriptor.EntityScope == EntityScopeRequirement.None
+            && descriptor.Kind != AiToolKind.Diagnostic)
+        {
+            throw new InvalidOperationException(
+                $"AI tool '{descriptor.Name}' has EntityScope=None but Kind={descriptor.Kind}. " +
+                $"EntityScope=None is permitted only for Kind=Diagnostic.");
+        }
+
+        ValidateKindSpecificMetadata(descriptor);
+    }
+
+    private static void ValidateKindSpecificMetadata(AiToolDescriptor descriptor)
+    {
+        if (descriptor.Kind == AiToolKind.WritePreview)
+        {
+            if (string.IsNullOrWhiteSpace(descriptor.ConfirmToolName))
+            {
+                throw new InvalidOperationException(
+                    $"AI tool '{descriptor.Name}' is Kind=WritePreview but has no ConfirmToolName. " +
+                    $"WritePreview tools must declare a partner Confirm tool.");
+            }
+            if (descriptor.PreviewPayloadType is null)
+            {
+                throw new InvalidOperationException(
+                    $"AI tool '{descriptor.Name}' is Kind=WritePreview but has no PreviewPayloadType. " +
+                    $"WritePreview tools must declare the structured payload type returned in the preview.");
+            }
+            return;
+        }
+
+        if (descriptor.ConfirmToolName is not null)
+        {
+            throw new InvalidOperationException(
+                $"AI tool '{descriptor.Name}' has Kind={descriptor.Kind} but specifies ConfirmToolName. " +
+                $"ConfirmToolName is only valid on Kind=WritePreview.");
+        }
+        if (descriptor.PreviewPayloadType is not null)
+        {
+            throw new InvalidOperationException(
+                $"AI tool '{descriptor.Name}' has Kind={descriptor.Kind} but specifies PreviewPayloadType. " +
+                $"PreviewPayloadType is only valid on Kind=WritePreview.");
+        }
+    }
+
+    private static void ValidateWritePreviewPair(
+        AiToolDescriptor descriptor,
+        IReadOnlyDictionary<(string Scope, string Name), AiToolDescriptor> byScopedName)
+    {
+        // Confirm tool MUST live in the same scope as its WritePreview partner. This
+        // closes the cross-scope ambiguity where two scopes register the same Confirm
+        // name and pair-resolution silently picks the wrong one.
+        if (!byScopedName.TryGetValue((descriptor.Scope, descriptor.ConfirmToolName!), out var confirmDescriptor))
+        {
+            throw new InvalidOperationException(
+                $"AI tool '{descriptor.Name}' (Scope='{descriptor.Scope}', Kind=WritePreview) references " +
+                $"ConfirmToolName='{descriptor.ConfirmToolName}', but no tool by that name is registered " +
+                $"in the same scope. Confirm tools must be registered in the same scope as their WritePreview partner.");
+        }
+
+        if (confirmDescriptor.Kind != AiToolKind.Confirm)
+        {
+            throw new InvalidOperationException(
+                $"AI tool '{descriptor.Name}' (Kind=WritePreview) references ConfirmToolName='{descriptor.ConfirmToolName}', " +
+                $"but that tool has Kind={confirmDescriptor.Kind} (expected Kind=Confirm).");
+        }
+
+        // Confirm tool's EntityScope MUST match its WritePreview partner. A weaker
+        // scope on Confirm would let the model bypass the preview tool's authorization
+        // by jumping straight to confirm with a token that escaped the partner's
+        // entity-scope check. Fail fast at registry build with an actionable message.
+        if (confirmDescriptor.EntityScope != descriptor.EntityScope)
+        {
+            throw new InvalidOperationException(
+                $"AI tool '{descriptor.Name}' (Kind=WritePreview, EntityScope={descriptor.EntityScope}) references " +
+                $"ConfirmToolName='{descriptor.ConfirmToolName}', but that tool has " +
+                $"EntityScope={confirmDescriptor.EntityScope}. Confirm tools MUST declare the same EntityScope " +
+                $"as their WritePreview partner so the pair's authorization contract is consistent.");
+        }
     }
 
     public bool IsEmpty => _all.IsEmpty;

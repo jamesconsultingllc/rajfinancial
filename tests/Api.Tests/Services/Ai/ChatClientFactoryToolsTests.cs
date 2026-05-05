@@ -5,6 +5,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using RajFinancial.Api.Services.Ai;
 using RajFinancial.Api.Services.Ai.Abstractions;
+using RajFinancial.Api.Services.Ai.Safety;
 using RajFinancial.Api.Services.Ai.Telemetry;
 using RajFinancial.Api.Services.Ai.Tools;
 using RajFinancial.Api.Tests.Services.Ai.Fakes;
@@ -57,11 +58,14 @@ public class ChatClientFactoryToolsTests
         var d = new AiToolDescriptor(
             AiToolScopes.Diagnostics,
             "diag.ping",
-            _ => AIFunctionFactory.Create(() => "pong", name: "diag.ping"));
+            _ => AIFunctionFactory.Create(() => "pong", name: "diag.ping"),
+            AiToolKind.Diagnostic,
+            EntityScopeRequirement.None);
         var registry = new AiToolRegistry(
             [d],
             new ServiceCollection().BuildServiceProvider(),
-            Redactor());
+            Redactor(),
+            NullLogger<SafetyAIFunction>.Instance);
 
         var factory = new ChatClientFactory(
             Microsoft.Extensions.Options.Options.Create(Options()),
