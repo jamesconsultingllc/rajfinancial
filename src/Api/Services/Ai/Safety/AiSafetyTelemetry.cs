@@ -34,10 +34,19 @@ namespace RajFinancial.Api.Services.Ai.Safety;
 /// <see cref="TagCapabilityMode"/>, and <see cref="TagErrorType"/>. New tags
 /// MUST be added to this list (and justified as low-cardinality) before use;
 /// reviewers should reject PRs that introduce ad-hoc tag names without
-/// updating these remarks. Safety counters MUST tag both <c>tool.name</c>
-/// and <c>tool.scope</c> because the registry permits the same tool name to
-/// exist in multiple scopes; without scope, dashboards silently aggregate
-/// unrelated tools. <see cref="TagCapabilityMode"/> is bounded by the
+/// updating these remarks. <b>Tool-invocation</b> safety counters (those
+/// emitted from <c>SafetyAIFunction</c> on a per-tool-call basis) MUST tag
+/// both <c>tool.name</c> and <c>tool.scope</c> because the registry permits
+/// the same tool name to exist in multiple scopes; without scope,
+/// dashboards silently aggregate unrelated tools. <b>Request-level</b>
+/// counters that fire before any tool resolves (e.g.,
+/// <see cref="ProviderCapabilityRejected"/> from
+/// <c>CapabilityEnforcingChatClient</c>, and <see cref="BypassAttempt"/>
+/// when emitted from that same chat-client decorator with
+/// <c>safety.invariant=provider_capability</c>) MUST NOT tag <c>tool.name</c>
+/// or <c>tool.scope</c> — they have no specific tool in scope, and
+/// fabricating one would mislead dashboards.
+/// <see cref="TagCapabilityMode"/> is bounded by the
 /// <c>AiStructuredOutputMode</c> enum (4 values) and is therefore safe as a
 /// metric label. <c>TagErrorType</c> MUST be a low-cardinality value: either
 /// a fixed reason code from a small, enum-like set (e.g.,
