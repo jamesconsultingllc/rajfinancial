@@ -55,6 +55,7 @@ internal static class AiSafetyTelemetry
     internal const string TagToolScope = "tool.scope";
     internal const string TagProviderKey = "provider.key";
     internal const string TagErrorType = "error.type";
+    internal const string TagCapabilityMode = "capability.mode";
 
     internal const string InvariantNumericTraceability = "numeric_traceability";
     internal const string InvariantEntityScope = "entity_scope";
