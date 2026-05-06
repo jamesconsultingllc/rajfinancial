@@ -4,6 +4,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using RajFinancial.Api.Services.Ai;
 using RajFinancial.Api.Services.Ai.Abstractions;
+using RajFinancial.Api.Services.Ai.Safety;
 using RajFinancial.Api.Tests.Services.Ai.Fakes;
 using RajFinancial.Shared.Contracts.Ai;
 
@@ -22,12 +23,32 @@ public class ChatClientFactoryTests
                 ApiKeyEnvVar = "ANTHROPIC_API_KEY",
             },
         },
+        ProviderCapabilities = new()
+        {
+            [AiProviderId.Anthropic] =
+            [
+                new() { Model = "claude-sonnet-4-5", StructuredOutputMode = AiStructuredOutputMode.SchemaBoundStructuredOutput },
+            ],
+        },
     };
 
     private static ChatClientFactory CreateFactory(
         AiOptions options,
         params IChatClientProvider[] providers) =>
-        new(Options.Create(options), providers, EmptyAiToolRegistry.Instance, NullLogger<ChatClientFactory>.Instance);
+        new(
+            Options.Create(options),
+            providers,
+            EmptyAiToolRegistry.Instance,
+            new AiProviderCapabilities(new TestOptionsMonitor(options)),
+            NullLoggerFactory.Instance,
+            NullLogger<ChatClientFactory>.Instance);
+
+    private sealed class TestOptionsMonitor(AiOptions value) : IOptionsMonitor<AiOptions>
+    {
+        public AiOptions CurrentValue { get; } = value;
+        public AiOptions Get(string? name) => CurrentValue;
+        public IDisposable? OnChange(Action<AiOptions, string?> listener) => null;
+    }
 
     [Fact]
     public void GetClient_returns_client_from_default_provider()
@@ -38,8 +59,10 @@ public class ChatClientFactoryTests
 
         var result = factory.GetClient();
 
-        result.Should().BeSameAs(fakeClient);
+        // PR-A2: client is now wrapped unconditionally with CapabilityEnforcingChatClient.
+        result.Should().BeOfType<CapabilityEnforcingChatClient>();
         provider.CreateCallCount.Should().Be(1);
+        provider.ReceivedOptions.Should().HaveCount(1);
     }
 
     [Fact]
@@ -51,7 +74,9 @@ public class ChatClientFactoryTests
 
         var result = factory.GetClient(AiProviderId.Anthropic);
 
-        result.Should().BeSameAs(fakeClient);
+        // PR-A2: wrapped unconditionally with CapabilityEnforcingChatClient.
+        result.Should().BeOfType<CapabilityEnforcingChatClient>();
+        provider.CreateCallCount.Should().Be(1);
     }
 
     [Fact]

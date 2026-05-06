@@ -26,7 +26,24 @@ public class ChatClientFactoryToolsTests
                 ApiKeyEnvVar = "ANTHROPIC_API_KEY",
             },
         },
+        ProviderCapabilities = new()
+        {
+            [AiProviderId.Anthropic] =
+            [
+                new() { Model = "claude-sonnet-4-5", StructuredOutputMode = AiStructuredOutputMode.SchemaBoundStructuredOutput },
+            ],
+        },
     };
+
+    private static IAiProviderCapabilities Capabilities(AiOptions options) =>
+        new AiProviderCapabilities(new TestOptionsMonitor(options));
+
+    private sealed class TestOptionsMonitor(AiOptions value) : IOptionsMonitor<AiOptions>
+    {
+        public AiOptions CurrentValue { get; } = value;
+        public AiOptions Get(string? name) => CurrentValue;
+        public IDisposable? OnChange(Action<AiOptions, string?> listener) => null;
+    }
 
     private static IAiTelemetryRedactor Redactor() => new DefaultAiTelemetryRedactor(
         Microsoft.Extensions.Options.Options.Create(new AiTelemetryRedactorOptions
@@ -36,19 +53,27 @@ public class ChatClientFactoryToolsTests
         }));
 
     [Fact]
-    public void Empty_registry_returns_provider_client_unwrapped()
+    public void Wraps_With_Capability_Decorator_Even_When_Registry_Empty()
     {
+        // PR-A2: the capability decorator is installed UNCONDITIONALLY, even when the
+        // tool registry is empty. Rationale: a caller can populate ChatOptions.Tools
+        // directly without going through the registry, so gating the decorator on the
+        // registry would leave AC2 bypassable. The decorator no-ops when Tools is
+        // null/empty, so the cost is negligible.
         var fake = new FakeChatClient("default");
+        var options = Options();
         var factory = new ChatClientFactory(
-            Microsoft.Extensions.Options.Options.Create(Options()),
+            Microsoft.Extensions.Options.Options.Create(options),
             [new FakeChatClientProvider(AiProviderId.Anthropic, _ => fake)],
             EmptyAiToolRegistry.Instance,
+            Capabilities(options),
+            NullLoggerFactory.Instance,
             NullLogger<ChatClientFactory>.Instance);
 
         var client = factory.GetClient();
 
-        // FakeChatClient is what the provider returned; with empty registry no wrapping occurs.
-        client.Should().BeSameAs(fake);
+        // Decorator now wraps unconditionally — identity is no longer the raw fake.
+        client.Should().NotBeSameAs(fake);
     }
 
     [Fact]
@@ -67,10 +92,13 @@ public class ChatClientFactoryToolsTests
             Redactor(),
             NullLogger<SafetyAIFunction>.Instance);
 
+        var options = Options();
         var factory = new ChatClientFactory(
-            Microsoft.Extensions.Options.Options.Create(Options()),
+            Microsoft.Extensions.Options.Options.Create(options),
             [new FakeChatClientProvider(AiProviderId.Anthropic, _ => fake)],
             registry,
+            Capabilities(options),
+            NullLoggerFactory.Instance,
             NullLogger<ChatClientFactory>.Instance);
 
         var client = factory.GetClient();

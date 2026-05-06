@@ -30,17 +30,31 @@ namespace RajFinancial.Api.Services.Ai.Safety;
 /// <para>
 /// Metric tag policy: closed set only —
 /// <see cref="TagSafetyInvariant"/>, <see cref="TagToolName"/>,
-/// <see cref="TagToolScope"/>, <see cref="TagProviderKey"/>, and
-/// <see cref="TagErrorType"/>. Safety counters MUST tag both <c>tool.name</c>
-/// and <c>tool.scope</c> because the registry permits the same tool name to
-/// exist in multiple scopes; without scope, dashboards silently aggregate
-/// unrelated tools. <c>TagErrorType</c>
-/// MUST be a low-cardinality value: either a fixed reason code from a small,
-/// enum-like set (e.g., <c>missing_entity_id_argument</c>,
-/// <c>entity_claim_mismatch</c>, <c>missing_household_claim</c>) or an exception
-/// type's <c>FullName</c> — never a free-text message. NEVER <c>entity_id</c>,
-/// <c>caller_subject</c>, or <c>token_id</c>; identity-bearing data goes on
-/// <see cref="Activity"/> tags only.
+/// <see cref="TagToolScope"/>, <see cref="TagProviderKey"/>,
+/// <see cref="TagCapabilityMode"/>, and <see cref="TagErrorType"/>. New tags
+/// MUST be added to this list (and justified as low-cardinality) before use;
+/// reviewers should reject PRs that introduce ad-hoc tag names without
+/// updating these remarks. <b>Tool-invocation</b> safety counters (those
+/// emitted from <c>SafetyAIFunction</c> on a per-tool-call basis) MUST tag
+/// both <c>tool.name</c> and <c>tool.scope</c> because the registry permits
+/// the same tool name to exist in multiple scopes; without scope,
+/// dashboards silently aggregate unrelated tools. <b>Request-level</b>
+/// counters that fire before any tool resolves (e.g.,
+/// <see cref="ProviderCapabilityRejected"/> from
+/// <c>CapabilityEnforcingChatClient</c>, and <see cref="BypassAttempt"/>
+/// when emitted from that same chat-client decorator with
+/// <c>safety.invariant=provider_capability</c>) MUST NOT tag <c>tool.name</c>
+/// or <c>tool.scope</c> — they have no specific tool in scope, and
+/// fabricating one would mislead dashboards.
+/// <see cref="TagCapabilityMode"/> is bounded by the
+/// <c>AiStructuredOutputMode</c> enum (4 values) and is therefore safe as a
+/// metric label. <c>TagErrorType</c> MUST be a low-cardinality value: either
+/// a fixed reason code from a small, enum-like set (e.g.,
+/// <c>missing_entity_id_argument</c>, <c>entity_claim_mismatch</c>,
+/// <c>missing_household_claim</c>) or an exception type's <c>FullName</c> —
+/// never a free-text message. NEVER <c>entity_id</c>, <c>caller_subject</c>,
+/// or <c>token_id</c>; identity-bearing data goes on <see cref="Activity"/>
+/// tags only.
 /// </para>
 /// </remarks>
 internal static class AiSafetyTelemetry
@@ -49,12 +63,18 @@ internal static class AiSafetyTelemetry
     internal const string SpanAuthorizeTool = "Ai.Safety.AuthorizeTool";
     internal const string SpanIssueToken = "Ai.Safety.IssueToken";
     internal const string SpanConsumeToken = "Ai.Safety.ConsumeToken";
+    internal const string SpanCapabilityCheck = "Ai.Safety.CapabilityCheck";
+
+    internal const string TagOutcome = "outcome";
+    internal const string OutcomeAllow = "allow";
+    internal const string OutcomeReject = "reject";
 
     internal const string TagSafetyInvariant = "safety.invariant";
     internal const string TagToolName = "tool.name";
     internal const string TagToolScope = "tool.scope";
     internal const string TagProviderKey = "provider.key";
     internal const string TagErrorType = "error.type";
+    internal const string TagCapabilityMode = "capability.mode";
 
     internal const string InvariantNumericTraceability = "numeric_traceability";
     internal const string InvariantEntityScope = "entity_scope";

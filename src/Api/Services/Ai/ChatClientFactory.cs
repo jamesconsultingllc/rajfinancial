@@ -3,6 +3,7 @@ using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using RajFinancial.Api.Services.Ai.Abstractions;
+using RajFinancial.Api.Services.Ai.Safety;
 using RajFinancial.Api.Services.Ai.Tools;
 using RajFinancial.Shared.Contracts.Ai;
 
@@ -38,6 +39,8 @@ internal sealed partial class ChatClientFactory : IChatClientFactory, IDisposabl
     private readonly AiOptions _options;
     private readonly IReadOnlyDictionary<AiProviderId, IChatClientProvider> _providers;
     private readonly IAiToolRegistry _toolRegistry;
+    private readonly IAiProviderCapabilities _capabilities;
+    private readonly ILoggerFactory _loggerFactory;
     private readonly ConcurrentDictionary<AiProviderId, Lazy<IChatClient>> _clients = new();
     private readonly object _gate = new();
     private readonly ILogger<ChatClientFactory> _logger;
@@ -49,16 +52,22 @@ internal sealed partial class ChatClientFactory : IChatClientFactory, IDisposabl
         IOptions<AiOptions> options,
         IEnumerable<IChatClientProvider> providers,
         IAiToolRegistry toolRegistry,
+        IAiProviderCapabilities capabilities,
+        ILoggerFactory loggerFactory,
         ILogger<ChatClientFactory> logger)
     {
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(providers);
         ArgumentNullException.ThrowIfNull(toolRegistry);
+        ArgumentNullException.ThrowIfNull(capabilities);
+        ArgumentNullException.ThrowIfNull(loggerFactory);
         ArgumentNullException.ThrowIfNull(logger);
 
         _options = options.Value
             ?? throw new InvalidOperationException("AiOptions is null. Ensure AddRajFinancialAi(...) is called during startup.");
         _toolRegistry = toolRegistry;
+        _capabilities = capabilities;
+        _loggerFactory = loggerFactory;
         _logger = logger;
 
         // Materialize providers into a dictionary once. Duplicate provider ids are rejected
@@ -135,22 +144,38 @@ internal sealed partial class ChatClientFactory : IChatClientFactory, IDisposabl
                                 $"IChatClientProvider for '{id}' returned a null IChatClient.");
                         }
 
-                        // Apply tool-calling middleware iff at least one tool is registered.
-                        // The registry's IsEmpty/Count gate decides whether to install
-                        // FunctionInvokingChatClient; the tools themselves are supplied
-                        // PER CALL by consumers via ChatOptions.Tools (typically by passing
-                        // _toolRegistry.GetByScope(scope) at the call site). The middleware
-                        // sits OUTSIDE the provider's own pipeline (which already wraps
-                        // OpenTelemetry + ConfigureOptions); per-tool telemetry is emitted
-                        // independently by TelemetryAIFunction so middleware ordering here
-                        // does not affect tool-call observability.
+                        // B2 AC2 (AB#649): install the capability-enforcing decorator
+                        // UNCONDITIONALLY (NOT gated on registry). A caller can supply
+                        // tools on the ChatOptions request directly even when the
+                        // registry is empty; gating the decorator on registry-non-empty
+                        // would leave AC2 bypassable at the very provider boundary it
+                        // protects. The decorator is a no-op when no tools are present
+                        // on the request, so per-call cost is negligible for non-tool
+                        // calls.
+                        //
+                        // Composition order is load-bearing: ChatClientBuilder.Build()
+                        // wires handlers in reverse registration order, so first .Use(...)
+                        // = outermost. The capability check MUST run BEFORE
+                        // FunctionInvokingChatClient sees the request, otherwise tool
+                        // invocation begins before capability is verified.
+                        var builder = new ChatClientBuilder(client)
+                            .Use(inner => new CapabilityEnforcingChatClient(
+                                inner,
+                                id,
+                                _capabilities,
+                                providerOptions.Model,
+                                _loggerFactory.CreateLogger<CapabilityEnforcingChatClient>()));
+
+                        // FunctionInvokingChatClient stays registry-gated — no point
+                        // installing the function-invocation pipeline if no tools are
+                        // registered to call.
                         if (!_toolRegistry.IsEmpty)
                         {
-                            client = new ChatClientBuilder(client)
-                                .UseFunctionInvocation()
-                                .Build();
+                            builder = builder.UseFunctionInvocation();
                             LogToolCallingEnabled(id, _toolRegistry.Count);
                         }
+
+                        client = builder.Build();
 
                         LogProviderClientCreated(id, providerOptions.Model);
                         return client;
