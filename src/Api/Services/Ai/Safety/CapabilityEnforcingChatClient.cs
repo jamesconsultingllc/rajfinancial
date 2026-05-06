@@ -125,12 +125,28 @@ internal sealed partial class CapabilityEnforcingChatClient : DelegatingChatClie
             ? options.ModelId
             : _configuredDefaultModel;
 
+        // Dedicated short-lived activity per AGENTS.md observability rules so
+        // the gate decision is always visible in traces (Activity.Current may
+        // be null when the chat client is invoked outside an HTTP request,
+        // e.g., from a background timer). Tags use the low-cardinality closed
+        // set documented in AiSafetyTelemetry's remarks; ai.model stays on
+        // span tags only (high-cardinality, never a metric label).
+        using var activity = AiSafetyTelemetry.ActivitySource.StartActivity(
+            AiSafetyTelemetry.SpanCapabilityCheck,
+            ActivityKind.Internal);
+        activity?.SetTag(AiSafetyTelemetry.TagProviderKey, _providerId.ToString());
+        activity?.SetTag("ai.model", model);
+
         var mode = _capabilities.GetStructuredOutputMode(_providerId, model);
+        activity?.SetTag(AiSafetyTelemetry.TagCapabilityMode, mode.ToString());
 
         if (mode != AiStructuredOutputMode.UnavailableForToolCalling)
         {
+            activity?.SetTag(AiSafetyTelemetry.TagOutcome, AiSafetyTelemetry.OutcomeAllow);
             return;
         }
+
+        activity?.SetTag(AiSafetyTelemetry.TagOutcome, AiSafetyTelemetry.OutcomeReject);
 
         AiSafetyTelemetry.ProviderCapabilityRejected.Add(
             1,
@@ -143,10 +159,6 @@ internal sealed partial class CapabilityEnforcingChatClient : DelegatingChatClie
                 AiSafetyTelemetry.TagSafetyInvariant,
                 AiSafetyTelemetry.InvariantProviderCapability),
             new KeyValuePair<string, object?>(AiSafetyTelemetry.TagProviderKey, _providerId.ToString()));
-
-        Activity.Current?.SetTag(AiSafetyTelemetry.TagProviderKey, _providerId.ToString());
-        Activity.Current?.SetTag(AiSafetyTelemetry.TagCapabilityMode, mode.ToString());
-        Activity.Current?.SetTag("ai.model", model);
 
         LogProviderCapabilityRejected(_providerId, model, mode.ToString(), options.Tools.Count);
 

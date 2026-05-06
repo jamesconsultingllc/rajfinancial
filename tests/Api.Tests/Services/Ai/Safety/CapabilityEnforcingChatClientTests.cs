@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Diagnostics.Metrics;
 using FluentAssertions;
 using Microsoft.Extensions.AI;
@@ -301,6 +302,58 @@ public class CapabilityEnforcingChatClientTests
 
         // EventId 8102 (ProviderCapabilityRejection) emitted.
         capturedLogger.Entries.Should().Contain(e => e.EventId.Id == 8102);
+    }
+
+    // ---- Case 6b: dedicated Ai.Safety.CapabilityCheck activity is started ----
+    // Round-5 reviewer fix: PR-A2 plan §Telemetry promises an activity per gate
+    // call; before this test was added, code only tagged Activity.Current
+    // (which can be null when invoked outside an HTTP scope, e.g., from a
+    // background timer), so traces silently lost the gate decision.
+
+    [Fact]
+    public async Task GetResponseAsync_starts_CapabilityCheck_activity_on_reject_and_allow()
+    {
+        var captured = new List<Activity>();
+        using var listener = new ActivityListener
+        {
+            ShouldListenTo = source => source.Name == "RajFinancial.Api.Ai",
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllData,
+            ActivityStopped = activity =>
+            {
+                if (activity.OperationName == AiSafetyTelemetry.SpanCapabilityCheck)
+                {
+                    captured.Add(activity);
+                }
+            }
+        };
+        ActivitySource.AddActivityListener(listener);
+
+        // Reject path
+        var rejectInner = new RecordingChatClient();
+        var rejectCaps = new StubCapabilities(AiStructuredOutputMode.UnavailableForToolCalling);
+        var rejectSut = Decorator(rejectInner, rejectCaps);
+        await rejectSut
+            .Invoking(s => s.GetResponseAsync([], OptionsWithTools()))
+            .Should().ThrowAsync<AiSafetyInvariantViolationException>();
+
+        // Allow path
+        var allowInner = new RecordingChatClient();
+        var allowCaps = new StubCapabilities(AiStructuredOutputMode.SchemaBoundStructuredOutput);
+        var allowSut = Decorator(allowInner, allowCaps);
+        await allowSut.GetResponseAsync([], OptionsWithTools());
+
+        captured.Should().HaveCount(2, "one activity per gate call (reject + allow)");
+
+        var rejectActivity = captured[0];
+        rejectActivity.GetTagItem(AiSafetyTelemetry.TagOutcome).Should().Be(AiSafetyTelemetry.OutcomeReject);
+        rejectActivity.GetTagItem(AiSafetyTelemetry.TagProviderKey).Should().NotBeNull();
+        rejectActivity.GetTagItem(AiSafetyTelemetry.TagCapabilityMode)
+            .Should().Be(nameof(AiStructuredOutputMode.UnavailableForToolCalling));
+
+        var allowActivity = captured[1];
+        allowActivity.GetTagItem(AiSafetyTelemetry.TagOutcome).Should().Be(AiSafetyTelemetry.OutcomeAllow);
+        allowActivity.GetTagItem(AiSafetyTelemetry.TagCapabilityMode)
+            .Should().Be(nameof(AiStructuredOutputMode.SchemaBoundStructuredOutput));
     }
 
     // ---- Case 7: Streaming throws SYNCHRONOUSLY before IAsyncEnumerable materializes ----
