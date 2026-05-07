@@ -12,16 +12,29 @@ using RajFinancial.Shared.Contracts.Ai;
 namespace RajFinancial.Architecture.Tests;
 
 // ============================================================================
-// B2 PR-A3 AI safety invariants — three architectural rules:
+// B2 PR-A3 AI safety invariants — four architectural rules:
 //   1. EventId uniqueness in 8000–8999 range (collision guard)
 //   2. PII guard: LoggerMessage placeholders in 8000–8999 must be subset of
 //      a closed allowlist (catches future contributor adding {Question} /
 //      {Answer} / raw token to a safety log)
-//   3. Bypass sentinel namespace restriction: AiSafetyErrorCodes.
+//   3. Metric-tag literal scan: tag-name arguments at metric construction
+//      sites under src/Api/Services/Ai/ must not be raw string literals;
+//      they must reference an AiSafetyTelemetry.Tag* / AiToolTelemetry.Tag*
+//      constant so the closed-set + cardinality + PII review lives next to
+//      the constant declaration. Note: this is a string-literal scan, not
+//      a true closed-set proof — see the test's own remarks for what it
+//      can and cannot catch.
+//   4. Bypass sentinel namespace restriction: AiSafetyErrorCodes.
 //      BypassCitationValidationKey may only be referenced from
 //      RajFinancial.Api.Services.Ai.* (or test assemblies). Prevents the
 //      flag from being set by an endpoint that pipes user-controlled
 //      ChatOptions through, which would silently bypass AC1 end-to-end.
+//
+// In addition to the four rules above, this file hosts regression-style
+// self-tests for the helper utilities the rules depend on
+// (StripCommentsForScan + PlaceholderRegex grammar coverage). Those tests
+// are not architectural invariants on the product code — they exist to
+// prevent the scanners themselves from regressing.
 // ============================================================================
 public class AiSafetyArchitectureTests
 {
@@ -169,18 +182,29 @@ public class AiSafetyArchitectureTests
     }
 
     [Fact]
-    public void Ai_safety_metric_tags_must_use_AiSafetyTelemetry_constants()
+    public void Ai_safety_metric_tag_names_must_not_be_string_literals()
     {
-        // Closed-set enforcement for metric tag NAMES (the first argument to
+        // String-literal scan for metric tag NAMES (the first argument to
         // `new KeyValuePair<string, object?>(...)` in counter `Add(...)` /
         // histogram `Record(...)` call sites within src/Api/Services/Ai/).
         // Any tag-name passed as a raw string literal bypasses the
         // AiSafetyTelemetry.Tag* allowlist (and the cardinality + remarks
         // discipline that lives next to those constants). This test scans the
-        // AI source tree and asserts every tag-name argument is a
-        // member-access expression (e.g. `AiSafetyTelemetry.TagProviderKey`)
-        // rather than a string literal. The constant DECLARATIONS in
-        // AiSafetyTelemetry.cs and AiToolTelemetry.cs are excluded.
+        // AI source tree and asserts every tag-name argument is NOT a raw
+        // string literal — i.e. it must be some non-literal expression
+        // (typically a member-access like `AiSafetyTelemetry.TagProviderKey`,
+        // but a local/parameter would also pass). The constant DECLARATIONS
+        // in AiSafetyTelemetry.cs and AiToolTelemetry.cs are excluded.
+        //
+        // What this test does NOT catch: an attacker (or careless
+        // contributor) introducing a *different* private constant or local
+        // variable that holds an unapproved tag name and passing it through
+        // the same `tagList.Add(name, value)` shape. A true closed-set proof
+        // ("name must be a member-access of `AiSafetyTelemetry.Tag*` /
+        // `AiToolTelemetry.Tag*`") needs Roslyn-based symbolic analysis,
+        // which is out of scope for the current scan. Code review of new
+        // tag-name constants + the named test scope above is the
+        // compensating control.
         var apiSrcRoot = LocateApiSrcRoot();
         var aiRoot = Path.Combine(apiSrcRoot, "Services", "Ai");
 

@@ -34,6 +34,12 @@ public class AiContextCollapseTests
     [Fact]
     public void Only_one_ai_request_context_middleware_exists()
     {
+        // Narrow scope: this invariant guards the v5 collapse from
+        // resurrection — the *request-context* middleware must exist
+        // exactly once and the *invocation-context* middleware must not
+        // come back. Other AI middlewares (rate limiting, redaction, etc.)
+        // are intentionally NOT covered by this rule and may be added
+        // freely under RajFinancial.Api.Middleware.Ai.
         var middlewareTypes = ApiAssembly.GetTypes()
             .Where(t => t.Namespace == "RajFinancial.Api.Middleware.Ai"
                         && t.Name.EndsWith("Middleware", System.StringComparison.Ordinal)
@@ -41,9 +47,11 @@ public class AiContextCollapseTests
             .Select(t => t.FullName)
             .ToArray();
 
-        middlewareTypes.Should().ContainSingle(n =>
-            n == "RajFinancial.Api.Middleware.Ai.AiRequestContextMiddleware",
-            "AiRequestContextMiddleware must be the sole AI context middleware (v5 collapse).");
-        middlewareTypes.Should().NotContain("RajFinancial.Api.Middleware.Ai.AiInvocationContextMiddleware");
+        middlewareTypes.Should().Contain(
+            "RajFinancial.Api.Middleware.Ai.AiRequestContextMiddleware",
+            "AiRequestContextMiddleware is the sole request-context middleware after the v5 collapse.");
+        middlewareTypes.Should().NotContain(
+            "RajFinancial.Api.Middleware.Ai.AiInvocationContextMiddleware",
+            "the legacy invocation-context middleware was deleted in v5 and must not be reintroduced.");
     }
 }
