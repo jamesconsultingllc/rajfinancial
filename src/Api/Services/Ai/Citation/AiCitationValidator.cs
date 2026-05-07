@@ -452,8 +452,6 @@ internal enum TokenCategory
     Decimal,
     Currency,
     Percent,
-    DateLike,
-    IdentifierLike,
 }
 
 internal enum TokenLengthBucket

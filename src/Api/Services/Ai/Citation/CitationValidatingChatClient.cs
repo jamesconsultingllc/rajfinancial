@@ -193,7 +193,24 @@ internal sealed partial class CitationValidatingChatClient : DelegatingChatClien
         }
         catch (JsonException)
         {
-            FailValidation(activity, AiCitationValidator.MalformedJson("invalid_json"));
+            // Round-20: System.Text.Json throws JsonException for BOTH
+            // syntactically invalid JSON AND schema problems on `required`
+            // members (a well-formed payload missing `Answer`/`Question`/
+            // `Citations`). Mapping every JsonException to MalformedJson
+            // misclassifies the latter as `invalid_json`, skewing metrics
+            // and obscuring real schema-mismatch failures. Re-parse the
+            // payload as a raw JsonDocument: if that succeeds, the payload
+            // is well-formed JSON and the original throw was a missing-
+            // required-property failure — surface that as SchemaMismatch.
+            try
+            {
+                using var _ = JsonDocument.Parse(payload);
+                FailValidation(activity, AiCitationValidator.SchemaMismatch("missing_required_property"));
+            }
+            catch (JsonException)
+            {
+                FailValidation(activity, AiCitationValidator.MalformedJson("invalid_json"));
+            }
             return;
         }
 

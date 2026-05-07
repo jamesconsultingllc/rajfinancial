@@ -217,6 +217,50 @@ public class CitationValidatingChatClientTests
         entry.Message.Should().NotContain("not valid json");
     }
 
+    // Round-20: a well-formed JSON payload that's missing a `required`
+    // member (e.g. `{}`, `{"Answer":"A"}`) throws JsonException too — but
+    // mapping it to MalformedJson misclassifies a schema problem as a
+    // syntax problem, skewing metrics. The dispatch must distinguish them
+    // by re-parsing the payload as a raw JsonDocument in the catch.
+    [Theory]
+    [InlineData("{}")]
+    [InlineData("{\"Answer\":\"A\"}")]
+    [InlineData("{\"Question\":\"Q\"}")]
+    public async Task GetResponseAsync_with_well_formed_json_missing_required_field_throws_schema_mismatch(string payload)
+    {
+        var inner = new StubChatClient { ResponseText = payload };
+        var logger = new CapturingLogger<CitationValidatingChatClient>();
+        var sut = Decorator(inner, logger: logger);
+
+        await FluentActions.Invoking(() => sut.GetResponseAsync([]))
+            .Should().ThrowAsync<AiSafetyInvariantViolationException>()
+            .Where(e => e.ErrorCode == AiSafetyErrorCodes.CitationValidationFailed
+                        && e.Message.Contains("missing_required_property", StringComparison.Ordinal));
+
+        var entry = logger.Entries.First(e => e.EventId.Id == 8101);
+        entry.Message.Should().Contain("SchemaMismatch");
+        entry.Message.Should().NotContain("MalformedJson");
+    }
+
+    [Theory]
+    [InlineData("{not valid json")]
+    [InlineData("this is not json at all")]
+    [InlineData("{\"Answer\":\"A\",\"Question\":\"Q\",\"Citations\":[")]
+    public async Task GetResponseAsync_with_truly_malformed_json_still_throws_malformed_json(string payload)
+    {
+        var inner = new StubChatClient { ResponseText = payload };
+        var logger = new CapturingLogger<CitationValidatingChatClient>();
+        var sut = Decorator(inner, logger: logger);
+
+        await FluentActions.Invoking(() => sut.GetResponseAsync([]))
+            .Should().ThrowAsync<AiSafetyInvariantViolationException>()
+            .Where(e => e.ErrorCode == AiSafetyErrorCodes.CitationValidationFailed
+                        && e.Message.Contains("invalid_json", StringComparison.Ordinal));
+
+        var entry = logger.Entries.First(e => e.EventId.Id == 8101);
+        entry.Message.Should().Contain("MalformedJson");
+    }
+
     // ---- Case 4: null payload ----
 
     [Fact]
