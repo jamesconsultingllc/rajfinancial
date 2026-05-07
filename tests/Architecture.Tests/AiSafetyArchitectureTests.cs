@@ -199,9 +199,13 @@ public class AiSafetyArchitectureTests
         var literalTagRegex = new Regex(
             "(?:" +
             // 1. explicit KeyValuePair<string, object?>(literal,
-            "new\\s+KeyValuePair<string,\\s*object\\?>\\(\\s*\"[^\"]+\"\\s*," +
+            //    Round-8: literal class is `[^"\r\n]+` (not `[^"]+`) so the
+            //    pattern can't accidentally span newlines into another line's
+            //    code — every metric-tag construction in this codebase is
+            //    single-line, and the constraint reduces backtracking work.
+            "new\\s+KeyValuePair<string,\\s*object\\?>\\(\\s*\"[^\"\r\n]+\"\\s*," +
             // 2. KeyValuePair.Create(literal,
-            "|KeyValuePair\\.Create\\(\\s*\"[^\"]+\"\\s*," +
+            "|KeyValuePair\\.Create\\(\\s*\"[^\"\r\n]+\"\\s*," +
             // 3. <tag-named-receiver>.Add("name",  — TagList.Add and similar
             //    metric-tag builders. Round-7: tightened from the broad
             //    `[A-Za-z0-9_]*tag[A-Za-z0-9_]*` substring match (which fired
@@ -211,7 +215,7 @@ public class AiSafetyArchitectureTests
             //    codebase: `tagList`, `tags`, `metricTags`, `TagList`, plus a
             //    handful of common variants. Add new tag-receiver names here
             //    when introducing a new metric-tag construction site.
-            "|\\b(?:tagList|tags|metricTags|TagList|TagListBuilder|telemetryTags|aiTags)\\.Add\\(\\s*\"[^\"]+\"\\s*," +
+            "|\\b(?:tagList|tags|metricTags|TagList|TagListBuilder|telemetryTags|aiTags)\\.Add\\(\\s*\"[^\"\r\n]+\"\\s*," +
             ")",
             RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
@@ -279,6 +283,11 @@ public class AiSafetyArchitectureTests
             }
 
             var text = File.ReadAllText(file);
+            // Round-8: strip comments before the bypass-key scan so that
+            // documenting the sentinel name in a remarks/doc-comment outside
+            // Services/Ai/ does not fail the architecture test. Actual code
+            // references and string-literal references still get caught.
+            text = StripCommentsForScan(text);
             if (text.Contains(SymbolicName, StringComparison.Ordinal) ||
                 text.Contains($"\"{bypassKeyValue}\"", StringComparison.Ordinal))
             {

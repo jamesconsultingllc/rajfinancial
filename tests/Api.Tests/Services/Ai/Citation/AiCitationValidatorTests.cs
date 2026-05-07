@@ -275,4 +275,36 @@ public class AiCitationValidatorTests
         var result = AiCitationValidator.Validate(Build(answer, (cited, "USD", null)));
         result.IsValid.Should().BeTrue();
     }
+
+    [Theory]
+    // Round-8: "$ 529 plan" (currency symbol + whitespace) must NOT be
+    // exempt as a retirement-plan token — the currency-symbol-then-space
+    // form is real code/UI shorthand for monetary values that still need
+    // citation. The lookbehind on RetirementPlanPattern now blocks both
+    // `[$€£]` immediately preceding 529 and `[$€£]\s` (one whitespace).
+    [InlineData("Your $ 529 fee is on top of $100.")]
+    public void CurrencyPrefixedSpace529_NotExempt_RequiresOwnCitation(string answer)
+    {
+        var result = AiCitationValidator.Validate(Build(answer, (100m, "USD", null)));
+        result.IsValid.Should().BeFalse();
+    }
+
+    [Fact]
+    public void PercentToken_DoesNotMatchAgainst_CurrencyCitation()
+    {
+        // Round-8: an answer of "22%" must NOT be silently satisfied by a
+        // citation of "$22" (or any non-percent citation). Validator now
+        // requires Unit=="%" on the citation for percent-categorized tokens.
+        var result = AiCitationValidator.Validate(Build("Tax rate is 22%.", (22m, "USD", null)));
+        result.IsValid.Should().BeFalse();
+    }
+
+    [Fact]
+    public void CurrencyToken_DoesNotMatchAgainst_PercentCitation()
+    {
+        // Inverse round-8 case: an answer of "$22" must NOT be satisfied
+        // by a citation of "22%" (Unit="%" with no CurrencyCode).
+        var result = AiCitationValidator.Validate(Build("Your fee is $22.", (22m, null, "%")));
+        result.IsValid.Should().BeFalse();
+    }
 }

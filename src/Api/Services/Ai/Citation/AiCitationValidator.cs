@@ -19,10 +19,12 @@ namespace RajFinancial.Api.Services.Ai.Citation;
 /// <para>
 /// <b>Known limitations (v1).</b> ASCII / US-locale only; no spelled-out numerals
 /// ("twelve thousand"); no fractions ("1/2"); no scientific notation; no Unicode
-/// minus or non-breaking space; no localized formats. Test sets prefixed
-/// <c>KnownFalsePositive_</c> / <c>KnownFalseNegative_</c> document the boundary;
-/// DO NOT "fix" them without expanding the policy. Linked to plan.md PR-A3 v4
-/// numeric policy v1.
+/// minus or non-breaking space; no localized formats; <b>no range syntax</b>
+/// ("$1–2M" / "1-2k" tokenize as separate endpoints — only the second endpoint
+/// receives the scale suffix; both must be cited individually). Test sets
+/// prefixed <c>KnownFalsePositive_</c> / <c>KnownFalseNegative_</c> document the
+/// boundary; DO NOT "fix" them without expanding the policy. Linked to plan.md
+/// PR-A3 v4 numeric policy v1.
 /// </para>
 /// <para>
 /// <b>PII guard.</b> <see cref="ValidationFailure"/> exposes only enum-shaped
@@ -70,7 +72,7 @@ internal static class AiCitationValidator
     // `college`, optional possessive 's), and we forbid an immediately
     // preceding currency symbol so `$529` still tokenizes as currency.
     private static readonly Regex RetirementPlanPattern = new(
-        @"\b401\s*\(?k\)?\b|\b(?:403|457)\s*\(?b\)?\b|(?<![\$€£])\b529\b(?=\s+(?:plan|account|college)\b)",
+        @"\b401\s*\(?k\)?\b|\b(?:403|457)\s*\(?b\)?\b|(?<![\$€£])(?<![\$€£]\s)\b529\b(?=\s+(?:plan|account|college)\b)",
         RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
 
     // Ordinals (1st, 2nd) and enumeration markers ((1), 1. at line start).
@@ -98,7 +100,7 @@ internal static class AiCitationValidator
         }
 
         var sanitized = StripExemptSpans(response.Answer);
-        var citationValues = response.Citations.Select(c => c.Value).ToArray();
+        var citations = response.Citations;
 
         foreach (Match match in NumericTokenPattern.Matches(sanitized))
         {
@@ -107,7 +109,7 @@ internal static class AiCitationValidator
                 continue;
             }
 
-            if (!HasMatchingCitation(parsed, citationValues))
+            if (!HasMatchingCitation(parsed, category, citations))
             {
                 return ValidationResult.Reject(new ValidationFailure(
                     FailureKind.UncitedNumeric,
@@ -223,11 +225,21 @@ internal static class AiCitationValidator
         return TokenCategory.Integer;
     }
 
-    private static bool HasMatchingCitation(decimal candidate, decimal[] citationValues)
+    private static bool HasMatchingCitation(decimal candidate, TokenCategory category, IReadOnlyList<AiCitation> citations)
     {
-        foreach (var cited in citationValues)
+        // Round-8: enforce unit-class compatibility so an answer of "22%"
+        // can't be silently satisfied by a citation of "$22" (or vice versa).
+        // Plain Integer / Decimal / Unknown tokens fall back to unit-less
+        // matching (no metadata to compare); Currency and Percent tokens
+        // require the citation's metadata to agree.
+        foreach (var cited in citations)
         {
-            var diff = Math.Abs(candidate - cited);
+            if (!IsCategoryCompatible(category, cited))
+            {
+                continue;
+            }
+
+            var diff = Math.Abs(candidate - cited.Value);
             var relative = Math.Abs(candidate) * RelativeEpsilon;
             var tolerance = AbsoluteTolerance > relative ? AbsoluteTolerance : relative;
             if (diff <= tolerance)
@@ -238,6 +250,14 @@ internal static class AiCitationValidator
 
         return false;
     }
+
+    private static bool IsCategoryCompatible(TokenCategory category, AiCitation citation) => category switch
+    {
+        TokenCategory.Currency => !string.IsNullOrEmpty(citation.CurrencyCode),
+        TokenCategory.Percent => citation.Unit == "%",
+        // Integers, Decimals, Unknown: unit-less — accept any citation.
+        _ => true,
+    };
 
     private static TokenLengthBucket BucketOf(int length) => length switch
     {
