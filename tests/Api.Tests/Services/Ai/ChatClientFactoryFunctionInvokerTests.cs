@@ -129,8 +129,12 @@ public sealed class ChatClientFactoryFunctionInvokerTests
         public IServiceProvider? SeenServices;
         public string? ResolvedTag;
         public override string Name => "probe";
-        private static readonly JsonElement CachedSchema =
-            JsonDocument.Parse("{\"type\":\"object\"}").RootElement.Clone();
+        private static readonly JsonElement CachedSchema = ParseSchema();
+        private static JsonElement ParseSchema()
+        {
+            using var doc = JsonDocument.Parse("{\"type\":\"object\"}");
+            return doc.RootElement.Clone();
+        }
         public override JsonElement JsonSchema => CachedSchema;
 
         protected override ValueTask<object?> InvokeCoreAsync(AIFunctionArguments arguments, CancellationToken cancellationToken)

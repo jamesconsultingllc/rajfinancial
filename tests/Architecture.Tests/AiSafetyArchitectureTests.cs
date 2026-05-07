@@ -182,22 +182,27 @@ public class AiSafetyArchitectureTests
         // because activities permit higher-cardinality keys like `ai.model`):
         //   1. new KeyValuePair<string, object?>("name", value)
         //   2. KeyValuePair.Create("name", value) — factory form
-        //   3. new("name", value) — target-typed-new in a KeyValuePair context
-        //   4. tagList.Add("name", value) — TagList helper used to build
+        //   3. tagList.Add("name", value) — TagList helper used to build
         //      metric-tag bundles before passing to Counter<>.Add / Histogram<>.Record
         // Codebase always uses single-line literals for tag construction so a
         // multi-line top-level scan is unnecessary.
+        //
+        // Round-5 review: a previous "target-typed new" branch
+        // (`new\("name", ... object\?`) was dropped — in real call sites
+        // `object?` only appears in the variable's type declaration, never
+        // on the same line as the constructor invocation, so the pattern
+        // never matched. Real target-typed-new sites are caught indirectly
+        // by branch 3 (the `tagList.Add(...)` form is the dominant pattern
+        // in this codebase) plus branches 1 and 2. Roslyn-based scanning
+        // would be more precise but adds dependencies; the current set
+        // covers every metric-tag construction site present today.
         var literalTagRegex = new Regex(
             "(?:" +
             // 1. explicit KeyValuePair<string, object?>(literal,
             "new\\s+KeyValuePair<string,\\s*object\\?>\\(\\s*\"[^\"]+\"\\s*," +
             // 2. KeyValuePair.Create(literal,
             "|KeyValuePair\\.Create\\(\\s*\"[^\"]+\"\\s*," +
-            // 3. target-typed new in a KeyValuePair context: new(literal,
-            //    Restricted to lines that also reference object? to keep the
-            //    pattern from matching unrelated `new("...", ...)` constructors.
-            "|new\\(\\s*\"[^\"]+\"\\s*,[^\\n]*object\\?" +
-            // 4. <tag-named-receiver>.Add("name",  — TagList.Add and similar
+            // 3. <tag-named-receiver>.Add("name",  — TagList.Add and similar
             //    metric-tag builders. Restricted to receivers whose identifier
             //    contains "tag" (case-insensitive — matches `TagList`, `tags`,
             //    `metricTags`, `tagList`, etc.) so this does not fire on

@@ -227,4 +227,22 @@ public class AiCitationValidatorTests
         var result = AiCitationValidator.Validate(Build(answer, (100m, "USD", null)));
         result.IsValid.Should().BeFalse();
     }
+
+    [Fact]
+    public void NegativeCurrency_MatchedAgainstNegativeCitation_IsValid()
+    {
+        // Round 5: "-$100" must canonicalize to -100 (not +100). Citation
+        // value is -100; with the sign fix, the validator accepts the match.
+        var result = AiCitationValidator.Validate(Build("Your loss was -$100.", (-100m, "USD", null)));
+        result.IsValid.Should().BeTrue();
+    }
+
+    [Fact]
+    public void NegativeCurrency_DoesNotMatchAgainstPositiveCitation()
+    {
+        // Sign fix regression: "-$100" must NOT silently be accepted by a
+        // citation of +$100 (sign-blind matching is the documented bug).
+        var result = AiCitationValidator.Validate(Build("Your loss was -$100.", (100m, "USD", null)));
+        result.IsValid.Should().BeFalse();
+    }
 }

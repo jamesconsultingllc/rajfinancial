@@ -28,20 +28,21 @@ public class SafetyAIFunctionTests
 
     private static IServiceProvider BuildScopeServices(ClaimsPrincipal principal)
     {
-        // Build a real ServiceProvider for RequestScope so the AiRequestContext
-        // mirrors the production wire-up (singleton accessor + scoped IServiceProvider).
-        var requestScope = new ServiceCollection().BuildServiceProvider();
+        // Mirror the production wire-up: a single per-request IServiceProvider
+        // backs BOTH `args.Services` (passed to the AIFunction) and the
+        // `AiRequestContext.RequestScope` field. Two independent providers
+        // would mask wiring bugs because tools resolving from one would never
+        // observe a desync with the other. Caller is responsible for disposal.
         var services = new ServiceCollection();
-        var accessor = new AiRequestContextAccessor
-        {
-            Current = new AiRequestContext(
-                principal,
-                CallerSubjectHash,
-                RequestActivity: null,
-                RequestScope: requestScope),
-        };
+        var accessor = new AiRequestContextAccessor();
         services.AddSingleton<IAiRequestContextAccessor>(accessor);
-        return services.BuildServiceProvider();
+        var sp = services.BuildServiceProvider();
+        accessor.Current = new AiRequestContext(
+            principal,
+            CallerSubjectHash,
+            RequestActivity: null,
+            RequestScope: sp);
+        return sp;
     }
 
     private static AIFunctionArguments ArgsWith(IServiceProvider? services, params (string key, object? value)[] kv)

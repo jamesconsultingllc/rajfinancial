@@ -147,43 +147,20 @@ internal static class AiCitationValidator
             ? source[match.Index + match.Length]
             : ' ';
 
-        category = TokenCategory.Integer;
         var stripped = raw.Replace(",", string.Empty, StringComparison.Ordinal);
+        var multiplier = ResolveScaleMultiplier(following, out var scaleSetsDecimal);
+        category = ClassifyCategory(raw, preceding, following, scaleSetsDecimal);
 
-        var multiplier = 1m;
-        if (following is 'K' or 'k')
-        {
-            multiplier = 1_000m;
-            category = TokenCategory.Decimal;
-        }
-        else if (following is 'M' or 'm')
-        {
-            multiplier = 1_000_000m;
-            category = TokenCategory.Decimal;
-        }
-        else if (following is 'B' or 'b')
-        {
-            multiplier = 1_000_000_000m;
-            category = TokenCategory.Decimal;
-        }
-        else if (following is 'T' or 't')
-        {
-            multiplier = 1_000_000_000_000m;
-            category = TokenCategory.Decimal;
-        }
-
-        if (preceding is '$' or '€' or '£')
-        {
-            category = TokenCategory.Currency;
-        }
-        else if (following == '%')
-        {
-            category = TokenCategory.Percent;
-        }
-        else if (raw.Contains('.', StringComparison.Ordinal))
-        {
-            category = TokenCategory.Decimal;
-        }
+        // Detect a negative-currency form like "-$100" / "-€50". The numeric
+        // regex doesn't capture the leading '-', so without this we'd canonicalize
+        // "-$100" as +100 and accept it against a citation of $100 (or vice
+        // versa). Sign detection is gated on a currency symbol immediately
+        // before the digit so we don't accidentally negate range/enumeration
+        // forms like "5-10" where '-' is a separator, not a sign.
+        var isNegativeCurrency =
+            category == TokenCategory.Currency
+            && match.Index >= 2
+            && source[match.Index - 2] == '-';
 
         if (!decimal.TryParse(stripped, NumberStyles.Number, CultureInfo.InvariantCulture, out var parsed))
         {
@@ -192,8 +169,49 @@ internal static class AiCitationValidator
             return false;
         }
 
+        if (isNegativeCurrency)
+        {
+            parsed = -parsed;
+        }
+
         value = parsed * multiplier;
         return true;
+    }
+
+    private static decimal ResolveScaleMultiplier(char following, out bool scaleSetsDecimal)
+    {
+        scaleSetsDecimal = true;
+        return following switch
+        {
+            'K' or 'k' => 1_000m,
+            'M' or 'm' => 1_000_000m,
+            'B' or 'b' => 1_000_000_000m,
+            'T' or 't' => 1_000_000_000_000m,
+            _ => SetFalse(out scaleSetsDecimal),
+        };
+
+        static decimal SetFalse(out bool flag)
+        {
+            flag = false;
+            return 1m;
+        }
+    }
+
+    private static TokenCategory ClassifyCategory(string raw, char preceding, char following, bool scaleSetsDecimal)
+    {
+        if (preceding is '$' or '€' or '£')
+        {
+            return TokenCategory.Currency;
+        }
+        if (following == '%')
+        {
+            return TokenCategory.Percent;
+        }
+        if (scaleSetsDecimal || raw.Contains('.', StringComparison.Ordinal))
+        {
+            return TokenCategory.Decimal;
+        }
+        return TokenCategory.Integer;
     }
 
     private static bool HasMatchingCitation(decimal candidate, decimal[] citationValues)
