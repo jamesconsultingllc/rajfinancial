@@ -200,11 +200,15 @@ internal sealed partial class ChatClientFactory : IChatClientFactory, IDisposabl
             {
                 fic.FunctionInvoker = async (ctx, ct) =>
                 {
-                    var current = accessor.Current;
-                    if (current is not null)
-                    {
-                        ctx.Arguments.Services = current.RequestScope;
-                    }
+                    // Round-A3-rev2 (Copilot review): always overwrite
+                    // ctx.Arguments.Services — including with null when no
+                    // AI request context is active — so tool DI behavior is
+                    // deterministic and fail-loud outside the AI request
+                    // pipeline. If FunctionInvokingChatClient (or a future
+                    // M.E.AI release) ever pre-populates Services with a
+                    // synthetic/stale provider, this assignment ensures
+                    // tools still observe the request scope (or none).
+                    ctx.Arguments.Services = accessor.Current?.RequestScope;
                     return await ctx.Function.InvokeAsync(ctx.Arguments, ct).ConfigureAwait(false);
                 };
             });

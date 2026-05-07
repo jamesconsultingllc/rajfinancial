@@ -384,10 +384,14 @@ internal static class AiCitationValidator
     /// only prefixes the first endpoint. Without this scan, the second
     /// endpoint would classify as Decimal (its immediate preceding char is
     /// the range separator) and the unit-aware citation matcher would
-    /// silently accept a non-currency citation. We bound the lookback to a
-    /// short window (32 chars is more than enough for a currency-range
-    /// prefix incl. scale suffix and "to") and anchor a regex at the end of
-    /// that window so the test cannot drift across sentence boundaries.
+    /// silently accept a non-currency citation. Round-A3-rev2 (Copilot
+    /// review): the lookback window was bumped from 32 to 96 chars so that
+    /// a long first endpoint with grouped digits and a verbose separator
+    /// (e.g. <c>"$  1,234,567,890,123,456 to 2M"</c>) cannot truncate the
+    /// leading currency symbol out of the prefix and silently misclassify
+    /// the second endpoint as non-currency. The regex remains anchored at
+    /// the end of the window so the test still cannot drift across
+    /// sentence boundaries.
     /// </summary>
     private static bool HasCurrencyRangeContext(string source, int index)
     {
@@ -395,7 +399,7 @@ internal static class AiCitationValidator
         {
             return false;
         }
-        const int Window = 32;
+        const int Window = 96;
         var start = Math.Max(0, index - Window);
         var prefix = source.AsSpan(start, index - start).ToString();
         return CurrencyRangePrefixPattern.IsMatch(prefix);

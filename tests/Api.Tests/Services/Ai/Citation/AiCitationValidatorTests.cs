@@ -458,6 +458,23 @@ public class AiCitationValidatorTests
     }
 
     [Fact]
+    public void CurrencyRangeSecondEndpoint_LongFirstEndpoint_StillDetectsCurrencyContext()
+    {
+        // Round-A3-rev2 (Copilot review): a long first endpoint with grouped
+        // digits and a verbose separator must still leave the leading
+        // currency symbol inside the lookback window so the second
+        // endpoint inherits Currency context. Pre-fix (Window=32), this
+        // would truncate the "$" out of the prefix and the second
+        // endpoint would silently classify Decimal and match a non-
+        // currency citation. With Window=96 it must reject.
+        var result = AiCitationValidator.Validate(Build(
+            "Range was $  1,234,567,890,123,456 to 2M.",
+            (1_234_567_890_123_456m, "USD", null),
+            (2_000_000m, null, null)));
+        result.IsValid.Should().BeFalse();
+    }
+
+    [Fact]
     public void NonCurrencyRange_SecondEndpointStaysDecimal_MatchesPlainCitation()
     {
         // Sanity: when there's no leading currency symbol, the second
