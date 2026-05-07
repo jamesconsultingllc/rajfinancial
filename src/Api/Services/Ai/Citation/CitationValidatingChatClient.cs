@@ -43,12 +43,17 @@ namespace RajFinancial.Api.Services.Ai.Citation;
 /// template only references the allowlisted placeholder names.
 /// </para>
 /// <para>
-/// <b>Telemetry:</b> on rejection emits
-/// <see cref="AiSafetyTelemetry.CitationValidationFailed"/> and
-/// <see cref="AiSafetyTelemetry.BypassAttempt"/> tagged with
-/// <see cref="AiSafetyTelemetry.InvariantNumericTraceability"/>. EventId
-/// <c>8101</c> reserved for the rejection log entry. Per AGENTS.md telemetry
-/// hygiene, <c>ai.model</c> stays on activity tags only — never a metric label.
+/// <b>Telemetry:</b> on citation rejection emits
+/// <see cref="AiSafetyTelemetry.CitationValidationFailed"/> tagged with
+/// <see cref="AiSafetyTelemetry.InvariantNumericTraceability"/> (EventId
+/// <c>8101</c>); on streaming rejection emits
+/// <see cref="AiSafetyTelemetry.StreamingRejected"/> with the same invariant
+/// tag (EventId <c>8108</c>). The catch-all
+/// <see cref="AiSafetyTelemetry.BypassAttempt"/> counter is intentionally NOT
+/// fired by this decorator: citation rejection has a dedicated counter, and a
+/// streaming request is a fail-closed safety enforcement (not a caller
+/// attempting to bypass anything). Per AGENTS.md telemetry hygiene,
+/// <c>ai.model</c> stays on activity tags only — never a metric label.
 /// </para>
 /// </remarks>
 internal sealed partial class CitationValidatingChatClient : DelegatingChatClient
@@ -131,7 +136,7 @@ internal sealed partial class CitationValidatingChatClient : DelegatingChatClien
         activity?.SetTag(AiSafetyTelemetry.TagOutcome, AiSafetyTelemetry.OutcomeReject);
         activity?.SetTag(AiSafetyTelemetry.TagAiModel, options?.ModelId);
 
-        AiSafetyTelemetry.BypassAttempt.Add(
+        AiSafetyTelemetry.StreamingRejected.Add(
             1,
             new KeyValuePair<string, object?>(
                 AiSafetyTelemetry.TagSafetyInvariant,
@@ -195,19 +200,21 @@ internal sealed partial class CitationValidatingChatClient : DelegatingChatClien
         var failure = result.Failure!;
         activity?.SetTag(AiSafetyTelemetry.TagOutcome, AiSafetyTelemetry.OutcomeReject);
 
+        // NOTE (Copilot review round 2 — thread PRRT_kwDOF9HAas6AMYWv):
+        // Only CitationValidationFailed counts citation rejections. The
+        // catch-all ai.safety.bypass_attempt.count counter (AC8) is reserved
+        // for host-level safety invariant violations where a caller actively
+        // tries to circumvent a guard. Incrementing it on every validation
+        // failure conflated "rejection count" with "bypass attempt count" and
+        // skewed alerting. The bypass sentinel path (IsBypassed == true)
+        // skips this method entirely, so a request that reaches
+        // FailValidation by definition did not attempt a bypass.
         AiSafetyTelemetry.CitationValidationFailed.Add(
             1,
             new KeyValuePair<string, object?>(AiSafetyTelemetry.TagProviderKey, _providerId.ToString()),
             new KeyValuePair<string, object?>(
                 AiSafetyTelemetry.TagSafetyInvariant,
                 AiSafetyTelemetry.InvariantNumericTraceability));
-
-        AiSafetyTelemetry.BypassAttempt.Add(
-            1,
-            new KeyValuePair<string, object?>(
-                AiSafetyTelemetry.TagSafetyInvariant,
-                AiSafetyTelemetry.InvariantNumericTraceability),
-            new KeyValuePair<string, object?>(AiSafetyTelemetry.TagProviderKey, _providerId.ToString()));
 
         var callerHash = _accessor.Current?.CallerSubjectHash;
         LogCitationValidationFailed(

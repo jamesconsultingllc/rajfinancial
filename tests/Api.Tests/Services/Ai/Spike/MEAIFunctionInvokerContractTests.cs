@@ -70,7 +70,9 @@ public sealed class MEAIFunctionInvokerContractTests
         public IServiceProvider? SeenServices;
         public string? ResolvedTag;
         public override string Name => "probe";
-        public override JsonElement JsonSchema => JsonDocument.Parse("{\"type\":\"object\"}").RootElement;
+        private static readonly JsonElement CachedSchema =
+            JsonDocument.Parse("{\"type\":\"object\"}").RootElement.Clone();
+        public override JsonElement JsonSchema => CachedSchema;
 
         protected override ValueTask<object?> InvokeCoreAsync(AIFunctionArguments arguments, CancellationToken cancellationToken)
         {

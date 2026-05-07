@@ -126,4 +126,8 @@ internal static class AiSafetyTelemetry
     internal static readonly Counter<long> CitationRetry =
         Meter.CreateCounter<long>("ai.safety.citation_retry.count",
             description: "Strict re-prompts issued during a single AI request when the first response failed citation validation.");
+
+    internal static readonly Counter<long> StreamingRejected =
+        Meter.CreateCounter<long>("ai.safety.streaming_rejected.count",
+            description: "Streaming AI requests rejected by the citation-validation gate (AC1) — streaming cannot be post-hoc validated.");
 }

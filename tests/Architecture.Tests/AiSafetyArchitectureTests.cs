@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -34,8 +35,8 @@ public class AiSafetyArchitectureTests
     // templates within the AI domain (8000–8999). Any new field must be added
     // here AND reviewed for PII. Specifically forbidden by absence: Question,
     // Answer, Json, Response, Body, Token, RawText, Content, Message.
-    private static readonly string[] AllowedPlaceholders =
-    [
+    private static readonly HashSet<string> AllowedPlaceholders = new(StringComparer.Ordinal)
+    {
         // Identity (hashed only)
         "CallerSubjectHash",
         // Provider/model dimensions
@@ -73,7 +74,14 @@ public class AiSafetyArchitectureTests
         // Exception type metadata (FullName only, never .Message)
         "ExceptionType",
         "ErrorType",
-    ];
+    };
+
+    // Strip {{ and }} escape sequences (literal braces in LoggerMessage
+    // templates) before applying PlaceholderRegex so escaped braces do not
+    // produce false-positive matches like "{NotAPlaceholder}".
+    private static readonly Regex BraceEscapeRegex = new(
+        @"\{\{|\}\}",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
     private static readonly Regex PlaceholderRegex = new(
         @"\{(?<name>[A-Za-z_][A-Za-z0-9_]*)(?::[^}]*)?\}",
@@ -130,7 +138,10 @@ public class AiSafetyArchitectureTests
             .SelectMany(x =>
             {
                 var template = x.Attr!.Message ?? string.Empty;
-                return PlaceholderRegex.Matches(template)
+                // Remove {{ and }} escape sequences so they do not produce
+                // false placeholder matches.
+                var stripped = BraceEscapeRegex.Replace(template, string.Empty);
+                return PlaceholderRegex.Matches(stripped)
                     .Select(m => m.Groups["name"].Value)
                     .Where(name => !AllowedPlaceholders.Contains(name))
                     .Select(name => new
@@ -148,6 +159,61 @@ public class AiSafetyArchitectureTests
             "closed PII-safe allowlist. Any new field requires an explicit allowlist addition + " +
             "PII review (plan.md PR-A3 v3 lines 1458-1467). Violations: {0}",
             string.Join(" | ", violations.Select(v => $"EventId {v.EventId} at {v.Location}: {{{v.Placeholder}}} in \"{v.Template}\"")));
+    }
+
+    [Fact]
+    public void Ai_safety_metric_tags_must_use_AiSafetyTelemetry_constants()
+    {
+        // Closed-set enforcement for metric tag NAMES (the first argument to
+        // `new KeyValuePair<string, object?>(...)` in counter `Add(...)` /
+        // histogram `Record(...)` call sites within src/Api/Services/Ai/).
+        // Any tag-name passed as a raw string literal bypasses the
+        // AiSafetyTelemetry.Tag* allowlist (and the cardinality + remarks
+        // discipline that lives next to those constants). This test scans the
+        // AI source tree and asserts every tag-name argument is a
+        // member-access expression (e.g. `AiSafetyTelemetry.TagProviderKey`)
+        // rather than a string literal. The constant DECLARATIONS in
+        // AiSafetyTelemetry.cs and AiToolTelemetry.cs are excluded.
+        var apiSrcRoot = LocateApiSrcRoot();
+        var aiRoot = Path.Combine(apiSrcRoot, "Services", "Ai");
+
+        // First argument to `new KeyValuePair<string, object?>(...)`. The
+        // regex captures everything up to the first comma at the top level —
+        // good enough since our codebase always uses single-line literals
+        // for tag construction.
+        var kvpLiteralTagRegex = new Regex(
+            "new\\s+KeyValuePair<string,\\s*object\\?>\\(\\s*\"[^\"]+\"\\s*,",
+            RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+        var violations = new List<string>();
+
+        foreach (var file in Directory.EnumerateFiles(aiRoot, "*.cs", SearchOption.AllDirectories))
+        {
+            var rel = Path.GetRelativePath(apiSrcRoot, file).Replace('\\', '/');
+            if (rel.StartsWith("obj/", StringComparison.Ordinal) || rel.StartsWith("bin/", StringComparison.Ordinal))
+            {
+                continue;
+            }
+            // Exempt the constant-declaration sites themselves.
+            if (rel.EndsWith("Safety/AiSafetyTelemetry.cs", StringComparison.Ordinal) ||
+                rel.EndsWith("Telemetry/AiToolTelemetry.cs", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var text = File.ReadAllText(file);
+            foreach (Match m in kvpLiteralTagRegex.Matches(text))
+            {
+                violations.Add($"{rel}: {m.Value.Trim()}");
+            }
+        }
+
+        violations.Should().BeEmpty(
+            "Metric tag names emitted from src/Api/Services/Ai/ must reference an AiSafetyTelemetry.Tag* " +
+            "(or AiToolTelemetry.Tag*) constant — never a raw string literal. The constant declaration " +
+            "is the single source of truth for cardinality + PII review (plan.md PR-A3 v3 closed-set " +
+            "metric-tag policy). Violations: {0}",
+            string.Join(" | ", violations));
     }
 
     [Fact]

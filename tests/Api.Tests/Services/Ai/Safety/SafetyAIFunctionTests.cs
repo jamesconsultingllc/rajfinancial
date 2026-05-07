@@ -28,6 +28,9 @@ public class SafetyAIFunctionTests
 
     private static IServiceProvider BuildScopeServices(ClaimsPrincipal principal)
     {
+        // Build a real ServiceProvider for RequestScope so the AiRequestContext
+        // mirrors the production wire-up (singleton accessor + scoped IServiceProvider).
+        var requestScope = new ServiceCollection().BuildServiceProvider();
         var services = new ServiceCollection();
         var accessor = new AiRequestContextAccessor
         {
@@ -35,7 +38,7 @@ public class SafetyAIFunctionTests
                 principal,
                 CallerSubjectHash,
                 RequestActivity: null,
-                RequestScope: null!),
+                RequestScope: requestScope),
         };
         services.AddSingleton<IAiRequestContextAccessor>(accessor);
         return services.BuildServiceProvider();

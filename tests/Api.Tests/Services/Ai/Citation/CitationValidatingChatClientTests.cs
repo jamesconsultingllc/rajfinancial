@@ -25,7 +25,9 @@ namespace RajFinancial.Api.Tests.Services.Ai.Citation;
 ///   5.  Uncited numeric in answer → throws with FailureKind=UncitedNumeric
 ///   6.  GetStreamingResponseAsync → throws SYNCHRONOUSLY (NOT on first MoveNextAsync)
 ///   7.  Activity span emitted with reject outcome on validation failure
-///   8.  Counters incremented (CitationValidationFailed + BypassAttempt) on rejection
+///   8.  Counter incremented (CitationValidationFailed) on rejection;
+///       BypassAttempt is NOT fired here (catch-all reserved for AC8 host-
+///       level invariant violations — see AiSafetyTelemetry).
 ///   9.  Caller hash captured from accessor when present
 ///   10. Caller hash null-safe when accessor.Current is null
 ///   11. Ctor guard — null accessor throws
@@ -302,10 +304,10 @@ public class CitationValidatingChatClientTests
             && t.Value == AiSafetyTelemetry.InvariantNumericTraceability);
     }
 
-    // ---- Case 8: counters incremented on rejection ----
+    // ---- Case 8: dedicated counter incremented on rejection ----
 
     [Fact]
-    public async Task Validation_failure_increments_both_counters()
+    public async Task Validation_failure_increments_citation_validation_failed_counter()
     {
         using var meter = new CapturingMeterListener();
         var inner = new StubChatClient { ResponseText = "{garbage" };
@@ -314,11 +316,13 @@ public class CitationValidatingChatClientTests
         await FluentActions.Awaiting(() => sut.GetResponseAsync([])).Should().ThrowAsync<AiSafetyInvariantViolationException>();
 
         meter.Counters.Should().Contain(c => c.Name == "ai.safety.citation_validation_failed.count");
-        meter.Counters.Should().Contain(c =>
-            c.Name == "ai.safety.bypass_attempt.count"
-            && c.Tags.Any(t =>
-                t.Key == AiSafetyTelemetry.TagSafetyInvariant
-                && (string?)t.Value == AiSafetyTelemetry.InvariantNumericTraceability));
+
+        // BypassAttempt is the AC8 catch-all and intentionally NOT fired by
+        // the citation decorator on validation failure: rejection has its
+        // own counter, and the request never attempted to bypass the guard
+        // (the bypass key path skips validation entirely). See Copilot
+        // review round 2 — thread PRRT_kwDOF9HAas6AMYWv.
+        meter.Counters.Should().NotContain(c => c.Name == "ai.safety.bypass_attempt.count");
     }
 
     // ---- Case 9: caller hash captured when accessor populated ----

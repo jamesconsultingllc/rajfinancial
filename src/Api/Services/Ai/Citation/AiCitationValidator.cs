@@ -29,7 +29,7 @@ namespace RajFinancial.Api.Services.Ai.Citation;
 /// metadata (<see cref="FailureKind"/>, <see cref="TokenCategory"/>,
 /// <see cref="TokenLengthBucket"/>, low-cardinality <see cref="ValidationFailure.ReasonCode"/>).
 /// Raw token text, the answer body, and the question are NEVER surfaced — the
-/// architecture test in <c>AiSafetyInvariantsTests</c> enforces the logger
+/// architecture test in <c>AiSafetyArchitectureTests</c> enforces the logger
 /// template allowlist on EventId 8101.
 /// </para>
 /// </remarks>
