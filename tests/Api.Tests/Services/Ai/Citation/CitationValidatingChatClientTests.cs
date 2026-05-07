@@ -475,6 +475,21 @@ public class CitationValidatingChatClientTests
     }
 
     [Fact]
+    public async Task GetResponseAsync_with_crlf_json_fenced_payload_parses()
+    {
+        // Round 4: providers running on Windows hosts (or templating libraries
+        // that emit CRLF newlines) wrap fences with \r\n, not \n. Without the
+        // \r? in CodeFenceRegex, the otherwise-valid payload was rejected as
+        // MalformedJson.
+        var inner = new StubChatClient { ResponseText = "```json\r\n" + ValidPayload() + "\r\n```" };
+        var sut = Decorator(inner);
+
+        var response = await sut.GetResponseAsync([]);
+
+        response.Should().NotBeNull();
+    }
+
+    [Fact]
     public async Task GetResponseAsync_with_plain_fenced_payload_parses()
     {
         var inner = new StubChatClient { ResponseText = "```\n" + ValidPayload() + "\n```" };

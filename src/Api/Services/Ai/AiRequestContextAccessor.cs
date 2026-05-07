@@ -24,7 +24,7 @@ namespace RajFinancial.Api.Services.Ai;
 /// </remarks>
 internal sealed class AiRequestContextAccessor : IAiRequestContextAccessor
 {
-    private static readonly AsyncLocal<ContextHolder> _current = new();
+    private static readonly AsyncLocal<ContextHolder?> _current = new();
 
     public AiRequestContext? Current
     {
@@ -53,7 +53,7 @@ internal sealed class AiRequestContextAccessor : IAiRequestContextAccessor
                 // already protects parent ECs that captured the holder reference,
                 // but leaving _current.Value pointing at a now-empty holder is
                 // confusing for diagnostics — set it to null for clean semantics.
-                _current.Value = null!;
+                _current.Value = null;
             }
         }
     }

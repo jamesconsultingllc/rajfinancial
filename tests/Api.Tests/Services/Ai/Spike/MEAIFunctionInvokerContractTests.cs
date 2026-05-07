@@ -30,7 +30,7 @@ public sealed class MEAIFunctionInvokerContractTests
     [Fact]
     public async Task FunctionInvokerHook_PropagatesRequestScopeToTool()
     {
-        var root = new ServiceCollection().AddScoped<RequestMarker>().BuildServiceProvider();
+        using var root = new ServiceCollection().AddScoped<RequestMarker>().BuildServiceProvider();
         using var scope = root.CreateScope();
         var requestSp = scope.ServiceProvider;
         requestSp.GetRequiredService<RequestMarker>().Tag = "REQUEST-XYZ";

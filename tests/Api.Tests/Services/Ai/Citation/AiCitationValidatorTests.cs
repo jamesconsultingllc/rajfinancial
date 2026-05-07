@@ -209,11 +209,22 @@ public class AiCitationValidatorTests
         result.IsValid.Should().BeTrue();
     }
 
-    [Fact]
-    public void RetirementPlanIdentifierExempt_DoesNotMaskUncitedDollarAmount()
+    [Theory]
+    // Round 4: regex tightened from \b(?:401|403|457)\s*\(?[a-z]\)? to a fixed
+    // (k|b) suffix set so unrecognized retirement-plan-like tokens like 401a /
+    // 401q / 403c are NOT silently exempt from citation requirements. Adding a
+    // citation for $100 must not cover the bare "401a" / "401q" numeric — those
+    // numerics are now plain integers and require their own citation.
+    [InlineData("Your 401a balance is $100.")]
+    [InlineData("Your 401q balance is $100.")]
+    [InlineData("Your 401x balance is $100.")]
+    [InlineData("Your 403c balance is $100.")]
+    public void NonRetirementPlanLikeNumeric_NotExempt_RequiresOwnCitation(string answer)
     {
-        // 401(k) is stripped, but the uncited "$500" must still fail.
-        var result = AiCitationValidator.Validate(Build("Your 401(k) balance is $500.", (100m, "USD", null)));
+        // Citation for $100 only — the leading 401a / 401q / 403c numeric is
+        // expected to be flagged as uncited (NOT swallowed by the retirement-
+        // plan exemption regex).
+        var result = AiCitationValidator.Validate(Build(answer, (100m, "USD", null)));
         result.IsValid.Should().BeFalse();
     }
 }

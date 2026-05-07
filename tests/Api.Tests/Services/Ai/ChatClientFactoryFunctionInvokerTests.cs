@@ -68,7 +68,7 @@ public sealed class ChatClientFactoryFunctionInvokerTests
     public async Task Tool_invocation_sees_request_scope_set_on_accessor()
     {
         var accessor = new AiRequestContextAccessor();
-        var rootSp = new ServiceCollection()
+        using var rootSp = new ServiceCollection()
             .AddScoped<RequestMarker>()
             .BuildServiceProvider();
         using var scope = rootSp.CreateScope();

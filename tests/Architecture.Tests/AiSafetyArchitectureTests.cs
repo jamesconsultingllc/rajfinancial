@@ -197,12 +197,13 @@ public class AiSafetyArchitectureTests
             //    Restricted to lines that also reference object? to keep the
             //    pattern from matching unrelated `new("...", ...)` constructors.
             "|new\\(\\s*\"[^\"]+\"\\s*,[^\\n]*object\\?" +
-            // 4. <identifier>.Add("name",  — TagList.Add and similar metric-tag builders.
-            //    Restricted to identifier-prefixed Add calls (i.e. method invocations
-            //    on a receiver) so this does not match collection initializers like
-            //    `new Dictionary<…> { { \"x\", … } }` or unrelated `Add(...)` overloads
-            //    on local helpers in non-telemetry code.
-            "|\\b[A-Za-z_][A-Za-z0-9_]*\\.Add\\(\\s*\"[^\"]+\"\\s*," +
+            // 4. <tag-named-receiver>.Add("name",  — TagList.Add and similar
+            //    metric-tag builders. Restricted to receivers whose identifier
+            //    contains "tag" (case-insensitive — matches `TagList`, `tags`,
+            //    `metricTags`, `tagList`, etc.) so this does not fire on
+            //    Dictionary/List/HashSet `.Add(...)` calls in non-telemetry
+            //    code under Services/Ai/.
+            "|\\b[A-Za-z_][A-Za-z0-9_]*[Tt][Aa][Gg][A-Za-z0-9_]*\\.Add\\(\\s*\"[^\"]+\"\\s*," +
             ")",
             RegexOptions.Compiled | RegexOptions.CultureInvariant);
 

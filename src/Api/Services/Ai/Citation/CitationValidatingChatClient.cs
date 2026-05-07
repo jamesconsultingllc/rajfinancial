@@ -60,11 +60,11 @@ internal sealed partial class CitationValidatingChatClient : DelegatingChatClien
 {
     private static readonly JsonSerializerOptions DeserializeOptions = new(JsonSerializerDefaults.Web);
 
-    // Strips a single ```json ... ``` or ``` ... ``` fence from a model response.
-    // Some providers wrap structured JSON in markdown fences even when asked for raw JSON;
-    // without stripping, the otherwise-valid payload would be rejected as MalformedJson.
+    // Tolerates Windows (\r\n) and Unix (\n) line endings around fence boundaries —
+    // model providers vary, and \r\n-wrapped JSON would otherwise fail StripCodeFence
+    // and surface as MalformedJson despite a well-formed payload.
     private static readonly Regex CodeFenceRegex = new(
-        @"^\s*```(?:json)?\s*\n?([\s\S]*?)\n?```\s*$",
+        @"^\s*```(?:json)?\s*\r?\n?([\s\S]*?)\r?\n?```\s*$",
         RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     private readonly AiProviderId _providerId;

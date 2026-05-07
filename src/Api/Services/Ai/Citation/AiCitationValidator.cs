@@ -57,8 +57,11 @@ internal static class AiCitationValidator
     // this, "Your 401(k) balance is $100" would canonicalize "401" via the
     // 'k' scale-suffix as 401,000 and demand a citation. Stripped BEFORE
     // numeric tokenization runs.
+    // Letter portion is constrained to the documented set: 401k, 403b, 457b.
+    // A bare [a-z] would also match e.g. "401a"/"401q" and silently exempt
+    // numerics that should still require citations.
     private static readonly Regex RetirementPlanPattern = new(
-        @"\b(?:401|403|457)\s*\(?[a-z]\)?|\b529\b",
+        @"\b401\s*\(?k\)?|\b(?:403|457)\s*\(?b\)?|\b529\b",
         RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
 
     // Ordinals (1st, 2nd) and enumeration markers ((1), 1. at line start).
