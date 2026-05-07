@@ -84,12 +84,14 @@ public class AiSafetyArchitectureTests
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
     private static readonly Regex PlaceholderRegex = new(
-        // M.E.Logging template grammar (round-13 hardening): the name may be
-        // followed by an OPTIONAL alignment specifier (`,N` or `,-N`) and an
-        // OPTIONAL format specifier (`:format`). Without the alignment branch,
+        // M.E.Logging template grammar (round-13/15 hardening): the name may be
+        // followed by an OPTIONAL alignment specifier (`,N` / `,-N`) and an
+        // OPTIONAL format specifier (`:format`). Standard composite-format
+        // syntax permits whitespace around the comma (`{Name, 10}`) and
+        // before the colon (`{Name :format}`); without permissive whitespace
         // a contributor could smuggle a forbidden placeholder past the
-        // allowlist by writing `{Question,10}` or `{Answer,-20:trim}`.
-        @"\{(?<name>[A-Za-z_][A-Za-z0-9_]*)(?:,-?\d+)?(?::[^}]*)?\}",
+        // allowlist by writing `{Question, 10}` or `{Answer , -20:trim}`.
+        @"\{\s*(?<name>[A-Za-z_][A-Za-z0-9_]*)\s*(?:,\s*-?\d+\s*)?(?::[^}]*)?\}",
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
     [Fact]
@@ -610,6 +612,10 @@ public class AiSafetyArchitectureTests
     [InlineData("{Foo,-10}", "Foo")]
     [InlineData("{Foo,10:G}", "Foo")]
     [InlineData("{Foo,-10:N2}", "Foo")]
+    [InlineData("{Foo, 10}", "Foo")]
+    [InlineData("{Foo , -10}", "Foo")]
+    [InlineData("{Foo, -10:N2}", "Foo")]
+    [InlineData("{ Foo }", "Foo")]
     public void PlaceholderRegex_RecognizesAlignmentAndFormat(string template, string expected)
     {
         var match = PlaceholderRegex.Match(template);
