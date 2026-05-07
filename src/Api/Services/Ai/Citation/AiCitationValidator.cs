@@ -258,7 +258,16 @@ internal static class AiCitationValidator
 
         var stripped = raw.Replace(",", string.Empty, StringComparison.Ordinal);
         var multiplier = ResolveScaleMultiplier(following, out var scaleSetsDecimal);
-        var hasCurrencyContext = preceding is '$' or '€' or '£'
+        // Round-16: previously only the character immediately before the
+        // digit was checked for a currency symbol, so amounts written with
+        // ANY whitespace after the symbol (`$ 529`, `$\t529`, `$\u00a0529`,
+        // `$  1,234.56`) were misclassified as Integer/Decimal and could
+        // be satisfied by a citation with no `CurrencyCode` — a unit-
+        // compatibility hole in `IsCategoryCompatible`. Reuse the same
+        // whitespace-tolerant scan we already use for the 529-exemption
+        // currency-prefix guard so currency-context detection is consistent
+        // across both call sites.
+        var hasCurrencyContext = HasImmediateCurrencyPrefix(source, digitIndex)
             || HasCurrencyRangeContext(source, digitIndex);
         category = ClassifyCategory(raw, hasCurrencyContext, following, scaleSetsDecimal);
 

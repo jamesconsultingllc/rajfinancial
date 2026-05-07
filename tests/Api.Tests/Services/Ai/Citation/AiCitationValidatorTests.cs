@@ -300,6 +300,41 @@ public class AiCitationValidatorTests
         result.Failure.ReasonCode.Should().Be("answer_numeric_not_in_citations");
     }
 
+    [Theory]
+    // Round-16: a currency symbol followed by whitespace and then digits
+    // (`$ 529`, `$\t529`, `$\u00a0529`) is unambiguously a monetary value.
+    // The previous canonicalizer only checked the SINGLE character before
+    // the digit for `$`/`€`/`£`, so these tokens were misclassified as
+    // Integer/Decimal and `IsCategoryCompatible` would happily accept a
+    // citation with `CurrencyCode == null` — a unit-compatibility hole
+    // that would let a non-currency citation satisfy a currency claim.
+    [InlineData("Your balance is $ 1234.")]
+    [InlineData("Your balance is $  1234.")]
+    [InlineData("Your balance is $\t1234.")]
+    [InlineData("Your balance is $\u00a01234.")]
+    public void CurrencySymbolWithWhitespace_RequiresCurrencyCitation(string answer)
+    {
+        // Citation provides the same numeric value but WITHOUT CurrencyCode —
+        // post-fix this must fail because the answer token is now currency-
+        // categorized and cannot be satisfied by a non-currency citation.
+        var result = AiCitationValidator.Validate(Build(answer, (1234m, null, null)));
+        result.IsValid.Should().BeFalse();
+        result.Failure!.Kind.Should().Be(FailureKind.UncitedNumeric);
+        result.Failure.ReasonCode.Should().Be("answer_numeric_not_in_citations");
+    }
+
+    [Theory]
+    // Round-16 happy path: a currency citation (CurrencyCode set) DOES
+    // satisfy a `$ <digits>` answer token now that whitespace-prefixed
+    // currency is detected.
+    [InlineData("Your balance is $ 1234.")]
+    [InlineData("Your balance is $\u00a01234.")]
+    public void CurrencySymbolWithWhitespace_SatisfiedByCurrencyCitation(string answer)
+    {
+        var result = AiCitationValidator.Validate(Build(answer, (1234m, "USD", null)));
+        result.IsValid.Should().BeTrue();
+    }
+
     [Fact]
     public void PercentToken_DoesNotMatchAgainst_CurrencyCitation()
     {
