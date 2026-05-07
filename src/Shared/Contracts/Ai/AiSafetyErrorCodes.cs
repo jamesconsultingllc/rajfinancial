@@ -36,4 +36,30 @@ public static class AiSafetyErrorCodes
 
     /// <summary>Execution against the in-flight token did not complete; safe state cannot be inferred — caller must retry rather than re-execute (AC5).</summary>
     public const string ConfirmExecutionIncomplete = "AI_CONFIRM_EXECUTION_INCOMPLETE";
+
+    /// <summary>
+    /// Streaming chat responses cannot be citation-validated; the citation
+    /// decorator rejects streaming requests fail-closed (B2 v3 blocker #5).
+    /// Buffered reconstruction is a separate feature and intentionally out of scope.
+    /// </summary>
+    public const string StreamingNotSupported = "AI_STREAMING_NOT_SUPPORTED";
+
+    /// <summary>
+    /// Sentinel key in <c>ChatOptions.AdditionalProperties</c> that opts a
+    /// single chat call out of citation validation (B2 v4 blocker #3, Option B).
+    /// When the key is present and the value is the boolean <c>true</c>, the
+    /// citation decorator delegates straight to the inner client without
+    /// inspecting, deserializing, or logging the response. The streaming gate
+    /// is also bypassed so legacy / freeform / non-<see cref="object"/>-shaped
+    /// AI features can flow through the same singleton pipeline without being
+    /// forced into the <c>AiAnsweredQuestion</c> contract.
+    /// </summary>
+    /// <remarks>
+    /// Intentionally namespaced under <c>raj.ai.safety</c> so the key cannot
+    /// collide with provider-defined options. Setting this flag is reserved
+    /// for callers inside the <c>RajFinancial.Api.Services.Ai</c> namespace —
+    /// arbitrary downstream callers MUST NOT opt out of citation validation,
+    /// as that would defeat AC1 by accident.
+    /// </remarks>
+    public const string BypassCitationValidationKey = "raj.ai.safety.skip_citation";
 }

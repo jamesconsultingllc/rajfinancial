@@ -25,6 +25,7 @@ namespace RajFinancial.Api.Services.Ai.Safety;
 ///   <item><c>8105</c> ConfirmTokenReused (AC5, info)</item>
 ///   <item><c>8106</c> ConfirmTokenExpired (AC5, warn)</item>
 ///   <item><c>8107</c> BypassAttempt (AC8)</item>
+///   <item><c>8108</c> StreamingRejected (citation/AC1, fail-closed gate)</item>
 /// </list>
 /// </para>
 /// <para>
@@ -75,6 +76,14 @@ internal static class AiSafetyTelemetry
     internal const string TagProviderKey = "provider.key";
     internal const string TagErrorType = "error.type";
     internal const string TagCapabilityMode = "capability.mode";
+
+    /// <summary>
+    /// Activity-only tag for the resolved AI model id. NEVER use as a metric
+    /// label — model ids are high-cardinality (per-deployment names, version
+    /// suffixes) and would explode metric storage. Spans are sampled and
+    /// bounded; metrics are not.
+    /// </summary>
+    internal const string TagAiModel = "ai.model";
 
     internal const string InvariantNumericTraceability = "numeric_traceability";
     internal const string InvariantEntityScope = "entity_scope";

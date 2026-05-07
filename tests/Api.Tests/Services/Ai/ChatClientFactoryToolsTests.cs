@@ -67,6 +67,7 @@ public class ChatClientFactoryToolsTests
             [new FakeChatClientProvider(AiProviderId.Anthropic, _ => fake)],
             EmptyAiToolRegistry.Instance,
             Capabilities(options),
+            new AiRequestContextAccessor(),
             NullLoggerFactory.Instance,
             NullLogger<ChatClientFactory>.Instance);
 
@@ -98,6 +99,7 @@ public class ChatClientFactoryToolsTests
             [new FakeChatClientProvider(AiProviderId.Anthropic, _ => fake)],
             registry,
             Capabilities(options),
+            new AiRequestContextAccessor(),
             NullLoggerFactory.Instance,
             NullLogger<ChatClientFactory>.Instance);
 

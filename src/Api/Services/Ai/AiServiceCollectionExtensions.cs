@@ -64,11 +64,13 @@ internal static class AiServiceCollectionExtensions
         services.AddSingleton<IAiTelemetryRedactor, DefaultAiTelemetryRedactor>();
         services.AddSingleton<IAiToolRegistry, AiToolRegistry>();
 
-        // B2 (AB#649) — per-request invocation context for entity-scope enforcement.
-        // Scoped so each Functions invocation gets its own snapshot, populated by
-        // AiInvocationContextMiddleware. Tools resolve it via the InstanceServices
-        // scope at invoke time.
-        services.AddScoped<Safety.IAiToolInvocationContext, Safety.AiToolInvocationContext>();
+        // B2 v5 (AB#649) — single source of truth for AI request context. Singleton
+        // backed by AsyncLocal; populated once per HTTP request by
+        // AiRequestContextMiddleware. Decorators (CitationValidatingChatClient,
+        // CapabilityEnforcingChatClient) resolve it directly; ChatClientFactory's
+        // FunctionInvoker hook reads it to flow the request scope into
+        // AIFunctionArguments.Services so tools can resolve scoped services.
+        services.AddSingleton<IAiRequestContextAccessor, AiRequestContextAccessor>();
 
         // B2 (AB#649 AC2) — capability matrix lookup. Singleton because the matrix is
         // bound from configuration once and the validator already guarantees completeness.

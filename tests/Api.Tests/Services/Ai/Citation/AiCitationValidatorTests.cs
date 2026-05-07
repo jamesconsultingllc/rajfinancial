@@ -1,0 +1,212 @@
+using FluentAssertions;
+using RajFinancial.Api.Services.Ai.Citation;
+using RajFinancial.Shared.Contracts.Ai;
+using Xunit;
+
+namespace RajFinancial.Api.Tests.Services.Ai.Citation;
+
+public class AiCitationValidatorTests
+{
+    private static AiAnsweredQuestion Build(string answer, params (decimal Value, string? Currency, string? Unit)[] citations)
+    {
+        var list = citations
+            .Select((c, i) => new AiCitation
+            {
+                SourceId = $"src-{i}",
+                SourceLabel = $"Source {i}",
+                Value = c.Value,
+                CurrencyCode = c.Currency,
+                Unit = c.Unit,
+            })
+            .ToArray();
+
+        return new AiAnsweredQuestion
+        {
+            Answer = answer,
+            Question = "test question",
+            Citations = list,
+        };
+    }
+
+    [Fact]
+    public void Validate_EmptyAnswer_ReturnsSuccess()
+    {
+        var result = AiCitationValidator.Validate(Build(string.Empty));
+        result.IsValid.Should().BeTrue();
+    }
+
+    [Fact]
+    public void Validate_QualitativeAnswerNoNumerics_ReturnsSuccess()
+    {
+        var result = AiCitationValidator.Validate(Build("Your portfolio is well diversified."));
+        result.IsValid.Should().BeTrue();
+    }
+
+    [Fact]
+    public void Validate_IntegerAnswerCitedExactly_ReturnsSuccess()
+    {
+        var result = AiCitationValidator.Validate(Build("You have 42 holdings.", (42m, null, "count")));
+        result.IsValid.Should().BeTrue();
+    }
+
+    [Fact]
+    public void Validate_DecimalAnswerCitedExactly_ReturnsSuccess()
+    {
+        var result = AiCitationValidator.Validate(Build("Your APR is 4.25.", (4.25m, null, "%")));
+        result.IsValid.Should().BeTrue();
+    }
+
+    [Fact]
+    public void Validate_CurrencyWithThousandsCanonicalizesAndCites_ReturnsSuccess()
+    {
+        var result = AiCitationValidator.Validate(Build("Your balance is $1,234.56.", (1234.56m, "USD", null)));
+        result.IsValid.Should().BeTrue();
+    }
+
+    [Fact]
+    public void Validate_PercentSuffixCanonicalizesAndCites_ReturnsSuccess()
+    {
+        var result = AiCitationValidator.Validate(Build("Tax rate is 22%.", (22m, null, "%")));
+        result.IsValid.Should().BeTrue();
+    }
+
+    [Fact]
+    public void Validate_ScaleSuffixMillionCanonicalizesAndCites_ReturnsSuccess()
+    {
+        var result = AiCitationValidator.Validate(Build("Net worth $3M.", (3_000_000m, "USD", null)));
+        result.IsValid.Should().BeTrue();
+    }
+
+    [Fact]
+    public void Validate_IsoDateNumbersAreExempt_ReturnsSuccess()
+    {
+        var result = AiCitationValidator.Validate(Build("As of 2026-04-15 your balance is $100.", (100m, "USD", null)));
+        result.IsValid.Should().BeTrue();
+    }
+
+    [Fact]
+    public void Validate_OrdinalIsExempt_ReturnsSuccess()
+    {
+        var result = AiCitationValidator.Validate(Build("This is your 2nd quarter review with $500 in fees.", (500m, "USD", null)));
+        result.IsValid.Should().BeTrue();
+    }
+
+    [Fact]
+    public void Validate_IdentifierLikeTokenIsExempt_ReturnsSuccess()
+    {
+        var result = AiCitationValidator.Validate(Build("Account ABC123 has $500.", (500m, "USD", null)));
+        result.IsValid.Should().BeTrue();
+    }
+
+    [Fact]
+    public void Validate_UncitedNumeric_ReturnsFailureWithUncitedNumericKind()
+    {
+        var result = AiCitationValidator.Validate(Build("You have 42 holdings.", (10m, null, "count")));
+        result.IsValid.Should().BeFalse();
+        result.Failure!.Kind.Should().Be(FailureKind.UncitedNumeric);
+        result.Failure.Category.Should().Be(TokenCategory.Integer);
+    }
+
+    [Fact]
+    public void Validate_NumericWithEmptyCitations_ReturnsFailure()
+    {
+        var result = AiCitationValidator.Validate(Build("You have 42 holdings."));
+        result.IsValid.Should().BeFalse();
+        result.Failure!.Kind.Should().Be(FailureKind.UncitedNumeric);
+    }
+
+    [Fact]
+    public void Validate_MultipleNumericsAllCited_ReturnsSuccess()
+    {
+        var result = AiCitationValidator.Validate(
+            Build("You have 42 accounts totaling $100,000.",
+                (42m, null, "count"),
+                (100_000m, "USD", null)));
+        result.IsValid.Should().BeTrue();
+    }
+
+    [Fact]
+    public void Validate_MultipleNumericsOneMissing_ReturnsFailure()
+    {
+        var result = AiCitationValidator.Validate(
+            Build("You have 42 accounts totaling $100,000.",
+                (42m, null, "count")));
+        result.IsValid.Should().BeFalse();
+    }
+
+    [Fact]
+    public void Validate_ToleranceAllowsHalfCentRounding_ReturnsSuccess()
+    {
+        var result = AiCitationValidator.Validate(Build("Balance $1,234.56.", (1234.56m, "USD", null)));
+        result.IsValid.Should().BeTrue();
+    }
+
+    [Fact]
+    public void MalformedJson_ReturnsFailureWithMalformedJsonKind()
+    {
+        var result = AiCitationValidator.MalformedJson("invalid_token");
+        result.IsValid.Should().BeFalse();
+        result.Failure!.Kind.Should().Be(FailureKind.MalformedJson);
+        result.Failure.ReasonCode.Should().Be("invalid_token");
+    }
+
+    [Fact]
+    public void SchemaMismatch_ReturnsFailureWithSchemaMismatchKind()
+    {
+        var result = AiCitationValidator.SchemaMismatch("missing_answer");
+        result.IsValid.Should().BeFalse();
+        result.Failure!.Kind.Should().Be(FailureKind.SchemaMismatch);
+    }
+
+    // Documented v1 numeric-policy boundary (plan.md PR-A3 v4). Do NOT "fix"
+    // these without explicitly expanding the policy.
+
+    [Fact]
+    public void KnownFalsePositive_FourDigitYearWithoutDateContext_AcceptedWhenAlsoCited()
+    {
+        var result = AiCitationValidator.Validate(Build("In 2026 your balance was $2026.", (2026m, "USD", null)));
+        result.IsValid.Should().BeTrue();
+    }
+
+    [Fact]
+    public void KnownFalseNegative_SpelledOutNumeralNotCaught()
+    {
+        var result = AiCitationValidator.Validate(Build("Your balance is twelve thousand dollars.", (1m, "USD", null)));
+        result.IsValid.Should().BeTrue();
+    }
+
+    // Retirement-plan identifiers (401k, 401(k), 403b, 403(b), 457b, 457(b), 529)
+    // are digit-leading and would otherwise be canonicalized as numerics — worse,
+    // 401k/403b would scale-suffix as 401,000 / 403,000. These are stripped before
+    // numeric tokenization. (gpt-5.5 review finding, PR-A3.)
+
+    [Theory]
+    [InlineData("Your 401k balance is $100.")]
+    [InlineData("Your 401(k) balance is $100.")]
+    [InlineData("Your 403b balance is $100.")]
+    [InlineData("Your 403(b) balance is $100.")]
+    [InlineData("Your 457b balance is $100.")]
+    [InlineData("Your 457(b) balance is $100.")]
+    [InlineData("Your 529 plan balance is $100.")]
+    public void RetirementPlanIdentifiersExempt_ReturnsSuccessWhenOnlyDollarAmountCited(string answer)
+    {
+        var result = AiCitationValidator.Validate(Build(answer, (100m, "USD", null)));
+        result.IsValid.Should().BeTrue();
+    }
+
+    [Fact]
+    public void ScaleSuffix_StillCanonicalizes_AfterRetirementPlanExemption()
+    {
+        // Regression: ensure the retirement-plan strip didn't break $3M shorthand.
+        var result = AiCitationValidator.Validate(Build("Total assets $3M.", (3_000_000m, "USD", null)));
+        result.IsValid.Should().BeTrue();
+    }
+
+    [Fact]
+    public void RetirementPlanIdentifierExempt_DoesNotMaskUncitedDollarAmount()
+    {
+        // 401(k) is stripped, but the uncited "$500" must still fail.
+        var result = AiCitationValidator.Validate(Build("Your 401(k) balance is $500.", (100m, "USD", null)));
+        result.IsValid.Should().BeFalse();
+    }
+}

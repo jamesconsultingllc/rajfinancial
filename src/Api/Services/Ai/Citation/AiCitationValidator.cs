@@ -1,0 +1,259 @@
+using System.Globalization;
+using System.Text.RegularExpressions;
+using RajFinancial.Shared.Contracts.Ai;
+
+namespace RajFinancial.Api.Services.Ai.Citation;
+
+/// <summary>
+/// Pure numeric-coverage validator for <see cref="AiAnsweredQuestion"/> (B2 AC1, AB#649).
+/// </summary>
+/// <remarks>
+/// <para>
+/// <b>Policy v1.</b> Every numeric token in <see cref="AiAnsweredQuestion.Answer"/>
+/// must be present (within tolerance) as <see cref="AiCitation.Value"/> in
+/// <see cref="AiAnsweredQuestion.Citations"/>. Token canonicalization handles US-locale
+/// currency/thousands/percent/scale-suffix shorthand (<c>$1,234.56</c>, <c>12.5%</c>,
+/// <c>3M</c>). Tokens classified as date-like, ordinal, enumeration markers, or
+/// alphanumeric identifiers are exempt.
+/// </para>
+/// <para>
+/// <b>Known limitations (v1).</b> ASCII / US-locale only; no spelled-out numerals
+/// ("twelve thousand"); no fractions ("1/2"); no scientific notation; no Unicode
+/// minus or non-breaking space; no localized formats. Test sets prefixed
+/// <c>KnownFalsePositive_</c> / <c>KnownFalseNegative_</c> document the boundary;
+/// DO NOT "fix" them without expanding the policy. Linked to plan.md PR-A3 v4
+/// numeric policy v1.
+/// </para>
+/// <para>
+/// <b>PII guard.</b> <see cref="ValidationFailure"/> exposes only enum-shaped
+/// metadata (<see cref="FailureKind"/>, <see cref="TokenCategory"/>,
+/// <see cref="TokenLengthBucket"/>, low-cardinality <see cref="ValidationFailure.ReasonCode"/>).
+/// Raw token text, the answer body, and the question are NEVER surfaced — the
+/// architecture test in <c>AiSafetyInvariantsTests</c> enforces the logger
+/// template allowlist on EventId 8101.
+/// </para>
+/// </remarks>
+internal static class AiCitationValidator
+{
+    private const decimal AbsoluteTolerance = 0.005m;
+    private const decimal RelativeEpsilon = 0.000001m;
+
+    // Numeric token: optional sign, digits with optional grouping, optional decimal,
+    // optional percent, optional scale suffix. Currency symbol stripped before match.
+    private static readonly Regex NumericTokenPattern = new(
+        @"-?\d{1,3}(?:,\d{3})+(?:\.\d+)?|-?\d+(?:\.\d+)?",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+    private static readonly Regex IsoDatePattern = new(
+        @"\b\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2})?)?\b",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+    private static readonly Regex IdentifierPattern = new(
+        @"\b[A-Za-z][A-Za-z0-9]*\d+[A-Za-z0-9]*\b|\b[A-Za-z]+[0-9]+\b",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+    // US retirement-plan identifiers like 401k, 401(k), 403b, 403(b), 457b,
+    // 457(b), 529 — digit-leading so IdentifierPattern misses them. Without
+    // this, "Your 401(k) balance is $100" would canonicalize "401" via the
+    // 'k' scale-suffix as 401,000 and demand a citation. Stripped BEFORE
+    // numeric tokenization runs.
+    private static readonly Regex RetirementPlanPattern = new(
+        @"\b(?:401|403|457)\s*\(?[a-zA-Z]\)?|\b529\b",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+    // Ordinals (1st, 2nd) and enumeration markers ((1), 1. at line start).
+    private static readonly Regex OrdinalPattern = new(
+        @"\b\d+(?:st|nd|rd|th)\b",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
+
+    private static readonly Regex EnumerationPattern = new(
+        @"(?:^|\s)\(?\d+\)\.?(?=\s)|(?:^|\n)\s*\d+\.\s",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+    // Known v1 gap: bare 4-digit years (e.g., "in 2024 the rate was…") that are
+    // NOT preceded/followed by a month name fall through IsoDatePattern and are
+    // treated as numeric tokens requiring citation. See KnownFalsePositive_*
+    // tests in AiCitationValidatorTests. Expanding this requires a broader
+    // date-aware lexer; deferred to the v2 numeric policy.
+
+    public static ValidationResult Validate(AiAnsweredQuestion response)
+    {
+        ArgumentNullException.ThrowIfNull(response);
+
+        if (string.IsNullOrWhiteSpace(response.Answer))
+        {
+            return ValidationResult.Success;
+        }
+
+        var sanitized = StripExemptSpans(response.Answer);
+        var citationValues = response.Citations.Select(c => c.Value).ToArray();
+
+        foreach (Match match in NumericTokenPattern.Matches(sanitized))
+        {
+            if (!TryCanonicalize(sanitized, match, out var parsed, out var category))
+            {
+                continue;
+            }
+
+            if (!HasMatchingCitation(parsed, citationValues))
+            {
+                return ValidationResult.Reject(new ValidationFailure(
+                    FailureKind.UncitedNumeric,
+                    ReasonCode: "answer_numeric_not_in_citations",
+                    Category: category,
+                    LengthBucket: BucketOf(match.Length)));
+            }
+        }
+
+        return ValidationResult.Success;
+    }
+
+    public static ValidationResult MalformedJson(string reasonCode)
+        => ValidationResult.Reject(new ValidationFailure(
+            FailureKind.MalformedJson,
+            ReasonCode: reasonCode,
+            Category: TokenCategory.Unknown,
+            LengthBucket: TokenLengthBucket.Tiny));
+
+    public static ValidationResult SchemaMismatch(string reasonCode)
+        => ValidationResult.Reject(new ValidationFailure(
+            FailureKind.SchemaMismatch,
+            ReasonCode: reasonCode,
+            Category: TokenCategory.Unknown,
+            LengthBucket: TokenLengthBucket.Tiny));
+
+    private static string StripExemptSpans(string text)
+    {
+        var stripped = IsoDatePattern.Replace(text, " ");
+        stripped = OrdinalPattern.Replace(stripped, " ");
+        stripped = EnumerationPattern.Replace(stripped, " ");
+        stripped = RetirementPlanPattern.Replace(stripped, " ");
+        stripped = IdentifierPattern.Replace(stripped, " ");
+        return stripped;
+    }
+
+    private static bool TryCanonicalize(
+        string source,
+        Match match,
+        out decimal value,
+        out TokenCategory category)
+    {
+        var raw = match.Value;
+        var preceding = match.Index > 0 ? source[match.Index - 1] : ' ';
+        var following = match.Index + match.Length < source.Length
+            ? source[match.Index + match.Length]
+            : ' ';
+
+        category = TokenCategory.Integer;
+        var stripped = raw.Replace(",", string.Empty, StringComparison.Ordinal);
+
+        var multiplier = 1m;
+        if (following is 'K' or 'k')
+        {
+            multiplier = 1_000m;
+            category = TokenCategory.Decimal;
+        }
+        else if (following is 'M' or 'm')
+        {
+            multiplier = 1_000_000m;
+            category = TokenCategory.Decimal;
+        }
+        else if (following is 'B' or 'b')
+        {
+            multiplier = 1_000_000_000m;
+            category = TokenCategory.Decimal;
+        }
+        else if (following is 'T' or 't')
+        {
+            multiplier = 1_000_000_000_000m;
+            category = TokenCategory.Decimal;
+        }
+
+        if (preceding is '$' or '€' or '£')
+        {
+            category = TokenCategory.Currency;
+        }
+        else if (following == '%')
+        {
+            category = TokenCategory.Percent;
+        }
+        else if (raw.Contains('.', StringComparison.Ordinal))
+        {
+            category = TokenCategory.Decimal;
+        }
+
+        if (!decimal.TryParse(stripped, NumberStyles.Number, CultureInfo.InvariantCulture, out var parsed))
+        {
+            value = 0m;
+            category = TokenCategory.Unknown;
+            return false;
+        }
+
+        value = parsed * multiplier;
+        return true;
+    }
+
+    private static bool HasMatchingCitation(decimal candidate, decimal[] citationValues)
+    {
+        foreach (var cited in citationValues)
+        {
+            var diff = Math.Abs(candidate - cited);
+            var relative = Math.Abs(candidate) * RelativeEpsilon;
+            var tolerance = AbsoluteTolerance > relative ? AbsoluteTolerance : relative;
+            if (diff <= tolerance)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static TokenLengthBucket BucketOf(int length) => length switch
+    {
+        <= 2 => TokenLengthBucket.Tiny,
+        <= 4 => TokenLengthBucket.Short,
+        <= 8 => TokenLengthBucket.Medium,
+        _ => TokenLengthBucket.Long,
+    };
+}
+
+internal enum FailureKind
+{
+    Unknown = 0,
+    MalformedJson,
+    SchemaMismatch,
+    UncitedNumeric,
+}
+
+internal enum TokenCategory
+{
+    Unknown = 0,
+    Integer,
+    Decimal,
+    Currency,
+    Percent,
+    DateLike,
+    IdentifierLike,
+}
+
+internal enum TokenLengthBucket
+{
+    Tiny = 0,
+    Short,
+    Medium,
+    Long,
+}
+
+internal sealed record ValidationFailure(
+    FailureKind Kind,
+    string ReasonCode,
+    TokenCategory Category,
+    TokenLengthBucket LengthBucket);
+
+internal sealed record ValidationResult(bool IsValid, ValidationFailure? Failure)
+{
+    public static readonly ValidationResult Success = new(true, null);
+
+    public static ValidationResult Reject(ValidationFailure failure) => new(false, failure);
+}

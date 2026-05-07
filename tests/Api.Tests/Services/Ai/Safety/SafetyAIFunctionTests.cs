@@ -3,6 +3,7 @@ using FluentAssertions;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
+using RajFinancial.Api.Services.Ai;
 using RajFinancial.Api.Services.Ai.Safety;
 using RajFinancial.Api.Services.Ai.Tools;
 using RajFinancial.Shared.Contracts.Ai;
@@ -28,12 +29,15 @@ public class SafetyAIFunctionTests
     private static IServiceProvider BuildScopeServices(ClaimsPrincipal principal)
     {
         var services = new ServiceCollection();
-        services.AddScoped<IAiToolInvocationContext>(_ =>
+        var accessor = new AiRequestContextAccessor
         {
-            var ctx = new AiToolInvocationContext();
-            ctx.Populate(principal, CallerSubjectHash, requestActivity: null);
-            return ctx;
-        });
+            Current = new AiRequestContext(
+                principal,
+                CallerSubjectHash,
+                RequestActivity: null,
+                RequestScope: null!),
+        };
+        services.AddSingleton<IAiRequestContextAccessor>(accessor);
         return services.BuildServiceProvider();
     }
 

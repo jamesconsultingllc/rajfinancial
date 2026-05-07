@@ -1,0 +1,231 @@
+using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using Microsoft.Extensions.AI;
+using Microsoft.Extensions.Logging;
+using RajFinancial.Api.Services.Ai.Safety;
+using RajFinancial.Shared.Contracts.Ai;
+
+namespace RajFinancial.Api.Services.Ai.Citation;
+
+/// <summary>
+/// Delegating <see cref="IChatClient"/> decorator that enforces the numeric
+/// traceability invariant (B2 AB#649 AC1): every numeric token in the model's
+/// final answer MUST appear as a typed citation value in
+/// <see cref="AiAnsweredQuestion.Citations"/>. Validation runs unconditionally
+/// on every <c>GetResponseAsync</c> call regardless of structured-output mode;
+/// streaming is rejected fail-closed because partial deltas cannot be
+/// citation-validated (v3 blocker #5).
+/// </summary>
+/// <remarks>
+/// <para>
+/// <b>Composition order (load-bearing):</b> registered via
+/// <see cref="ChatClientBuilder.Use(Func{IChatClient, IChatClient})"/> AFTER
+/// <c>CapabilityEnforcingChatClient</c> and BEFORE
+/// <c>UseFunctionInvocation()</c>. Capability stays outermost so an
+/// invalid-(provider, model) request surfaces
+/// <see cref="AiSafetyErrorCodes.ProviderLacksStructuredOutput"/> instead of
+/// being masked by the streaming gate (v3 blocker #2).
+/// </para>
+/// <para>
+/// <b>Streaming:</b> <c>GetStreamingResponseAsync</c> is a synchronous wrapper
+/// that throws <see cref="AiSafetyInvariantViolationException"/> with
+/// <see cref="AiSafetyErrorCodes.StreamingNotSupported"/> BEFORE returning the
+/// underlying enumerable. Async-iterator semantics would defer the throw to
+/// the first <c>MoveNextAsync()</c>, breaking the fail-closed contract.
+/// </para>
+/// <para>
+/// <b>PII guard:</b> the validator returns enum-only failure metadata
+/// (<see cref="ValidationFailure"/>: <c>FailureKind</c>, low-cardinality
+/// <c>ReasonCode</c>, <c>Category</c>, <c>LengthBucket</c>). Raw response text
+/// is NEVER logged. Architecture tests assert the EventId 8101 logger
+/// template only references the allowlisted placeholder names.
+/// </para>
+/// <para>
+/// <b>Telemetry:</b> on rejection emits
+/// <see cref="AiSafetyTelemetry.CitationValidationFailed"/> and
+/// <see cref="AiSafetyTelemetry.BypassAttempt"/> tagged with
+/// <see cref="AiSafetyTelemetry.InvariantNumericTraceability"/>. EventId
+/// <c>8101</c> reserved for the rejection log entry. Per AGENTS.md telemetry
+/// hygiene, <c>ai.model</c> stays on activity tags only — never a metric label.
+/// </para>
+/// </remarks>
+internal sealed partial class CitationValidatingChatClient : DelegatingChatClient
+{
+    private static readonly JsonSerializerOptions DeserializeOptions = new(JsonSerializerDefaults.Web);
+
+    // Strips a single ```json ... ``` or ``` ... ``` fence from a model response.
+    // Some providers wrap structured JSON in markdown fences even when asked for raw JSON;
+    // without stripping, the otherwise-valid payload would be rejected as MalformedJson.
+    private static readonly Regex CodeFenceRegex = new(
+        @"^\s*```(?:json)?\s*\n?([\s\S]*?)\n?```\s*$",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+    private readonly AiProviderId _providerId;
+    private readonly IAiRequestContextAccessor _accessor;
+    private readonly ILogger<CitationValidatingChatClient> _logger;
+
+    public CitationValidatingChatClient(
+        IChatClient inner,
+        AiProviderId providerId,
+        IAiRequestContextAccessor accessor,
+        ILogger<CitationValidatingChatClient> logger)
+        : base(inner)
+    {
+        ArgumentNullException.ThrowIfNull(accessor);
+        ArgumentNullException.ThrowIfNull(logger);
+
+        _providerId = providerId;
+        _accessor = accessor;
+        _logger = logger;
+    }
+
+    public override async Task<ChatResponse> GetResponseAsync(
+        IEnumerable<ChatMessage> messages,
+        ChatOptions? options = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (IsBypassed(options))
+        {
+            return await base.GetResponseAsync(messages, options, cancellationToken).ConfigureAwait(false);
+        }
+
+        var response = await base.GetResponseAsync(messages, options, cancellationToken).ConfigureAwait(false);
+
+        ValidateOrThrow(response, options);
+
+        return response;
+    }
+
+    public override IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
+        IEnumerable<ChatMessage> messages,
+        ChatOptions? options = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (IsBypassed(options))
+        {
+            return base.GetStreamingResponseAsync(messages, options, cancellationToken);
+        }
+
+        RejectStreaming(options);
+        throw new InvalidOperationException("Unreachable.");
+    }
+
+    private static bool IsBypassed(ChatOptions? options)
+    {
+        return options?.AdditionalProperties is { } props
+            && props.TryGetValue(AiSafetyErrorCodes.BypassCitationValidationKey, out var value)
+            && value is bool flag
+            && flag;
+    }
+
+    [DoesNotReturn]
+    private void RejectStreaming(ChatOptions? options)
+    {
+        using var activity = AiSafetyTelemetry.ActivitySource.StartActivity(
+            AiSafetyTelemetry.SpanValidateResponse,
+            ActivityKind.Internal);
+        activity?.SetTag(AiSafetyTelemetry.TagProviderKey, _providerId.ToString());
+        activity?.SetTag(AiSafetyTelemetry.TagSafetyInvariant, AiSafetyTelemetry.InvariantNumericTraceability);
+        activity?.SetTag(AiSafetyTelemetry.TagOutcome, AiSafetyTelemetry.OutcomeReject);
+        activity?.SetTag(AiSafetyTelemetry.TagAiModel, options?.ModelId);
+
+        AiSafetyTelemetry.BypassAttempt.Add(
+            1,
+            new KeyValuePair<string, object?>(
+                AiSafetyTelemetry.TagSafetyInvariant,
+                AiSafetyTelemetry.InvariantNumericTraceability),
+            new KeyValuePair<string, object?>(AiSafetyTelemetry.TagProviderKey, _providerId.ToString()));
+
+        LogStreamingRejected(_providerId);
+
+        throw new AiSafetyInvariantViolationException(
+            AiSafetyErrorCodes.StreamingNotSupported,
+            "Streaming chat responses cannot be citation-validated. Use GetResponseAsync instead.");
+    }
+
+    private void ValidateOrThrow(ChatResponse response, ChatOptions? options)
+    {
+        using var activity = AiSafetyTelemetry.ActivitySource.StartActivity(
+            AiSafetyTelemetry.SpanValidateResponse,
+            ActivityKind.Internal);
+        activity?.SetTag(AiSafetyTelemetry.TagProviderKey, _providerId.ToString());
+        activity?.SetTag(AiSafetyTelemetry.TagSafetyInvariant, AiSafetyTelemetry.InvariantNumericTraceability);
+        activity?.SetTag(AiSafetyTelemetry.TagAiModel, options?.ModelId);
+
+        var text = response.Text;
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            FailValidation(activity, AiCitationValidator.SchemaMismatch("empty_response"));
+            return;
+        }
+
+        var payload = StripCodeFence(text);
+
+        AiAnsweredQuestion? parsed;
+        try
+        {
+            parsed = JsonSerializer.Deserialize<AiAnsweredQuestion>(payload, DeserializeOptions);
+        }
+        catch (JsonException)
+        {
+            FailValidation(activity, AiCitationValidator.MalformedJson("invalid_json"));
+            return;
+        }
+
+        if (parsed is null)
+        {
+            FailValidation(activity, AiCitationValidator.SchemaMismatch("null_payload"));
+            return;
+        }
+
+        var result = AiCitationValidator.Validate(parsed);
+        if (result.IsValid)
+        {
+            activity?.SetTag(AiSafetyTelemetry.TagOutcome, AiSafetyTelemetry.OutcomeAllow);
+            return;
+        }
+
+        FailValidation(activity, result);
+    }
+
+    private void FailValidation(Activity? activity, ValidationResult result)
+    {
+        var failure = result.Failure!;
+        activity?.SetTag(AiSafetyTelemetry.TagOutcome, AiSafetyTelemetry.OutcomeReject);
+
+        AiSafetyTelemetry.CitationValidationFailed.Add(
+            1,
+            new KeyValuePair<string, object?>(AiSafetyTelemetry.TagProviderKey, _providerId.ToString()),
+            new KeyValuePair<string, object?>(
+                AiSafetyTelemetry.TagSafetyInvariant,
+                AiSafetyTelemetry.InvariantNumericTraceability));
+
+        AiSafetyTelemetry.BypassAttempt.Add(
+            1,
+            new KeyValuePair<string, object?>(
+                AiSafetyTelemetry.TagSafetyInvariant,
+                AiSafetyTelemetry.InvariantNumericTraceability),
+            new KeyValuePair<string, object?>(AiSafetyTelemetry.TagProviderKey, _providerId.ToString()));
+
+        var callerHash = _accessor.Current?.CallerSubjectHash;
+        LogCitationValidationFailed(
+            _providerId,
+            failure.Kind,
+            failure.ReasonCode,
+            failure.Category,
+            failure.LengthBucket,
+            callerHash);
+
+        throw new AiSafetyInvariantViolationException(
+            AiSafetyErrorCodes.CitationValidationFailed,
+            $"Response failed citation validation: kind={failure.Kind} reason={failure.ReasonCode}.");
+    }
+
+    private static string StripCodeFence(string text)
+    {
+        var match = CodeFenceRegex.Match(text);
+        return match.Success ? match.Groups[1].Value : text;
+    }
+}
