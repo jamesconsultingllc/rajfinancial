@@ -180,6 +180,7 @@ internal sealed partial class ChatClientFactory : IChatClientFactory, IDisposabl
                 inner,
                 id,
                 _requestContextAccessor,
+                providerOptions.Model,
                 _loggerFactory.CreateLogger<CitationValidatingChatClient>()));
 
         // FunctionInvokingChatClient stays registry-gated — no point

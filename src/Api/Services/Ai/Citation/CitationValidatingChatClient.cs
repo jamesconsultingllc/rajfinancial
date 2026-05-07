@@ -69,22 +69,36 @@ internal sealed partial class CitationValidatingChatClient : DelegatingChatClien
 
     private readonly AiProviderId _providerId;
     private readonly IAiRequestContextAccessor _accessor;
+    private readonly string _configuredDefaultModel;
     private readonly ILogger<CitationValidatingChatClient> _logger;
 
     public CitationValidatingChatClient(
         IChatClient inner,
         AiProviderId providerId,
         IAiRequestContextAccessor accessor,
+        string configuredDefaultModel,
         ILogger<CitationValidatingChatClient> logger)
         : base(inner)
     {
         ArgumentNullException.ThrowIfNull(accessor);
+        ArgumentException.ThrowIfNullOrWhiteSpace(configuredDefaultModel);
         ArgumentNullException.ThrowIfNull(logger);
 
         _providerId = providerId;
         _accessor = accessor;
+        _configuredDefaultModel = configuredDefaultModel;
         _logger = logger;
     }
+
+    // Round-12: provider adapters (e.g. AnthropicChatClientProvider) inject
+    // their default ModelId via .ConfigureOptions(...) AFTER outer decorators
+    // run, so options?.ModelId is frequently null at this layer. Falling
+    // back to the configured default keeps `ai.model` activity tags useful
+    // for tracing — mirrors CapabilityEnforcingChatClient.EnforceCapability.
+    private string ResolveModelTag(ChatOptions? options) =>
+        !string.IsNullOrWhiteSpace(options?.ModelId)
+            ? options.ModelId
+            : _configuredDefaultModel;
 
     public override async Task<ChatResponse> GetResponseAsync(
         IEnumerable<ChatMessage> messages,
@@ -138,7 +152,7 @@ internal sealed partial class CitationValidatingChatClient : DelegatingChatClien
         activity?.SetTag(AiSafetyTelemetry.TagProviderKey, _providerId.ToString());
         activity?.SetTag(AiSafetyTelemetry.TagSafetyInvariant, AiSafetyTelemetry.InvariantNumericTraceability);
         activity?.SetTag(AiSafetyTelemetry.TagOutcome, AiSafetyTelemetry.OutcomeReject);
-        activity?.SetTag(AiSafetyTelemetry.TagAiModel, options?.ModelId);
+        activity?.SetTag(AiSafetyTelemetry.TagAiModel, ResolveModelTag(options));
 
         AiSafetyTelemetry.StreamingRejected.Add(
             1,
@@ -161,7 +175,7 @@ internal sealed partial class CitationValidatingChatClient : DelegatingChatClien
             ActivityKind.Internal);
         activity?.SetTag(AiSafetyTelemetry.TagProviderKey, _providerId.ToString());
         activity?.SetTag(AiSafetyTelemetry.TagSafetyInvariant, AiSafetyTelemetry.InvariantNumericTraceability);
-        activity?.SetTag(AiSafetyTelemetry.TagAiModel, options?.ModelId);
+        activity?.SetTag(AiSafetyTelemetry.TagAiModel, ResolveModelTag(options));
 
         var text = response.Text;
         if (string.IsNullOrWhiteSpace(text))

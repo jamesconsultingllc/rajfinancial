@@ -134,14 +134,18 @@ public class CitationValidatingChatClientTests
         }
     }
 
+    private const string DefaultModelForTests = "claude-sonnet-4-5-20250929";
+
     private static CitationValidatingChatClient Decorator(
         IChatClient inner,
         IAiRequestContextAccessor? accessor = null,
-        ILogger<CitationValidatingChatClient>? logger = null) =>
+        ILogger<CitationValidatingChatClient>? logger = null,
+        string? configuredDefaultModel = null) =>
         new(
             inner,
             AiProviderId.Anthropic,
             accessor ?? new StubAccessor(),
+            configuredDefaultModel ?? DefaultModelForTests,
             logger ?? NullLogger<CitationValidatingChatClient>.Instance);
 
     private static string ValidPayload()
@@ -418,6 +422,7 @@ public class CitationValidatingChatClientTests
             new StubChatClient(),
             AiProviderId.Anthropic,
             accessor: null!,
+            DefaultModelForTests,
             NullLogger<CitationValidatingChatClient>.Instance);
 
         act.Should().Throw<ArgumentNullException>();
@@ -430,9 +435,29 @@ public class CitationValidatingChatClientTests
             new StubChatClient(),
             AiProviderId.Anthropic,
             new StubAccessor(),
+            DefaultModelForTests,
             logger: null!);
 
         act.Should().Throw<ArgumentNullException>();
+    }
+
+    // Round-12 regression guard: empty/whitespace defaults are rejected so a
+    // misconfigured pipeline cannot silently fall back to the empty string
+    // for the `ai.model` activity tag.
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void Ctor_with_blank_default_model_throws(string? defaultModel)
+    {
+        Action act = () => _ = new CitationValidatingChatClient(
+            new StubChatClient(),
+            AiProviderId.Anthropic,
+            new StubAccessor(),
+            defaultModel!,
+            NullLogger<CitationValidatingChatClient>.Instance);
+
+        act.Should().Throw<ArgumentException>();
     }
 
     // ---- NEW: Bypass mechanism (Option B sentinel flag) ----

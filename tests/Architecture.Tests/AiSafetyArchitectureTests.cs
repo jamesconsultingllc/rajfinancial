@@ -84,7 +84,12 @@ public class AiSafetyArchitectureTests
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
     private static readonly Regex PlaceholderRegex = new(
-        @"\{(?<name>[A-Za-z_][A-Za-z0-9_]*)(?::[^}]*)?\}",
+        // M.E.Logging template grammar (round-13 hardening): the name may be
+        // followed by an OPTIONAL alignment specifier (`,N` or `,-N`) and an
+        // OPTIONAL format specifier (`:format`). Without the alignment branch,
+        // a contributor could smuggle a forbidden placeholder past the
+        // allowlist by writing `{Question,10}` or `{Answer,-20:trim}`.
+        @"\{(?<name>[A-Za-z_][A-Za-z0-9_]*)(?:,-?\d+)?(?::[^}]*)?\}",
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
     [Fact]
@@ -593,5 +598,22 @@ public class AiSafetyArchitectureTests
 
         stripped.Count(ch => ch == '\n').Should().Be(4,
             "violation messages reference source line numbers — newlines must survive");
+    }
+
+    // Round-12: explicit self-test for PlaceholderRegex's grammar coverage so a
+    // future simplification of the pattern can't silently drop alignment
+    // support and re-open the `{Question,10}` bypass that round-13 closed.
+    [Theory]
+    [InlineData("{Foo}", "Foo")]
+    [InlineData("{Foo:G}", "Foo")]
+    [InlineData("{Foo,10}", "Foo")]
+    [InlineData("{Foo,-10}", "Foo")]
+    [InlineData("{Foo,10:G}", "Foo")]
+    [InlineData("{Foo,-10:N2}", "Foo")]
+    public void PlaceholderRegex_RecognizesAlignmentAndFormat(string template, string expected)
+    {
+        var match = PlaceholderRegex.Match(template);
+        match.Success.Should().BeTrue($"M.E.Logging accepts `{template}` and the allowlist scan must too");
+        match.Groups["name"].Value.Should().Be(expected);
     }
 }
