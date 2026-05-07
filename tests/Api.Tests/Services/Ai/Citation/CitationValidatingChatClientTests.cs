@@ -356,6 +356,47 @@ public class CitationValidatingChatClientTests
             && t.Value == AiSafetyTelemetry.InvariantNumericTraceability);
     }
 
+    // Round-12: ai.model must fall back to the configured default when
+    // ChatOptions.ModelId is null. Provider adapters apply ModelId via
+    // .ConfigureOptions(...) AFTER outer decorators run, so without this
+    // fallback the activity tag would be null on most real requests.
+    [Fact]
+    public async Task Validation_failure_tags_ai_model_using_configured_default_when_options_modelid_null()
+    {
+        using var activities = new CapturingActivityListener();
+        var inner = new StubChatClient { ResponseText = "{not json" };
+        const string ConfiguredDefault = "claude-test-model-9999";
+        var sut = Decorator(inner, configuredDefaultModel: ConfiguredDefault);
+
+        // ChatOptions intentionally omitted so options?.ModelId is null.
+        await FluentActions.Awaiting(() => sut.GetResponseAsync([]))
+            .Should().ThrowAsync<AiSafetyInvariantViolationException>();
+
+        var span = activities.Activities.First(a =>
+            a.OperationName == AiSafetyTelemetry.SpanValidateResponse);
+        span.Tags.Should().Contain(t =>
+            t.Key == AiSafetyTelemetry.TagAiModel
+            && t.Value as string == ConfiguredDefault);
+    }
+
+    [Fact]
+    public async Task Validation_failure_tags_ai_model_using_options_when_set()
+    {
+        using var activities = new CapturingActivityListener();
+        var inner = new StubChatClient { ResponseText = "{not json" };
+        var sut = Decorator(inner, configuredDefaultModel: "unused-default");
+
+        var options = new ChatOptions { ModelId = "explicit-override-model" };
+        await FluentActions.Awaiting(() => sut.GetResponseAsync([], options))
+            .Should().ThrowAsync<AiSafetyInvariantViolationException>();
+
+        var span = activities.Activities.First(a =>
+            a.OperationName == AiSafetyTelemetry.SpanValidateResponse);
+        span.Tags.Should().Contain(t =>
+            t.Key == AiSafetyTelemetry.TagAiModel
+            && t.Value as string == "explicit-override-model");
+    }
+
     // ---- Case 8: dedicated counter incremented on rejection ----
 
     [Fact]
