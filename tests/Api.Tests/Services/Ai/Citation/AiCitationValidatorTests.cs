@@ -280,9 +280,15 @@ public class AiCitationValidatorTests
     // Round-8: "$ 529 plan" (currency symbol + whitespace) must NOT be
     // exempt as a retirement-plan token — the currency-symbol-then-space
     // form is real code/UI shorthand for monetary values that still need
-    // citation. The lookbehind on RetirementPlanPattern now blocks both
-    // `[$€£]` immediately preceding 529 and `[$€£]\s` (one whitespace).
-    [InlineData("Your $ 529 fee is on top of $100.")]
+    // citation. Round-10: the guard is a programmatic backward-scan over
+    // any whitespace run (no longer a fixed-width regex lookbehind), so
+    // multi-whitespace and tab variants are all blocked.
+    [InlineData("Your $ 529 plan fee is on top of $100.")]
+    [InlineData("Your $  529 plan fee is on top of $100.")]   // two spaces
+    [InlineData("Your $   529 plan fee is on top of $100.")]  // three spaces
+    [InlineData("Your $\t529 plan fee is on top of $100.")]  // tab
+    [InlineData("Your $\u00a0529 plan fee is on top of $100.")] // NBSP
+    [InlineData("Your $ \t 529 plan fee is on top of $100.")] // mixed
     public void CurrencyPrefixedSpace529_NotExempt_RequiresOwnCitation(string answer)
     {
         var result = AiCitationValidator.Validate(Build(answer, (100m, "USD", null)));

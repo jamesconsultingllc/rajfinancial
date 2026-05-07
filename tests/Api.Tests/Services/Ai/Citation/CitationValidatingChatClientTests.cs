@@ -225,6 +225,48 @@ public class CitationValidatingChatClientTests
             .Should().ThrowAsync<AiSafetyInvariantViolationException>();
     }
 
+    // Round-10: deserialize success doesn't guarantee a usable shape — a JSON
+    // payload with an explicitly null/empty Answer, null/empty Question, or
+    // null Citations sails past System.Text.Json's `required` enforcement.
+    // Each of these is a SchemaMismatch and must fail-closed BEFORE handing
+    // the parsed object to AiCitationValidator.
+    [Theory]
+    [InlineData("{\"Answer\":null,\"Question\":\"Q\",\"Citations\":[]}")]
+    [InlineData("{\"Answer\":\"\",\"Question\":\"Q\",\"Citations\":[]}")]
+    [InlineData("{\"Answer\":\"   \",\"Question\":\"Q\",\"Citations\":[]}")]
+    public async Task GetResponseAsync_with_missing_answer_throws_schema_mismatch(string payload)
+    {
+        var inner = new StubChatClient { ResponseText = payload };
+        var sut = Decorator(inner);
+
+        await FluentActions.Invoking(() => sut.GetResponseAsync([]))
+            .Should().ThrowAsync<AiSafetyInvariantViolationException>();
+    }
+
+    [Theory]
+    [InlineData("{\"Answer\":\"A\",\"Question\":null,\"Citations\":[]}")]
+    [InlineData("{\"Answer\":\"A\",\"Question\":\"\",\"Citations\":[]}")]
+    [InlineData("{\"Answer\":\"A\",\"Question\":\"   \",\"Citations\":[]}")]
+    public async Task GetResponseAsync_with_missing_question_throws_schema_mismatch(string payload)
+    {
+        var inner = new StubChatClient { ResponseText = payload };
+        var sut = Decorator(inner);
+
+        await FluentActions.Invoking(() => sut.GetResponseAsync([]))
+            .Should().ThrowAsync<AiSafetyInvariantViolationException>();
+    }
+
+    [Fact]
+    public async Task GetResponseAsync_with_null_citations_throws_schema_mismatch()
+    {
+        const string payload = "{\"Answer\":\"A\",\"Question\":\"Q\",\"Citations\":null}";
+        var inner = new StubChatClient { ResponseText = payload };
+        var sut = Decorator(inner);
+
+        await FluentActions.Invoking(() => sut.GetResponseAsync([]))
+            .Should().ThrowAsync<AiSafetyInvariantViolationException>();
+    }
+
     // ---- Case 5: uncited numeric ----
 
     [Fact]

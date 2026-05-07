@@ -74,10 +74,12 @@ internal static class AiCitationValidator
     // also too eager — it would strip `$529` or a count of `529 widgets` and
     // silently bypass citation enforcement. We now require the literal 529 to
     // be followed by a retirement-plan context word (`plan` / `account` /
-    // `college`, optional possessive 's), and we forbid an immediately
-    // preceding currency symbol so `$529` still tokenizes as currency.
+    // `college`, optional possessive 's), and the currency-prefix guard runs
+    // as a programmatic backward-scan in StripExemptSpans (round-10) so it
+    // catches multi-whitespace and tab variants like `$  529 plan` and
+    // `$\t529 plan` that fixed-width regex lookbehinds could not.
     private static readonly Regex RetirementPlanPattern = new(
-        @"\b401\s*\(?k\)?\b|\b(?:403|457)\s*\(?b\)?\b|(?<![\$€£])(?<![\$€£]\s)\b529\b(?=\s+(?:plan|account|college)\b)",
+        @"\b401\s*\(?k\)?\b|\b(?:403|457)\s*\(?b\)?\b|\b529\b(?=\s+(?:plan|account|college)\b)",
         RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
 
     // Ordinals (1st, 2nd) and enumeration markers ((1), 1. at line start).
@@ -146,9 +148,56 @@ internal static class AiCitationValidator
         var stripped = IsoDatePattern.Replace(text, " ");
         stripped = OrdinalPattern.Replace(stripped, " ");
         stripped = EnumerationPattern.Replace(stripped, " ");
-        stripped = RetirementPlanPattern.Replace(stripped, " ");
+        // Round-10: replace the fixed-width `(?<![$€£])(?<![$€£]\s)` lookbehinds
+        // on the 529 branch with a programmatic guard that walks back over
+        // ANY run of whitespace (including tabs) before checking for a
+        // currency symbol. The previous lookbehinds only handled 0 or 1
+        // preceding whitespace char, so `$  529 plan` (two spaces) and
+        // `$\t529 plan` would silently slip through and exempt the 529 from
+        // citation enforcement. The match evaluator returns the original
+        // matched text (preserving the token for the numeric pass) when a
+        // currency-prefix is detected, and the exemption sentinel space
+        // otherwise.
+        stripped = RetirementPlanPattern.Replace(stripped, match =>
+        {
+            // Only the 529 branch needs the runtime guard — 401k/403b/457b
+            // are digit-leading-but-letter-anchored and never collide with
+            // currency. Detect the 529 branch by its first three chars.
+            if (match.Length >= 3 && match.Value[0] == '5' && match.Value[1] == '2' && match.Value[2] == '9')
+            {
+                if (HasImmediateCurrencyPrefix(stripped, match.Index))
+                {
+                    // Currency-prefixed — do NOT strip; let the numeric pass
+                    // tokenize 529 as a regular currency value requiring a
+                    // citation.
+                    return match.Value;
+                }
+            }
+            return " ";
+        });
         stripped = IdentifierPattern.Replace(stripped, " ");
         return stripped;
+    }
+
+    /// <summary>
+    /// Round-10: walk backwards from <paramref name="index"/> over ASCII +
+    /// Unicode whitespace (spaces, tabs, NBSP, etc.) and return <c>true</c>
+    /// if the first non-whitespace character is a currency symbol
+    /// (<c>$</c>/<c>€</c>/<c>£</c>). Replaces the earlier fixed-width regex
+    /// lookbehinds that only handled 0 or 1 preceding whitespace char.
+    /// </summary>
+    private static bool HasImmediateCurrencyPrefix(string source, int index)
+    {
+        var i = index - 1;
+        while (i >= 0 && char.IsWhiteSpace(source[i]))
+        {
+            i--;
+        }
+        if (i < 0)
+        {
+            return false;
+        }
+        return source[i] is '$' or '€' or '£';
     }
 
     private static bool TryCanonicalize(

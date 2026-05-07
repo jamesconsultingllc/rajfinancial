@@ -189,6 +189,33 @@ internal sealed partial class CitationValidatingChatClient : DelegatingChatClien
             return;
         }
 
+        // Round-10: System.Text.Json's `required` enforcement only catches
+        // a property that is *absent* from the JSON — a property explicitly
+        // serialised as `null` (e.g. `"Answer": null`) or an empty string
+        // (`"Answer": ""`) sails through deserialization. AiCitationValidator
+        // currently treats a null/empty Answer as Success (no numerics to
+        // check), which would let a model return `{"Answer":null,"Citations":[]}`
+        // and pass safety. Explicitly fail-closed here on the missing-shape
+        // cases before delegating to the numeric validator. Citations being
+        // null is also a contract violation — the property has a default of
+        // `[]` for in-process construction, but a JSON payload with
+        // `"Citations": null` overrides that to a real null.
+        if (string.IsNullOrWhiteSpace(parsed.Answer))
+        {
+            FailValidation(activity, AiCitationValidator.SchemaMismatch("missing_answer"));
+            return;
+        }
+        if (string.IsNullOrWhiteSpace(parsed.Question))
+        {
+            FailValidation(activity, AiCitationValidator.SchemaMismatch("missing_question"));
+            return;
+        }
+        if (parsed.Citations is null)
+        {
+            FailValidation(activity, AiCitationValidator.SchemaMismatch("null_citations"));
+            return;
+        }
+
         var result = AiCitationValidator.Validate(parsed);
         if (result.IsValid)
         {
