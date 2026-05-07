@@ -19,15 +19,18 @@ namespace RajFinancial.Api.Services.Ai.Citation;
 /// <para>
 /// <b>Known limitations (v1).</b> ASCII / US-locale only; no spelled-out numerals
 /// ("twelve thousand"); no fractions ("1/2"); no scientific notation; no Unicode
-/// minus or non-breaking space; no localized formats; <b>no range syntax</b>
+/// minus; no localized formats; <b>no range syntax</b>
 /// ("$1–2M" / "1-2k" tokenize as separate endpoints — only the second endpoint
 /// receives the scale suffix; both must be cited individually. Round-9:
 /// currency context now propagates across the range so the second endpoint
 /// inherits the leading $/€/£ for unit-compatibility, but each endpoint is
-/// still validated as its own token). Test sets
-/// prefixed <c>KnownFalsePositive_</c> / <c>KnownFalseNegative_</c> document the
-/// boundary; DO NOT "fix" them without expanding the policy. Linked to plan.md
-/// PR-A3 v4 numeric policy v1.
+/// still validated as its own token). Round-10/16/17: NBSP and arbitrary
+/// whitespace runs (tabs, multi-space, NBSP) ARE supported between a currency
+/// symbol and the digits it qualifies (\$\u00a01,234, \$\t1-2M) via
+/// <c>HasImmediateCurrencyPrefix</c> + <c>CurrencyRangePrefixPattern</c>'s
+/// <c>\s*</c> tolerance. Test sets prefixed <c>KnownFalsePositive_</c> /
+/// <c>KnownFalseNegative_</c> document the boundary; DO NOT "fix" them without
+/// expanding the policy. Linked to plan.md PR-A3 v4 numeric policy v1.
 /// </para>
 /// <para>
 /// <b>PII guard.</b> <see cref="ValidationFailure"/> exposes only enum-shaped
