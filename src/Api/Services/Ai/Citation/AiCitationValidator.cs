@@ -206,6 +206,29 @@ internal static class AiCitationValidator
     }
 
     /// <summary>
+    /// Round-21: returns <c>true</c> when the digit at <paramref name="index"/>
+    /// is part of a negative-currency form (<c>-$100</c>, <c>-$ 100</c>,
+    /// <c>-$\t100</c>, <c>-€\u00a050</c>). Walks back over any whitespace
+    /// run to the currency symbol, then checks for a leading <c>-</c>
+    /// immediately before the symbol. Whitespace tolerance mirrors
+    /// <see cref="HasImmediateCurrencyPrefix"/> so the negative-form gate
+    /// stays consistent with the currency-context detector.
+    /// </summary>
+    private static bool HasNegativeCurrencyPrefix(string source, int index)
+    {
+        var i = index - 1;
+        while (i >= 0 && char.IsWhiteSpace(source[i]))
+        {
+            i--;
+        }
+        if (i < 0 || source[i] is not ('$' or '€' or '£'))
+        {
+            return false;
+        }
+        return i >= 1 && source[i - 1] == '-';
+    }
+
+    /// <summary>
     /// Returns <c>true</c> when the leading <c>-</c> that <see cref="NumericTokenPattern"/>
     /// greedily consumed for the current match is actually a range separator,
     /// not a real numeric sign. Round-11 widened the criterion: in addition to
@@ -284,18 +307,19 @@ internal static class AiCitationValidator
             stripped = stripped.Substring(1);
         }
 
-        // Detect a negative-currency form like "-$100" / "-€50". The numeric
-        // regex doesn't capture the leading '-' across a currency symbol, so
-        // we sniff source[match.Index - 2] for it. Sign detection is gated on
-        // a currency symbol immediately before the digit (not on a hyphen the
-        // regex already consumed) so we don't accidentally negate range or
-        // enumeration forms like "5-10".
+        // Detect a negative-currency form like "-$100" / "-€50" / "-$ 100".
+        // Round-21: previously this required the '-' to be exactly two chars
+        // before the digit, which broke when whitespace appeared between the
+        // currency symbol and the digits (`-$ 100`, `-$\t100`). Use the same
+        // whitespace-tolerant backward scan as HasImmediateCurrencyPrefix —
+        // walk back over whitespace to the currency symbol, then check for a
+        // preceding '-'. Sign detection is still gated on a currency symbol
+        // (not on a hyphen the regex already consumed as a range separator)
+        // so enumeration forms like "5-10" or `1-2M` aren't negated.
         var isNegativeCurrency =
             !rawStartsWithMinus
             && category == TokenCategory.Currency
-            && match.Index >= 2
-            && source[match.Index - 2] == '-'
-            && source[match.Index - 1] is '$' or '€' or '£';
+            && HasNegativeCurrencyPrefix(source, digitIndex);
 
         if (!decimal.TryParse(stripped, NumberStyles.Number, CultureInfo.InvariantCulture, out var parsed))
         {

@@ -251,6 +251,40 @@ public class AiCitationValidatorTests
     }
 
     [Theory]
+    // Round-21: negative-currency detection must tolerate the same
+    // whitespace runs between the symbol and digits that round-16 added
+    // for positive-currency context (`-\$ 100`, `-\$\t100`, `-\$\u00a0100`,
+    // `-\$  1234`). Otherwise `-\$ 100` classifies as Currency but the
+    // `-` is not consumed, so it could match a +100 citation.
+    [InlineData("Your loss was -$ 100.")]
+    [InlineData("Your loss was -$  100.")]
+    [InlineData("Your loss was -$\t100.")]
+    [InlineData("Your loss was -$\u00a0100.")]
+    [InlineData("Your loss was -€ 50.")]
+    public void NegativeCurrencyWithWhitespace_MatchedAgainstNegativeCitation_IsValid(string answer)
+    {
+        var citationValue = answer.Contains('€') ? -50m : -100m;
+        var citationCurrency = answer.Contains('€') ? "EUR" : "USD";
+        var result = AiCitationValidator.Validate(Build(answer, (citationValue, citationCurrency, null)));
+        result.IsValid.Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData("Your loss was -$ 100.")]
+    [InlineData("Your loss was -$\t100.")]
+    [InlineData("Your loss was -$\u00a0100.")]
+    public void NegativeCurrencyWithWhitespace_DoesNotMatchPositiveCitation(string answer)
+    {
+        // Mirror NegativeCurrency_DoesNotMatchAgainstPositiveCitation for
+        // the whitespace-tolerant forms: a -$100 token must NOT be silently
+        // accepted by a +100 citation regardless of how much whitespace
+        // sits between the '-$' and the digits.
+        var result = AiCitationValidator.Validate(Build(answer, (100m, "USD", null)));
+        result.IsValid.Should().BeFalse();
+        result.Failure!.Kind.Should().Be(FailureKind.UncitedNumeric);
+    }
+
+    [Theory]
     // Round-6 regression: bare \b529\b previously stripped any "529" —
     // including `$529` as currency or `529` as a count. Now the exemption
     // requires a following plan-context word, and a leading currency symbol
