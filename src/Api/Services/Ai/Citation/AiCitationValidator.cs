@@ -21,7 +21,10 @@ namespace RajFinancial.Api.Services.Ai.Citation;
 /// ("twelve thousand"); no fractions ("1/2"); no scientific notation; no Unicode
 /// minus or non-breaking space; no localized formats; <b>no range syntax</b>
 /// ("$1–2M" / "1-2k" tokenize as separate endpoints — only the second endpoint
-/// receives the scale suffix; both must be cited individually). Test sets
+/// receives the scale suffix; both must be cited individually. Round-9:
+/// currency context now propagates across the range so the second endpoint
+/// inherits the leading $/€/£ for unit-compatibility, but each endpoint is
+/// still validated as its own token). Test sets
 /// prefixed <c>KnownFalsePositive_</c> / <c>KnownFalseNegative_</c> document the
 /// boundary; DO NOT "fix" them without expanding the policy. Linked to plan.md
 /// PR-A3 v4 numeric policy v1.
@@ -40,8 +43,10 @@ internal static class AiCitationValidator
     private const decimal AbsoluteTolerance = 0.005m;
     private const decimal RelativeEpsilon = 0.000001m;
 
-    // Numeric token: optional sign, digits with optional grouping, optional decimal,
-    // optional percent, optional scale suffix. Currency symbol stripped before match.
+    // Numeric token: optional sign, digits with optional grouping, optional
+    // decimal, optional percent. Currency symbols and scale suffixes (k/m/b/t)
+    // are NOT in this pattern — they're inferred from the surrounding context
+    // (preceding char $/€/£ + currency-range scan) in TryCanonicalize.
     private static readonly Regex NumericTokenPattern = new(
         @"-?\d{1,3}(?:,\d{3})+(?:\.\d+)?|-?\d+(?:\.\d+)?",
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
@@ -153,25 +158,49 @@ internal static class AiCitationValidator
         out TokenCategory category)
     {
         var raw = match.Value;
-        var preceding = match.Index > 0 ? source[match.Index - 1] : ' ';
+        // Round-9: when the numeric regex's optional `-?` greedily consumed a
+        // range-separator hyphen (e.g. "$1-2M" tokenizes as `1` then `-2`),
+        // we must look up currency context from the DIGIT position, not the
+        // sign position, and strip the consumed `-` from the value so it
+        // isn't interpreted as negation. The negative-currency detector
+        // below still handles real negative forms like "-$100".
+        var rawStartsWithMinus = raw.Length > 0 && raw[0] == '-';
+        var digitIndex = rawStartsWithMinus ? match.Index + 1 : match.Index;
+        var preceding = digitIndex > 0 ? source[digitIndex - 1] : ' ';
         var following = match.Index + match.Length < source.Length
             ? source[match.Index + match.Length]
             : ' ';
 
         var stripped = raw.Replace(",", string.Empty, StringComparison.Ordinal);
         var multiplier = ResolveScaleMultiplier(following, out var scaleSetsDecimal);
-        category = ClassifyCategory(raw, preceding, following, scaleSetsDecimal);
+        var hasCurrencyContext = preceding is '$' or '€' or '£'
+            || HasCurrencyRangeContext(source, digitIndex);
+        category = ClassifyCategory(raw, hasCurrencyContext, following, scaleSetsDecimal);
+
+        // If the leading `-` was actually a range separator (we now have
+        // currency context via the lookback), drop it before parsing so the
+        // endpoint canonicalizes to its positive value.
+        var consumedHyphenIsRangeSeparator =
+            rawStartsWithMinus
+            && hasCurrencyContext
+            && preceding is not '$' and not '€' and not '£';
+        if (consumedHyphenIsRangeSeparator)
+        {
+            stripped = stripped.Substring(1);
+        }
 
         // Detect a negative-currency form like "-$100" / "-€50". The numeric
-        // regex doesn't capture the leading '-', so without this we'd canonicalize
-        // "-$100" as +100 and accept it against a citation of $100 (or vice
-        // versa). Sign detection is gated on a currency symbol immediately
-        // before the digit so we don't accidentally negate range/enumeration
-        // forms like "5-10" where '-' is a separator, not a sign.
+        // regex doesn't capture the leading '-' across a currency symbol, so
+        // we sniff source[match.Index - 2] for it. Sign detection is gated on
+        // a currency symbol immediately before the digit (not on a hyphen the
+        // regex already consumed) so we don't accidentally negate range or
+        // enumeration forms like "5-10".
         var isNegativeCurrency =
-            category == TokenCategory.Currency
+            !rawStartsWithMinus
+            && category == TokenCategory.Currency
             && match.Index >= 2
-            && source[match.Index - 2] == '-';
+            && source[match.Index - 2] == '-'
+            && source[match.Index - 1] is '$' or '€' or '£';
 
         if (!decimal.TryParse(stripped, NumberStyles.Number, CultureInfo.InvariantCulture, out var parsed))
         {
@@ -208,9 +237,48 @@ internal static class AiCitationValidator
         }
     }
 
-    private static TokenCategory ClassifyCategory(string raw, char preceding, char following, bool scaleSetsDecimal)
+    // Round-9: matches a currency range PREFIX whose endpoint is the next
+    // numeric token. Anchored with `\z` so we only accept the suffix that
+    // immediately precedes the candidate match index — no scanning past the
+    // range separator into earlier currency mentions. Three shapes:
+    //
+    //   $1-2  /  $1–2  /  $1—2     (compact range, optional scale + spaces)
+    //   $1 to 2                   ("to" range, optional scale + spaces)
+    //   $1/2                      (slash range, no spaces)
+    //
+    // First endpoint is `[\d.,]+` with an optional [kKmMbBtT] scale suffix.
+    // The trailing `\s*` covers "$1 - 2M". `(?i:to)` is matched as a whole
+    // word with required surrounding whitespace so "$1tomato" doesn't trip.
+    private static readonly Regex CurrencyRangePrefixPattern = new(
+        @"[\$€£]\s?\d[\d,.]*[kKmMbBtT]?\s*(?:[-\u2013\u2014/]|\s+(?i:to)\s+)\s*\z",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// Round-9: detect that a numeric token sits inside a currency range like
+    /// <c>$1–2M</c> / <c>$1-2M</c> / <c>$1 to 2M</c> where the currency symbol
+    /// only prefixes the first endpoint. Without this scan, the second
+    /// endpoint would classify as Decimal (its immediate preceding char is
+    /// the range separator) and the unit-aware citation matcher would
+    /// silently accept a non-currency citation. We bound the lookback to a
+    /// short window (32 chars is more than enough for a currency-range
+    /// prefix incl. scale suffix and "to") and anchor a regex at the end of
+    /// that window so the test cannot drift across sentence boundaries.
+    /// </summary>
+    private static bool HasCurrencyRangeContext(string source, int index)
     {
-        if (preceding is '$' or '€' or '£')
+        if (index <= 0)
+        {
+            return false;
+        }
+        const int Window = 32;
+        var start = Math.Max(0, index - Window);
+        var prefix = source.AsSpan(start, index - start).ToString();
+        return CurrencyRangePrefixPattern.IsMatch(prefix);
+    }
+
+    private static TokenCategory ClassifyCategory(string raw, bool hasCurrencyContext, char following, bool scaleSetsDecimal)
+    {
+        if (hasCurrencyContext)
         {
             return TokenCategory.Currency;
         }

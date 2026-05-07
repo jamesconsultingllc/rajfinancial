@@ -307,4 +307,60 @@ public class AiCitationValidatorTests
         var result = AiCitationValidator.Validate(Build("Your fee is $22.", (22m, null, "%")));
         result.IsValid.Should().BeFalse();
     }
+
+    // Round-9: currency-range context. The second endpoint of "$1–2M" /
+    // "$1-2M" / "$1 to 2M" must inherit the leading currency symbol so the
+    // unit-aware matcher demands a Currency citation, not just any decimal.
+    // Each endpoint canonicalizes independently — "$1–2M" tokenizes as
+    // "1" (currency, 1) and "2" (currency, 2,000,000). Only the second
+    // endpoint receives the trailing scale suffix.
+    [Theory]
+    [InlineData("Range was $1–2M.")]   // en-dash
+    [InlineData("Range was $1-2M.")]    // hyphen
+    [InlineData("Range was $1—2M.")]   // em-dash
+    [InlineData("Range was $1 to 2M.")] // "to" word
+    [InlineData("Range was $1/2M.")]    // slash
+    public void CurrencyRangeSecondEndpoint_DoesNotMatch_NonCurrencyCitation(string answer)
+    {
+        // $1 cited as currency, $2M (=2,000,000) cited as a plain decimal
+        // (no CurrencyCode). Without round-9 currency-range context, the
+        // second endpoint would classify Decimal and silently match the
+        // bare 2,000,000 citation.
+        var result = AiCitationValidator.Validate(Build(
+            answer,
+            (1m, "USD", null),
+            (2_000_000m, null, null)));
+        result.IsValid.Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData("Range was $1–2M.")]
+    [InlineData("Range was $1-2M.")]
+    [InlineData("Range was $1—2M.")]
+    [InlineData("Range was $1 to 2M.")]
+    [InlineData("Range was $1/2M.")]
+    public void CurrencyRangeSecondEndpoint_Matches_CurrencyCitation(string answer)
+    {
+        // Both endpoints cited with USD — the round-9 path treats both as
+        // Currency tokens, so unit-compatibility is satisfied and the
+        // numeric values match. First endpoint = $1, second = $2M = $2,000,000.
+        var result = AiCitationValidator.Validate(Build(
+            answer,
+            (1m, "USD", null),
+            (2_000_000m, "USD", null)));
+        result.IsValid.Should().BeTrue();
+    }
+
+    [Fact]
+    public void NonCurrencyRange_SecondEndpointStaysDecimal_MatchesPlainCitation()
+    {
+        // Sanity: when there's no leading currency symbol, the second
+        // endpoint must NOT spuriously inherit currency context. First
+        // endpoint "1" canonicalizes to 1; second "2M" to 2,000,000.
+        var result = AiCitationValidator.Validate(Build(
+            "Range was 1–2M widgets.",
+            (1m, null, null),
+            (2_000_000m, null, null)));
+        result.IsValid.Should().BeTrue();
+    }
 }

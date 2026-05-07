@@ -323,21 +323,275 @@ public class AiSafetyArchitectureTests
         return Path.Combine(dir.FullName, "src", "Api");
     }
 
-    private static readonly Regex CommentStrippingRegex = new(
-        @"/\*[\s\S]*?\*/|//[^\r\n]*",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant);
-
     /// <summary>
     /// Strip block (<c>/* ... */</c>) and line (<c>// ...</c>) comments from
-    /// C# source for the purposes of the metric-tag literal scan. Preserves
-    /// line count by NOT collapsing whitespace, so violation messages still
-    /// roughly correspond to source lines. Strings are left untouched (a
-    /// hardcoded tag literal in code is exactly what the scan wants to catch);
-    /// the trade-off is that a comment containing <c>// ...</c> sequences
-    /// inside a string literal could over-strip, but that's acceptable for an
-    /// architecture-test heuristic.
+    /// C# source for the metric-tag literal and bypass-key scans, while
+    /// leaving content inside string and char literals untouched. Round-9:
+    /// previously used a single regex that did not understand string
+    /// boundaries, so a literal like <c>"https://example.com"</c> would have
+    /// its <c>//...</c> tail stripped — corrupting the very tag/bypass-key
+    /// scans this method feeds. This is a hand-rolled scanner that
+    /// recognises:
+    /// <list type="bullet">
+    /// <item><description>Regular strings <c>"..."</c> with <c>\\</c>/<c>\"</c> escapes.</description></item>
+    /// <item><description>Verbatim strings <c>@"..."</c> with <c>""</c> as the only escape.</description></item>
+    /// <item><description>Interpolated regular strings <c>$"..."</c> (escapes as regular).</description></item>
+    /// <item><description>Interpolated verbatim strings <c>$@"..."</c> / <c>@$"..."</c>.</description></item>
+    /// <item><description>Char literals <c>'x'</c> with <c>\\</c> escape.</description></item>
+    /// <item><description>Line comments <c>// ... \n</c> and block comments <c>/* ... */</c>.</description></item>
+    /// </list>
+    /// Comment regions are blanked (preserving newlines so violation line
+    /// numbers stay aligned); everything else is copied through verbatim.
+    /// Raw string literals (<c>"""..."""</c>) are intentionally NOT supported
+    /// — the API project does not use them today, and adding the lookahead
+    /// for the opening fence length would dwarf this method.
     /// </summary>
-    private static string StripCommentsForScan(string source) =>
-        CommentStrippingRegex.Replace(source, match =>
-            new string(match.Value.Select(c => c == '\n' || c == '\r' ? c : ' ').ToArray()));
+    private static string StripCommentsForScan(string source)
+    {
+        var sb = new System.Text.StringBuilder(source.Length);
+        var i = 0;
+        var n = source.Length;
+        while (i < n)
+        {
+            var c = source[i];
+
+            // Block comment: blank everything until "*/", preserving \r/\n.
+            if (c == '/' && i + 1 < n && source[i + 1] == '*')
+            {
+                sb.Append(' ').Append(' ');
+                i += 2;
+                while (i < n && !(source[i] == '*' && i + 1 < n && source[i + 1] == '/'))
+                {
+                    sb.Append(source[i] is '\n' or '\r' ? source[i] : ' ');
+                    i++;
+                }
+                if (i < n)
+                {
+                    sb.Append(' ').Append(' ');
+                    i += 2;
+                }
+                continue;
+            }
+
+            // Line comment: blank until end of line.
+            if (c == '/' && i + 1 < n && source[i + 1] == '/')
+            {
+                while (i < n && source[i] != '\n' && source[i] != '\r')
+                {
+                    sb.Append(' ');
+                    i++;
+                }
+                continue;
+            }
+
+            // Verbatim / interpolated-verbatim string: @"..." or $@"..." / @$"...".
+            // Escapes inside: "" produces a single ". Newlines allowed.
+            var verbatimStart =
+                (c == '@' && i + 1 < n && source[i + 1] == '"') ? 2 :
+                (c == '@' && i + 2 < n && source[i + 1] == '$' && source[i + 2] == '"') ? 3 :
+                (c == '$' && i + 2 < n && source[i + 1] == '@' && source[i + 2] == '"') ? 3 :
+                0;
+            if (verbatimStart > 0)
+            {
+                sb.Append(source, i, verbatimStart);
+                i += verbatimStart;
+                while (i < n)
+                {
+                    if (source[i] == '"')
+                    {
+                        if (i + 1 < n && source[i + 1] == '"')
+                        {
+                            sb.Append('"').Append('"');
+                            i += 2;
+                            continue;
+                        }
+                        sb.Append('"');
+                        i++;
+                        break;
+                    }
+                    sb.Append(source[i]);
+                    i++;
+                }
+                continue;
+            }
+
+            // Regular string or interpolated regular string: "..." or $"...".
+            var regularStart =
+                c == '"' ? 1 :
+                (c == '$' && i + 1 < n && source[i + 1] == '"') ? 2 :
+                0;
+            if (regularStart > 0)
+            {
+                sb.Append(source, i, regularStart);
+                i += regularStart;
+                while (i < n)
+                {
+                    var sc = source[i];
+                    if (sc == '\\' && i + 1 < n)
+                    {
+                        sb.Append(sc).Append(source[i + 1]);
+                        i += 2;
+                        continue;
+                    }
+                    if (sc == '"')
+                    {
+                        sb.Append('"');
+                        i++;
+                        break;
+                    }
+                    if (sc == '\n' || sc == '\r')
+                    {
+                        // Unterminated regular string — bail out so we don't
+                        // swallow real code. Emit the newline and resume
+                        // top-level scanning.
+                        break;
+                    }
+                    sb.Append(sc);
+                    i++;
+                }
+                continue;
+            }
+
+            // Char literal: '...'. Escapes with \.
+            if (c == '\'')
+            {
+                sb.Append('\'');
+                i++;
+                while (i < n)
+                {
+                    var sc = source[i];
+                    if (sc == '\\' && i + 1 < n)
+                    {
+                        sb.Append(sc).Append(source[i + 1]);
+                        i += 2;
+                        continue;
+                    }
+                    if (sc == '\'')
+                    {
+                        sb.Append('\'');
+                        i++;
+                        break;
+                    }
+                    if (sc == '\n' || sc == '\r')
+                    {
+                        break;
+                    }
+                    sb.Append(sc);
+                    i++;
+                }
+                continue;
+            }
+
+            sb.Append(c);
+            i++;
+        }
+
+        return sb.ToString();
+    }
+
+    // ========================================================================
+    // Round-9: regression tests for StripCommentsForScan. The earlier
+    // regex-based implementation treated `//` inside a string literal as a
+    // comment-start, which would corrupt the metric-tag and bypass-key scans
+    // (PII/security guardrails) any time a tagged literal lived on the same
+    // line as a string containing a URL or a `//` sequence.
+    // ========================================================================
+
+    [Fact]
+    public void StripCommentsForScan_PreservesUrlInRegularStringLiteral()
+    {
+        const string source = "var x = \"https://example.com/path\"; // trailing";
+        var stripped = StripCommentsForScan(source);
+
+        stripped.Should().Contain("\"https://example.com/path\"",
+            "// inside a string literal must NOT be treated as a comment start");
+        stripped.Should().NotContain("trailing",
+            "the line comment AFTER the closing string quote still gets stripped");
+    }
+
+    [Fact]
+    public void StripCommentsForScan_PreservesUrlInVerbatimStringLiteral()
+    {
+        const string source = "var x = @\"https://example.com/a\"\"b\"; // tail";
+        var stripped = StripCommentsForScan(source);
+
+        stripped.Should().Contain("@\"https://example.com/a\"\"b\"",
+            "verbatim string with \"\" escape must pass through unchanged");
+        stripped.Should().NotContain("tail");
+    }
+
+    [Fact]
+    public void StripCommentsForScan_PreservesUrlInInterpolatedString()
+    {
+        const string source = "var x = $\"https://{host}/path\"; // c";
+        var stripped = StripCommentsForScan(source);
+
+        stripped.Should().Contain("$\"https://{host}/path\"");
+        stripped.Should().NotContain("// c");
+    }
+
+    [Theory]
+    [InlineData("var x = $@\"https://{h}/p\"; // c")]
+    [InlineData("var x = @$\"https://{h}/p\"; // c")]
+    public void StripCommentsForScan_PreservesUrlInInterpolatedVerbatimString(string source)
+    {
+        var stripped = StripCommentsForScan(source);
+
+        stripped.Should().Contain("https://{h}/p",
+            "$@/@$ verbatim-interpolated strings must keep // intact");
+        stripped.Should().NotContain("// c");
+    }
+
+    [Fact]
+    public void StripCommentsForScan_HandlesEscapedQuoteInRegularString()
+    {
+        const string source = "var x = \"a\\\"//b\"; var y = 1;";
+        var stripped = StripCommentsForScan(source);
+
+        // The // is inside the string (the \" is an escaped quote, not a
+        // closer) so it must NOT terminate the line. var y = 1; survives.
+        stripped.Should().Contain("var y = 1;");
+    }
+
+    [Fact]
+    public void StripCommentsForScan_HandlesCharLiteralWithSlash()
+    {
+        const string source = "var c = '/'; var y = 1;";
+        var stripped = StripCommentsForScan(source);
+
+        // A bare '/' char literal must NOT be misread as a comment start.
+        stripped.Should().Contain("var y = 1;");
+    }
+
+    [Fact]
+    public void StripCommentsForScan_StripsLineCommentOutsideStrings()
+    {
+        const string source = "var x = 1; // gone\nvar y = 2;";
+        var stripped = StripCommentsForScan(source);
+
+        stripped.Should().NotContain("gone");
+        stripped.Should().Contain("var x = 1;");
+        stripped.Should().Contain("var y = 2;");
+    }
+
+    [Fact]
+    public void StripCommentsForScan_StripsBlockCommentOutsideStrings()
+    {
+        const string source = "var x = /* hidden */ 1;";
+        var stripped = StripCommentsForScan(source);
+
+        stripped.Should().NotContain("hidden");
+        stripped.Should().Contain("var x =");
+        stripped.Should().Contain("1;");
+    }
+
+    [Fact]
+    public void StripCommentsForScan_PreservesNewlineCountForLineAlignment()
+    {
+        const string source = "a // x\nb\n/* y\nz */\nc";
+        var stripped = StripCommentsForScan(source);
+
+        stripped.Count(ch => ch == '\n').Should().Be(4,
+            "violation messages reference source line numbers — newlines must survive");
+    }
 }
