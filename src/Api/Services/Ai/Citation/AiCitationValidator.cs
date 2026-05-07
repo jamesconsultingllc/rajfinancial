@@ -342,7 +342,13 @@ internal static class AiCitationValidator
     // The trailing `\s*` covers "$1 - 2M". `(?i:to)` is matched as a whole
     // word with required surrounding whitespace so "$1tomato" doesn't trip.
     private static readonly Regex CurrencyRangePrefixPattern = new(
-        @"[\$€£]\s?\d[\d,.]*[kKmMbBtT]?\s*(?:[-\u2013\u2014/]|\s+(?i:to)\s+)\s*\z",
+        // Round-17: widen `\s?` to `\s*` so arbitrary whitespace after the
+        // currency symbol (e.g. `$  1-2M`, `$\t1–2M`) still detects the
+        // range-context. Mirrors HasImmediateCurrencyPrefix's whitespace-
+        // tolerant scan; otherwise an LLM emitting more than one space could
+        // re-open the unit-compatibility hole where a non-currency citation
+        // is allowed to satisfy a currency claim's second range endpoint.
+        @"[\$€£]\s*\d[\d,.]*[kKmMbBtT]?\s*(?:[-\u2013\u2014/]|\s+(?i:to)\s+)\s*\z",
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
     /// <summary>

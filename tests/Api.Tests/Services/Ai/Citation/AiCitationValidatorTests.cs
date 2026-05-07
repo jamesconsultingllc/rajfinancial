@@ -335,6 +335,30 @@ public class AiCitationValidatorTests
         result.IsValid.Should().BeTrue();
     }
 
+    [Theory]
+    // Round-17: `$  1-2M` (currency symbol + multi-whitespace + range) must
+    // STILL detect currency-range context for the second endpoint, so a
+    // non-currency citation cannot satisfy the upper bound. Previously
+    // CurrencyRangePrefixPattern only allowed 0–1 whitespace chars after
+    // the symbol (`\s?`); widened to `\s*`.
+    [InlineData("Range was $ 1-2M.")]      // single space
+    [InlineData("Range was $  1-2M.")]     // double space
+    [InlineData("Range was $   1-2M.")]    // triple space
+    [InlineData("Range was $\t1-2M.")]    // tab
+    [InlineData("Range was $\u00a01-2M.")] // NBSP
+    [InlineData("Range was $ 1\u20132M.")] // en-dash with leading space
+    public void CurrencyRangeWithMultiWhitespace_RequiresCurrencyCitation(string answer)
+    {
+        // Two non-currency citations covering both endpoints — must still
+        // fail because both endpoints classify as Currency.
+        var result = AiCitationValidator.Validate(Build(answer,
+            (1_000_000m, null, null),
+            (2_000_000m, null, null)));
+        result.IsValid.Should().BeFalse();
+        result.Failure!.Kind.Should().Be(FailureKind.UncitedNumeric);
+        result.Failure.ReasonCode.Should().Be("answer_numeric_not_in_citations");
+    }
+
     [Fact]
     public void PercentToken_DoesNotMatchAgainst_CurrencyCitation()
     {
@@ -366,6 +390,8 @@ public class AiCitationValidatorTests
     [InlineData("Range was $1—2M.")]   // em-dash
     [InlineData("Range was $1 to 2M.")] // "to" word
     [InlineData("Range was $1/2M.")]    // slash
+    [InlineData("Range was $  1-2M.")]  // round-17: two spaces after symbol
+    [InlineData("Range was $\t1–2M.")] // round-17: tab after symbol
     public void CurrencyRangeSecondEndpoint_DoesNotMatch_NonCurrencyCitation(string answer)
     {
         // $1 cited as currency, $2M (=2,000,000) cited as a plain decimal
