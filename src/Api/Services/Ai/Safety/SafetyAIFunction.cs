@@ -165,8 +165,11 @@ internal sealed partial class SafetyAIFunction : AIFunction
         return accessor.Current
             ?? throw new InvalidOperationException(
                 $"IAiRequestContextAccessor.Current is null for tool '{_inner.Name}' " +
-                $"(scope='{_descriptor.Scope}'). AiRequestContextMiddleware must " +
-                "run before tool invocation.");
+                $"(scope='{_descriptor.Scope}'). Either AiRequestContextMiddleware " +
+                "didn't run before tool invocation, OR it ran but published a null " +
+                "snapshot because no authenticated principal was attached to the " +
+                "request (anonymous call, missing oid claim, etc.). Tool execution " +
+                "requires an authenticated AI request context.");
     }
 
     private static string? ReadStringArgument(AIFunctionArguments arguments, string key)
