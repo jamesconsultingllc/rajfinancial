@@ -188,6 +188,13 @@ public class AiCitationValidatorTests
     [InlineData("Your 457b balance is $100.")]
     [InlineData("Your 457(b) balance is $100.")]
     [InlineData("Your 529 plan balance is $100.")]
+    // Uppercase / mixed-case variants — common in formal financial copy
+    // (e.g. "401(K) Plan", "403B Account"). Regex must be case-insensitive.
+    [InlineData("Your 401K balance is $100.")]
+    [InlineData("Your 401(K) balance is $100.")]
+    [InlineData("Your 403B balance is $100.")]
+    [InlineData("Your 403(B) balance is $100.")]
+    [InlineData("Your 457B balance is $100.")]
     public void RetirementPlanIdentifiersExempt_ReturnsSuccessWhenOnlyDollarAmountCited(string answer)
     {
         var result = AiCitationValidator.Validate(Build(answer, (100m, "USD", null)));

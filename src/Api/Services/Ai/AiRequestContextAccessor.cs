@@ -46,6 +46,15 @@ internal sealed class AiRequestContextAccessor : IAiRequestContextAccessor
                 // race over a single shared field.
                 _current.Value = new ContextHolder { Context = value };
             }
+            else
+            {
+                // Explicitly release the holder reference on clear (mirrors the
+                // HttpContextAccessor pattern). The holder.Context = null above
+                // already protects parent ECs that captured the holder reference,
+                // but leaving _current.Value pointing at a now-empty holder is
+                // confusing for diagnostics — set it to null for clean semantics.
+                _current.Value = null!;
+            }
         }
     }
 

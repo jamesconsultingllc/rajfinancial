@@ -177,12 +177,33 @@ public class AiSafetyArchitectureTests
         var apiSrcRoot = LocateApiSrcRoot();
         var aiRoot = Path.Combine(apiSrcRoot, "Services", "Ai");
 
-        // First argument to `new KeyValuePair<string, object?>(...)`. The
-        // regex captures everything up to the first comma at the top level —
-        // good enough since our codebase always uses single-line literals
-        // for tag construction.
-        var kvpLiteralTagRegex = new Regex(
-            "new\\s+KeyValuePair<string,\\s*object\\?>\\(\\s*\"[^\"]+\"\\s*,",
+        // Tag-construction patterns we need to catch (METRIC tags only —
+        // activity tags via *.SetTag/*.AddTag are intentionally excluded
+        // because activities permit higher-cardinality keys like `ai.model`):
+        //   1. new KeyValuePair<string, object?>("name", value)
+        //   2. KeyValuePair.Create("name", value) — factory form
+        //   3. new("name", value) — target-typed-new in a KeyValuePair context
+        //   4. tagList.Add("name", value) — TagList helper used to build
+        //      metric-tag bundles before passing to Counter<>.Add / Histogram<>.Record
+        // Codebase always uses single-line literals for tag construction so a
+        // multi-line top-level scan is unnecessary.
+        var literalTagRegex = new Regex(
+            "(?:" +
+            // 1. explicit KeyValuePair<string, object?>(literal,
+            "new\\s+KeyValuePair<string,\\s*object\\?>\\(\\s*\"[^\"]+\"\\s*," +
+            // 2. KeyValuePair.Create(literal,
+            "|KeyValuePair\\.Create\\(\\s*\"[^\"]+\"\\s*," +
+            // 3. target-typed new in a KeyValuePair context: new(literal,
+            //    Restricted to lines that also reference object? to keep the
+            //    pattern from matching unrelated `new("...", ...)` constructors.
+            "|new\\(\\s*\"[^\"]+\"\\s*,[^\\n]*object\\?" +
+            // 4. <identifier>.Add("name",  — TagList.Add and similar metric-tag builders.
+            //    Restricted to identifier-prefixed Add calls (i.e. method invocations
+            //    on a receiver) so this does not match collection initializers like
+            //    `new Dictionary<…> { { \"x\", … } }` or unrelated `Add(...)` overloads
+            //    on local helpers in non-telemetry code.
+            "|\\b[A-Za-z_][A-Za-z0-9_]*\\.Add\\(\\s*\"[^\"]+\"\\s*," +
+            ")",
             RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
         var violations = new List<string>();
@@ -202,7 +223,7 @@ public class AiSafetyArchitectureTests
             }
 
             var text = File.ReadAllText(file);
-            foreach (Match m in kvpLiteralTagRegex.Matches(text))
+            foreach (Match m in literalTagRegex.Matches(text))
             {
                 violations.Add($"{rel}: {m.Value.Trim()}");
             }

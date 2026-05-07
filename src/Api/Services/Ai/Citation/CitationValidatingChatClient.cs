@@ -65,7 +65,7 @@ internal sealed partial class CitationValidatingChatClient : DelegatingChatClien
     // without stripping, the otherwise-valid payload would be rejected as MalformedJson.
     private static readonly Regex CodeFenceRegex = new(
         @"^\s*```(?:json)?\s*\n?([\s\S]*?)\n?```\s*$",
-        RegexOptions.Compiled | RegexOptions.IgnoreCase);
+        RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     private readonly AiProviderId _providerId;
     private readonly IAiRequestContextAccessor _accessor;
@@ -114,7 +114,11 @@ internal sealed partial class CitationValidatingChatClient : DelegatingChatClien
         }
 
         RejectStreaming(options);
-        throw new InvalidOperationException("Unreachable.");
+        // Unreachable: RejectStreaming is [DoesNotReturn]. C# CS0161 still
+        // requires every non-void path to syntactically return — [DoesNotReturn]
+        // is a nullable-flow hint, not a control-flow guarantee from the compiler's
+        // definite-assignment checker. Keep this throw to satisfy the compiler.
+        throw new UnreachableException();
     }
 
     private static bool IsBypassed(ChatOptions? options)

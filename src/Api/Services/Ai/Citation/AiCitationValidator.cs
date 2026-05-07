@@ -58,8 +58,8 @@ internal static class AiCitationValidator
     // 'k' scale-suffix as 401,000 and demand a citation. Stripped BEFORE
     // numeric tokenization runs.
     private static readonly Regex RetirementPlanPattern = new(
-        @"\b(?:401|403|457)\s*\(?[a-zA-Z]\)?|\b529\b",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+        @"\b(?:401|403|457)\s*\(?[a-z]\)?|\b529\b",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
 
     // Ordinals (1st, 2nd) and enumeration markers ((1), 1. at line start).
     private static readonly Regex OrdinalPattern = new(
