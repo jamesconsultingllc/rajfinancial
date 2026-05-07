@@ -60,8 +60,17 @@ internal static class AiCitationValidator
     // Letter portion is constrained to the documented set: 401k, 403b, 457b.
     // A bare [a-z] would also match e.g. "401a"/"401q" and silently exempt
     // numerics that should still require citations.
+    //
+    // Round-6: trailing `\b` on each branch so the exemption doesn't fire as a
+    // prefix inside longer identifiers (e.g. `401kPlan` would have eaten the
+    // 401 segment without a trailing boundary). The bare `\b529\b` branch was
+    // also too eager — it would strip `$529` or a count of `529 widgets` and
+    // silently bypass citation enforcement. We now require the literal 529 to
+    // be followed by a retirement-plan context word (`plan` / `account` /
+    // `college`, optional possessive 's), and we forbid an immediately
+    // preceding currency symbol so `$529` still tokenizes as currency.
     private static readonly Regex RetirementPlanPattern = new(
-        @"\b401\s*\(?k\)?|\b(?:403|457)\s*\(?b\)?|\b529\b",
+        @"\b401\s*\(?k\)?\b|\b(?:403|457)\s*\(?b\)?\b|(?<![\$€£])\b529\b(?=\s+(?:plan|account|college)\b)",
         RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
 
     // Ordinals (1st, 2nd) and enumeration markers ((1), 1. at line start).

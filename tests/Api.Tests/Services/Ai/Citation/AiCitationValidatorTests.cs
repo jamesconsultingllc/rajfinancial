@@ -245,4 +245,30 @@ public class AiCitationValidatorTests
         var result = AiCitationValidator.Validate(Build("Your loss was -$100.", (100m, "USD", null)));
         result.IsValid.Should().BeFalse();
     }
+
+    [Theory]
+    // Round-6 regression: bare \b529\b previously stripped any "529" —
+    // including `$529` as currency or `529` as a count. Now the exemption
+    // requires a following plan-context word, and a leading currency symbol
+    // disqualifies the match. Citation supplied is $100 only — the bare 529
+    // numeric must NOT be silently exempt.
+    [InlineData("Your $529 fee is on top of $100.")]
+    [InlineData("You have 529 widgets totaling $100.")]
+    public void Bare529_NotInPlanContext_RequiresOwnCitation(string answer)
+    {
+        var result = AiCitationValidator.Validate(Build(answer, (100m, "USD", null)));
+        result.IsValid.Should().BeFalse();
+    }
+
+    [Theory]
+    // Plan-context 529 must STILL be exempt (no regression on the documented
+    // exemption surface).
+    [InlineData("Your 529 plan balance is $100.", 100)]
+    [InlineData("Your 529 account balance is $100.", 100)]
+    [InlineData("Your 529 college fund balance is $100.", 100)]
+    public void PlanContext529_RemainsExempt(string answer, decimal cited)
+    {
+        var result = AiCitationValidator.Validate(Build(answer, (cited, "USD", null)));
+        result.IsValid.Should().BeTrue();
+    }
 }

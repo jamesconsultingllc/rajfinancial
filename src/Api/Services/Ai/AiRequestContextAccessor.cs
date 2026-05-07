@@ -24,7 +24,12 @@ namespace RajFinancial.Api.Services.Ai;
 /// </remarks>
 internal sealed class AiRequestContextAccessor : IAiRequestContextAccessor
 {
-    private static readonly AsyncLocal<ContextHolder?> _current = new();
+    // Instance-scoped (not static) AsyncLocal so test code constructing
+    // multiple `AiRequestContextAccessor()` instances (with xUnit running
+    // tests in parallel) cannot bleed state across instances. Production
+    // wires this as a singleton, so a single AsyncLocal still backs every
+    // resolve — we just don't share it across unrelated instances.
+    private readonly AsyncLocal<ContextHolder?> _current = new();
 
     public AiRequestContext? Current
     {
