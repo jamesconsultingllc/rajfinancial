@@ -293,6 +293,11 @@ public class AiCitationValidatorTests
     {
         var result = AiCitationValidator.Validate(Build(answer, (100m, "USD", null)));
         result.IsValid.Should().BeFalse();
+        // Round-10: the failure must be a numeric-coverage rejection (not a
+        // schema/JSON failure) so the assertion locks in that the 529 token
+        // actually reaches the numeric pass instead of being silently exempted.
+        result.Failure!.Kind.Should().Be(FailureKind.UncitedNumeric);
+        result.Failure.ReasonCode.Should().Be("answer_numeric_not_in_citations");
     }
 
     [Fact]
@@ -368,5 +373,39 @@ public class AiCitationValidatorTests
             (1m, null, null),
             (2_000_000m, null, null)));
         result.IsValid.Should().BeTrue();
+    }
+
+    [Theory]
+    // Round-11: ASCII hyphen between two digits in a non-currency range.
+    // NumericTokenPattern's `-?` previously consumed the hyphen, making the
+    // second endpoint tokenize as `-2` (negative count). The widened
+    // range-separator detection (digit-then-hyphen-then-digit) now strips
+    // the consumed `-` even without currency context, so the endpoint
+    // canonicalizes to its positive value and matches a positive plain
+    // citation. en-dash and em-dash already worked because the regex's
+    // `-?` only consumes ASCII hyphen.
+    [InlineData("Range was 1-2M widgets.")]
+    [InlineData("Estimated headcount is 1-2M people.")]
+    public void NonCurrencyAsciiHyphenRange_SecondEndpointStaysPositive(string answer)
+    {
+        var result = AiCitationValidator.Validate(Build(
+            answer,
+            (1m, null, null),
+            (2_000_000m, null, null)));
+        result.IsValid.Should().BeTrue();
+    }
+
+    [Fact]
+    public void NonCurrencyAsciiHyphenRange_NegativeCitationDoesNotMatch()
+    {
+        // Regression guard: the round-11 fix must not silently accept a
+        // citation of -2,000,000 as a match for the second endpoint of
+        // "1-2M". The endpoint canonicalizes positive; a negative citation
+        // is a real mismatch.
+        var result = AiCitationValidator.Validate(Build(
+            "Range was 1-2M widgets.",
+            (1m, null, null),
+            (-2_000_000m, null, null)));
+        result.IsValid.Should().BeFalse();
     }
 }

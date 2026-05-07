@@ -163,15 +163,16 @@ internal static class AiCitationValidator
             // Only the 529 branch needs the runtime guard — 401k/403b/457b
             // are digit-leading-but-letter-anchored and never collide with
             // currency. Detect the 529 branch by its first three chars.
-            if (match.Length >= 3 && match.Value[0] == '5' && match.Value[1] == '2' && match.Value[2] == '9')
+            if (match.Length >= 3
+                && match.Value[0] == '5'
+                && match.Value[1] == '2'
+                && match.Value[2] == '9'
+                && HasImmediateCurrencyPrefix(stripped, match.Index))
             {
-                if (HasImmediateCurrencyPrefix(stripped, match.Index))
-                {
-                    // Currency-prefixed — do NOT strip; let the numeric pass
-                    // tokenize 529 as a regular currency value requiring a
-                    // citation.
-                    return match.Value;
-                }
+                // Currency-prefixed — do NOT strip; let the numeric pass
+                // tokenize 529 as a regular currency value requiring a
+                // citation.
+                return match.Value;
             }
             return " ";
         });
@@ -200,6 +201,40 @@ internal static class AiCitationValidator
         return source[i] is '$' or '€' or '£';
     }
 
+    /// <summary>
+    /// Returns <c>true</c> when the leading <c>-</c> that <see cref="NumericTokenPattern"/>
+    /// greedily consumed for the current match is actually a range separator,
+    /// not a real numeric sign. Round-11 widened the criterion: in addition to
+    /// the round-9 currency-context case (e.g. <c>$1-2M</c>), a hyphen sitting
+    /// directly between two digits (e.g. <c>1-2M widgets</c>) is also treated
+    /// as a separator. The pre-digit currency-symbol check still excludes
+    /// real negative-currency forms like <c>-$100</c>, which are handled by
+    /// the dedicated negative-currency detection in <see cref="TryCanonicalize"/>.
+    /// </summary>
+    private static bool IsConsumedHyphenRangeSeparator(
+        string source,
+        int matchIndex,
+        bool rawStartsWithMinus,
+        char preceding,
+        bool hasCurrencyContext)
+    {
+        if (!rawStartsWithMinus)
+        {
+            return false;
+        }
+        if (preceding is '$' or '€' or '£')
+        {
+            return false;
+        }
+        if (hasCurrencyContext)
+        {
+            return true;
+        }
+        // Digit-hyphen-digit fallback: the hyphen at matchIndex is preceded
+        // by another digit, meaning we're between two numerals.
+        return matchIndex >= 1 && char.IsDigit(source[matchIndex - 1]);
+    }
+
     private static bool TryCanonicalize(
         string source,
         Match match,
@@ -226,14 +261,12 @@ internal static class AiCitationValidator
             || HasCurrencyRangeContext(source, digitIndex);
         category = ClassifyCategory(raw, hasCurrencyContext, following, scaleSetsDecimal);
 
-        // If the leading `-` was actually a range separator (we now have
-        // currency context via the lookback), drop it before parsing so the
-        // endpoint canonicalizes to its positive value.
-        var consumedHyphenIsRangeSeparator =
-            rawStartsWithMinus
-            && hasCurrencyContext
-            && preceding is not '$' and not '€' and not '£';
-        if (consumedHyphenIsRangeSeparator)
+        // If the leading `-` was actually a range separator, drop it before
+        // parsing so the endpoint canonicalizes to its positive value.
+        // Round-11: widened from "currency context only" to also fire when
+        // the hyphen sits directly between two numerals — see
+        // <see cref="IsConsumedHyphenRangeSeparator"/>.
+        if (IsConsumedHyphenRangeSeparator(source, match.Index, rawStartsWithMinus, preceding, hasCurrencyContext))
         {
             stripped = stripped.Substring(1);
         }

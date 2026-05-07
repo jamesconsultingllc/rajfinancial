@@ -240,7 +240,9 @@ public class CitationValidatingChatClientTests
         var sut = Decorator(inner);
 
         await FluentActions.Invoking(() => sut.GetResponseAsync([]))
-            .Should().ThrowAsync<AiSafetyInvariantViolationException>();
+            .Should().ThrowAsync<AiSafetyInvariantViolationException>()
+            .Where(e => e.ErrorCode == AiSafetyErrorCodes.CitationValidationFailed
+                        && e.Message.Contains("missing_answer", StringComparison.Ordinal));
     }
 
     [Theory]
@@ -253,7 +255,9 @@ public class CitationValidatingChatClientTests
         var sut = Decorator(inner);
 
         await FluentActions.Invoking(() => sut.GetResponseAsync([]))
-            .Should().ThrowAsync<AiSafetyInvariantViolationException>();
+            .Should().ThrowAsync<AiSafetyInvariantViolationException>()
+            .Where(e => e.ErrorCode == AiSafetyErrorCodes.CitationValidationFailed
+                        && e.Message.Contains("missing_question", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -264,7 +268,9 @@ public class CitationValidatingChatClientTests
         var sut = Decorator(inner);
 
         await FluentActions.Invoking(() => sut.GetResponseAsync([]))
-            .Should().ThrowAsync<AiSafetyInvariantViolationException>();
+            .Should().ThrowAsync<AiSafetyInvariantViolationException>()
+            .Where(e => e.ErrorCode == AiSafetyErrorCodes.CitationValidationFailed
+                        && e.Message.Contains("null_citations", StringComparison.Ordinal));
     }
 
     // ---- Case 5: uncited numeric ----
