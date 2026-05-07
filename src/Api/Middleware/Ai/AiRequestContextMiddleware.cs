@@ -50,10 +50,15 @@ public sealed class AiRequestContextMiddleware : IFunctionsWorkerMiddleware
         var accessor = context.InstanceServices.GetRequiredService<IAiRequestContextAccessor>();
         var previous = accessor.Current;
         var snapshot = TryBuildSnapshot(context);
-        if (snapshot is not null)
-        {
-            accessor.Current = snapshot;
-        }
+        // Round-14: ALWAYS publish the snapshot (including the null case for
+        // anonymous / non-AI / claims-missing invocations), not just when
+        // non-null. The accessor is backed by AsyncLocal<T> on a singleton,
+        // so a continuation from an earlier authenticated AI request can
+        // leave its context attached to this ExecutionContext; without an
+        // explicit overwrite, this invocation would observe stale state.
+        // The `previous` capture + finally restore still keeps nested /
+        // interleaved invocations isolated from each other.
+        accessor.Current = snapshot;
 
         try
         {
