@@ -203,12 +203,15 @@ public class AiSafetyArchitectureTests
             // 2. KeyValuePair.Create(literal,
             "|KeyValuePair\\.Create\\(\\s*\"[^\"]+\"\\s*," +
             // 3. <tag-named-receiver>.Add("name",  — TagList.Add and similar
-            //    metric-tag builders. Restricted to receivers whose identifier
-            //    contains "tag" (case-insensitive — matches `TagList`, `tags`,
-            //    `metricTags`, `tagList`, etc.) so this does not fire on
-            //    Dictionary/List/HashSet `.Add(...)` calls in non-telemetry
-            //    code under Services/Ai/.
-            "|\\b[A-Za-z_][A-Za-z0-9_]*[Tt][Aa][Gg][A-Za-z0-9_]*\\.Add\\(\\s*\"[^\"]+\"\\s*," +
+            //    metric-tag builders. Round-7: tightened from the broad
+            //    `[A-Za-z0-9_]*tag[A-Za-z0-9_]*` substring match (which fired
+            //    on identifiers like `stage`/`heritage`/`hashtag` and could
+            //    even hit comments/doc strings) to an explicit allowlist of
+            //    receivers actually used for metric-tag construction in this
+            //    codebase: `tagList`, `tags`, `metricTags`, `TagList`, plus a
+            //    handful of common variants. Add new tag-receiver names here
+            //    when introducing a new metric-tag construction site.
+            "|\\b(?:tagList|tags|metricTags|TagList|TagListBuilder|telemetryTags|aiTags)\\.Add\\(\\s*\"[^\"]+\"\\s*," +
             ")",
             RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
@@ -229,6 +232,7 @@ public class AiSafetyArchitectureTests
             }
 
             var text = File.ReadAllText(file);
+            text = StripCommentsForScan(text);
             foreach (Match m in literalTagRegex.Matches(text))
             {
                 violations.Add($"{rel}: {m.Value.Trim()}");
@@ -309,4 +313,22 @@ public class AiSafetyArchitectureTests
 
         return Path.Combine(dir.FullName, "src", "Api");
     }
+
+    private static readonly Regex CommentStrippingRegex = new(
+        @"/\*[\s\S]*?\*/|//[^\r\n]*",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// Strip block (<c>/* ... */</c>) and line (<c>// ...</c>) comments from
+    /// C# source for the purposes of the metric-tag literal scan. Preserves
+    /// line count by NOT collapsing whitespace, so violation messages still
+    /// roughly correspond to source lines. Strings are left untouched (a
+    /// hardcoded tag literal in code is exactly what the scan wants to catch);
+    /// the trade-off is that a comment containing <c>// ...</c> sequences
+    /// inside a string literal could over-strip, but that's acceptable for an
+    /// architecture-test heuristic.
+    /// </summary>
+    private static string StripCommentsForScan(string source) =>
+        CommentStrippingRegex.Replace(source, match =>
+            new string(match.Value.Select(c => c == '\n' || c == '\r' ? c : ' ').ToArray()));
 }

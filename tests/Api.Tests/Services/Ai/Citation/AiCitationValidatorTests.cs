@@ -137,7 +137,11 @@ public class AiCitationValidatorTests
     [Fact]
     public void Validate_ToleranceAllowsHalfCentRounding_ReturnsSuccess()
     {
-        var result = AiCitationValidator.Validate(Build("Balance $1,234.56.", (1234.56m, "USD", null)));
+        // Citation reports $1,234.564 (sub-cent), answer renders as $1,234.56.
+        // Validator must accept via the half-cent rounding tolerance, NOT via
+        // exact equality — input was previously identical and didn't actually
+        // exercise the tolerance path (Copilot round 7).
+        var result = AiCitationValidator.Validate(Build("Balance $1,234.56.", (1234.564m, "USD", null)));
         result.IsValid.Should().BeTrue();
     }
 

@@ -152,18 +152,21 @@ internal sealed partial class SafetyAIFunction : AIFunction
         AiSafetyTelemetry.BypassAttempt.Add(1, tags);
     }
 
-    private static AiRequestContext ResolveRequestContext(AIFunctionArguments arguments)
+    private AiRequestContext ResolveRequestContext(AIFunctionArguments arguments)
     {
         var services = arguments.Services
             ?? throw new InvalidOperationException(
-                "AIFunctionArguments.Services is null. ChatClientFactory's " +
-                "FunctionInvoker hook must populate it from the request scope.");
+                $"AIFunctionArguments.Services is null for tool '{_inner.Name}' " +
+                $"(scope='{_descriptor.Scope}'). ChatClientFactory's FunctionInvoker " +
+                "hook must populate it from the request scope. This usually " +
+                "means the tool was invoked outside the AI request pipeline.");
 
         var accessor = services.GetRequiredService<IAiRequestContextAccessor>();
         return accessor.Current
             ?? throw new InvalidOperationException(
-                "IAiRequestContextAccessor.Current is null. " +
-                "AiRequestContextMiddleware must run before tool invocation.");
+                $"IAiRequestContextAccessor.Current is null for tool '{_inner.Name}' " +
+                $"(scope='{_descriptor.Scope}'). AiRequestContextMiddleware must " +
+                "run before tool invocation.");
     }
 
     private static string? ReadStringArgument(AIFunctionArguments arguments, string key)
