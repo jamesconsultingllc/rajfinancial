@@ -44,9 +44,10 @@ internal static class AiCitationValidator
     private const decimal RelativeEpsilon = 0.000001m;
 
     // Numeric token: optional sign, digits with optional grouping, optional
-    // decimal, optional percent. Currency symbols and scale suffixes (k/m/b/t)
+    // decimal. Currency symbols, scale suffixes (k/m/b/t), and percent (`%`)
     // are NOT in this pattern — they're inferred from the surrounding context
-    // (preceding char $/€/£ + currency-range scan) in TryCanonicalize.
+    // (preceding char $/€/£ + currency-range scan and trailing-char scan in
+    // ResolveScaleMultiplier / ClassifyCategory) in TryCanonicalize.
     private static readonly Regex NumericTokenPattern = new(
         @"-?\d{1,3}(?:,\d{3})+(?:\.\d+)?|-?\d+(?:\.\d+)?",
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
