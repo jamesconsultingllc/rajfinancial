@@ -85,10 +85,11 @@ builder.UseMiddleware<AuthorizationMiddleware>();
 builder.UseMiddleware<RajFinancial.Api.Middleware.RateLimit.RateLimitMiddleware>();
 builder.UseMiddleware<ContentNegotiationMiddleware>();
 builder.UseMiddleware<ValidationMiddleware>();
-// B2 (AB#649) — must run after auth so ClaimsPrincipal is available, and before any
-// AI endpoint that resolves the chat client + invokes tools. Anonymous requests are
-// skipped silently; tool wrappers throw if invoked without a populated context.
-builder.UseMiddleware<RajFinancial.Api.Middleware.Ai.AiInvocationContextMiddleware>();
+// B2 v5 (AB#649) — populates IAiRequestContextAccessor (AsyncLocal singleton)
+// for AI decorators and the FunctionInvoker hook in ChatClientFactory. Must run
+// after authentication so ClaimsPrincipal is available; anonymous requests are
+// skipped silently.
+builder.UseMiddleware<RajFinancial.Api.Middleware.Ai.AiRequestContextMiddleware>();
 
 // ============================================================================
 // Service registrations (grouped in ServiceCollectionExtensions)

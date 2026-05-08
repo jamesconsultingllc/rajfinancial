@@ -3,6 +3,7 @@ using FluentAssertions;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
+using RajFinancial.Api.Services.Ai;
 using RajFinancial.Api.Services.Ai.Safety;
 using RajFinancial.Api.Services.Ai.Tools;
 using RajFinancial.Shared.Contracts.Ai;
@@ -27,14 +28,21 @@ public class SafetyAIFunctionTests
 
     private static IServiceProvider BuildScopeServices(ClaimsPrincipal principal)
     {
+        // Mirror the production wire-up: a single per-request IServiceProvider
+        // backs BOTH `args.Services` (passed to the AIFunction) and the
+        // `AiRequestContext.RequestScope` field. Two independent providers
+        // would mask wiring bugs because tools resolving from one would never
+        // observe a desync with the other. Caller is responsible for disposal.
         var services = new ServiceCollection();
-        services.AddScoped<IAiToolInvocationContext>(_ =>
-        {
-            var ctx = new AiToolInvocationContext();
-            ctx.Populate(principal, CallerSubjectHash, requestActivity: null);
-            return ctx;
-        });
-        return services.BuildServiceProvider();
+        var accessor = new AiRequestContextAccessor();
+        services.AddSingleton<IAiRequestContextAccessor>(accessor);
+        var sp = services.BuildServiceProvider();
+        accessor.Current = new AiRequestContext(
+            principal,
+            CallerSubjectHash,
+            RequestActivity: null,
+            RequestScope: sp);
+        return sp;
     }
 
     private static AIFunctionArguments ArgsWith(IServiceProvider? services, params (string key, object? value)[] kv)

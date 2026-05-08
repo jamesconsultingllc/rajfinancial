@@ -22,12 +22,11 @@ namespace RajFinancial.Api.Services.Ai.Safety;
 /// with <c>error</c> outcomes in the AI tool metric.
 /// </para>
 /// <para>
-/// Per-call request context (<see cref="IAiToolInvocationContext"/>) is resolved
-/// lazily from <see cref="AIFunctionArguments.Services"/> on every invocation —
-/// the wrapper itself is constructed once at host build with root services, but
-/// the AI endpoint MUST flow a request-scoped <see cref="IServiceProvider"/>
-/// into <c>ChatOptions</c> so <c>FunctionInvokingChatClient</c> can populate
-/// <see cref="AIFunctionArguments.Services"/>. Failure to do so is fail-loud.
+/// Per-call request context is resolved lazily from
+/// <see cref="IAiRequestContextAccessor"/> on every invocation. The accessor is
+/// resolved via <c>args.Services</c>, which the <c>FunctionInvoker</c> hook in
+/// <c>ChatClientFactory</c> wires to the request scope. Failure to populate
+/// either is fail-loud.
 /// </para>
 /// </remarks>
 internal sealed partial class SafetyAIFunction : AIFunction
@@ -81,7 +80,7 @@ internal sealed partial class SafetyAIFunction : AIFunction
 
     private void EnforceEntityScope(AIFunctionArguments arguments)
     {
-        var ctx = ResolveInvocationContext(arguments);
+        var ctx = ResolveRequestContext(arguments);
         var principal = ctx.Principal;
 
         switch (_descriptor.EntityScope)
@@ -153,16 +152,24 @@ internal sealed partial class SafetyAIFunction : AIFunction
         AiSafetyTelemetry.BypassAttempt.Add(1, tags);
     }
 
-    private IAiToolInvocationContext ResolveInvocationContext(AIFunctionArguments arguments)
+    private AiRequestContext ResolveRequestContext(AIFunctionArguments arguments)
     {
         var services = arguments.Services
             ?? throw new InvalidOperationException(
-                $"Tool '{_inner.Name}' requires an entity-scope check but " +
-                "AIFunctionArguments.Services is null. The AI endpoint must " +
-                "set ChatOptions to flow the request-scoped IServiceProvider " +
-                "through FunctionInvokingChatClient.");
+                $"AIFunctionArguments.Services is null for tool '{_inner.Name}' " +
+                $"(scope='{_descriptor.Scope}'). ChatClientFactory's FunctionInvoker " +
+                "hook must populate it from the request scope. This usually " +
+                "means the tool was invoked outside the AI request pipeline.");
 
-        return services.GetRequiredService<IAiToolInvocationContext>();
+        var accessor = services.GetRequiredService<IAiRequestContextAccessor>();
+        return accessor.Current
+            ?? throw new InvalidOperationException(
+                $"IAiRequestContextAccessor.Current is null for tool '{_inner.Name}' " +
+                $"(scope='{_descriptor.Scope}'). Either AiRequestContextMiddleware " +
+                "didn't run before tool invocation, OR it ran but published a null " +
+                "snapshot because no authenticated principal was attached to the " +
+                "request (anonymous call, missing oid claim, etc.). Tool execution " +
+                "requires an authenticated AI request context.");
     }
 
     private static string? ReadStringArgument(AIFunctionArguments arguments, string key)

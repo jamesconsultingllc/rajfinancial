@@ -1,0 +1,649 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Text.RegularExpressions;
+using FluentAssertions;
+using Microsoft.Extensions.Logging;
+using RajFinancial.Api.Middleware.Ai;
+using RajFinancial.Shared.Contracts.Ai;
+
+namespace RajFinancial.Architecture.Tests;
+
+// ============================================================================
+// B2 PR-A3 AI safety invariants — four architectural rules:
+//   1. EventId uniqueness in 8000–8999 range (collision guard)
+//   2. PII guard: LoggerMessage placeholders in 8000–8999 must be subset of
+//      a closed allowlist (catches future contributor adding {Question} /
+//      {Answer} / raw token to a safety log)
+//   3. Metric-tag literal scan: tag-name arguments at metric construction
+//      sites under src/Api/Services/Ai/ must not be raw string literals;
+//      they must reference an AiSafetyTelemetry.Tag* / AiToolTelemetry.Tag*
+//      constant so the closed-set + cardinality + PII review lives next to
+//      the constant declaration. Note: this is a string-literal scan, not
+//      a true closed-set proof — see the test's own remarks for what it
+//      can and cannot catch.
+//   4. Bypass sentinel namespace restriction: AiSafetyErrorCodes.
+//      BypassCitationValidationKey may only be referenced from
+//      RajFinancial.Api.Services.Ai.* (or test assemblies). Prevents the
+//      flag from being set by an endpoint that pipes user-controlled
+//      ChatOptions through, which would silently bypass AC1 end-to-end.
+//
+// In addition to the four rules above, this file hosts regression-style
+// self-tests for the helper utilities the rules depend on
+// (StripCommentsForScan + PlaceholderRegex grammar coverage). Those tests
+// are not architectural invariants on the product code — they exist to
+// prevent the scanners themselves from regressing.
+// ============================================================================
+public class AiSafetyArchitectureTests
+{
+    private static readonly Assembly ApiAssembly =
+        typeof(AiRequestContextMiddleware).Assembly;
+
+    private const int AiRangeStart = 8000;
+    private const int AiRangeEnd = 8999;
+
+    // Closed-set allowlist of placeholder names permitted in [LoggerMessage]
+    // templates within the AI domain (8000–8999). Any new field must be added
+    // here AND reviewed for PII. Specifically forbidden by absence: Question,
+    // Answer, Json, Response, Body, Token, RawText, Content, Message.
+    private static readonly HashSet<string> AllowedPlaceholders = new(StringComparer.Ordinal)
+    {
+        // Identity (hashed only)
+        "CallerSubjectHash",
+        // Provider/model dimensions
+        "ProviderId",
+        "Model",
+        "Mode",
+        // Validation outcome (closed enums / categories)
+        "FailureKind",
+        "ReasonCode",
+        "Reason",
+        "Category",
+        "LengthBucket",
+        "TokenCategory",
+        "CapabilityMode",
+        "EntityScope",
+        // Retry / attempt bookkeeping
+        "Attempt",
+        "BudgetRemaining",
+        // Request bookkeeping (counts only, never bodies)
+        "ToolCount",
+        "QuestionLength",
+        "ResponseLength",
+        "CitationCount",
+        "DurationMs",
+        "Outcome",
+        // Tool / scope dimensions
+        "ToolName",
+        "ToolScope",
+        "EntityId",
+        "RequiredScope",
+        // Provider startup config (non-PII; env var names + URLs only,
+        // never secret values)
+        "BaseUrl",
+        "ApiKeyEnvVar",
+        // Exception type metadata (FullName only, never .Message)
+        "ExceptionType",
+        "ErrorType",
+    };
+
+    // Strip {{ and }} escape sequences (literal braces in LoggerMessage
+    // templates) before applying PlaceholderRegex so escaped braces do not
+    // produce false-positive matches like "{NotAPlaceholder}".
+    private static readonly Regex BraceEscapeRegex = new(
+        @"\{\{|\}\}",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+    private static readonly Regex PlaceholderRegex = new(
+        // M.E.Logging template grammar (round-13/15 hardening): the name may be
+        // followed by an OPTIONAL alignment specifier (`,N` / `,-N`) and an
+        // OPTIONAL format specifier (`:format`). Standard composite-format
+        // syntax permits whitespace around the comma (`{Name, 10}`) and
+        // before the colon (`{Name :format}`); without permissive whitespace
+        // a contributor could smuggle a forbidden placeholder past the
+        // allowlist by writing `{Question, 10}` or `{Answer , -20:trim}`.
+        @"\{\s*(?<name>[A-Za-z_][A-Za-z0-9_]*)\s*(?:,\s*-?\d+\s*)?(?::[^}]*)?\}",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+    [Fact]
+    public void Ai_domain_LoggerMessage_EventIds_must_be_unique()
+    {
+        var aiEventIds = ApiAssembly.GetTypes()
+            .SelectMany(t => t.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static))
+            .Select(m => new
+            {
+                Method = m,
+                Attr = m.GetCustomAttribute<LoggerMessageAttribute>(),
+            })
+            .Where(x => x.Attr is not null)
+            .Where(x => x.Attr!.EventId >= AiRangeStart && x.Attr.EventId <= AiRangeEnd)
+            .Select(x => new
+            {
+                EventId = x.Attr!.EventId,
+                Location = $"{x.Method.DeclaringType?.FullName}.{x.Method.Name}",
+            })
+            .ToList();
+
+        var duplicates = aiEventIds
+            .GroupBy(x => x.EventId)
+            .Where(g => g.Count() > 1)
+            .Select(g => new
+            {
+                EventId = g.Key,
+                Sites = string.Join(", ", g.Select(x => x.Location)),
+            })
+            .ToList();
+
+        duplicates.Should().BeEmpty(
+            "EventIds in the AI domain (8000–8999) must be unique to prevent collisions like " +
+            "PR-A3 round-1 finding (8103 used by both CitationValidatingChatClient and " +
+            "SafetyAIFunction.EntityScopeViolation). Duplicates: {0}",
+            string.Join(" | ", duplicates.Select(d => $"{d.EventId} -> {d.Sites}")));
+    }
+
+    [Fact]
+    public void Ai_domain_LoggerMessage_placeholders_must_be_in_allowlist()
+    {
+        var violations = ApiAssembly.GetTypes()
+            .SelectMany(t => t.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static))
+            .Select(m => new
+            {
+                Method = m,
+                Attr = m.GetCustomAttribute<LoggerMessageAttribute>(),
+            })
+            .Where(x => x.Attr is not null)
+            .Where(x => x.Attr!.EventId >= AiRangeStart && x.Attr.EventId <= AiRangeEnd)
+            .SelectMany(x =>
+            {
+                var template = x.Attr!.Message ?? string.Empty;
+                // Remove {{ and }} escape sequences so they do not produce
+                // false placeholder matches.
+                var stripped = BraceEscapeRegex.Replace(template, string.Empty);
+                return PlaceholderRegex.Matches(stripped)
+                    .Select(m => m.Groups["name"].Value)
+                    .Where(name => !AllowedPlaceholders.Contains(name))
+                    .Select(name => new
+                    {
+                        EventId = x.Attr.EventId,
+                        Placeholder = name,
+                        Location = $"{x.Method.DeclaringType?.FullName}.{x.Method.Name}",
+                        Template = template,
+                    });
+            })
+            .ToList();
+
+        violations.Should().BeEmpty(
+            "LoggerMessage templates in the AI domain (8000–8999) must use placeholders from the " +
+            "closed PII-safe allowlist. Any new field requires an explicit allowlist addition + " +
+            "PII review (plan.md PR-A3 v3 lines 1458-1467). Violations: {0}",
+            string.Join(" | ", violations.Select(v => $"EventId {v.EventId} at {v.Location}: {{{v.Placeholder}}} in \"{v.Template}\"")));
+    }
+
+    [Fact]
+    public void Ai_safety_metric_tag_names_must_not_be_string_literals()
+    {
+        // String-literal scan for metric tag NAMES (the first argument to
+        // `new KeyValuePair<string, object?>(...)` in counter `Add(...)` /
+        // histogram `Record(...)` call sites within src/Api/Services/Ai/).
+        // Any tag-name passed as a raw string literal bypasses the
+        // AiSafetyTelemetry.Tag* allowlist (and the cardinality + remarks
+        // discipline that lives next to those constants). This test scans the
+        // AI source tree and asserts every tag-name argument is NOT a raw
+        // string literal — i.e. it must be some non-literal expression
+        // (typically a member-access like `AiSafetyTelemetry.TagProviderKey`,
+        // but a local/parameter would also pass). The constant DECLARATIONS
+        // in AiSafetyTelemetry.cs and AiToolTelemetry.cs are excluded.
+        //
+        // What this test does NOT catch: an attacker (or careless
+        // contributor) introducing a *different* private constant or local
+        // variable that holds an unapproved tag name and passing it through
+        // the same `tagList.Add(name, value)` shape. A true closed-set proof
+        // ("name must be a member-access of `AiSafetyTelemetry.Tag*` /
+        // `AiToolTelemetry.Tag*`") needs Roslyn-based symbolic analysis,
+        // which is out of scope for the current scan. Code review of new
+        // tag-name constants + the named test scope above is the
+        // compensating control.
+        var apiSrcRoot = LocateApiSrcRoot();
+        var aiRoot = Path.Combine(apiSrcRoot, "Services", "Ai");
+
+        // Tag-construction patterns we need to catch (METRIC tags only —
+        // activity tags via *.SetTag/*.AddTag are intentionally excluded
+        // because activities permit higher-cardinality keys like `ai.model`):
+        //   1. new KeyValuePair<string, object?>("name", value)
+        //   2. KeyValuePair.Create("name", value) — factory form
+        //   3. tagList.Add("name", value) — TagList helper used to build
+        //      metric-tag bundles before passing to Counter<>.Add / Histogram<>.Record
+        // Codebase always uses single-line literals for tag construction so a
+        // multi-line top-level scan is unnecessary.
+        //
+        // Round-5 review: a previous "target-typed new" branch
+        // (`new\("name", ... object\?`) was dropped — in real call sites
+        // `object?` only appears in the variable's type declaration, never
+        // on the same line as the constructor invocation, so the pattern
+        // never matched. Real target-typed-new sites are caught indirectly
+        // by branch 3 (the `tagList.Add(...)` form is the dominant pattern
+        // in this codebase) plus branches 1 and 2. Roslyn-based scanning
+        // would be more precise but adds dependencies; the current set
+        // covers every metric-tag construction site present today.
+        var literalTagRegex = new Regex(
+            "(?:" +
+            // 1. explicit KeyValuePair<string, object?>(literal,
+            //    Round-8: literal class is `[^"\r\n]+` (not `[^"]+`) so the
+            //    pattern can't accidentally span newlines into another line's
+            //    code — every metric-tag construction in this codebase is
+            //    single-line, and the constraint reduces backtracking work.
+            "new\\s+KeyValuePair<string,\\s*object\\?>\\(\\s*\"[^\"\r\n]+\"\\s*," +
+            // 2. KeyValuePair.Create(literal,
+            "|KeyValuePair\\.Create\\(\\s*\"[^\"\r\n]+\"\\s*," +
+            // 3. <tag-named-receiver>.Add("name",  — TagList.Add and similar
+            //    metric-tag builders. Round-7: tightened from the broad
+            //    `[A-Za-z0-9_]*tag[A-Za-z0-9_]*` substring match (which fired
+            //    on identifiers like `stage`/`heritage`/`hashtag` and could
+            //    even hit comments/doc strings) to an explicit allowlist of
+            //    receivers actually used for metric-tag construction in this
+            //    codebase: `tagList`, `tags`, `metricTags`, `TagList`, plus a
+            //    handful of common variants. Add new tag-receiver names here
+            //    when introducing a new metric-tag construction site.
+            "|\\b(?:tagList|tags|metricTags|TagList|TagListBuilder|telemetryTags|aiTags)\\.Add\\(\\s*\"[^\"\r\n]+\"\\s*," +
+            ")",
+            RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+        var violations = new List<string>();
+
+        foreach (var file in Directory.EnumerateFiles(aiRoot, "*.cs", SearchOption.AllDirectories))
+        {
+            var rel = Path.GetRelativePath(apiSrcRoot, file).Replace('\\', '/');
+            if (rel.StartsWith("obj/", StringComparison.Ordinal) || rel.StartsWith("bin/", StringComparison.Ordinal))
+            {
+                continue;
+            }
+            // Exempt the constant-declaration sites themselves.
+            if (rel.EndsWith("Safety/AiSafetyTelemetry.cs", StringComparison.Ordinal) ||
+                rel.EndsWith("Telemetry/AiToolTelemetry.cs", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var text = File.ReadAllText(file);
+            text = StripCommentsForScan(text);
+            foreach (Match m in literalTagRegex.Matches(text))
+            {
+                violations.Add($"{rel}: {m.Value.Trim()}");
+            }
+        }
+
+        violations.Should().BeEmpty(
+            "Metric tag names emitted from src/Api/Services/Ai/ must reference an AiSafetyTelemetry.Tag* " +
+            "(or AiToolTelemetry.Tag*) constant — never a raw string literal. The constant declaration " +
+            "is the single source of truth for cardinality + PII review (plan.md PR-A3 v3 closed-set " +
+            "metric-tag policy). Violations: {0}",
+            string.Join(" | ", violations));
+    }
+
+    [Fact]
+    public void BypassCitationValidationKey_is_only_referenced_from_Services_Ai_namespace()
+    {
+        // The bypass sentinel disables AC1 citation validation. Setting it from
+        // any endpoint that accepts user-controlled ChatOptions is an
+        // exfiltration path. This test scans the API source tree and asserts
+        // that only files under src/Api/Services/Ai/ reference the bypass key
+        // (by symbolic name OR by the literal sentinel string). The declaration
+        // in src/Shared (AiSafetyErrorCodes.cs) is excluded since it owns the
+        // constant.
+        var apiSrcRoot = LocateApiSrcRoot();
+        var bypassKeyValue = AiSafetyErrorCodes.BypassCitationValidationKey;
+        const string SymbolicName = "BypassCitationValidationKey";
+        const string AllowedRelativePrefix = "Services/Ai/";
+
+        var violations = new List<string>();
+
+        foreach (var file in Directory.EnumerateFiles(apiSrcRoot, "*.cs", SearchOption.AllDirectories))
+        {
+            var rel = Path.GetRelativePath(apiSrcRoot, file).Replace('\\', '/');
+            if (rel.StartsWith(AllowedRelativePrefix, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            // Skip generated obj/bin output
+            if (rel.StartsWith("obj/", StringComparison.Ordinal) || rel.StartsWith("bin/", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var text = File.ReadAllText(file);
+            // Round-8: strip comments before the bypass-key scan so that
+            // documenting the sentinel name in a remarks/doc-comment outside
+            // Services/Ai/ does not fail the architecture test. Actual code
+            // references and string-literal references still get caught.
+            text = StripCommentsForScan(text);
+            if (text.Contains(SymbolicName, StringComparison.Ordinal) ||
+                text.Contains($"\"{bypassKeyValue}\"", StringComparison.Ordinal))
+            {
+                violations.Add(rel);
+            }
+        }
+
+        violations.Should().BeEmpty(
+            "AiSafetyErrorCodes.BypassCitationValidationKey may only be referenced from " +
+            "src/Api/Services/Ai/* — referencing it elsewhere would let unauthorized callers " +
+            "bypass AC1 citation validation. Found references in: {0}",
+            string.Join(", ", violations));
+    }
+
+    private static string LocateApiSrcRoot()
+    {
+        // Walk up from the test assembly location to find the repo root, then
+        // resolve src/Api. The test assembly lives at
+        // tests/Architecture.Tests/bin/Debug/net10.0/.
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "src", "RajFinancial.sln")))
+        {
+            dir = dir.Parent;
+        }
+
+        if (dir is null)
+        {
+            throw new InvalidOperationException(
+                "Could not locate repository root from test assembly location " +
+                $"'{AppContext.BaseDirectory}'.");
+        }
+
+        return Path.Combine(dir.FullName, "src", "Api");
+    }
+
+    /// <summary>
+    /// Strip block (<c>/* ... */</c>) and line (<c>// ...</c>) comments from
+    /// C# source for the metric-tag literal and bypass-key scans, while
+    /// leaving content inside string and char literals untouched. Round-9:
+    /// previously used a single regex that did not understand string
+    /// boundaries, so a literal like <c>"https://example.com"</c> would have
+    /// its <c>//...</c> tail stripped — corrupting the very tag/bypass-key
+    /// scans this method feeds. This is a hand-rolled scanner that
+    /// recognises:
+    /// <list type="bullet">
+    /// <item><description>Regular strings <c>"..."</c> with <c>\\</c>/<c>\"</c> escapes.</description></item>
+    /// <item><description>Verbatim strings <c>@"..."</c> with <c>""</c> as the only escape.</description></item>
+    /// <item><description>Interpolated regular strings <c>$"..."</c> (escapes as regular).</description></item>
+    /// <item><description>Interpolated verbatim strings <c>$@"..."</c> / <c>@$"..."</c>.</description></item>
+    /// <item><description>Char literals <c>'x'</c> with <c>\\</c> escape.</description></item>
+    /// <item><description>Line comments <c>// ... \n</c> and block comments <c>/* ... */</c>.</description></item>
+    /// </list>
+    /// Comment regions are blanked (preserving newlines so violation line
+    /// numbers stay aligned); everything else is copied through verbatim.
+    /// Raw string literals (<c>"""..."""</c>) are intentionally NOT supported
+    /// — the API project does not use them today, and adding the lookahead
+    /// for the opening fence length would dwarf this method.
+    /// </summary>
+    private static string StripCommentsForScan(string source)
+    {
+        var sb = new System.Text.StringBuilder(source.Length);
+        var i = 0;
+        var n = source.Length;
+        while (i < n)
+        {
+            var c = source[i];
+
+            // Block comment: blank everything until "*/", preserving \r/\n.
+            if (c == '/' && i + 1 < n && source[i + 1] == '*')
+            {
+                sb.Append(' ').Append(' ');
+                i += 2;
+                while (i < n && !(source[i] == '*' && i + 1 < n && source[i + 1] == '/'))
+                {
+                    sb.Append(source[i] is '\n' or '\r' ? source[i] : ' ');
+                    i++;
+                }
+                if (i < n)
+                {
+                    sb.Append(' ').Append(' ');
+                    i += 2;
+                }
+                continue;
+            }
+
+            // Line comment: blank until end of line.
+            if (c == '/' && i + 1 < n && source[i + 1] == '/')
+            {
+                while (i < n && source[i] != '\n' && source[i] != '\r')
+                {
+                    sb.Append(' ');
+                    i++;
+                }
+                continue;
+            }
+
+            // Verbatim / interpolated-verbatim string: @"..." or $@"..." / @$"...".
+            // Escapes inside: "" produces a single ". Newlines allowed.
+            var verbatimStart =
+                (c == '@' && i + 1 < n && source[i + 1] == '"') ? 2 :
+                (c == '@' && i + 2 < n && source[i + 1] == '$' && source[i + 2] == '"') ? 3 :
+                (c == '$' && i + 2 < n && source[i + 1] == '@' && source[i + 2] == '"') ? 3 :
+                0;
+            if (verbatimStart > 0)
+            {
+                sb.Append(source, i, verbatimStart);
+                i += verbatimStart;
+                while (i < n)
+                {
+                    if (source[i] == '"')
+                    {
+                        if (i + 1 < n && source[i + 1] == '"')
+                        {
+                            sb.Append('"').Append('"');
+                            i += 2;
+                            continue;
+                        }
+                        sb.Append('"');
+                        i++;
+                        break;
+                    }
+                    sb.Append(source[i]);
+                    i++;
+                }
+                continue;
+            }
+
+            // Regular string or interpolated regular string: "..." or $"...".
+            var regularStart =
+                c == '"' ? 1 :
+                (c == '$' && i + 1 < n && source[i + 1] == '"') ? 2 :
+                0;
+            if (regularStart > 0)
+            {
+                sb.Append(source, i, regularStart);
+                i += regularStart;
+                while (i < n)
+                {
+                    var sc = source[i];
+                    if (sc == '\\' && i + 1 < n)
+                    {
+                        sb.Append(sc).Append(source[i + 1]);
+                        i += 2;
+                        continue;
+                    }
+                    if (sc == '"')
+                    {
+                        sb.Append('"');
+                        i++;
+                        break;
+                    }
+                    if (sc == '\n' || sc == '\r')
+                    {
+                        // Unterminated regular string — bail out so we don't
+                        // swallow real code. Emit the newline and resume
+                        // top-level scanning.
+                        break;
+                    }
+                    sb.Append(sc);
+                    i++;
+                }
+                continue;
+            }
+
+            // Char literal: '...'. Escapes with \.
+            if (c == '\'')
+            {
+                sb.Append('\'');
+                i++;
+                while (i < n)
+                {
+                    var sc = source[i];
+                    if (sc == '\\' && i + 1 < n)
+                    {
+                        sb.Append(sc).Append(source[i + 1]);
+                        i += 2;
+                        continue;
+                    }
+                    if (sc == '\'')
+                    {
+                        sb.Append('\'');
+                        i++;
+                        break;
+                    }
+                    if (sc == '\n' || sc == '\r')
+                    {
+                        break;
+                    }
+                    sb.Append(sc);
+                    i++;
+                }
+                continue;
+            }
+
+            sb.Append(c);
+            i++;
+        }
+
+        return sb.ToString();
+    }
+
+    // ========================================================================
+    // Round-9: regression tests for StripCommentsForScan. The earlier
+    // regex-based implementation treated `//` inside a string literal as a
+    // comment-start, which would corrupt the metric-tag and bypass-key scans
+    // (PII/security guardrails) any time a tagged literal lived on the same
+    // line as a string containing a URL or a `//` sequence.
+    // ========================================================================
+
+    [Fact]
+    public void StripCommentsForScan_PreservesUrlInRegularStringLiteral()
+    {
+        const string source = "var x = \"https://example.com/path\"; // trailing";
+        var stripped = StripCommentsForScan(source);
+
+        stripped.Should().Contain("\"https://example.com/path\"",
+            "// inside a string literal must NOT be treated as a comment start");
+        stripped.Should().NotContain("trailing",
+            "the line comment AFTER the closing string quote still gets stripped");
+    }
+
+    [Fact]
+    public void StripCommentsForScan_PreservesUrlInVerbatimStringLiteral()
+    {
+        const string source = "var x = @\"https://example.com/a\"\"b\"; // tail";
+        var stripped = StripCommentsForScan(source);
+
+        stripped.Should().Contain("@\"https://example.com/a\"\"b\"",
+            "verbatim string with \"\" escape must pass through unchanged");
+        stripped.Should().NotContain("tail");
+    }
+
+    [Fact]
+    public void StripCommentsForScan_PreservesUrlInInterpolatedString()
+    {
+        const string source = "var x = $\"https://{host}/path\"; // c";
+        var stripped = StripCommentsForScan(source);
+
+        stripped.Should().Contain("$\"https://{host}/path\"");
+        stripped.Should().NotContain("// c");
+    }
+
+    [Theory]
+    [InlineData("var x = $@\"https://{h}/p\"; // c")]
+    [InlineData("var x = @$\"https://{h}/p\"; // c")]
+    public void StripCommentsForScan_PreservesUrlInInterpolatedVerbatimString(string source)
+    {
+        var stripped = StripCommentsForScan(source);
+
+        stripped.Should().Contain("https://{h}/p",
+            "$@/@$ verbatim-interpolated strings must keep // intact");
+        stripped.Should().NotContain("// c");
+    }
+
+    [Fact]
+    public void StripCommentsForScan_HandlesEscapedQuoteInRegularString()
+    {
+        const string source = "var x = \"a\\\"//b\"; var y = 1;";
+        var stripped = StripCommentsForScan(source);
+
+        // The // is inside the string (the \" is an escaped quote, not a
+        // closer) so it must NOT terminate the line. var y = 1; survives.
+        stripped.Should().Contain("var y = 1;");
+    }
+
+    [Fact]
+    public void StripCommentsForScan_HandlesCharLiteralWithSlash()
+    {
+        const string source = "var c = '/'; var y = 1;";
+        var stripped = StripCommentsForScan(source);
+
+        // A bare '/' char literal must NOT be misread as a comment start.
+        stripped.Should().Contain("var y = 1;");
+    }
+
+    [Fact]
+    public void StripCommentsForScan_StripsLineCommentOutsideStrings()
+    {
+        const string source = "var x = 1; // gone\nvar y = 2;";
+        var stripped = StripCommentsForScan(source);
+
+        stripped.Should().NotContain("gone");
+        stripped.Should().Contain("var x = 1;");
+        stripped.Should().Contain("var y = 2;");
+    }
+
+    [Fact]
+    public void StripCommentsForScan_StripsBlockCommentOutsideStrings()
+    {
+        const string source = "var x = /* hidden */ 1;";
+        var stripped = StripCommentsForScan(source);
+
+        stripped.Should().NotContain("hidden");
+        stripped.Should().Contain("var x =");
+        stripped.Should().Contain("1;");
+    }
+
+    [Fact]
+    public void StripCommentsForScan_PreservesNewlineCountForLineAlignment()
+    {
+        const string source = "a // x\nb\n/* y\nz */\nc";
+        var stripped = StripCommentsForScan(source);
+
+        stripped.Count(ch => ch == '\n').Should().Be(4,
+            "violation messages reference source line numbers — newlines must survive");
+    }
+
+    // Round-12: explicit self-test for PlaceholderRegex's grammar coverage so a
+    // future simplification of the pattern can't silently drop alignment
+    // support and re-open the `{Question,10}` bypass that round-13 closed.
+    [Theory]
+    [InlineData("{Foo}", "Foo")]
+    [InlineData("{Foo:G}", "Foo")]
+    [InlineData("{Foo,10}", "Foo")]
+    [InlineData("{Foo,-10}", "Foo")]
+    [InlineData("{Foo,10:G}", "Foo")]
+    [InlineData("{Foo,-10:N2}", "Foo")]
+    [InlineData("{Foo, 10}", "Foo")]
+    [InlineData("{Foo , -10}", "Foo")]
+    [InlineData("{Foo, -10:N2}", "Foo")]
+    [InlineData("{ Foo }", "Foo")]
+    public void PlaceholderRegex_RecognizesAlignmentAndFormat(string template, string expected)
+    {
+        var match = PlaceholderRegex.Match(template);
+        match.Success.Should().BeTrue($"M.E.Logging accepts `{template}` and the allowlist scan must too");
+        match.Groups["name"].Value.Should().Be(expected);
+    }
+}

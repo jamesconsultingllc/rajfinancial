@@ -40,6 +40,7 @@ public class ChatClientFactoryTests
             providers,
             EmptyAiToolRegistry.Instance,
             new AiProviderCapabilities(new TestOptionsMonitor(options)),
+            new AiRequestContextAccessor(),
             NullLoggerFactory.Instance,
             NullLogger<ChatClientFactory>.Instance);
 

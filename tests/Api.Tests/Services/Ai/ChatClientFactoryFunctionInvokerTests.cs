@@ -1,0 +1,184 @@
+using System.Runtime.CompilerServices;
+using System.Security.Claims;
+using System.Text.Json;
+using FluentAssertions;
+using Microsoft.Extensions.AI;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using RajFinancial.Api.Services.Ai;
+using RajFinancial.Api.Services.Ai.Abstractions;
+using RajFinancial.Api.Services.Ai.Safety;
+using RajFinancial.Api.Services.Ai.Telemetry;
+using RajFinancial.Api.Services.Ai.Tools;
+using RajFinancial.Api.Tests.Services.Ai.Fakes;
+using RajFinancial.Shared.Contracts.Ai;
+using Xunit;
+
+namespace RajFinancial.Api.Tests.Services.Ai;
+
+/// <summary>
+/// PR-A3 v5 AC-spike integration test (plan.md §"Risk register / AC-spike").
+/// Proves that <see cref="ChatClientFactory"/> wires the M.E.AI
+/// <c>FunctionInvoker</c> hook correctly so a tool invoked through the
+/// returned <see cref="IChatClient"/> sees the request-scoped
+/// <see cref="IServiceProvider"/> set on <see cref="IAiRequestContextAccessor"/>.
+///
+/// If this test fails, PR-A1's tool-side principal resolution
+/// (<c>SafetyAIFunction</c> → <c>arguments.Services.GetRequiredService&lt;IAiRequestContextAccessor&gt;()</c>)
+/// is silently broken in production.
+/// </summary>
+public sealed class ChatClientFactoryFunctionInvokerTests
+{
+    private static AiOptions Options() => new()
+    {
+        DefaultProvider = AiProviderId.Anthropic,
+        Providers = new Dictionary<AiProviderId, AiProviderOptions>
+        {
+            [AiProviderId.Anthropic] = new()
+            {
+                Model = "claude-sonnet-4-5",
+                ApiKeyEnvVar = "ANTHROPIC_API_KEY",
+            },
+        },
+        ProviderCapabilities = new()
+        {
+            [AiProviderId.Anthropic] =
+            [
+                new() { Model = "claude-sonnet-4-5", StructuredOutputMode = AiStructuredOutputMode.SchemaBoundStructuredOutput },
+            ],
+        },
+    };
+
+    private sealed class TestOptionsMonitor(AiOptions value) : IOptionsMonitor<AiOptions>
+    {
+        public AiOptions CurrentValue { get; } = value;
+        public AiOptions Get(string? name) => CurrentValue;
+        public IDisposable? OnChange(Action<AiOptions, string?> listener) => null;
+    }
+
+    private static IAiTelemetryRedactor Redactor() => new DefaultAiTelemetryRedactor(
+        Microsoft.Extensions.Options.Options.Create(new AiTelemetryRedactorOptions
+        {
+            MerchantHashSecret = new string('p', 32),
+            HmacPrefixLength = 12,
+        }));
+
+    [Fact]
+    public async Task Tool_invocation_sees_request_scope_set_on_accessor()
+    {
+        var accessor = new AiRequestContextAccessor();
+        using var rootSp = new ServiceCollection()
+            .AddScoped<RequestMarker>()
+            .BuildServiceProvider();
+        using var scope = rootSp.CreateScope();
+        scope.ServiceProvider.GetRequiredService<RequestMarker>().Tag = "REQUEST-XYZ";
+
+        var principal = new ClaimsPrincipal(new ClaimsIdentity(
+            [new Claim("sub", "user-1")], authenticationType: "test"));
+        accessor.Current = new AiRequestContext(
+            principal, "hash-1", RequestActivity: null, RequestScope: scope.ServiceProvider);
+
+        var probe = new ProbeFunction();
+        var registryDescriptor = new AiToolDescriptor(
+            AiToolScopes.Diagnostics,
+            "probe",
+            _ => probe,
+            AiToolKind.Diagnostic,
+            EntityScopeRequirement.None);
+        var registry = new AiToolRegistry(
+            [registryDescriptor],
+            new ServiceCollection().BuildServiceProvider(),
+            Redactor(),
+            NullLogger<SafetyAIFunction>.Instance);
+
+        var scripted = new ScriptedToolCallClient("probe");
+        var options = Options();
+        var capabilities = new AiProviderCapabilities(new TestOptionsMonitor(options));
+
+        var factory = new ChatClientFactory(
+            Microsoft.Extensions.Options.Options.Create(options),
+            [new FakeChatClientProvider(AiProviderId.Anthropic, _ => scripted)],
+            registry,
+            capabilities,
+            accessor,
+            NullLoggerFactory.Instance,
+            NullLogger<ChatClientFactory>.Instance);
+
+        var client = factory.GetClient();
+
+        await client.GetResponseAsync(
+            [new ChatMessage(ChatRole.User, "go")],
+            new ChatOptions { Tools = [.. registry.GetAll()] });
+
+        probe.SeenServices.Should().BeSameAs(scope.ServiceProvider,
+            "the FunctionInvoker hook MUST flow the accessor's RequestScope to args.Services");
+        probe.ResolvedTag.Should().Be("REQUEST-XYZ",
+            "the tool MUST resolve scoped services through args.Services");
+
+        accessor.Current = null;
+    }
+
+    private sealed class RequestMarker
+    {
+        public string Tag { get; set; } = "default";
+    }
+
+    private sealed class ProbeFunction : AIFunction
+    {
+        public IServiceProvider? SeenServices;
+        public string? ResolvedTag;
+        public override string Name => "probe";
+        private static readonly JsonElement CachedSchema = ParseSchema();
+        private static JsonElement ParseSchema()
+        {
+            using var doc = JsonDocument.Parse("{\"type\":\"object\"}");
+            return doc.RootElement.Clone();
+        }
+        public override JsonElement JsonSchema => CachedSchema;
+
+        protected override ValueTask<object?> InvokeCoreAsync(AIFunctionArguments arguments, CancellationToken cancellationToken)
+        {
+            SeenServices = arguments.Services;
+            ResolvedTag = arguments.Services?.GetService<RequestMarker>()?.Tag;
+            return new ValueTask<object?>("ok");
+        }
+    }
+
+    private sealed class ScriptedToolCallClient(string toolName) : IChatClient
+    {
+        private int _turn;
+
+        public Task<ChatResponse> GetResponseAsync(
+            IEnumerable<ChatMessage> messages,
+            ChatOptions? options = null,
+            CancellationToken cancellationToken = default)
+        {
+            _turn++;
+            if (_turn == 1)
+            {
+                var call = new FunctionCallContent("c1", toolName, new Dictionary<string, object?>());
+                return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, [call]))
+                {
+                    FinishReason = ChatFinishReason.ToolCalls,
+                });
+            }
+            return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, "{\"answer\":\"ok\",\"question\":\"q\",\"citations\":[]}"))
+            {
+                FinishReason = ChatFinishReason.Stop,
+            });
+        }
+
+        public async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
+            IEnumerable<ChatMessage> messages,
+            ChatOptions? options = null,
+            [EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            await Task.Yield();
+            yield return new ChatResponseUpdate();
+        }
+
+        public object? GetService(Type serviceType, object? serviceKey = null) => null;
+        public void Dispose() { }
+    }
+}
