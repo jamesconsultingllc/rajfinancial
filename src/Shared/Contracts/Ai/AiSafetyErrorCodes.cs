@@ -62,4 +62,10 @@ public static class AiSafetyErrorCodes
     /// as that would defeat AC1 by accident.
     /// </remarks>
     public const string BypassCitationValidationKey = "raj.ai.safety.skip_citation";
+
+    /// <summary>The /api/ai/ask request body is missing the required question field (PR-A3.5).</summary>
+    public const string AskQuestionRequired = "AI_ASK_QUESTION_REQUIRED";
+
+    /// <summary>The /api/ai/ask question exceeded the maximum allowed length (PR-A3.5).</summary>
+    public const string AskQuestionTooLong = "AI_ASK_QUESTION_TOO_LONG";
 }

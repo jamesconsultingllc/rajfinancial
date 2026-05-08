@@ -2,6 +2,7 @@ using FluentValidation;
 using Microsoft.Extensions.DependencyInjection;
 using RajFinancial.Api.Validators;
 using RajFinancial.Api.Validators.Entities;
+using RajFinancial.Shared.Contracts.Ai;
 using RajFinancial.Shared.Contracts.Assets;
 using RajFinancial.Shared.Contracts.Auth;
 using RajFinancial.Shared.Contracts.Entities;
@@ -22,6 +23,7 @@ internal static class ValidatorRegistration
         services.AddScoped<IValidator<CreateEntityRequest>, CreateEntityRequestValidator>();
         services.AddScoped<IValidator<UpdateEntityRequest>, UpdateEntityRequestValidator>();
         services.AddScoped<IValidator<CreateEntityRoleRequest>, CreateEntityRoleRequestValidator>();
+        services.AddScoped<IValidator<AiAskRequest>, AiAskRequestValidator>();
         return services;
     }
 }

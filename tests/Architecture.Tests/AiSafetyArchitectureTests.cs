@@ -333,6 +333,56 @@ public class AiSafetyArchitectureTests
             string.Join(", ", violations));
     }
 
+    [Fact]
+    public void All_Ai_functions_must_carry_AiToolCalling_RateLimitPolicy()
+    {
+        // Every public Function under RajFinancial.Api.Functions.Ai.* MUST be
+        // protected by [RateLimitPolicy(RateLimitPolicyKind.AiToolCalling)].
+        // Without this attribute the rate-limit middleware resolves the policy
+        // to None and the endpoint ships without abuse protection — defeating
+        // the per-endpoint quota model that the AI tool-calling host depends
+        // on. Plan.md PR-A3.5 acceptance criterion.
+        var aiFunctionTypes = ApiAssembly.GetTypes()
+            .Where(t => t.IsClass
+                        && !t.IsAbstract
+                        && t.Namespace is not null
+                        && t.Namespace.StartsWith("RajFinancial.Api.Functions.Ai", StringComparison.Ordinal))
+            .ToArray();
+
+        aiFunctionTypes.Should().NotBeEmpty(
+            "Expected at least one AI function type under RajFinancial.Api.Functions.Ai.* — " +
+            "the AI namespace should not be empty.");
+
+        var violations = new List<string>();
+
+        foreach (var type in aiFunctionTypes)
+        {
+            var functionMethods = type
+                .GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
+                .Where(m => m.GetCustomAttributes()
+                    .Any(a => a.GetType().FullName == "Microsoft.Azure.Functions.Worker.FunctionAttribute"))
+                .ToArray();
+
+            foreach (var method in functionMethods)
+            {
+                var hasPolicy = method.GetCustomAttributes()
+                    .Any(a => a.GetType().FullName ==
+                        "RajFinancial.Api.Services.RateLimit.RateLimitPolicyAttribute");
+
+                if (!hasPolicy)
+                {
+                    violations.Add($"{type.FullName}.{method.Name}");
+                }
+            }
+        }
+
+        violations.Should().BeEmpty(
+            "All AI Function methods (under RajFinancial.Api.Functions.Ai.*) must carry " +
+            "[RateLimitPolicy(RateLimitPolicyKind.AiToolCalling)] so the rate-limit middleware " +
+            "applies the AI tool-calling quota. Missing attribute on: {0}",
+            string.Join(", ", violations));
+    }
+
     private static string LocateApiSrcRoot()
     {
         // Walk up from the test assembly location to find the repo root, then

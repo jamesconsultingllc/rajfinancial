@@ -2,6 +2,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using RajFinancial.Api.Services.Ai;
 using RajFinancial.Api.Services.Ai.Abstractions;
+using RajFinancial.Api.Services.Ai.Ask;
 using RajFinancial.Api.Services.Ai.Providers;
 using RajFinancial.Api.Services.AssetService;
 using RajFinancial.Api.Services.Authorization;
@@ -33,6 +34,9 @@ internal static class ApplicationServicesRegistration
         // AI platform foundation (Tasks #397/#398/#545).
         services.AddRajFinancialAi(configuration);
         services.AddSingleton<IChatClientProvider, AnthropicChatClientProvider>();
+
+        // B2 PR-A3.5: AI ask endpoint slice (closes AB#654, AB#661).
+        services.AddScoped<IAiAskService, AiAskService>();
 
         // B1: rate-limit subsystem (AI/tool endpoints).
         services.AddRajFinancialRateLimit(configuration);
