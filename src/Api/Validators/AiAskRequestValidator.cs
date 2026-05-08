@@ -7,9 +7,17 @@ namespace RajFinancial.Api.Validators;
 /// FluentValidation rules for <see cref="AiAskRequest"/> (PR-A3.5).
 /// </summary>
 /// <remarks>
-/// Emits AI-specific error codes from <see cref="AiSafetyErrorCodes"/> (not
-/// <c>MiddlewareErrorCodes.ValidationFailed</c>) so the React client can map
-/// each rejection to a localized AI-flow message.
+/// Each rule is annotated with an AI-specific <c>ErrorCode</c> from
+/// <see cref="AiSafetyErrorCodes"/> (e.g. <c>AI_ASK_QUESTION_REQUIRED</c>,
+/// <c>AI_ASK_QUESTION_TOO_LONG</c>). These codes are visible on
+/// <see cref="FluentValidation.Results.ValidationFailure.ErrorCode"/> for
+/// in-process consumers (tests, future internal callers), but they are
+/// <b>not</b> currently surfaced to HTTP clients: <c>ValidationExtensions</c>
+/// projects rule failures to messages only, and <c>ExceptionMiddleware</c>
+/// emits a top-level <c>MiddlewareErrorCodes.ValidationFailed</c> response.
+/// Surfacing per-field codes to the React client is a known follow-up that
+/// will update <c>ValidationExtensions</c> + <c>ExceptionMiddleware</c>
+/// across all validators (out of scope for PR-A3.5).
 /// </remarks>
 public sealed class AiAskRequestValidator : AbstractValidator<AiAskRequest>
 {

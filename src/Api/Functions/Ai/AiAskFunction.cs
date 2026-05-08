@@ -53,8 +53,16 @@ public partial class AiAskFunction(
     /// <returns>
     ///     <list type="bullet">
     ///         <item><b>200 OK</b> — <see cref="AiAnsweredQuestion"/>.</item>
-    ///         <item><b>400 Bad Request</b> — Validation failed
-    ///             (<c>AI_ASK_QUESTION_REQUIRED</c> / <c>AI_ASK_QUESTION_TOO_LONG</c>).</item>
+    ///         <item><b>400 Bad Request</b> — Validation failed. The HTTP
+    ///             response carries <c>MiddlewareErrorCodes.ValidationFailed</c>
+    ///             at the top level (per the project-wide validation
+    ///             pipeline). Per-field AI-specific codes
+    ///             (<c>AI_ASK_QUESTION_REQUIRED</c> /
+    ///             <c>AI_ASK_QUESTION_TOO_LONG</c>) are set on
+    ///             <c>ValidationFailure.ErrorCode</c> for in-process
+    ///             consumers but are not exposed to the HTTP response body
+    ///             today (known follow-up — see
+    ///             <see cref="AiAskRequestValidator"/> remarks).</item>
     ///         <item><b>401 Unauthorized</b> — No authenticated user
     ///             (<c>AUTH_REQUIRED</c>).</item>
     ///         <item><b>403 Forbidden</b> — Caller lacks Advisor/Administrator

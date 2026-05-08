@@ -365,13 +365,34 @@ public class AiSafetyArchitectureTests
 
             foreach (var method in functionMethods)
             {
-                var hasPolicy = method.GetCustomAttributes()
-                    .Any(a => a.GetType().FullName ==
-                        "RajFinancial.Api.Services.RateLimit.RateLimitPolicyAttribute");
+                // Resolve [RateLimitPolicy(...)] honoring DefaultRateLimitPolicyResolver
+                // semantics: method-level wins, otherwise fall back to a
+                // class-level attribute (RateLimitPolicyAttribute targets both).
+                var policyAttr = method.GetCustomAttributes()
+                    .FirstOrDefault(a => a.GetType().FullName ==
+                        "RajFinancial.Api.Services.RateLimit.RateLimitPolicyAttribute")
+                    ?? type.GetCustomAttributes()
+                        .FirstOrDefault(a => a.GetType().FullName ==
+                            "RajFinancial.Api.Services.RateLimit.RateLimitPolicyAttribute");
 
-                if (!hasPolicy)
+                if (policyAttr is null)
                 {
-                    violations.Add($"{type.FullName}.{method.Name}");
+                    violations.Add($"{type.FullName}.{method.Name} (no [RateLimitPolicy])");
+                    continue;
+                }
+
+                // The RateLimitPolicyAttribute exposes a Kind property of type
+                // RateLimitPolicyKind. Pull it via reflection and assert the
+                // value equals AiToolCalling — presence alone is not enough,
+                // because [RateLimitPolicy(Bypass)] would otherwise satisfy
+                // the test and silently disable the abuse protection this
+                // namespace depends on.
+                var kindProp = policyAttr.GetType().GetProperty("Kind");
+                var kindValue = kindProp?.GetValue(policyAttr);
+                var kindName = kindValue?.ToString();
+                if (!string.Equals(kindName, "AiToolCalling", StringComparison.Ordinal))
+                {
+                    violations.Add($"{type.FullName}.{method.Name} (RateLimitPolicyKind={kindName ?? "<null>"})");
                 }
             }
         }
