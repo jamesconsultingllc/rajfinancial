@@ -723,11 +723,40 @@ Test with accessibility tools (axe, Lighthouse, jest-axe, Deque.AxeCore.Playwrig
 ## Security
 
 All code must follow **OWASP WSTG v4.2** and address **OWASP Top 10:2025**.
+AI-specific code additionally follows the standards listed under
+[AI Compliance References](#ai-compliance-references) below.
 
 **References:**
 - OWASP WSTG v4.2: https://owasp.org/www-project-web-security-testing-guide/v42/
 - OWASP Top 10:2025: https://owasp.org/Top10/2025/
 - OWASP Cheat Sheet Series: https://cheatsheetseries.owasp.org/
+
+### AI Compliance References
+
+Any feature that calls an LLM, registers an `AIFunction`, or surfaces AI
+output to users must additionally honor:
+
+| Standard | Why |
+|----------|-----|
+| [OWASP Top 10 for LLM Applications (2025)](https://genai.owasp.org/llm-top-10/) | LLM-specific application security |
+| [NIST AI Risk Management Framework (AI RMF 1.0) + GenAI Profile (NIST AI 600-1)](https://www.nist.gov/itl/ai-risk-management-framework) | US risk-management baseline |
+| [Microsoft Responsible AI Standard v2](https://www.microsoft.com/en-us/ai/principles-and-approach) | Platform-aligned principles |
+| [ISO/IEC 42001:2023](https://www.iso.org/standard/81230.html) | International AI management-system standard |
+| [Federal Reserve SR 11-7](https://www.federalreserve.gov/supervisionreg/srletters/sr1107.htm) | Financial-services model risk management |
+| [EU AI Act (Regulation 2024/1689)](https://artificialintelligenceact.eu/) | High-risk AI obligations (Annex III §5(b) covers credit/financial eligibility) |
+| [NIST SP 800-53 Rev 5](https://csrc.nist.gov/projects/risk-management/sp800-53-controls/release-search) | Federal control baseline (AC-3, AC-6, AU-2, SI-10/11) |
+| [Anthropic Tool Use](https://docs.anthropic.com/en/docs/build-with-claude/tool-use) + [Responsible Scaling Policy](https://www.anthropic.com/news/anthropics-responsible-scaling-policy) | Provider-specific guidance |
+
+**Single source of truth for control → implementation → evidence mapping:**
+[`docs/compliance/ai-controls-mapping.md`](docs/compliance/ai-controls-mapping.md).
+Every AI-feature PR description **MUST**:
+1. Reference the control IDs (e.g., `LLM05`, `R3`, `NIST SI-10`) it satisfies
+   or extends, and
+2. Update `docs/compliance/ai-controls-mapping.md` if it closes a gap from §10
+   or introduces a new risk.
+
+PR reviewers should reject AI-feature PRs that don't update the mapping when
+they materially change which controls the codebase satisfies.
 
 ### OWASP Cheat Sheets (Consult Before Implementation)
 
