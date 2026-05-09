@@ -280,11 +280,15 @@ internal sealed class InMemoryConfirmationTokenStore : IConfirmationTokenStore
         // mutation: the snapshot may be slightly stale (a concurrent Issue may
         // not be visible, a concurrent Abandon may flip a row's State after
         // we evaluate it), but ICollection<KeyValuePair<,>>.Remove(kvp) on a
-        // ConcurrentDictionary atomically removes the entry only if both the
-        // key AND the captured value reference still match — equivalent to a
-        // per-entry CAS. A racing IssueAsync that lands a NEW entry under the
-        // same hash before our Remove will fail the value-equality check and
-        // be preserved — the cleanup is best-effort by contract, so a miss is
+        // ConcurrentDictionary atomically removes the entry only when both
+        // the key matches AND the stored value is value-equal to the captured
+        // value (per EqualityComparer<TValue>.Default — for the
+        // ConfirmationTokenEntry record this is a structural field-by-field
+        // comparison, not reference identity). A racing IssueAsync that lands
+        // a NEW entry under the same hash before our Remove produces a
+        // different ConfirmationTokenEntry instance (different ExpiresAt,
+        // State, etc.), so value-equality fails and the new entry is
+        // preserved. Cleanup is best-effort by contract, so a miss is
         // tolerable; the next sweep will reap it.
         foreach (var kvp in _entries)
         {
