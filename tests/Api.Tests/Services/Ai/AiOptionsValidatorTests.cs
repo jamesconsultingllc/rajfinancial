@@ -297,9 +297,42 @@ public class AiOptionsValidatorTests
         var validator = new AiOptionsValidator(new StubEnvironment(Environments.Production));
         var options = ValidOptions();
         options.Safety.Confirm.Storage.Type = AiConfirmTokenStorageType.Azure;
+        options.Safety.Confirm.Storage.ConnectionStringName = "AiConfirmStorage";
+        // TableName has a non-blank default ("AiConfirmTokens") — leave as-is.
 
         var result = validator.Validate(name: null, options);
 
         result.Succeeded.Should().BeTrue();
+    }
+
+    [Fact]
+    public void Validate_fails_when_confirm_storage_is_azure_without_connection_string_name()
+    {
+        var validator = new AiOptionsValidator(new StubEnvironment(Environments.Production));
+        var options = ValidOptions();
+        options.Safety.Confirm.Storage.Type = AiConfirmTokenStorageType.Azure;
+        options.Safety.Confirm.Storage.ConnectionStringName = null;
+
+        var result = validator.Validate(name: null, options);
+
+        result.Failed.Should().BeTrue();
+        result.Failures.Should().Contain(f =>
+            f.Contains("Storage:ConnectionStringName") && f.Contains("required"));
+    }
+
+    [Fact]
+    public void Validate_fails_when_confirm_storage_is_azure_with_blank_table_name()
+    {
+        var validator = new AiOptionsValidator(new StubEnvironment(Environments.Production));
+        var options = ValidOptions();
+        options.Safety.Confirm.Storage.Type = AiConfirmTokenStorageType.Azure;
+        options.Safety.Confirm.Storage.ConnectionStringName = "AiConfirmStorage";
+        options.Safety.Confirm.Storage.TableName = "   ";
+
+        var result = validator.Validate(name: null, options);
+
+        result.Failed.Should().BeTrue();
+        result.Failures.Should().Contain(f =>
+            f.Contains("Storage:TableName") && f.Contains("required"));
     }
 }

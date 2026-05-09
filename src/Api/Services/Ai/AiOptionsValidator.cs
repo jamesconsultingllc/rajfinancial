@@ -202,5 +202,26 @@ internal sealed class AiOptionsValidator(IHostEnvironment env) : IValidateOption
                 $"is only permitted in Development; current environment is '{_env.EnvironmentName}'. " +
                 "Use Type=Azure for non-Development hosts (AC6 distributed-store requirement).");
         }
+
+        // Deploy gate: Azure backend requires both a resolvable connection-string name
+        // and a non-blank table name. Validating at startup surfaces misconfiguration
+        // before the first confirm-token write rather than at runtime under load.
+        // Forward-defensive: Azure store impl lands in PR-C; until then DI throws
+        // NotSupportedException at resolve time (see AiServiceCollectionExtensions).
+        if (storage.Type == AiConfirmTokenStorageType.Azure)
+        {
+            if (string.IsNullOrWhiteSpace(storage.ConnectionStringName))
+            {
+                failures.Add(
+                    $"{AiOptions.SectionName}:{AiSafetyOptions.SectionName}:{AiConfirmOptions.SectionName}:Storage:ConnectionStringName " +
+                    "is required when Storage:Type=Azure (AC6).");
+            }
+            if (string.IsNullOrWhiteSpace(storage.TableName))
+            {
+                failures.Add(
+                    $"{AiOptions.SectionName}:{AiSafetyOptions.SectionName}:{AiConfirmOptions.SectionName}:Storage:TableName " +
+                    "is required when Storage:Type=Azure (AC6).");
+            }
+        }
     }
 }

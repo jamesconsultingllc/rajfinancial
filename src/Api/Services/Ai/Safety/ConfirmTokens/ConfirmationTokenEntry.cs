@@ -2,7 +2,8 @@ namespace RajFinancial.Api.Services.Ai.Safety.ConfirmTokens;
 
 /// <summary>
 /// Persisted row representing one confirmation token. Stored under
-/// <c>PartitionKey = sha256(callerSubjectHash)[:32]</c>,
+/// <c>PartitionKey = callerSubjectHash[:32]</c> (just the prefix; <see cref="CallerSubjectHash"/>
+/// is already a SHA256 of the caller subject — see that property's remarks),
 /// <c>RowKey = sha256(rawToken)</c>.
 /// </summary>
 /// <remarks>
@@ -19,7 +20,10 @@ namespace RajFinancial.Api.Services.Ai.Safety.ConfirmTokens;
 /// <para>
 /// <b>Payload binding:</b> <see cref="PayloadHashSha256"/> is recomputed from
 /// the canonicalized payload presented at claim time and compared verbatim;
-/// mismatch → <c>AI_CONFIRM_PREVIEW_HASH_MISMATCH</c>.
+/// mismatch → surfaced at the HTTP boundary as the generic
+/// <c>AI_WRITE_REQUIRES_PREVIEW</c> per the anti-enumeration policy on
+/// <see cref="ConfirmTokenClaimResult"/>; only operational logs distinguish
+/// the underlying <c>AI_CONFIRM_PREVIEW_HASH_MISMATCH</c> cause.
 /// </para>
 /// </remarks>
 internal sealed record ConfirmationTokenEntry

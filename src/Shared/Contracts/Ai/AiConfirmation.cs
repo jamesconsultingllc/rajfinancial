@@ -18,7 +18,10 @@ namespace RajFinancial.Shared.Contracts.Ai;
 /// <para>
 /// <b>Hash check.</b> The server canonicalizes the presented
 /// <see cref="Payload"/> and compares its SHA256 against the hash bound at
-/// preview-issue time. Mismatch → <c>AI_CONFIRM_PREVIEW_HASH_MISMATCH</c>.
+/// preview-issue time. Mismatch → surfaced at the HTTP boundary as the
+/// generic <c>AI_WRITE_REQUIRES_PREVIEW</c> per the anti-enumeration policy
+/// (only operational logs surface the underlying
+/// <c>AI_CONFIRM_PREVIEW_HASH_MISMATCH</c> cause).
 /// This prevents the user from being tricked into approving a substituted
 /// payload by re-using a token issued for a different write.
 /// </para>

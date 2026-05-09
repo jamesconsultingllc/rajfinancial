@@ -18,7 +18,7 @@ internal enum ConfirmTokenClaimKind
     /// <summary>Token <see cref="ConfirmationTokenState.InFlight"/> past grace — previous attempt's outcome unknown. Surfaces as <c>AI_CONFIRM_EXECUTION_INCOMPLETE</c>; NEVER silently re-executes.</summary>
     ExecutionIncomplete = 4,
 
-    /// <summary>Presented payload's SHA256 does not match the bound hash. Surfaces as <c>AI_CONFIRM_PREVIEW_HASH_MISMATCH</c>.</summary>
+    /// <summary>Presented payload's SHA256 does not match the bound hash. Surfaced at the HTTP boundary as the generic <c>AI_WRITE_REQUIRES_PREVIEW</c> per the anti-enumeration policy below; only operational logs distinguish it.</summary>
     HashMismatch = 5,
 
     /// <summary>Caller's subject hash does not match the issuer's. Surface as generic preview-required.</summary>

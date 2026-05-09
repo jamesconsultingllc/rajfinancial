@@ -8,7 +8,8 @@ namespace RajFinancial.Shared.Contracts.Ai;
 /// <c>AiOptionsValidator</c> deploy gate fails non-Dev startup that selects
 /// <see cref="InMemory"/>. <see cref="Azure"/> is reserved for PR-C
 /// (TableStorage backing) — selecting it in PR-B fails fast with
-/// <see cref="System.NotImplementedException"/> at DI registration time.
+/// <see cref="System.NotSupportedException"/> at
+/// <c>IConfirmationTokenStore</c> resolution time.
 /// </remarks>
 public enum AiConfirmTokenStorageType
 {

@@ -172,7 +172,7 @@ public class AiToolRegistryTests
 
         var registry = new AiToolRegistry([read, preview, confirm, diag], RootServices(), BuildRedactor(), BuildSafetyLogger());
 
-        registry.GetModelVisibleTools().Select(t => t.Name).Should().BeEquivalentTo(
+        registry.GetModelVisibleTools().Select(t => t.Name).Should().Equal(
             "assets.list", "asset.update.preview", "diag.ping");
     }
 

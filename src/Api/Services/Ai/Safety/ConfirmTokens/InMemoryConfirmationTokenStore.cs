@@ -22,7 +22,8 @@ namespace RajFinancial.Api.Services.Ai.Safety.ConfirmTokens;
 /// <see cref="ConcurrentDictionary{TKey,TValue}.TryUpdate"/> which performs a
 /// value-based CAS via <see cref="EqualityComparer{T}.Default"/> against the
 /// previously-read <see cref="ConfirmationTokenEntry"/> snapshot (the entry is
-/// a positional <c>record</c>). Any concurrent mutation of any field — state,
+/// a <c>record</c> with init-only properties; record value-equality compares all
+/// fields). Any concurrent mutation of any field — state,
 /// timestamps, payload — flips equality, so the racing update fails CAS and
 /// surfaces as a transient retry rather than a silent overwrite.
 /// </para>
