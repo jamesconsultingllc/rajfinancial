@@ -34,6 +34,7 @@ namespace RajFinancial.Api.Services.Ai.Safety;
 ///   <item><c>8114</c> ConfirmTokenCleanupCompleted (PR-C, sweep summary)</item>
 ///   <item><c>8115</c> ConfirmTokenCleanupFailed (PR-C, sweep error)</item>
 ///   <item><c>8116</c> ConfirmTokenCleanupPageCapReached (PR-C, defensive page cap hit)</item>
+///   <item><c>8117</c> ConfirmTokenCleanupBatchFailed (PR-C R8, per-batch best-effort swallow)</item>
 /// </list>
 /// </para>
 /// <para>
@@ -190,11 +191,18 @@ internal static class AiSafetyTelemetry
         Meter.CreateCounter<long>("ai.safety.confirm_cleanup.rows_deleted.count",
             description: "Number of expired confirmation-token rows deleted by the cleanup sweep (PR-C).");
 
+    internal static readonly Counter<long> ConfirmCleanupBatchFailed =
+        Meter.CreateCounter<long>("ai.safety.confirm_cleanup.batch_failed.count",
+            description: "Best-effort cleanup batches that failed and were skipped so the remaining batches/pages could continue (PR-C).");
+
     internal static void RecordConfirmCleanupDuration(double elapsedMs) =>
         ConfirmCleanupDuration.Record(elapsedMs);
 
     internal static void RecordConfirmCleanupRowsDeleted(long rows) =>
         ConfirmCleanupRowsDeleted.Add(rows);
+
+    internal static void RecordConfirmCleanupBatchFailed() =>
+        ConfirmCleanupBatchFailed.Add(1);
 
     /// <summary>
     /// PR-C-runtime: starts the activity that wraps a single

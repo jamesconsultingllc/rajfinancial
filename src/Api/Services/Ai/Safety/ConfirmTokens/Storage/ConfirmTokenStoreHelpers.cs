@@ -58,4 +58,27 @@ internal static class ConfirmTokenStoreHelpers
         await client.SubmitTransactionAsync(batch, cancellationToken).ConfigureAwait(false);
         return batch.Count;
     }
+
+    /// <summary>
+    /// Best-effort batch submit for cleanup paths. On <see cref="RequestFailedException"/>
+    /// invokes <paramref name="onFailure"/> (for log + telemetry) and returns 0
+    /// so the caller can continue with the next batch / page. Mirrors the
+    /// per-batch swallow pattern in <c>TableStorageRateLimitStore.SubmitDeleteBatchAsync</c>.
+    /// </summary>
+    public static async Task<long> TrySubmitBatchAsync(
+        TableClient client,
+        List<TableTransactionAction> batch,
+        Action<RequestFailedException, int> onFailure,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await SubmitBatchAsync(client, batch, cancellationToken).ConfigureAwait(false);
+        }
+        catch (RequestFailedException ex)
+        {
+            onFailure(ex, batch.Count);
+            return 0;
+        }
+    }
 }

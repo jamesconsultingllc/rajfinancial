@@ -79,6 +79,7 @@ public class AiSafetyArchitectureTests
         "ElapsedMs",
         "Deleted",
         "PageCount",
+        "BatchSize",
         "Outcome",
         // Tool / scope dimensions
         "ToolName",

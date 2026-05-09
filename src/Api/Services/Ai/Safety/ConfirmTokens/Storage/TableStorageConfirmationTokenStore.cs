@@ -7,6 +7,16 @@ using RajFinancial.Shared.Contracts.Ai;
 
 namespace RajFinancial.Api.Services.Ai.Safety.ConfirmTokens.Storage;
 
+// S1200: Table Storage adapter at the I/O boundary genuinely fans out across Azure.Data.Tables
+// transaction primitives (TableTransactionAction, TableTransactionActionType, ETag,
+// RequestFailedException + ~20 status-code catch sites covering issue/get/replace/delete/cleanup)
+// plus DTO/options/telemetry. Splitting would just smear one-and-the-same Table-row state machine
+// across multiple adapters with no real cohesion gain. PR-C R8 cleanup-best-effort fix added one
+// dependency (LogCleanupBatchFailed source-gen artifact) that tipped fan-out from 30 to 31.
+[System.Diagnostics.CodeAnalysis.SuppressMessage(
+    "Major Code Smell",
+    "S1200:Classes should not be coupled to too many other classes (Single Responsibility Principle)",
+    Justification = "Table Storage adapter; fan-out is intrinsic to the I/O surface, not a SRP failure.")]
 internal sealed partial class TableStorageConfirmationTokenStore : IConfirmationTokenStore
 {
     private const int RetryAttempts = 5;
@@ -526,7 +536,7 @@ internal sealed partial class TableStorageConfirmationTokenStore : IConfirmation
         return deleted;
     }
 
-    private static async Task<long> DeletePageAsync(
+    private async Task<long> DeletePageAsync(
         TableClient client,
         IReadOnlyList<ConfirmationTokenTableEntity> entities,
         CancellationToken ct)
@@ -546,17 +556,27 @@ internal sealed partial class TableStorageConfirmationTokenStore : IConfirmation
                 if (batch.Count >= 100)
                 {
                     deleted += await ConfirmTokenStoreHelpers
-                        .SubmitBatchAsync(client, batch, ct).ConfigureAwait(false);
+                        .TrySubmitBatchAsync(client, batch, OnCleanupBatchFailure, ct)
+                        .ConfigureAwait(false);
                     batch.Clear();
                 }
             }
             if (batch.Count > 0)
             {
                 deleted += await ConfirmTokenStoreHelpers
-                    .SubmitBatchAsync(client, batch, ct).ConfigureAwait(false);
+                    .TrySubmitBatchAsync(client, batch, OnCleanupBatchFailure, ct)
+                    .ConfigureAwait(false);
             }
         }
         return deleted;
+    }
+
+    private void OnCleanupBatchFailure(RequestFailedException ex, int batchSize)
+    {
+        // Best-effort cleanup: a single transient failure cannot stop the
+        // whole sweep. Mirrors TableStorageRateLimitStore's per-batch swallow.
+        AiSafetyTelemetry.RecordConfirmCleanupBatchFailed();
+        LogCleanupBatchFailed(ex, batchSize);
     }
 
     private async Task<(ConfirmationTokenTableEntity? entity, bool wasTransient)> FetchForMutationAsync(
