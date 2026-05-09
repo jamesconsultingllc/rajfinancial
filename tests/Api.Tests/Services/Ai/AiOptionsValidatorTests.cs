@@ -201,8 +201,26 @@ public class AiOptionsValidatorTests
 
         var result = _validator.Validate(name: null, options);
 
+        // Copilot review (PR #116, round 7, thread PRRT_kwDOF9HAas6AyQlJ):
+        // build the expected substring from AiSafetyOptions.CitationRetryBudgetMax
+        // so this assertion stays green if the cap ever changes (validator
+        // formats the message from the same constant — see AiOptionsValidator.cs:143).
+        var expectedRange = $"CitationRetryBudget must be in [0, {AiSafetyOptions.CitationRetryBudgetMax}]";
         result.Failed.Should().BeTrue();
-        result.Failures.Should().Contain(f => f.Contains("CitationRetryBudget must be >= 0"));
+        result.Failures.Should().Contain(f => f.Contains(expectedRange));
+    }
+
+    [Fact]
+    public void Validate_fails_when_citation_retry_budget_exceeds_max()
+    {
+        var options = ValidOptions();
+        options.Safety.CitationRetryBudget = AiSafetyOptions.CitationRetryBudgetMax + 1;
+
+        var result = _validator.Validate(name: null, options);
+
+        var expectedRange = $"CitationRetryBudget must be in [0, {AiSafetyOptions.CitationRetryBudgetMax}]";
+        result.Failed.Should().BeTrue();
+        result.Failures.Should().Contain(f => f.Contains(expectedRange));
     }
 
     [Fact]

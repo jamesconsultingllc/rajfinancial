@@ -7,6 +7,7 @@ using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using RajFinancial.Api.Services.Ai;
 using RajFinancial.Api.Services.Ai.Abstractions;
 using RajFinancial.Api.Services.Ai.Citation;
@@ -71,6 +72,32 @@ public class CitationValidatingChatClientTests
     {
         public AiRequestContext? Current { get; set; }
     }
+
+    private sealed class TestOptionsMonitor(AiOptions value) : IOptionsMonitor<AiOptions>
+    {
+        public AiOptions CurrentValue { get; } = value;
+        public AiOptions Get(string? name) => CurrentValue;
+        // Copilot review (PR #116, thread PRRT_kwDOF9HAas6Ax92n):
+        // IOptionsMonitor<T>.OnChange contract returns a non-null IDisposable.
+        // Returning null risks NullReferenceException in any code under test
+        // that registers and later disposes the change token. Return a
+        // no-op disposable instead.
+        public IDisposable OnChange(Action<AiOptions, string?> listener) => NoopDisposable.Instance;
+    }
+
+    private sealed class NoopDisposable : IDisposable
+    {
+        public static readonly NoopDisposable Instance = new();
+        public void Dispose() { }
+    }
+
+    private sealed class StubCapabilities(AiStructuredOutputMode mode = AiStructuredOutputMode.SchemaBoundStructuredOutput)
+        : IAiProviderCapabilities
+    {
+        public AiStructuredOutputMode GetStructuredOutputMode(AiProviderId provider, string model) => mode;
+    }
+
+    private static IOptionsMonitor<AiOptions> DefaultMonitor() => new TestOptionsMonitor(new AiOptions());
 
     private sealed class CapturingMeterListener : IDisposable
     {
@@ -140,12 +167,16 @@ public class CitationValidatingChatClientTests
         IChatClient inner,
         IAiRequestContextAccessor? accessor = null,
         ILogger<CitationValidatingChatClient>? logger = null,
-        string? configuredDefaultModel = null) =>
+        string? configuredDefaultModel = null,
+        IOptionsMonitor<AiOptions>? optionsMonitor = null,
+        IAiProviderCapabilities? capabilities = null) =>
         new(
             inner,
             AiProviderId.Anthropic,
             accessor ?? new StubAccessor(),
             configuredDefaultModel ?? DefaultModelForTests,
+            optionsMonitor ?? DefaultMonitor(),
+            capabilities ?? new StubCapabilities(),
             logger ?? NullLogger<CitationValidatingChatClient>.Instance);
 
     private static string ValidPayload()
@@ -508,6 +539,8 @@ public class CitationValidatingChatClientTests
             AiProviderId.Anthropic,
             accessor: null!,
             DefaultModelForTests,
+            DefaultMonitor(),
+            new StubCapabilities(),
             NullLogger<CitationValidatingChatClient>.Instance);
 
         act.Should().Throw<ArgumentNullException>();
@@ -521,6 +554,8 @@ public class CitationValidatingChatClientTests
             AiProviderId.Anthropic,
             new StubAccessor(),
             DefaultModelForTests,
+            DefaultMonitor(),
+            new StubCapabilities(),
             logger: null!);
 
         act.Should().Throw<ArgumentNullException>();
@@ -540,6 +575,8 @@ public class CitationValidatingChatClientTests
             AiProviderId.Anthropic,
             new StubAccessor(),
             defaultModel!,
+            DefaultMonitor(),
+            new StubCapabilities(),
             NullLogger<CitationValidatingChatClient>.Instance);
 
         act.Should().Throw<ArgumentException>();

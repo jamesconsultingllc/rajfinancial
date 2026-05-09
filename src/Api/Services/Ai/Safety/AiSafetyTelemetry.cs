@@ -26,6 +26,7 @@ namespace RajFinancial.Api.Services.Ai.Safety;
 ///   <item><c>8106</c> ConfirmTokenExpired (AC5, warn)</item>
 ///   <item><c>8107</c> BypassAttempt (AC8)</item>
 ///   <item><c>8108</c> StreamingRejected (citation/AC1, fail-closed gate)</item>
+///   <item><c>8109</c> CitationRetryAttempted (citation/AC1, JsonMode strict re-prompt)</item>
 /// </list>
 /// </para>
 /// <para>
@@ -66,6 +67,17 @@ internal static class AiSafetyTelemetry
     internal const string SpanConsumeToken = "Ai.Safety.ConsumeToken";
     internal const string SpanCapabilityCheck = "Ai.Safety.CapabilityCheck";
 
+    /// <summary>
+    /// PR-A4 round-7 fix (Copilot thread PRRT_kwDOF9HAas6AyQlA): dedicated span
+    /// name for the citation retry telemetry emitted by
+    /// <c>CitationValidatingChatClient.EmitRetryTelemetry</c>. Previously
+    /// reused <see cref="SpanValidateResponse"/>, which caused duplicate
+    /// "ValidateResponse" spans per retry (one from EmitRetryTelemetry +
+    /// one from the subsequent <c>ValidateOrThrow</c>) and misleadingly
+    /// implied a validation outcome before the retry had even run.
+    /// </summary>
+    internal const string SpanCitationRetry = "Ai.Safety.CitationRetry";
+
     internal const string TagOutcome = "outcome";
     internal const string OutcomeAllow = "allow";
     internal const string OutcomeReject = "reject";
@@ -84,6 +96,16 @@ internal static class AiSafetyTelemetry
     /// bounded; metrics are not.
     /// </summary>
     internal const string TagAiModel = "ai.model";
+
+    /// <summary>
+    /// Activity-only tag for the 1-based retry attempt index emitted by
+    /// <c>CitationValidatingChatClient</c> (PR-A4). Bounded by
+    /// <c>AiSafetyOptions.CitationRetryBudget</c> (default 1, validated
+    /// in <c>[0, AiSafetyOptions.CitationRetryBudgetMax]</c>) so cardinality is provably small. Kept activity-only —
+    /// not a metric tag — because the same data is reachable via the
+    /// <c>CitationRetry</c> counter aggregate.
+    /// </summary>
+    internal const string TagRetryAttempt = "safety.retry_attempt";
 
     internal const string InvariantNumericTraceability = "numeric_traceability";
     internal const string InvariantEntityScope = "entity_scope";

@@ -67,6 +67,7 @@ public class AiSafetyArchitectureTests
         "EntityScope",
         // Retry / attempt bookkeeping
         "Attempt",
+        "Budget",
         "BudgetRemaining",
         // Request bookkeeping (counts only, never bodies)
         "ToolCount",
@@ -401,6 +402,69 @@ public class AiSafetyArchitectureTests
             "All AI Function methods (under RajFinancial.Api.Functions.Ai.*) must carry " +
             "[RateLimitPolicy(RateLimitPolicyKind.AiToolCalling)] so the rate-limit middleware " +
             "applies the AI tool-calling quota. Missing attribute on: {0}",
+            string.Join(", ", violations));
+    }
+
+    [Fact]
+    public void Only_CitationValidatingChatClient_may_catch_AiSafetyInvariantViolationException()
+    {
+        // PR-A4: citation retry is the ONLY place in the API where we
+        // intentionally swallow an AiSafetyInvariantViolationException —
+        // and only to drive the budgeted re-prompt loop against a JsonMode
+        // provider (up to AiSafetyOptions.CitationRetryBudget attempts,
+        // capped at AiSafetyOptions.CitationRetryBudgetMax). Catching it
+        // elsewhere would let safety violations be silently recovered from,
+        // defeating the fail-closed contract enforced by ExceptionMiddleware
+        // (422). This test scans src/Api/**/*.cs for any
+        // `catch (AiSafetyInvariantViolationException` clause and allow-lists
+        // only the citation-retry decorator.
+        var apiSrcRoot = LocateApiSrcRoot();
+        const string AllowedRelativePath = "Services/Ai/Citation/CitationValidatingChatClient.cs";
+        // Copilot review (PR #116, thread PRRT_kwDOF9HAas6Ax92W): switched
+        // from a single `catch (AiSafetyInvariantViolationException`
+        // substring (defeated by formatting changes — extra whitespace,
+        // fully-qualified namespace, line breaks) to a regex that tolerates
+        // optional whitespace and an optional namespace qualifier.
+        // Copilot review (PR #116, round 4, thread PRRT_kwDOF9HAas6AyKnH):
+        // StripCommentsForScan removes // and /* */ comments but per its
+        // contract preserves string literals (so verbatim/escape semantics
+        // can stay simple). The regex below could in principle match
+        // inside a string literal, but the literal "catch (...Exception"
+        // pattern is an unrealistic false-positive vector in production
+        // code; if a real case appears, prefer extending
+        // StripCommentsForScan to also blank out string literals over
+        // weakening this regex.
+        var catchRegex = new System.Text.RegularExpressions.Regex(
+            @"catch\s*\(\s*(?:global::)?(?:[\w\.]+\.)?AiSafetyInvariantViolationException\b",
+            System.Text.RegularExpressions.RegexOptions.Compiled);
+
+        var violations = new List<string>();
+
+        foreach (var file in Directory.EnumerateFiles(apiSrcRoot, "*.cs", SearchOption.AllDirectories))
+        {
+            var rel = Path.GetRelativePath(apiSrcRoot, file).Replace('\\', '/');
+            if (string.Equals(rel, AllowedRelativePath, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            if (rel.StartsWith("obj/", StringComparison.Ordinal) || rel.StartsWith("bin/", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var text = File.ReadAllText(file);
+            text = StripCommentsForScan(text);
+            if (catchRegex.IsMatch(text))
+            {
+                violations.Add(rel);
+            }
+        }
+
+        violations.Should().BeEmpty(
+            "Only CitationValidatingChatClient may catch AiSafetyInvariantViolationException " +
+            "(PR-A4 retry localization invariant). Catching it elsewhere silently defeats the " +
+            "fail-closed safety contract. Found unauthorized catches in: {0}",
             string.Join(", ", violations));
     }
 

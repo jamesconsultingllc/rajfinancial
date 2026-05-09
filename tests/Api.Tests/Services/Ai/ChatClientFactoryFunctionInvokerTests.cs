@@ -54,7 +54,18 @@ public sealed class ChatClientFactoryFunctionInvokerTests
     {
         public AiOptions CurrentValue { get; } = value;
         public AiOptions Get(string? name) => CurrentValue;
-        public IDisposable? OnChange(Action<AiOptions, string?> listener) => null;
+        // Match the no-op-disposable pattern established for this PR in
+        // CitationValidatingChatClientTests / CitationValidatingChatClientRetryTests:
+        // returning null from OnChange is signature-valid (IDisposable?) but
+        // risks NRE if production code ever disposes the registration without
+        // null-checking.
+        public IDisposable OnChange(Action<AiOptions, string?> listener) => NoopDisposable.Instance;
+    }
+
+    private sealed class NoopDisposable : IDisposable
+    {
+        public static readonly NoopDisposable Instance = new();
+        public void Dispose() { }
     }
 
     private static IAiTelemetryRedactor Redactor() => new DefaultAiTelemetryRedactor(
@@ -98,6 +109,7 @@ public sealed class ChatClientFactoryFunctionInvokerTests
 
         var factory = new ChatClientFactory(
             Microsoft.Extensions.Options.Options.Create(options),
+            new TestOptionsMonitor(options),
             [new FakeChatClientProvider(AiProviderId.Anthropic, _ => scripted)],
             registry,
             capabilities,

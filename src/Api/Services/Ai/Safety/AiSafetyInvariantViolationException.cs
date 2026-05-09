@@ -1,10 +1,13 @@
 using RajFinancial.Api.Middleware.Exception;
+using RajFinancial.Api.Services.Ai.Citation;
 
 namespace RajFinancial.Api.Services.Ai.Safety;
 
 /// <summary>
 /// Thrown by <see cref="SafetyAIFunction"/> when a tool invocation fails an
-/// AI safety invariant (AC3 entity-scope, AC4 preview-required, etc.).
+/// AI safety invariant (AC3 entity-scope, AC4 preview-required, etc.) and by
+/// <see cref="CitationValidatingChatClient"/> when a response fails citation
+/// validation (AC1) or streaming is requested fail-closed (AC1).
 /// </summary>
 /// <remarks>
 /// <para>
@@ -20,12 +23,47 @@ namespace RajFinancial.Api.Services.Ai.Safety;
 /// strings are sanitized for inclusion in activity events but MUST NOT be
 /// assumed PII-free by callers.
 /// </para>
+/// <para>
+/// <b>Citation-validation throws (PR-A4):</b> when thrown by
+/// <see cref="CitationValidatingChatClient"/> for
+/// <see cref="AiSafetyErrorCodes.CitationValidationFailed"/>,
+/// <see cref="Failure"/> carries the structured
+/// <see cref="ValidationFailure"/> metadata so retry decorators can build
+/// corrective prompts without parsing the message text. Other throw sites
+/// for the same error code (e.g. <c>AiAskService</c> when the model returns
+/// a malformed/empty body) use the 2-arg constructor and leave
+/// <see cref="Failure"/> null. <see cref="Failure"/> is also null for
+/// non-citation invariants (streaming-rejected, entity-scope violations,
+/// etc.).
+/// </para>
 /// </remarks>
 internal sealed class AiSafetyInvariantViolationException : BusinessRuleException
 {
     internal AiSafetyInvariantViolationException(string errorCode, string message)
+        : this(errorCode, message, failure: null)
+    {
+    }
+
+    internal AiSafetyInvariantViolationException(
+        string errorCode,
+        string message,
+        ValidationFailure? failure)
         : base(errorCode, message)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(errorCode);
+        Failure = failure;
     }
+
+    /// <summary>
+    /// Structured citation-validation failure metadata when this exception
+    /// was thrown for <see cref="AiSafetyErrorCodes.CitationValidationFailed"/>.
+    /// Null for other safety invariant violations (streaming-rejected,
+    /// entity-scope, preview-missing, etc.).
+    /// </summary>
+    /// <remarks>
+    /// PR-A4 retry consumers MUST use this property — never parse the
+    /// exception message — so the corrective prompt is built from typed,
+    /// PII-safe enum metadata only.
+    /// </remarks>
+    internal ValidationFailure? Failure { get; }
 }

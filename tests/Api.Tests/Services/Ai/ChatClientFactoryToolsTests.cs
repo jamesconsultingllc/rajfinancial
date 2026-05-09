@@ -38,11 +38,20 @@ public class ChatClientFactoryToolsTests
     private static IAiProviderCapabilities Capabilities(AiOptions options) =>
         new AiProviderCapabilities(new TestOptionsMonitor(options));
 
+    private static IOptionsMonitor<AiOptions> Monitor(AiOptions options) =>
+        new TestOptionsMonitor(options);
+
     private sealed class TestOptionsMonitor(AiOptions value) : IOptionsMonitor<AiOptions>
     {
         public AiOptions CurrentValue { get; } = value;
         public AiOptions Get(string? name) => CurrentValue;
-        public IDisposable? OnChange(Action<AiOptions, string?> listener) => null;
+        public IDisposable OnChange(Action<AiOptions, string?> listener) => NoopDisposable.Instance;
+    }
+
+    private sealed class NoopDisposable : IDisposable
+    {
+        public static readonly NoopDisposable Instance = new();
+        public void Dispose() { }
     }
 
     private static IAiTelemetryRedactor Redactor() => new DefaultAiTelemetryRedactor(
@@ -64,6 +73,7 @@ public class ChatClientFactoryToolsTests
         var options = Options();
         var factory = new ChatClientFactory(
             Microsoft.Extensions.Options.Options.Create(options),
+            Monitor(options),
             [new FakeChatClientProvider(AiProviderId.Anthropic, _ => fake)],
             EmptyAiToolRegistry.Instance,
             Capabilities(options),
@@ -96,6 +106,7 @@ public class ChatClientFactoryToolsTests
         var options = Options();
         var factory = new ChatClientFactory(
             Microsoft.Extensions.Options.Options.Create(options),
+            Monitor(options),
             [new FakeChatClientProvider(AiProviderId.Anthropic, _ => fake)],
             registry,
             Capabilities(options),
