@@ -324,9 +324,15 @@ public class CitationValidatingChatClientRetryTests
     public async Task Retry_exhausts_throws_second_exception_and_increments_counters()
     {
         var first = UncitedNumericPayload();
-        // Distinct payload so we can confirm the second exception's Failure
-        // came from the second response, not the first.
-        var second = ValidPayload(answer: "Your balance is $7,777.77.", value: 1234.56m);
+        // Copilot review (PR #116, round 3, thread DuR): the second response
+        // must fail with a DISTINCT FailureKind from the first so the
+        // assertion on `ex.Failure.Kind` PROVES the propagated exception
+        // came from the SECOND ValidateOrThrow call (post-retry), not
+        // accidentally from the first. UncitedNumericPayload produces
+        // FailureKind.UncitedNumeric; raw garbage produces
+        // FailureKind.MalformedJson. The two are mutually exclusive at the
+        // validator boundary.
+        const string second = "not json at all";
         var inner = new SequenceStubChatClient(first, second);
         using var meter = new CapturingMeterListener();
         var sut = Decorator(inner);
@@ -335,6 +341,10 @@ public class CitationValidatingChatClientRetryTests
 
         var ex = (await act.Should().ThrowAsync<AiSafetyInvariantViolationException>()).Which;
         ex.ErrorCode.Should().Be(AiSafetyErrorCodes.CitationValidationFailed);
+        ex.Failure.Should().NotBeNull();
+        ex.Failure!.Kind.Should().Be(FailureKind.MalformedJson,
+            because: "the propagated exception must come from the SECOND (post-retry) validation, " +
+                     "not from the first UncitedNumeric failure that was already converted to a retry");
         inner.Calls.Should().HaveCount(2);
         meter.Sum(CitationValidationFailedCounter).Should().Be(2);
         meter.Sum(CitationRetryCounter).Should().Be(1);

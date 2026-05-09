@@ -166,14 +166,14 @@ Active risks for the AI subsystem. Each row links to its mitigation or open PR.
 |---|------|------------|--------|------------|--------|
 | R1 | Tool returns another tenant's data (IDOR) | Low | Critical | `SafetyAIFunction` entity-scope guard + architecture test that every tool be `Kind = AiToolCalling` | Mitigated (PR-A1) |
 | R2 | Provider silently swapped to a model lacking structured output → hallucinated JSON | Medium | High | `CapabilityEnforcingChatClient` capability matrix; closed-set provider enum | Mitigated (PR-A2) |
-| R3 | Numeric hallucination in answer | High | High | Citation validator; numeric must canonicalize-equal to a citation `value` within tolerance | Mitigated for v1 numeric forms (PR-A3); spelled-out & scale-suffix numerics open (PR-A4) |
+| R3 | Numeric hallucination in answer | High | High | Citation validator (PR-A3) covers digit-form / decimal / currency / percent numerics; PR-A4 adds the digit-form prompt directive nudging models toward `12000` over `twelve thousand` so the validator's existing canonicalization actually catches output | Mitigated for digit-form numerics (PR-A3 + PR-A4); spelled-out numerics still open (future) |
 | R4 | Streaming response bypasses citation validator | Medium | High | Streaming fail-closed; `GetStreamingResponseAsync` throws `AI_STREAMING_NOT_SUPPORTED` | Mitigated (PR-A3) |
-| R5 | Bypass-citation sentinel flag leaks into request from React client | Low | Critical | Architecture test confirms only `RajFinancial.Api.Services.Ai.*` references the constant — **GAP, scheduled for PR-A4** | Open |
+| R5 | Bypass-citation sentinel flag leaks into request from React client | Low | Critical | Architecture test `BypassCitationValidationKey_is_only_referenced_from_Services_Ai_namespace` confirms only `RajFinancial.Api.Services.Ai.*` references the constant | Mitigated (PR-A4) |
 | R6 | LLM tool call abuse / runaway cost | High | Medium | Per-user rate limiter (B1); `[RateLimitPolicy(AiToolCalling)]` arch-test enforced | Mitigated (B1 + PR-A3.5) |
 | R7 | LLM proposes a destructive action without explicit user confirmation | High (when write tools land) | Critical | Preview/confirm token protocol — **GAP, scheduled for PR-B** | Open |
 | R8 | Synthetic adversarial scenarios not exercised in CI | Medium | Medium | Synthetic AC7 suite — **GAP, scheduled for PR-D** | Open |
-| R9 | Logger placeholder accidentally interpolates raw answer text or PII | Medium | High | Architecture test scanning `[LoggerMessage]` `Message` for placeholder allowlist — **GAP, partial in PR-A3 (EventId uniqueness only)** | Open |
-| R10 | Metric tag accidentally carries unbounded cardinality (`user.id`, model name) | Medium | Medium | Closed-set tag allowlist architecture test — **GAP, scheduled for PR-A4** | Open |
+| R9 | Logger placeholder accidentally interpolates raw answer text or PII | Medium | High | Architecture test `Ai_domain_LoggerMessage_placeholders_must_be_in_allowlist` scans `[LoggerMessage]` `Message` templates in the AI domain against an explicit placeholder allowlist | Mitigated (PR-A4) |
+| R10 | Metric tag accidentally carries unbounded cardinality (`user.id`, model name) | Medium | Medium | Architecture test `Ai_safety_metric_tag_names_must_not_be_string_literals` enforces the closed-set tag allowlist on AI safety metrics | Mitigated (PR-A4) |
 
 ---
 
@@ -182,11 +182,7 @@ Active risks for the AI subsystem. Each row links to its mitigation or open PR.
 | Gap | Source control(s) it weakens | Closes in |
 |-----|-------------------------------|-----------|
 | AI BDD scenarios under `tests/IntegrationTests/Features/Ai/` (no AI scenarios exist today; SR 11-7 independent validation currently rests on architecture + xUnit tests only) | SR 11-7 independent validation, NIST RMF Measure | PR-D / future |
-| Logger placeholder allowlist scan (R9) | LLM02, NIST SI-11 | PR-A4 |
-| Metric tag closed-set scan (R10) | LLM02, MS RAI Privacy | PR-A4 |
-| Bypass-flag namespace restriction arch test (R5) | LLM05 | PR-A4 |
-| Spelled-out / scale-suffix numerics (R3) | LLM05/09 | PR-A4 |
-| JsonMode retry semantics (avoids false-positive citation rejections) | LLM05 reliability | PR-A4 |
+| Spelled-out numerics (R3) — `twelve thousand`, `2.5 billion` written as words | LLM05/09 | Future (out of train scope) |
 | BDD rate-limit scenario on `/api/ai/ask` | LLM10, AGENTS.md test gate | PR-D / future |
 | Write-tool preview/confirm protocol (R7) | LLM06, ISO 42001 A.7.4, EU AI Act Art.14 | PR-B |
 | `IConfirmationTokenStore` (Table Storage) | LLM06 | PR-B |

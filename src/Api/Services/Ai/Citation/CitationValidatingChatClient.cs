@@ -113,8 +113,6 @@ internal sealed partial class CitationValidatingChatClient : DelegatingChatClien
         // single-shot (LINQ projections, generators, etc.).
         var materializedMessages = messages as IList<ChatMessage> ?? [.. messages];
 
-        var response = await base.GetResponseAsync(materializedMessages, options, cancellationToken).ConfigureAwait(false);
-
         // Copilot review (PR #116, thread PRRT_kwDOF9HAas6Ax92b): snapshot
         // the safety options ONCE per request so eligibility check and
         // telemetry budget log read the same value. IOptionsMonitor hot
@@ -124,6 +122,9 @@ internal sealed partial class CitationValidatingChatClient : DelegatingChatClien
         // states within a single call.
         var safetySnapshot = _optionsMonitor.CurrentValue.Safety;
 
+        var response = await base.GetResponseAsync(materializedMessages, options, cancellationToken).ConfigureAwait(false);
+
+        ValidationFailure latestFailure;
         try
         {
             ValidateOrThrow(response, options);
@@ -134,30 +135,51 @@ internal sealed partial class CitationValidatingChatClient : DelegatingChatClien
                   && firstFailure.Failure is not null
                   && ShouldRetry(options, safetySnapshot))
         {
-            // PR-A4: strict re-prompt under JsonModeWithValidationRetry.
-            // Tools cleared on retry so the model returns a JSON-only answer
-            // (the corrective system message also instructs no tool use).
-            var retryMessages = CitationRetryPlanner.BuildRetryMessages(materializedMessages, firstFailure.Failure);
+            latestFailure = firstFailure.Failure;
+        }
+
+        // Copilot review (PR #116, round 3, thread DuG): multi-attempt retry
+        // loop honoring CitationRetryBudget > 1. Each iteration rebuilds the
+        // retry prompt from the ORIGINAL materializedMessages plus the LATEST
+        // failure — never from prior retry messages — because
+        // CitationRetryPlanner.BuildRetryMessages inserts a corrective system
+        // message after the existing system block, so chaining its output
+        // would stack corrective prompts on every iteration. Tools are
+        // cleared on every retry (BuildRetryOptions) so the model returns
+        // JSON only. The catch filter excludes the FINAL attempt
+        // (`attempt < budget`) so its exception propagates directly to the
+        // caller: clients see the post-retry state, and the prior failures
+        // are already preserved in the per-attempt EventId 8109 log +
+        // CitationRetry counter.
+        var budget = safetySnapshot.CitationRetryBudget;
+        for (var attempt = 1; attempt <= budget; attempt++)
+        {
+            var retryMessages = CitationRetryPlanner.BuildRetryMessages(materializedMessages, latestFailure);
             var retryOptions = CitationRetryPlanner.BuildRetryOptions(options);
 
-            var attempt = 1;
-            var budget = safetySnapshot.CitationRetryBudget;
-
-            EmitRetryTelemetry(attempt, budget, firstFailure.Failure, options);
+            EmitRetryTelemetry(attempt, budget, latestFailure, options);
 
             var retryResponse = await base.GetResponseAsync(retryMessages, retryOptions, cancellationToken).ConfigureAwait(false);
 
-            // Re-validate. On second failure, throw the SECOND exception
-            // (gpt-5.5 rubber-duck recommendation): the first failure is
-            // already preserved in the EventId 8109 log + counter, and the
-            // second is the most actionable for clients (it reflects the
-            // post-retry state). ValidateOrThrow will throw normally if the
-            // retry response also fails; the catch above is structurally
-            // unreachable for the retry path because ShouldRetry inspects
-            // the original options, not the retry options.
-            ValidateOrThrow(retryResponse, options);
-            return retryResponse;
+            try
+            {
+                ValidateOrThrow(retryResponse, options);
+                return retryResponse;
+            }
+            catch (AiSafetyInvariantViolationException retryFailure)
+                when (attempt < budget
+                      && retryFailure.ErrorCode == AiSafetyErrorCodes.CitationValidationFailed
+                      && retryFailure.Failure is not null)
+            {
+                latestFailure = retryFailure.Failure;
+            }
         }
+
+        // Each loop iteration either returns or (on the final attempt) lets
+        // the validation exception propagate via the `when` filter. With
+        // budget >= 1 (guaranteed by ShouldRetry's `safety.CitationRetryBudget <= 0`
+        // short-circuit), control cannot reach this line.
+        throw new UnreachableException();
     }
 
     /// <summary>

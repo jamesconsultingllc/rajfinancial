@@ -426,7 +426,7 @@ public class AiSafetyArchitectureTests
         // stripping (StripCommentsForScan) still runs first so this match
         // cannot trigger inside string literals or commented-out code.
         var catchRegex = new System.Text.RegularExpressions.Regex(
-            @"catch\s*\(\s*(?:[\w\.]+\.)?AiSafetyInvariantViolationException\b",
+            @"catch\s*\(\s*(?:global::)?(?:[\w\.]+\.)?AiSafetyInvariantViolationException\b",
             System.Text.RegularExpressions.RegexOptions.Compiled);
 
         var violations = new List<string>();

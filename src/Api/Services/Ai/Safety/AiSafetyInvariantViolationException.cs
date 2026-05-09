@@ -24,13 +24,17 @@ namespace RajFinancial.Api.Services.Ai.Safety;
 /// assumed PII-free by callers.
 /// </para>
 /// <para>
-/// <b>Citation-validation throws (PR-A4):</b> when the
-/// <see cref="AiSafetyErrorCodes.CitationValidationFailed"/> error code is set,
+/// <b>Citation-validation throws (PR-A4):</b> when thrown by
+/// <see cref="CitationValidatingChatClient"/> for
+/// <see cref="AiSafetyErrorCodes.CitationValidationFailed"/>,
 /// <see cref="Failure"/> carries the structured
 /// <see cref="ValidationFailure"/> metadata so retry decorators can build
-/// corrective prompts without parsing the message text. <see cref="Failure"/>
-/// is null for non-citation throws (streaming-rejected, entity-scope
-/// violations, etc.).
+/// corrective prompts without parsing the message text. Other throw sites
+/// for the same error code (e.g. <c>AiAskService</c> when the model returns
+/// a malformed/empty body) use the 2-arg constructor and leave
+/// <see cref="Failure"/> null. <see cref="Failure"/> is also null for
+/// non-citation invariants (streaming-rejected, entity-scope violations,
+/// etc.).
 /// </para>
 /// </remarks>
 internal sealed class AiSafetyInvariantViolationException : BusinessRuleException
