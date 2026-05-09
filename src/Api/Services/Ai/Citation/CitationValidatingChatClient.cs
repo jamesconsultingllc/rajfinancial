@@ -197,10 +197,12 @@ internal sealed partial class CitationValidatingChatClient : DelegatingChatClien
     }
 
     /// <summary>
-    /// PR-A4: decide whether the original failed request is eligible for one
-    /// strict re-prompt. Short-circuits (returning false) on:
-    /// budget == 0 (degrades to "no retry decorator"); mode is not
-    /// <see cref="AiStructuredOutputMode.JsonModeWithValidationRetry"/>;
+    /// PR-A4: decide whether the original failed request is eligible for the
+    /// budgeted re-prompt loop in <see cref="GetResponseAsync"/> (up to
+    /// <see cref="AiSafetyOptions.CitationRetryBudget"/> attempts, capped at
+    /// <see cref="AiSafetyOptions.CitationRetryBudgetMax"/>). Short-circuits
+    /// (returning false) on: budget == 0 (degrades to "no retry decorator");
+    /// mode is not <see cref="AiStructuredOutputMode.JsonModeWithValidationRetry"/>;
     /// or the original request supplied tools (clearing them on retry could
     /// produce a worse answer for tool-dependent prompts — gpt-5.5 blocker).
     /// </summary>

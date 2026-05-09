@@ -16,10 +16,13 @@ public sealed class AiSafetyOptions
     public const int CitationRetryBudgetMax = 5;
 
     /// <summary>
-    /// How many times the safety middleware may re-prompt a provider in
-    /// <see cref="AiStructuredOutputMode.JsonModeWithValidationRetry"/> mode when the
-    /// response fails citation/schema validation. Bounded to <c>[0, <see cref="CitationRetryBudgetMax"/>]</c>;
-    /// further failures escalate to a 422 with <c>AI_CITATION_VALIDATION_FAILED</c>. Default 1.
+    /// How many times the citation-validating chat-client decorator may
+    /// re-prompt a provider in
+    /// <see cref="AiStructuredOutputMode.JsonModeWithValidationRetry"/> mode
+    /// when the response fails citation/schema validation. Bounded to
+    /// <c>[0, <see cref="CitationRetryBudgetMax"/>]</c>; once the budget is
+    /// exhausted, the final failure escalates to a 422 with
+    /// <c>AI_CITATION_VALIDATION_FAILED</c>. Default 1.
     /// </summary>
     public int CitationRetryBudget { get; set; } = 1;
 

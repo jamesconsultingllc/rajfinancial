@@ -410,12 +410,14 @@ public class AiSafetyArchitectureTests
     {
         // PR-A4: citation retry is the ONLY place in the API where we
         // intentionally swallow an AiSafetyInvariantViolationException —
-        // and only to attempt one re-prompt against a JsonMode provider.
-        // Catching it elsewhere would let safety violations be silently
-        // recovered from, defeating the fail-closed contract enforced by
-        // ExceptionMiddleware (422). This test scans src/Api/**/*.cs for
-        // any `catch (AiSafetyInvariantViolationException` clause and
-        // allow-lists only the citation-retry decorator.
+        // and only to drive the budgeted re-prompt loop against a JsonMode
+        // provider (up to AiSafetyOptions.CitationRetryBudget attempts,
+        // capped at AiSafetyOptions.CitationRetryBudgetMax). Catching it
+        // elsewhere would let safety violations be silently recovered from,
+        // defeating the fail-closed contract enforced by ExceptionMiddleware
+        // (422). This test scans src/Api/**/*.cs for any
+        // `catch (AiSafetyInvariantViolationException` clause and allow-lists
+        // only the citation-retry decorator.
         var apiSrcRoot = LocateApiSrcRoot();
         const string AllowedRelativePath = "Services/Ai/Citation/CitationValidatingChatClient.cs";
         // Copilot review (PR #116, thread PRRT_kwDOF9HAas6Ax92W): switched
