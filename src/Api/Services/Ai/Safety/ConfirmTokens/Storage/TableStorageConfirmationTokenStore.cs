@@ -367,7 +367,19 @@ internal sealed partial class TableStorageConfirmationTokenStore : IConfirmation
         ArgumentException.ThrowIfNullOrWhiteSpace(rawToken);
         ArgumentException.ThrowIfNullOrWhiteSpace(callerSubjectHash);
 
-        var client = await GetClientAsync(ct).ConfigureAwait(false);
+        TableClient client;
+        try
+        {
+            client = await GetClientAsync(ct).ConfigureAwait(false);
+        }
+        catch (InvalidOperationException)
+        {
+            // Abandon is best-effort: the store-unavailable failure has already been
+            // logged + activity-tagged inside GetClientAsync. Swallow to preserve
+            // no-throw semantics; the InFlight token will time out via grace and
+            // be re-claimable, and CleanupExpiredAsync sweeps it on the next run.
+            return;
+        }
         var tokenSha = ConfirmTokenStoreHelpers.ComputeSha256Hex(rawToken);
         var partitionKey = ConfirmTokenStoreHelpers.ComputePartitionKey(callerSubjectHash);
 
@@ -403,8 +415,12 @@ internal sealed partial class TableStorageConfirmationTokenStore : IConfirmation
             await ConfirmTokenStoreHelpers.DelayJitterAsync(JitterMaxMs, ct).ConfigureAwait(false);
             return false;
         }
-        catch (RequestFailedException)
+        catch (RequestFailedException ex)
         {
+            // Best-effort: log + tag activity so auth/timeout/misconfig is visible
+            // in telemetry, then return true (no retry, no throw). The InFlight
+            // token will time out via grace and CleanupExpiredAsync sweeps it.
+            HandleStoreFailure(ex, Activity.Current);
             return true;
         }
 
@@ -443,8 +459,12 @@ internal sealed partial class TableStorageConfirmationTokenStore : IConfirmation
             await ConfirmTokenStoreHelpers.DelayJitterAsync(JitterMaxMs, ct).ConfigureAwait(false);
             return false;
         }
-        catch (RequestFailedException)
+        catch (RequestFailedException ex)
         {
+            // Best-effort: log + tag activity so non-transient/non-conflict
+            // failures (auth, timeout, etc.) remain visible in telemetry rather
+            // than masquerading as a successful abandon.
+            HandleStoreFailure(ex, Activity.Current);
             return true;
         }
     }
@@ -618,7 +638,7 @@ internal sealed partial class TableStorageConfirmationTokenStore : IConfirmation
                 LogStoreUnavailable(ex);
                 Activity.Current?.SetStatus(ActivityStatusCode.Error, TableInitFailedReason);
                 Activity.Current?.SetTag("error.type", ex.GetType().Name);
-                throw;
+                throw new InvalidOperationException("Confirmation token store unavailable.", ex);
             }
         }
         finally

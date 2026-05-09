@@ -54,7 +54,7 @@ public sealed class TableStorageConfirmationTokenStoreTests
 
         var activity = await CaptureIssueActivityAsync(async () =>
         {
-            await Assert.ThrowsAsync<RequestFailedException>(() => store.IssueAsync(
+            var thrown = await Assert.ThrowsAsync<InvalidOperationException>(() => store.IssueAsync(
                 callerSubjectHash: "hash-AAA",
                 toolScope: "test-scope",
                 toolName: "test-tool",
@@ -62,6 +62,7 @@ public sealed class TableStorageConfirmationTokenStoreTests
                 entityId: null,
                 ttl: TimeSpan.FromMinutes(5),
                 ct: CancellationToken.None));
+            thrown.InnerException.Should().BeSameAs(exception);
         });
 
         activity.Should().NotBeNull();
@@ -97,7 +98,14 @@ public sealed class TableStorageConfirmationTokenStoreTests
 
         public TOptions Get(string? name) => CurrentValue;
 
-        public IDisposable? OnChange(Action<TOptions, string?> listener) => null;
+        public IDisposable OnChange(Action<TOptions, string?> listener) => NoopDisposable.Instance;
+    }
+
+    private sealed class NoopDisposable : IDisposable
+    {
+        public static readonly NoopDisposable Instance = new();
+
+        public void Dispose() { }
     }
 
     private sealed class TestLogger<T> : ILogger<T>
