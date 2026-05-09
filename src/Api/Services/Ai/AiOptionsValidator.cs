@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 using RajFinancial.Shared.Contracts.Ai;
@@ -31,9 +32,12 @@ namespace RajFinancial.Api.Services.Ai;
 /// startup prevents a deploy from running with an unvalidated AI surface.
 /// </para>
 /// </remarks>
-internal sealed class AiOptionsValidator(IHostEnvironment env) : IValidateOptions<AiOptions>
+internal sealed partial class AiOptionsValidator(IHostEnvironment env) : IValidateOptions<AiOptions>
 {
     private readonly IHostEnvironment _env = env;
+
+    [GeneratedRegex(@"^[A-Za-z][A-Za-z0-9]{2,62}$")]
+    private static partial Regex AzureTableNameRegex();
 
     public ValidateOptionsResult Validate(string? name, AiOptions options)
     {
@@ -173,6 +177,13 @@ internal sealed class AiOptionsValidator(IHostEnvironment env) : IValidateOption
                 $"must be positive; got {confirm.InFlightGrace}.");
         }
 
+        if (confirm.CleanupRetention <= TimeSpan.Zero)
+        {
+            failures.Add(
+                $"{AiOptions.SectionName}:{AiSafetyOptions.SectionName}:{AiConfirmOptions.SectionName}:CleanupRetention " +
+                $"must be positive; got {confirm.CleanupRetention}.");
+        }
+
         var storage = confirm.Storage;
         if (storage is null)
         {
@@ -221,6 +232,12 @@ internal sealed class AiOptionsValidator(IHostEnvironment env) : IValidateOption
                 failures.Add(
                     $"{AiOptions.SectionName}:{AiSafetyOptions.SectionName}:{AiConfirmOptions.SectionName}:Storage:TableName " +
                     "is required when Storage:Type=Azure (AC6).");
+            }
+            else if (!AzureTableNameRegex().IsMatch(storage.TableName))
+            {
+                failures.Add(
+                    $"{AiOptions.SectionName}:{AiSafetyOptions.SectionName}:{AiConfirmOptions.SectionName}:Storage:TableName " +
+                    "must be 3-63 characters, start with a letter, and contain only letters and digits (Azure table naming rules).");
             }
         }
     }

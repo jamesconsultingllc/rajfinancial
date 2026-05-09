@@ -321,6 +321,61 @@ public class InMemoryConfirmationTokenStoreTests
                           || r.Outcome == ConfirmTokenClaimKind.AlreadyCompleted);
     }
 
+    [Fact]
+    public async Task CleanupExpiredAsync_RemovesOnlyEntriesWithExpiresAtOlderThanCutoff()
+    {
+        var store = CreateStore(out var time);
+        var rawExpired = await store.IssueAsync(Caller, Scope, ToolName, PayloadHash, null, TimeSpan.FromMinutes(1), CancellationToken.None);
+        var rawAlive = await store.IssueAsync(Caller, Scope, ToolName, OtherPayloadHash, null, TimeSpan.FromMinutes(10), CancellationToken.None);
+
+        time.Advance(TimeSpan.FromMinutes(5));
+
+        var deleted = await store.CleanupExpiredAsync(time.GetUtcNow(), CancellationToken.None);
+
+        deleted.Should().Be(1);
+        // Surviving entry remains claimable; deleted entry returns NotFound.
+        var aliveResult = await store.ClaimAsync(rawAlive, Caller, OtherPayloadHash, CancellationToken.None);
+        aliveResult.Outcome.Should().Be(ConfirmTokenClaimKind.Granted);
+        var deadResult = await store.ClaimAsync(rawExpired, Caller, PayloadHash, CancellationToken.None);
+        deadResult.Outcome.Should().Be(ConfirmTokenClaimKind.NotFound);
+    }
+
+    [Fact]
+    public async Task CleanupExpiredAsync_NoExpiredEntries_ReturnsZero()
+    {
+        var store = CreateStore(out var time);
+        await store.IssueAsync(Caller, Scope, ToolName, PayloadHash, null, TimeSpan.FromMinutes(10), CancellationToken.None);
+
+        var deleted = await store.CleanupExpiredAsync(time.GetUtcNow(), CancellationToken.None);
+
+        deleted.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task CleanupExpiredAsync_EmptyStore_ReturnsZero()
+    {
+        var store = CreateStore(out var time);
+
+        var deleted = await store.CleanupExpiredAsync(time.GetUtcNow(), CancellationToken.None);
+
+        deleted.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task CleanupExpiredAsync_PropagatesCancellation()
+    {
+        var store = CreateStore(out var time);
+        await store.IssueAsync(Caller, Scope, ToolName, PayloadHash, null, TimeSpan.FromMinutes(1), CancellationToken.None);
+        time.Advance(TimeSpan.FromMinutes(5));
+
+        using var cts = new CancellationTokenSource();
+        await cts.CancelAsync();
+
+        var act = async () => await store.CleanupExpiredAsync(time.GetUtcNow(), cts.Token);
+
+        await act.Should().ThrowAsync<OperationCanceledException>();
+    }
+
     private static InMemoryConfirmationTokenStore CreateStore(out FakeTimeProvider time)
     {
         time = new FakeTimeProvider(DateTimeOffset.UtcNow);

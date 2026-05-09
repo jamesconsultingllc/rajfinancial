@@ -27,6 +27,14 @@ namespace RajFinancial.Api.Services.Ai.Safety;
 ///   <item><c>8107</c> BypassAttempt (AC8)</item>
 ///   <item><c>8108</c> StreamingRejected (citation/AC1, fail-closed gate)</item>
 ///   <item><c>8109</c> CitationRetryAttempted (citation/AC1, JsonMode strict re-prompt)</item>
+///   <item><c>8110</c> ConfirmTokenStoreTransient (PR-C, table CAS retry)</item>
+///   <item><c>8111</c> ConfirmTokenStoreRetryExhausted (PR-C, fail-closed)</item>
+///   <item><c>8112</c> ConfirmTokenStoreUnavailable (PR-C, table failure)</item>
+///   <item><c>8113</c> ConfirmTokenCleanupSkipped (PR-C, gated on Storage.Type=Azure)</item>
+///   <item><c>8114</c> ConfirmTokenCleanupCompleted (PR-C, sweep summary)</item>
+///   <item><c>8115</c> ConfirmTokenCleanupFailed (PR-C, sweep error)</item>
+///   <item><c>8116</c> ConfirmTokenCleanupPageCapReached (PR-C, defensive page cap hit)</item>
+///   <item><c>8117</c> ConfirmTokenCleanupBatchFailed (PR-C R8, per-batch best-effort swallow)</item>
 /// </list>
 /// </para>
 /// <para>
@@ -77,6 +85,27 @@ internal static class AiSafetyTelemetry
     /// implied a validation outcome before the retry had even run.
     /// </summary>
     internal const string SpanCitationRetry = "Ai.Safety.CitationRetry";
+
+    /// <summary>
+    /// PR-C-runtime: span name for the weekly confirmation-token cleanup
+    /// timer function (<c>ConfirmTokenCleanupFunction</c>). Wraps the
+    /// <c>IConfirmationTokenStore.CleanupExpiredAsync</c> call.
+    /// </summary>
+    internal const string SpanConfirmTokenCleanup = "Ai.Safety.ConfirmTokenCleanup";
+
+    /// <summary>
+    /// Activity-only tag for the cleanup cutoff timestamp (UTC). NEVER use
+    /// as a metric label — every distinct timestamp would create a unique
+    /// metric series and explode storage.
+    /// </summary>
+    internal const string TagConfirmCleanupOlderThan = "confirm.cleanup.older_than";
+
+    /// <summary>
+    /// Activity-only tag for the number of rows deleted by a single cleanup
+    /// invocation. Reachable via the <see cref="ConfirmCleanupRowsDeleted"/>
+    /// counter aggregate; emitted as a span tag for per-invocation triage.
+    /// </summary>
+    internal const string TagConfirmCleanupRowsDeleted = "confirm.cleanup.rows_deleted";
 
     internal const string TagOutcome = "outcome";
     internal const string OutcomeAllow = "allow";
@@ -152,4 +181,35 @@ internal static class AiSafetyTelemetry
     internal static readonly Counter<long> StreamingRejected =
         Meter.CreateCounter<long>("ai.safety.streaming_rejected.count",
             description: "Streaming AI requests rejected by the citation-validation gate (AC1) — streaming cannot be post-hoc validated.");
+
+    internal static readonly Histogram<double> ConfirmCleanupDuration =
+        Meter.CreateHistogram<double>("ai.safety.confirm_cleanup.duration.ms",
+            unit: "ms",
+            description: "Duration of the weekly confirmation-token cleanup sweep (PR-C).");
+
+    internal static readonly Counter<long> ConfirmCleanupRowsDeleted =
+        Meter.CreateCounter<long>("ai.safety.confirm_cleanup.rows_deleted.count",
+            description: "Number of expired confirmation-token rows deleted by the cleanup sweep (PR-C).");
+
+    internal static readonly Counter<long> ConfirmCleanupBatchFailed =
+        Meter.CreateCounter<long>("ai.safety.confirm_cleanup.batch_failed.count",
+            description: "Best-effort cleanup batches that failed and were skipped so the remaining batches/pages could continue (PR-C).");
+
+    internal static void RecordConfirmCleanupDuration(double elapsedMs) =>
+        ConfirmCleanupDuration.Record(elapsedMs);
+
+    internal static void RecordConfirmCleanupRowsDeleted(long rows) =>
+        ConfirmCleanupRowsDeleted.Add(rows);
+
+    internal static void RecordConfirmCleanupBatchFailed() =>
+        ConfirmCleanupBatchFailed.Add(1);
+
+    /// <summary>
+    /// PR-C-runtime: starts the activity that wraps a single
+    /// <c>ConfirmTokenCleanupFunction</c> sweep. Returns <c>null</c> if no
+    /// listener is subscribed to <see cref="ActivitySource"/>. Mirrors
+    /// <c>RateLimitTelemetry.StartActivity(...)</c>.
+    /// </summary>
+    internal static Activity? StartConfirmTokenCleanup() =>
+        ActivitySource.StartActivity(SpanConfirmTokenCleanup);
 }

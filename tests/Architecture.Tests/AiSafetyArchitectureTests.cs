@@ -69,12 +69,17 @@ public class AiSafetyArchitectureTests
         "Attempt",
         "Budget",
         "BudgetRemaining",
+        "RetryAttempts",
         // Request bookkeeping (counts only, never bodies)
         "ToolCount",
         "QuestionLength",
         "ResponseLength",
         "CitationCount",
         "DurationMs",
+        "ElapsedMs",
+        "Deleted",
+        "PageCount",
+        "BatchSize",
         "Outcome",
         // Tool / scope dimensions
         "ToolName",
@@ -366,6 +371,18 @@ public class AiSafetyArchitectureTests
 
             foreach (var method in functionMethods)
             {
+                // Skip timer-triggered functions: they are invoked by the
+                // Functions runtime on a schedule and do not flow through
+                // the HTTP rate-limit middleware. Detected by any parameter
+                // carrying [TimerTrigger]. Example: ConfirmTokenCleanupFunction.Run.
+                var isTimerTrigger = method.GetParameters().Any(p =>
+                    p.GetCustomAttributes().Any(a => a.GetType().FullName ==
+                        "Microsoft.Azure.Functions.Worker.TimerTriggerAttribute"));
+                if (isTimerTrigger)
+                {
+                    continue;
+                }
+
                 // Resolve [RateLimitPolicy(...)] honoring DefaultRateLimitPolicyResolver
                 // semantics: method-level wins, otherwise fall back to a
                 // class-level attribute (RateLimitPolicyAttribute targets both).
