@@ -78,6 +78,7 @@ public class AiSafetyArchitectureTests
         "DurationMs",
         "ElapsedMs",
         "Deleted",
+        "PageCount",
         "Outcome",
         // Tool / scope dimensions
         "ToolName",

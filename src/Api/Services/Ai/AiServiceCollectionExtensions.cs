@@ -117,23 +117,18 @@ internal static class AiServiceCollectionExtensions
     {
         var configuration = sp.GetRequiredService<IConfiguration>();
 
-        var connectionName = string.IsNullOrWhiteSpace(storageOptions.ConnectionStringName)
-            ? "AzureWebJobsStorage"
-            : storageOptions.ConnectionStringName!;
+        var connectionName = storageOptions.ConnectionStringName!;
 
         var connectionString =
             configuration.GetConnectionString(connectionName)
             ?? configuration[connectionName]
-            ?? Environment.GetEnvironmentVariable(connectionName)
-            ?? configuration.GetConnectionString("AzureWebJobsStorage")
-            ?? Environment.GetEnvironmentVariable("AzureWebJobsStorage");
+            ?? Environment.GetEnvironmentVariable(connectionName);
 
         if (string.IsNullOrWhiteSpace(connectionString))
         {
             throw new InvalidOperationException(
                 $"AI confirmation-token storage connection '{connectionName}' is not configured. " +
-                "Set it via ConnectionStrings, top-level config, or environment variable, " +
-                "or fall back to AzureWebJobsStorage.");
+                "Set it via ConnectionStrings, top-level config, or environment variable.");
         }
 
         var tableServiceClient = new global::Azure.Data.Tables.TableServiceClient(connectionString);

@@ -55,14 +55,7 @@ internal static class ConfirmTokenStoreHelpers
         List<TableTransactionAction> batch,
         CancellationToken cancellationToken)
     {
-        try
-        {
-            await client.SubmitTransactionAsync(batch, cancellationToken).ConfigureAwait(false);
-            return batch.Count;
-        }
-        catch (RequestFailedException)
-        {
-            return 0;
-        }
+        await client.SubmitTransactionAsync(batch, cancellationToken).ConfigureAwait(false);
+        return batch.Count;
     }
 }

@@ -11,6 +11,7 @@ internal sealed class ConfirmationTokenTableEntity : ITableEntity
     public ETag ETag { get; set; }
 
     public int State { get; set; }
+    public string CallerSubjectHash { get; set; } = string.Empty;
     public string ToolScope { get; set; } = string.Empty;
     public string ToolName { get; set; } = string.Empty;
     public string PayloadHashSha256 { get; set; } = string.Empty;
@@ -32,6 +33,7 @@ internal sealed class ConfirmationTokenTableEntity : ITableEntity
             RowKey = entry.TokenSha256,
             ETag = string.IsNullOrEmpty(entry.ETag) ? default : new ETag(entry.ETag),
             State = (int)entry.State,
+            CallerSubjectHash = entry.CallerSubjectHash,
             ToolScope = entry.ToolScope,
             ToolName = entry.ToolName,
             PayloadHashSha256 = entry.PayloadHashSha256,
@@ -43,12 +45,12 @@ internal sealed class ConfirmationTokenTableEntity : ITableEntity
         };
     }
 
-    public ConfirmationTokenEntry ToEntry(string callerSubjectHash)
+    public ConfirmationTokenEntry ToEntry()
     {
         return new ConfirmationTokenEntry
         {
             TokenSha256 = RowKey,
-            CallerSubjectHash = callerSubjectHash,
+            CallerSubjectHash = CallerSubjectHash,
             ToolScope = ToolScope,
             ToolName = ToolName,
             PayloadHashSha256 = PayloadHashSha256,

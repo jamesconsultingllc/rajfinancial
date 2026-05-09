@@ -16,4 +16,8 @@ internal sealed partial class TableStorageConfirmationTokenStore
     [LoggerMessage(EventId = 8112, Level = LogLevel.Error,
         Message = "Confirmation token store unavailable.")]
     private partial void LogStoreUnavailable(RequestFailedException ex);
+
+    [LoggerMessage(EventId = 8116, Level = LogLevel.Warning,
+        Message = "Confirmation token cleanup hit page cap ({PageCount} pages, {Deleted} entries removed); remaining expired tokens will be removed on next run.")]
+    private partial void LogCleanupPageCapReached(int pageCount, long deleted);
 }

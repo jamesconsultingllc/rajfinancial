@@ -11,6 +11,7 @@ internal sealed partial class TableStorageConfirmationTokenStore : IConfirmation
 {
     private const int RetryAttempts = 5;
     private const int JitterMaxMs = 50;
+    private const int MaxCleanupPages = 100;
     private const string TableInitFailedReason = "table_init_failed";
     private const string RequestFailedReason = "request_failed";
 
@@ -163,23 +164,29 @@ internal sealed partial class TableStorageConfirmationTokenStore : IConfirmation
             return (ConfirmTokenClaimResult.NotFound(), false);
         }
 
-        var current = entity.ToEntry(callerSubjectHash);
-        var preCas = EvaluateClaimDecision(current, presentedPayloadHashSha256, _timeProvider.GetUtcNow(), grace);
+        var current = entity.ToEntry();
+        var preCas = EvaluateClaimDecision(current, callerSubjectHash, presentedPayloadHashSha256, _timeProvider.GetUtcNow(), grace);
         if (preCas is not null)
         {
             return (preCas, false);
         }
 
-        return await TryGrantClaimAsync(client, entity, current, partitionKey, tokenSha, callerSubjectHash, attempt, ct)
+        return await TryGrantClaimAsync(client, entity, current, partitionKey, tokenSha, attempt, ct)
             .ConfigureAwait(false);
     }
 
     private static ConfirmTokenClaimResult? EvaluateClaimDecision(
         ConfirmationTokenEntry current,
+        string expectedCallerSubjectHash,
         string presentedPayloadHashSha256,
         DateTimeOffset now,
         TimeSpan grace)
     {
+        if (!string.Equals(current.CallerSubjectHash, expectedCallerSubjectHash, StringComparison.Ordinal))
+        {
+            return ConfirmTokenClaimResult.CallerMismatch();
+        }
+
         if (current.State == ConfirmationTokenState.Completed)
         {
             return string.Equals(current.PayloadHashSha256, presentedPayloadHashSha256, StringComparison.Ordinal)
@@ -214,7 +221,6 @@ internal sealed partial class TableStorageConfirmationTokenStore : IConfirmation
         ConfirmationTokenEntry current,
         string partitionKey,
         string tokenSha,
-        string callerSubjectHash,
         int attempt,
         CancellationToken ct)
     {
@@ -236,7 +242,7 @@ internal sealed partial class TableStorageConfirmationTokenStore : IConfirmation
         }
         catch (RequestFailedException ex) when (ConfirmTokenStoreHelpers.IsConflict(ex.Status))
         {
-            var lost = await ResolveLostCasOutcomeAsync(client, partitionKey, tokenSha, callerSubjectHash, ct)
+            var lost = await ResolveLostCasOutcomeAsync(client, partitionKey, tokenSha, ct)
                 .ConfigureAwait(false);
             return (lost, false);
         }
@@ -291,16 +297,20 @@ internal sealed partial class TableStorageConfirmationTokenStore : IConfirmation
         int attempt,
         CancellationToken ct)
     {
-        var entity = await FetchForMutationAsync(client, partitionKey, tokenSha, attempt, ct, throwOnFailure: true)
+        var (entity, wasTransient) = await FetchForMutationAsync(client, partitionKey, tokenSha, attempt, ct)
             .ConfigureAwait(false);
 
         if (entity is null)
         {
-            // null with throwOnFailure=true means "transient — retry"
-            return false;
+            if (wasTransient)
+            {
+                // transient — retry the CAS loop
+                return false;
+            }
+            throw new InvalidOperationException("Confirmation token not found.");
         }
 
-        var current = entity.ToEntry(callerSubjectHash);
+        var current = entity.ToEntry();
         EnsureCompletable(current, callerSubjectHash, tokenSha);
 
         var next = current with
@@ -403,7 +413,7 @@ internal sealed partial class TableStorageConfirmationTokenStore : IConfirmation
             return true;
         }
 
-        var current = entity.ToEntry(callerSubjectHash);
+        var current = entity.ToEntry();
         if (!ShouldAbandon(current, callerSubjectHash))
         {
             return true;
@@ -466,9 +476,16 @@ internal sealed partial class TableStorageConfirmationTokenStore : IConfirmation
             var pages = client.QueryAsync<ConfirmationTokenTableEntity>(
                 filter, maxPerPage: 100, cancellationToken: ct);
 
+            var pageCount = 0;
             await foreach (var page in pages.AsPages().WithCancellation(ct).ConfigureAwait(false))
             {
                 deleted += await DeletePageAsync(client, page.Values, ct).ConfigureAwait(false);
+                pageCount++;
+                if (pageCount >= MaxCleanupPages)
+                {
+                    LogCleanupPageCapReached(pageCount, deleted);
+                    break;
+                }
             }
         }
         catch (RequestFailedException ex)
@@ -508,34 +525,30 @@ internal sealed partial class TableStorageConfirmationTokenStore : IConfirmation
         return deleted;
     }
 
-    private async Task<ConfirmationTokenTableEntity?> FetchForMutationAsync(
+    private async Task<(ConfirmationTokenTableEntity? entity, bool wasTransient)> FetchForMutationAsync(
         TableClient client,
         string partitionKey,
         string tokenSha,
         int attempt,
-        CancellationToken ct,
-        bool throwOnFailure)
+        CancellationToken ct)
     {
         try
         {
-            return await ConfirmTokenStoreHelpers
+            var entity = await ConfirmTokenStoreHelpers
                 .GetEntityOrNullAsync(client, partitionKey, tokenSha, ct)
                 .ConfigureAwait(false);
+            return (entity, false);
         }
         catch (RequestFailedException ex) when (ConfirmTokenStoreHelpers.IsTransient(ex))
         {
             LogTransientFailure(ex, attempt);
             await ConfirmTokenStoreHelpers.DelayJitterAsync(JitterMaxMs, ct).ConfigureAwait(false);
-            return null;
+            return (null, true);
         }
         catch (RequestFailedException ex)
         {
             HandleStoreFailure(ex, Activity.Current);
-            if (throwOnFailure)
-            {
-                throw new InvalidOperationException("Confirmation token store unavailable.", ex);
-            }
-            return null;
+            throw new InvalidOperationException("Confirmation token store unavailable.", ex);
         }
     }
 
@@ -543,7 +556,6 @@ internal sealed partial class TableStorageConfirmationTokenStore : IConfirmation
         TableClient client,
         string partitionKey,
         string tokenSha,
-        string callerSubjectHash,
         CancellationToken ct)
     {
         ConfirmationTokenTableEntity? entity;
@@ -563,7 +575,7 @@ internal sealed partial class TableStorageConfirmationTokenStore : IConfirmation
             return ConfirmTokenClaimResult.NotFound();
         }
 
-        var current = entity.ToEntry(callerSubjectHash);
+        var current = entity.ToEntry();
         return current.State switch
         {
             ConfirmationTokenState.Completed => ConfirmTokenClaimResult.AlreadyCompleted(current),

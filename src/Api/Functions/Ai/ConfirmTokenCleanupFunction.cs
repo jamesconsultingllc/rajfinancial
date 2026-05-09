@@ -14,7 +14,7 @@ internal sealed partial class ConfirmTokenCleanupFunction(
     TimeProvider timeProvider,
     ILogger<ConfirmTokenCleanupFunction> logger)
 {
-    private const string Schedule = "0 0 3 * * 0";
+    private const string Schedule = "0 0 4 * * 0";
 
     [Function("AiConfirmTokenCleanup")]
     public async Task Run(
