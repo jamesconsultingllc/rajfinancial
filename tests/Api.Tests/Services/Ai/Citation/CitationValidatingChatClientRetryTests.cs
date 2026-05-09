@@ -92,7 +92,18 @@ public class CitationValidatingChatClientRetryTests
     {
         public AiOptions CurrentValue { get; } = value;
         public AiOptions Get(string? name) => CurrentValue;
-        public IDisposable? OnChange(Action<AiOptions, string?> listener) => null;
+        // Copilot review (PR #116, thread PRRT_kwDOF9HAas6Ax92v):
+        // IOptionsMonitor<T>.OnChange contract returns a non-null IDisposable.
+        // Returning null risks NullReferenceException in any code under test
+        // that registers and later disposes the change token. Return a
+        // no-op disposable instead.
+        public IDisposable OnChange(Action<AiOptions, string?> listener) => NoopDisposable.Instance;
+    }
+
+    private sealed class NoopDisposable : IDisposable
+    {
+        public static readonly NoopDisposable Instance = new();
+        public void Dispose() { }
     }
 
     private sealed class StubCapabilities(AiStructuredOutputMode mode) : IAiProviderCapabilities

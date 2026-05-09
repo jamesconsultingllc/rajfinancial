@@ -115,6 +115,15 @@ internal sealed partial class CitationValidatingChatClient : DelegatingChatClien
 
         var response = await base.GetResponseAsync(materializedMessages, options, cancellationToken).ConfigureAwait(false);
 
+        // Copilot review (PR #116, thread PRRT_kwDOF9HAas6Ax92b): snapshot
+        // the safety options ONCE per request so eligibility check and
+        // telemetry budget log read the same value. IOptionsMonitor hot
+        // reload could otherwise change CitationRetryBudget between
+        // ShouldRetry() (which read CurrentValue) and the budget log,
+        // producing inconsistent "eligible at budget=N, logged budget=0"
+        // states within a single call.
+        var safetySnapshot = _optionsMonitor.CurrentValue.Safety;
+
         try
         {
             ValidateOrThrow(response, options);
@@ -123,7 +132,7 @@ internal sealed partial class CitationValidatingChatClient : DelegatingChatClien
         catch (AiSafetyInvariantViolationException firstFailure)
             when (firstFailure.ErrorCode == AiSafetyErrorCodes.CitationValidationFailed
                   && firstFailure.Failure is not null
-                  && ShouldRetry(options))
+                  && ShouldRetry(options, safetySnapshot))
         {
             // PR-A4: strict re-prompt under JsonModeWithValidationRetry.
             // Tools cleared on retry so the model returns a JSON-only answer
@@ -132,7 +141,7 @@ internal sealed partial class CitationValidatingChatClient : DelegatingChatClien
             var retryOptions = CitationRetryPlanner.BuildRetryOptions(options);
 
             var attempt = 1;
-            var budget = _optionsMonitor.CurrentValue.Safety.CitationRetryBudget;
+            var budget = safetySnapshot.CitationRetryBudget;
 
             EmitRetryTelemetry(attempt, budget, firstFailure.Failure, options);
 
@@ -159,9 +168,8 @@ internal sealed partial class CitationValidatingChatClient : DelegatingChatClien
     /// or the original request supplied tools (clearing them on retry could
     /// produce a worse answer for tool-dependent prompts — gpt-5.5 blocker).
     /// </summary>
-    private bool ShouldRetry(ChatOptions? options)
+    private bool ShouldRetry(ChatOptions? options, AiSafetyOptions safety)
     {
-        var safety = _optionsMonitor.CurrentValue.Safety;
         if (safety.CitationRetryBudget <= 0)
         {
             return false;

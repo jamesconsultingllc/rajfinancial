@@ -418,7 +418,16 @@ public class AiSafetyArchitectureTests
         // allow-lists only the citation-retry decorator.
         var apiSrcRoot = LocateApiSrcRoot();
         const string AllowedRelativePath = "Services/Ai/Citation/CitationValidatingChatClient.cs";
-        const string CatchPattern = "catch (AiSafetyInvariantViolationException";
+        // Copilot review (PR #116, thread PRRT_kwDOF9HAas6Ax92W): switched
+        // from a single `catch (AiSafetyInvariantViolationException`
+        // substring (defeated by formatting changes — extra whitespace,
+        // fully-qualified namespace, line breaks) to a regex that tolerates
+        // optional whitespace and an optional namespace qualifier. Comment
+        // stripping (StripCommentsForScan) still runs first so this match
+        // cannot trigger inside string literals or commented-out code.
+        var catchRegex = new System.Text.RegularExpressions.Regex(
+            @"catch\s*\(\s*(?:[\w\.]+\.)?AiSafetyInvariantViolationException\b",
+            System.Text.RegularExpressions.RegexOptions.Compiled);
 
         var violations = new List<string>();
 
@@ -437,7 +446,7 @@ public class AiSafetyArchitectureTests
 
             var text = File.ReadAllText(file);
             text = StripCommentsForScan(text);
-            if (text.Contains(CatchPattern, StringComparison.Ordinal))
+            if (catchRegex.IsMatch(text))
             {
                 violations.Add(rel);
             }
