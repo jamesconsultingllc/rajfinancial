@@ -30,6 +30,12 @@ internal enum ConfirmationTokenState
     /// <summary>Currently being executed by the matching Confirm tool. Stale-after-grace → execution-incomplete.</summary>
     InFlight = 2,
 
-    /// <summary>Confirm tool finished; <c>ResultPayloadJson</c> populated. Subsequent claims within TTL are idempotent replays.</summary>
+    /// <summary>
+    /// Confirm tool finished; <c>ResultPayloadJson</c> populated. Subsequent <c>ClaimAsync</c> calls
+    /// against this row are idempotent replays that return <c>AlreadyCompleted</c> with the cached payload —
+    /// regardless of whether <c>ExpiresAt</c> has elapsed. Once a token is <see cref="Completed"/> it is
+    /// terminal: it is never re-issued, never executed again, and store-level eviction MUST NOT remove it
+    /// until the operator's retention policy decides to (separate concern from token TTL).
+    /// </summary>
     Completed = 3,
 }
