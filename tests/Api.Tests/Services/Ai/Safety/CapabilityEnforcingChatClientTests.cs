@@ -494,6 +494,7 @@ public class CapabilityEnforcingChatClientTests
                 // AiTelemetryRedactorOptions requires a 32-char secret.
                 ["AiTelemetryRedactor:MerchantHashSecret"] = new string('p', 32),
                 ["AiTelemetryRedactor:HmacPrefixLength"] = "12",
+                ["Ai:Safety:Confirm:Storage:Type"] = nameof(AiConfirmTokenStorageType.InMemory),
             })
             .Build();
 

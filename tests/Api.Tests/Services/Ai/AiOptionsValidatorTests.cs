@@ -1,4 +1,5 @@
 using FluentAssertions;
+using Microsoft.Extensions.Hosting;
 using RajFinancial.Api.Services.Ai;
 using RajFinancial.Shared.Contracts.Ai;
 
@@ -6,7 +7,17 @@ namespace RajFinancial.Api.Tests.Services.Ai;
 
 public class AiOptionsValidatorTests
 {
-    private readonly AiOptionsValidator _validator = new();
+    private sealed class StubEnvironment(string envName) : IHostEnvironment
+    {
+        public string EnvironmentName { get; set; } = envName;
+        public string ApplicationName { get; set; } = "RajFinancial.Api.Tests";
+        public string ContentRootPath { get; set; } = AppContext.BaseDirectory;
+        public Microsoft.Extensions.FileProviders.IFileProvider ContentRootFileProvider { get; set; } =
+            new Microsoft.Extensions.FileProviders.NullFileProvider();
+    }
+
+    private readonly AiOptionsValidator _validator =
+        new(new StubEnvironment(Environments.Development));
 
     private static AiOptions ValidOptions() => new()
     {
@@ -29,6 +40,13 @@ public class AiOptionsValidatorTests
                     StructuredOutputMode = AiStructuredOutputMode.SchemaBoundStructuredOutput,
                 },
             ],
+        },
+        Safety =
+        {
+            Confirm =
+            {
+                Storage = { Type = AiConfirmTokenStorageType.InMemory },
+            },
         },
     };
 
@@ -233,5 +251,88 @@ public class AiOptionsValidatorTests
 
         result.Failed.Should().BeTrue();
         result.Failures.Should().Contain(f => f.Contains("ConfirmTokenTtl must be positive"));
+    }
+
+    [Fact]
+    public void Validate_fails_when_confirm_storage_type_is_unknown()
+    {
+        var options = ValidOptions();
+        options.Safety.Confirm.Storage.Type = AiConfirmTokenStorageType.Unknown;
+
+        var result = _validator.Validate(name: null, options);
+
+        result.Failed.Should().BeTrue();
+        result.Failures.Should().Contain(f => f.Contains("Confirm:Storage:Type") && f.Contains("required"));
+    }
+
+    [Fact]
+    public void Validate_fails_when_confirm_inflight_grace_is_zero_or_negative()
+    {
+        var options = ValidOptions();
+        options.Safety.Confirm.InFlightGrace = TimeSpan.Zero;
+
+        var result = _validator.Validate(name: null, options);
+
+        result.Failed.Should().BeTrue();
+        result.Failures.Should().Contain(f => f.Contains("InFlightGrace") && f.Contains("must be positive"));
+    }
+
+    [Fact]
+    public void Validate_fails_when_confirm_storage_is_inmemory_outside_development()
+    {
+        var validator = new AiOptionsValidator(new StubEnvironment(Environments.Production));
+        var options = ValidOptions();
+        options.Safety.Confirm.Storage.Type = AiConfirmTokenStorageType.InMemory;
+
+        var result = validator.Validate(name: null, options);
+
+        result.Failed.Should().BeTrue();
+        result.Failures.Should().Contain(f =>
+            f.Contains("Storage:Type=InMemory") && f.Contains("only permitted in Development"));
+    }
+
+    [Fact]
+    public void Validate_passes_when_confirm_storage_is_azure_in_production()
+    {
+        var validator = new AiOptionsValidator(new StubEnvironment(Environments.Production));
+        var options = ValidOptions();
+        options.Safety.Confirm.Storage.Type = AiConfirmTokenStorageType.Azure;
+        options.Safety.Confirm.Storage.ConnectionStringName = "AiConfirmStorage";
+        // TableName has a non-blank default ("AiConfirmTokens") — leave as-is.
+
+        var result = validator.Validate(name: null, options);
+
+        result.Succeeded.Should().BeTrue();
+    }
+
+    [Fact]
+    public void Validate_fails_when_confirm_storage_is_azure_without_connection_string_name()
+    {
+        var validator = new AiOptionsValidator(new StubEnvironment(Environments.Production));
+        var options = ValidOptions();
+        options.Safety.Confirm.Storage.Type = AiConfirmTokenStorageType.Azure;
+        options.Safety.Confirm.Storage.ConnectionStringName = null;
+
+        var result = validator.Validate(name: null, options);
+
+        result.Failed.Should().BeTrue();
+        result.Failures.Should().Contain(f =>
+            f.Contains("Storage:ConnectionStringName") && f.Contains("required"));
+    }
+
+    [Fact]
+    public void Validate_fails_when_confirm_storage_is_azure_with_blank_table_name()
+    {
+        var validator = new AiOptionsValidator(new StubEnvironment(Environments.Production));
+        var options = ValidOptions();
+        options.Safety.Confirm.Storage.Type = AiConfirmTokenStorageType.Azure;
+        options.Safety.Confirm.Storage.ConnectionStringName = "AiConfirmStorage";
+        options.Safety.Confirm.Storage.TableName = "   ";
+
+        var result = validator.Validate(name: null, options);
+
+        result.Failed.Should().BeTrue();
+        result.Failures.Should().Contain(f =>
+            f.Contains("Storage:TableName") && f.Contains("required"));
     }
 }

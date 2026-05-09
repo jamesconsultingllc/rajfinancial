@@ -142,4 +142,60 @@ public class AiToolRegistryTests
 
         registry.GetByScope("nonexistent").Should().BeEmpty();
     }
+
+    private static AiToolDescriptor Read(string scope, string name, Func<IServiceProvider, AIFunction> factory) =>
+        new(scope, name, factory, AiToolKind.Read, EntityScopeRequirement.RequiresEntityClaim);
+
+    private static AiToolDescriptor WritePreview(string scope, string name, string confirmToolName, Func<IServiceProvider, AIFunction> factory) =>
+        new(scope, name, factory, AiToolKind.WritePreview, EntityScopeRequirement.RequiresEntityClaim,
+            ConfirmToolName: confirmToolName, PreviewPayloadType: typeof(object));
+
+    private static AiToolDescriptor Confirm(string scope, string name, Func<IServiceProvider, AIFunction> factory) =>
+        new(scope, name, factory, AiToolKind.Confirm, EntityScopeRequirement.RequiresEntityClaim);
+
+    [Fact]
+    public void GetModelVisibleTools_empty_registry_returns_empty()
+    {
+        var registry = new AiToolRegistry([], RootServices(), BuildRedactor(), BuildSafetyLogger());
+
+        registry.GetModelVisibleTools().Should().BeEmpty();
+    }
+
+    [Fact]
+    public void GetModelVisibleTools_includes_Read_WritePreview_and_Diagnostic()
+    {
+        var read = Read(AiToolScopes.Assets, "assets.list", _ => MakeTool("assets.list"));
+        var preview = WritePreview(AiToolScopes.Assets, "asset.update.preview", "asset.update.confirm",
+            _ => MakeTool("asset.update.preview"));
+        var confirm = Confirm(AiToolScopes.Assets, "asset.update.confirm", _ => MakeTool("asset.update.confirm"));
+        var diag = Diag(AiToolScopes.Diagnostics, "diag.ping", _ => MakeTool("diag.ping"));
+
+        var registry = new AiToolRegistry([read, preview, confirm, diag], RootServices(), BuildRedactor(), BuildSafetyLogger());
+
+        registry.GetModelVisibleTools().Select(t => t.Name).Should().Equal(
+            "assets.list", "asset.update.preview", "diag.ping");
+    }
+
+    [Fact]
+    public void GetModelVisibleTools_excludes_Confirm_kind_tools()
+    {
+        var preview = WritePreview(AiToolScopes.Assets, "asset.update.preview", "asset.update.confirm",
+            _ => MakeTool("asset.update.preview"));
+        var confirm = Confirm(AiToolScopes.Assets, "asset.update.confirm", _ => MakeTool("asset.update.confirm"));
+
+        var registry = new AiToolRegistry([preview, confirm], RootServices(), BuildRedactor(), BuildSafetyLogger());
+
+        registry.GetAll().Should().HaveCount(2);
+        registry.GetModelVisibleTools().Select(t => t.Name).Should().BeEquivalentTo("asset.update.preview");
+        registry.GetModelVisibleTools().Should().NotContain(t => t.Name == "asset.update.confirm");
+    }
+
+    [Fact]
+    public void GetModelVisibleTools_returns_TelemetryAIFunction_wrapped_instances()
+    {
+        var read = Read(AiToolScopes.Assets, "assets.list", _ => MakeTool("assets.list"));
+        var registry = new AiToolRegistry([read], RootServices(), BuildRedactor(), BuildSafetyLogger());
+
+        registry.GetModelVisibleTools().Single().Should().BeOfType<TelemetryAIFunction>();
+    }
 }

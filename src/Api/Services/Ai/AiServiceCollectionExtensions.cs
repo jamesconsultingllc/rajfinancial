@@ -1,7 +1,9 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using RajFinancial.Api.Services.Ai.Abstractions;
+using RajFinancial.Api.Services.Ai.Safety.ConfirmTokens;
 using RajFinancial.Api.Services.Ai.Telemetry;
 using RajFinancial.Api.Services.Ai.Tools;
 using RajFinancial.Shared.Contracts.Ai;
@@ -75,6 +77,36 @@ internal static class AiServiceCollectionExtensions
         // B2 (AB#649 AC2) — capability matrix lookup. Singleton because the matrix is
         // bound from configuration once and the validator already guarantees completeness.
         services.AddSingleton<Safety.IAiProviderCapabilities, Safety.AiProviderCapabilities>();
+
+        // B2 PR-B (AB#657/#658/#659) — confirmation-token store factory. Selected at
+        // resolution time from Ai:Safety:Confirm:Storage:Type. AiOptionsValidator's
+        // deploy gate guarantees Unknown is rejected at startup and InMemory only
+        // appears in Development, so the InMemory branch can never reach a non-Dev
+        // host. Azure backend lands in PR-C (runtime wiring) — for now it throws so
+        // accidental promotion of a half-configured host fails loudly at first use,
+        // not silently.
+        //
+        // TimeProvider is required by InMemoryConfirmationTokenStore (and any future
+        // store that needs deterministic clock access for testing). TryAddSingleton
+        // so test hosts that supply a FakeTimeProvider win; TimeProvider.System is
+        // the appropriate default for production. Mirrors RateLimit's registration
+        // pattern (RateLimitServiceCollectionExtensions).
+        services.TryAddSingleton(TimeProvider.System);
+
+        services.AddSingleton<IConfirmationTokenStore>(sp =>
+        {
+            var optionsMonitor = sp.GetRequiredService<IOptionsMonitor<AiOptions>>();
+            var storageType = optionsMonitor.CurrentValue.Safety.Confirm.Storage.Type;
+            return storageType switch
+            {
+                AiConfirmTokenStorageType.InMemory => ActivatorUtilities.CreateInstance<InMemoryConfirmationTokenStore>(sp),
+                AiConfirmTokenStorageType.Azure => throw new NotSupportedException(
+                    "Azure confirmation-token store lands in PR-C (runtime wiring). " +
+                    "Set Ai:Safety:Confirm:Storage:Type=InMemory for Development or wait for PR-C in non-Dev hosts."),
+                _ => throw new InvalidOperationException(
+                    $"Unhandled AiConfirmTokenStorageType '{storageType}'. AiOptionsValidator should have rejected this at startup."),
+            };
+        });
 
         return services;
     }

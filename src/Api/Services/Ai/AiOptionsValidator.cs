@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 using RajFinancial.Shared.Contracts.Ai;
 
@@ -30,8 +31,10 @@ namespace RajFinancial.Api.Services.Ai;
 /// startup prevents a deploy from running with an unvalidated AI surface.
 /// </para>
 /// </remarks>
-internal sealed class AiOptionsValidator : IValidateOptions<AiOptions>
+internal sealed class AiOptionsValidator(IHostEnvironment env) : IValidateOptions<AiOptions>
 {
+    private readonly IHostEnvironment _env = env;
+
     public ValidateOptionsResult Validate(string? name, AiOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
@@ -127,7 +130,7 @@ internal sealed class AiOptionsValidator : IValidateOptions<AiOptions>
         }
     }
 
-    private static void ValidateSafetyOptions(AiSafetyOptions safety, List<string> failures)
+    private void ValidateSafetyOptions(AiSafetyOptions safety, List<string> failures)
     {
         if (safety is null)
         {
@@ -149,6 +152,76 @@ internal sealed class AiOptionsValidator : IValidateOptions<AiOptions>
             failures.Add(
                 $"{AiOptions.SectionName}:{AiSafetyOptions.SectionName}:ConfirmTokenTtl must be positive; " +
                 $"got {safety.ConfirmTokenTtl}.");
+        }
+
+        ValidateConfirmOptions(safety.Confirm, failures);
+    }
+
+    private void ValidateConfirmOptions(AiConfirmOptions confirm, List<string> failures)
+    {
+        if (confirm is null)
+        {
+            failures.Add(
+                $"{AiOptions.SectionName}:{AiSafetyOptions.SectionName}:{AiConfirmOptions.SectionName} is required.");
+            return;
+        }
+
+        if (confirm.InFlightGrace <= TimeSpan.Zero)
+        {
+            failures.Add(
+                $"{AiOptions.SectionName}:{AiSafetyOptions.SectionName}:{AiConfirmOptions.SectionName}:InFlightGrace " +
+                $"must be positive; got {confirm.InFlightGrace}.");
+        }
+
+        var storage = confirm.Storage;
+        if (storage is null)
+        {
+            failures.Add(
+                $"{AiOptions.SectionName}:{AiSafetyOptions.SectionName}:{AiConfirmOptions.SectionName}:Storage is required.");
+            return;
+        }
+
+        // Deploy gate: every host must declare an explicit storage backend. Defaulting
+        // to InMemory in production would silently scope confirm tokens to a single
+        // worker instance, breaking the AC6 distributed-store invariant under scale-out.
+        if (storage.Type == AiConfirmTokenStorageType.Unknown)
+        {
+            failures.Add(
+                $"{AiOptions.SectionName}:{AiSafetyOptions.SectionName}:{AiConfirmOptions.SectionName}:Storage:Type " +
+                "is required (B2 AC6 fail-closed). Set to InMemory (Development only) or Azure.");
+            return;
+        }
+
+        // Deploy gate: in-memory store is local-only (per-worker AsyncLocal-equivalent
+        // semantics). Allowing it outside Development would silently break AC6 the
+        // moment Functions consumption plan scales to a second instance.
+        if (storage.Type == AiConfirmTokenStorageType.InMemory && !_env.IsDevelopment())
+        {
+            failures.Add(
+                $"{AiOptions.SectionName}:{AiSafetyOptions.SectionName}:{AiConfirmOptions.SectionName}:Storage:Type=InMemory " +
+                $"is only permitted in Development; current environment is '{_env.EnvironmentName}'. " +
+                "Use Type=Azure for non-Development hosts (AC6 distributed-store requirement).");
+        }
+
+        // Deploy gate: Azure backend requires both a resolvable connection-string name
+        // and a non-blank table name. Validating at startup surfaces misconfiguration
+        // before the first confirm-token write rather than at runtime under load.
+        // Forward-defensive: Azure store impl lands in PR-C; until then DI throws
+        // NotSupportedException at resolve time (see AiServiceCollectionExtensions).
+        if (storage.Type == AiConfirmTokenStorageType.Azure)
+        {
+            if (string.IsNullOrWhiteSpace(storage.ConnectionStringName))
+            {
+                failures.Add(
+                    $"{AiOptions.SectionName}:{AiSafetyOptions.SectionName}:{AiConfirmOptions.SectionName}:Storage:ConnectionStringName " +
+                    "is required when Storage:Type=Azure (AC6).");
+            }
+            if (string.IsNullOrWhiteSpace(storage.TableName))
+            {
+                failures.Add(
+                    $"{AiOptions.SectionName}:{AiSafetyOptions.SectionName}:{AiConfirmOptions.SectionName}:Storage:TableName " +
+                    "is required when Storage:Type=Azure (AC6).");
+            }
         }
     }
 }
