@@ -63,8 +63,6 @@ internal sealed class InMemoryConfirmationTokenStore : IConfirmationTokenStore
         }
         ct.ThrowIfCancellationRequested();
 
-        EvictExpired();
-
         var rawTokenBytes = RandomNumberGenerator.GetBytes(32);
         var rawToken = Base64UrlEncode(rawTokenBytes);
         var tokenSha = ComputeSha256Hex(rawToken);
@@ -271,27 +269,6 @@ internal sealed class InMemoryConfirmationTokenStore : IConfirmationTokenStore
         // Lost CAS is tolerable: another transition (e.g., CompleteAsync) won.
         _entries.TryUpdate(tokenSha, next, current);
         return Task.CompletedTask;
-    }
-
-    /// <summary>
-    /// Opportunistically removes non-Completed entries past their <see cref="ConfirmationTokenEntry.ExpiresAt"/>.
-    /// Called from <see cref="IssueAsync"/> only — <see cref="ClaimAsync"/> must
-    /// observe expired Issued/InFlight rows so it can surface
-    /// <see cref="ConfirmTokenClaimResult.Expired"/> rather than the
-    /// indistinguishable <see cref="ConfirmTokenClaimResult.NotFound"/>. Completed
-    /// entries are kept indefinitely so idempotent replays return the cached
-    /// result regardless of TTL (per IConfirmationTokenStore contract).
-    /// </summary>
-    private void EvictExpired()
-    {
-        var now = _timeProvider.GetUtcNow();
-        foreach (var kv in _entries)
-        {
-            if (kv.Value.State != ConfirmationTokenState.Completed && now > kv.Value.ExpiresAt)
-            {
-                _entries.TryRemove(new KeyValuePair<string, ConfirmationTokenEntry>(kv.Key, kv.Value));
-            }
-        }
     }
 
     private static string ComputeSha256Hex(string input)

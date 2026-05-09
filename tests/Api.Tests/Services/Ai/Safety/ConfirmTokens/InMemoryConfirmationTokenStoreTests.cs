@@ -101,6 +101,27 @@ public class InMemoryConfirmationTokenStoreTests
     }
 
     [Fact]
+    public async Task ClaimAsync_AfterTtl_ReturnsExpired_EvenWhenSubsequentIssueAsyncRuns()
+    {
+        // Regression: a prior implementation evicted Issued/InFlight rows past
+        // TTL on every IssueAsync, so a second caller's IssueAsync racing
+        // between expiry and claim could turn the legitimate Expired outcome
+        // into NotFound and break the store's discrimination contract.
+        var store = CreateStore(out var time);
+        var raw = await store.IssueAsync(Caller, Scope, ToolName, PayloadHash, null, DefaultTtl, CancellationToken.None);
+
+        time.Advance(DefaultTtl + TimeSpan.FromSeconds(1));
+
+        // Another caller (distinct payload hash) issues their own token;
+        // this must NOT evict the first caller's expired row.
+        await store.IssueAsync(OtherCaller, Scope, ToolName, OtherPayloadHash, null, DefaultTtl, CancellationToken.None);
+
+        var result = await store.ClaimAsync(raw, Caller, PayloadHash, CancellationToken.None);
+
+        result.Outcome.Should().Be(ConfirmTokenClaimKind.Expired);
+    }
+
+    [Fact]
     public async Task ClaimAsync_InFlightWithinGrace_ReturnsInFlight_OnSecondClaim()
     {
         var store = CreateStore(out var time);
