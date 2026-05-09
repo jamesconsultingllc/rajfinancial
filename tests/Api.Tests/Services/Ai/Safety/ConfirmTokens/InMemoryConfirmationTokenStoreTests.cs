@@ -275,6 +275,31 @@ public class InMemoryConfirmationTokenStoreTests
         await act.Should().ThrowAsync<ArgumentOutOfRangeException>();
     }
 
+    [Fact]
+    public async Task ClaimAsync_ConcurrentClaims_ExactlyOneGranted_RestRaceMappedConsistently()
+    {
+        // Drives the lost-CAS branch in ClaimAsync via parallel contention.
+        // Only one caller can win the Issued → InFlight CAS; every other
+        // caller MUST observe a defined outcome (InFlight, AlreadyCompleted,
+        // or — if Complete races — InFlight). NotFound is unreachable here
+        // because the entry exists; Granted must occur exactly once.
+        var store = CreateStore(out _);
+        var raw = await store.IssueAsync(Caller, Scope, ToolName, PayloadHash, null, DefaultTtl, CancellationToken.None);
+
+        const int parallelism = 32;
+        var tasks = Enumerable.Range(0, parallelism)
+            .Select(_ => Task.Run(() => store.ClaimAsync(raw, Caller, PayloadHash, CancellationToken.None)))
+            .ToArray();
+
+        var results = await Task.WhenAll(tasks);
+
+        results.Count(r => r.Outcome == ConfirmTokenClaimKind.Granted).Should().Be(1);
+        results.Where(r => r.Outcome != ConfirmTokenClaimKind.Granted)
+            .Should()
+            .OnlyContain(r => r.Outcome == ConfirmTokenClaimKind.InFlight
+                          || r.Outcome == ConfirmTokenClaimKind.AlreadyCompleted);
+    }
+
     private static InMemoryConfirmationTokenStore CreateStore(out FakeTimeProvider time)
     {
         time = new FakeTimeProvider(DateTimeOffset.UtcNow);

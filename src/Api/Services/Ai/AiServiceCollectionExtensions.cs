@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using RajFinancial.Api.Services.Ai.Abstractions;
 using RajFinancial.Api.Services.Ai.Safety.ConfirmTokens;
@@ -84,6 +85,14 @@ internal static class AiServiceCollectionExtensions
         // host. Azure backend lands in PR-C (runtime wiring) — for now it throws so
         // accidental promotion of a half-configured host fails loudly at first use,
         // not silently.
+        //
+        // TimeProvider is required by InMemoryConfirmationTokenStore (and any future
+        // store that needs deterministic clock access for testing). TryAddSingleton
+        // so test hosts that supply a FakeTimeProvider win; TimeProvider.System is
+        // the appropriate default for production. Mirrors RateLimit's registration
+        // pattern (RateLimitServiceCollectionExtensions).
+        services.TryAddSingleton(TimeProvider.System);
+
         services.AddSingleton<IConfirmationTokenStore>(sp =>
         {
             var optionsMonitor = sp.GetRequiredService<IOptionsMonitor<AiOptions>>();

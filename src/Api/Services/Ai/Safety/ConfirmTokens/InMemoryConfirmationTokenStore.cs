@@ -19,9 +19,12 @@ namespace RajFinancial.Api.Services.Ai.Safety.ConfirmTokens;
 /// </para>
 /// <para>
 /// <b>Concurrency:</b> state-machine transitions use
-/// <see cref="ConcurrentDictionary{TKey,TValue}.TryUpdate"/> with reference
-/// comparison so a lost CAS surfaces as a transient retry rather than a
-/// silent overwrite.
+/// <see cref="ConcurrentDictionary{TKey,TValue}.TryUpdate"/> which performs a
+/// value-based CAS via <see cref="EqualityComparer{T}.Default"/> against the
+/// previously-read <see cref="ConfirmationTokenEntry"/> snapshot (the entry is
+/// a positional <c>record</c>). Any concurrent mutation of any field — state,
+/// timestamps, payload — flips equality, so the racing update fails CAS and
+/// surfaces as a transient retry rather than a silent overwrite.
 /// </para>
 /// </remarks>
 internal sealed class InMemoryConfirmationTokenStore : IConfirmationTokenStore
@@ -157,17 +160,34 @@ internal sealed class InMemoryConfirmationTokenStore : IConfirmationTokenStore
         };
         if (!_entries.TryUpdate(tokenSha, next, current))
         {
-            // Lost CAS — another claimant raced ahead. Re-read; whatever they
-            // produced is the canonical state.
-            if (_entries.TryGetValue(tokenSha, out var raced)
-                && raced.State == ConfirmationTokenState.InFlight)
-            {
-                return Task.FromResult(ConfirmTokenClaimResult.InFlightResult());
-            }
-            return Task.FromResult(ConfirmTokenClaimResult.NotFound());
+            return Task.FromResult(ResolveLostCasOutcome(tokenSha));
         }
 
         return Task.FromResult(ConfirmTokenClaimResult.Granted(next));
+    }
+
+    /// <summary>
+    /// Maps the post-race state observed after a lost Issued → InFlight CAS
+    /// back to the public outcome the caller should see. Extracted from
+    /// <see cref="ClaimAsync"/> so the cognitive complexity of that method
+    /// stays under the project's analyzer threshold.
+    /// </summary>
+    private ConfirmTokenClaimResult ResolveLostCasOutcome(string tokenSha)
+    {
+        if (!_entries.TryGetValue(tokenSha, out var raced))
+        {
+            return ConfirmTokenClaimResult.NotFound();
+        }
+
+        return raced.State switch
+        {
+            ConfirmationTokenState.Completed => ConfirmTokenClaimResult.AlreadyCompleted(raced),
+            // Issued: another caller abandoned back to Issued; surface as
+            // InFlight so the caller retries through the public API rather
+            // than re-entering ClaimAsync recursively.
+            ConfirmationTokenState.Issued => ConfirmTokenClaimResult.InFlightResult(),
+            _ => ConfirmTokenClaimResult.InFlightResult(),
+        };
     }
 
     public Task CompleteAsync(
