@@ -604,7 +604,7 @@ internal sealed partial class TableStorageConfirmationTokenStore : IConfirmation
         }
     }
 
-    private static async Task<ConfirmTokenClaimResult> ResolveLostCasOutcomeAsync(
+    private async Task<ConfirmTokenClaimResult> ResolveLostCasOutcomeAsync(
         TableClient client,
         string partitionKey,
         string tokenSha,
@@ -617,9 +617,10 @@ internal sealed partial class TableStorageConfirmationTokenStore : IConfirmation
                 .GetEntityOrNullAsync(client, partitionKey, tokenSha, ct)
                 .ConfigureAwait(false);
         }
-        catch (RequestFailedException)
+        catch (RequestFailedException ex)
         {
-            return ConfirmTokenClaimResult.InFlightResult();
+            HandleStoreFailure(ex, Activity.Current);
+            throw new InvalidOperationException("Confirmation token store unavailable.", ex);
         }
 
         if (entity is null)

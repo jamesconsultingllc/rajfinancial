@@ -8,6 +8,13 @@ using RajFinancial.Shared.Contracts.Ai;
 
 namespace RajFinancial.Api.Functions.Ai;
 
+/// <summary>
+///     Weekly timer that sweeps expired AI confirmation-token rows from Azure
+///     Table Storage. Table Storage has no native TTL, so we rely on this
+///     scheduled sweep to keep the table from accumulating dead rows
+///     indefinitely. Only runs when AI safety confirmation-token storage is
+///     configured for Azure Table Storage.
+/// </summary>
 internal sealed partial class ConfirmTokenCleanupFunction(
     IConfirmationTokenStore store,
     IOptionsMonitor<AiOptions> optionsMonitor,
@@ -46,7 +53,7 @@ internal sealed partial class ConfirmTokenCleanupFunction(
         {
             stopwatch.Stop();
             AiSafetyTelemetry.RecordConfirmCleanupDuration(stopwatch.Elapsed.TotalMilliseconds);
-            activity?.SetTag(AiSafetyTelemetry.TagErrorType, ex.GetType().FullName);
+            activity?.SetTag(AiSafetyTelemetry.TagErrorType, ex.GetType().Name);
             activity?.SetStatus(ActivityStatusCode.Error);
             LogCleanupFailed(ex);
             return;
