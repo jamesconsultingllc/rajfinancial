@@ -117,7 +117,13 @@ internal static class AiServiceCollectionExtensions
     {
         var configuration = sp.GetRequiredService<IConfiguration>();
 
-        var connectionName = storageOptions.ConnectionStringName!;
+        var connectionName = storageOptions.ConnectionStringName;
+        if (string.IsNullOrWhiteSpace(connectionName))
+        {
+            throw new InvalidOperationException(
+                "AI confirmation-token storage 'ConnectionStringName' is not configured. " +
+                "Set 'Ai:Safety:Confirm:Storage:ConnectionStringName' (AiOptionsValidator should have rejected this at startup).");
+        }
 
         var connectionString =
             configuration.GetConnectionString(connectionName)
