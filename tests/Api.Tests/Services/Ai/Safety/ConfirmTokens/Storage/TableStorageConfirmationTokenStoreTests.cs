@@ -70,7 +70,7 @@ public sealed class TableStorageConfirmationTokenStoreTests
         activity.StatusDescription.Should().Be(TableInitFailedReason);
         activity.StatusDescription.Should().NotContain("foo123");
         activity.StatusDescription.Should().NotContain("user-AAA");
-        activity.GetTagItem("error.type").Should().Be(nameof(RequestFailedException));
+        activity.GetTagItem(AiSafetyTelemetry.TagErrorType).Should().Be(nameof(RequestFailedException));
         logger.Exceptions.Should().ContainSingle(loggedException => ReferenceEquals(loggedException, exception));
     }
 

@@ -107,7 +107,7 @@ public class TelemetryAIFunctionTests
 
         var activity = activities.Activities.Single();
         activity.GetTagItem("tool.outcome").Should().Be("error");
-        activity.GetTagItem("error.type").Should().Be(nameof(InvalidOperationException));
+        activity.GetTagItem(AiToolTelemetry.TagErrorType).Should().Be(nameof(InvalidOperationException));
         activity.Status.Should().Be(ActivityStatusCode.Error);
 
         // PII guard: the raw exception message must not leak via the standard OTel
@@ -116,8 +116,8 @@ public class TelemetryAIFunctionTests
         var exceptionEvent = activity.Events.SingleOrDefault(e => e.Name == "tool.exception");
         exceptionEvent.Name.Should().Be("tool.exception");
         var exceptionTags = exceptionEvent.Tags.ToDictionary(t => t.Key, t => t.Value);
-        exceptionTags.Should().ContainKey("error.type");
-        exceptionTags["error.type"].Should().Be(typeof(InvalidOperationException).FullName);
+        exceptionTags.Should().ContainKey(AiToolTelemetry.TagErrorType);
+        exceptionTags[AiToolTelemetry.TagErrorType].Should().Be(typeof(InvalidOperationException).FullName);
         exceptionTags.Should().NotContainKey("exception.message");
         exceptionTags.Should().NotContainKey("exception.stacktrace");
         activity.Events.Should().NotContain(e => e.Name == "exception",
@@ -150,7 +150,7 @@ public class TelemetryAIFunctionTests
 
         var activity = activities.Activities.Single();
         activity.GetTagItem("tool.outcome").Should().Be("cancelled");
-        activity.GetTagItem("error.type").Should().Be(nameof(OperationCanceledException));
+        activity.GetTagItem(AiToolTelemetry.TagErrorType).Should().Be(nameof(OperationCanceledException));
     }
 
     [Fact]
