@@ -422,9 +422,16 @@ public class AiSafetyArchitectureTests
         // from a single `catch (AiSafetyInvariantViolationException`
         // substring (defeated by formatting changes — extra whitespace,
         // fully-qualified namespace, line breaks) to a regex that tolerates
-        // optional whitespace and an optional namespace qualifier. Comment
-        // stripping (StripCommentsForScan) still runs first so this match
-        // cannot trigger inside string literals or commented-out code.
+        // optional whitespace and an optional namespace qualifier.
+        // Copilot review (PR #116, round 4, thread PRRT_kwDOF9HAas6AyKnH):
+        // StripCommentsForScan removes // and /* */ comments but per its
+        // contract preserves string literals (so verbatim/escape semantics
+        // can stay simple). The regex below could in principle match
+        // inside a string literal, but the literal "catch (...Exception"
+        // pattern is an unrealistic false-positive vector in production
+        // code; if a real case appears, prefer extending
+        // StripCommentsForScan to also blank out string literals over
+        // weakening this regex.
         var catchRegex = new System.Text.RegularExpressions.Regex(
             @"catch\s*\(\s*(?:global::)?(?:[\w\.]+\.)?AiSafetyInvariantViolationException\b",
             System.Text.RegularExpressions.RegexOptions.Compiled);

@@ -19,6 +19,14 @@ namespace RajFinancial.Api.Services.Ai.Citation;
 /// </summary>
 /// <remarks>
 /// <para>
+/// <b>Retry contract:</b> on validation failure, when the request is eligible
+/// (see <c>ShouldRetry</c>), this decorator re-prompts the model up to
+/// <c>AiSafetyOptions.CitationRetryBudget</c> times — NOT a fixed single
+/// retry. A budget of 1 yields at most one re-prompt; a budget of N yields up
+/// to N strict re-prompts. Each retry burns provider tokens / quota; tune the
+/// budget accordingly. The final attempt's exception propagates to the caller.
+/// </para>
+/// <para>
 /// <b>Composition order (load-bearing):</b> registered via
 /// <see cref="ChatClientBuilder.Use(Func{IChatClient, IChatClient})"/> AFTER
 /// <c>CapabilityEnforcingChatClient</c> and BEFORE
@@ -163,7 +171,13 @@ internal sealed partial class CitationValidatingChatClient : DelegatingChatClien
 
             try
             {
-                ValidateOrThrow(retryResponse, options);
+                // Copilot review (PR #116, round 4, thread PRRT_kwDOF9HAas6AyKm6):
+                // validate against retryOptions (the ChatOptions actually sent
+                // to the provider) so telemetry tags — most notably
+                // ai.model via ResolveModelTag — reflect what was emitted on
+                // the retry attempt, not the original. Defends against future
+                // divergence in BuildRetryOptions.
+                ValidateOrThrow(retryResponse, retryOptions);
                 return retryResponse;
             }
             catch (AiSafetyInvariantViolationException retryFailure)

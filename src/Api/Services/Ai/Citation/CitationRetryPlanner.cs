@@ -70,6 +70,16 @@ internal static class CitationRetryPlanner
     /// Clones the original <see cref="ChatOptions"/> for the retry attempt,
     /// preserving provider-specific settings while forcing tools off.
     /// </summary>
+    /// <remarks>
+    /// Copilot review (PR #116, round 4, thread PRRT_kwDOF9HAas6AyKnB):
+    /// <see cref="ChatOptions.AdditionalProperties"/> and
+    /// <see cref="ChatOptions.StopSequences"/> are mutable reference types;
+    /// blindly copying the references would let the retry attempt's options
+    /// mutate the caller's original (or vice versa) if any downstream
+    /// component edits them in place. We deep-copy both into fresh
+    /// instances so the retry options are isolated from the caller's
+    /// state and from each other across iterations.
+    /// </remarks>
     public static ChatOptions BuildRetryOptions(ChatOptions? original)
     {
         if (original is null)
@@ -88,9 +98,13 @@ internal static class CitationRetryPlanner
             PresencePenalty = original.PresencePenalty,
             Seed = original.Seed,
             ResponseFormat = original.ResponseFormat,
-            StopSequences = original.StopSequences,
+            StopSequences = original.StopSequences is null
+                ? null
+                : new List<string>(original.StopSequences),
             ConversationId = original.ConversationId,
-            AdditionalProperties = original.AdditionalProperties,
+            AdditionalProperties = original.AdditionalProperties is null
+                ? null
+                : new AdditionalPropertiesDictionary(original.AdditionalProperties),
             // Tools intentionally omitted — strict re-prompt is JSON-only.
             ToolMode = ChatToolMode.None,
         };
