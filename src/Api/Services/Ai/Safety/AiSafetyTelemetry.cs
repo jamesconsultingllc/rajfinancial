@@ -67,6 +67,17 @@ internal static class AiSafetyTelemetry
     internal const string SpanConsumeToken = "Ai.Safety.ConsumeToken";
     internal const string SpanCapabilityCheck = "Ai.Safety.CapabilityCheck";
 
+    /// <summary>
+    /// PR-A4 round-7 fix (Copilot thread PRRT_kwDOF9HAas6AyQlA): dedicated span
+    /// name for the citation retry telemetry emitted by
+    /// <c>CitationValidatingChatClient.EmitRetryTelemetry</c>. Previously
+    /// reused <see cref="SpanValidateResponse"/>, which caused duplicate
+    /// "ValidateResponse" spans per retry (one from EmitRetryTelemetry +
+    /// one from the subsequent <c>ValidateOrThrow</c>) and misleadingly
+    /// implied a validation outcome before the retry had even run.
+    /// </summary>
+    internal const string SpanCitationRetry = "Ai.Safety.CitationRetry";
+
     internal const string TagOutcome = "outcome";
     internal const string OutcomeAllow = "allow";
     internal const string OutcomeReject = "reject";

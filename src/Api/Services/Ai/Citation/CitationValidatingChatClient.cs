@@ -165,7 +165,13 @@ internal sealed partial class CitationValidatingChatClient : DelegatingChatClien
             var retryMessages = CitationRetryPlanner.BuildRetryMessages(materializedMessages, latestFailure);
             var retryOptions = CitationRetryPlanner.BuildRetryOptions(options);
 
-            EmitRetryTelemetry(attempt, budget, latestFailure, options);
+            // Copilot review (PR #116, round 7, thread PRRT_kwDOF9HAas6AyQlE):
+            // pass retryOptions (not the original options) so the ai.model tag
+            // and any future option-derived telemetry tags reflect what's
+            // actually being sent to the provider on the retry attempt.
+            // Mirrors the round-4 fix at line 180 (ValidateOrThrow uses
+            // retryOptions for the same reason).
+            EmitRetryTelemetry(attempt, budget, latestFailure, retryOptions);
 
             var retryResponse = await base.GetResponseAsync(retryMessages, retryOptions, cancellationToken).ConfigureAwait(false);
 
@@ -248,12 +254,19 @@ internal sealed partial class CitationValidatingChatClient : DelegatingChatClien
         ValidationFailure failure,
         ChatOptions? options)
     {
+        // Copilot review (PR #116, round 7, thread PRRT_kwDOF9HAas6AyQlA):
+        // dedicated SpanCitationRetry name (was SpanValidateResponse) so this
+        // pre-retry diagnostic span is not conflated with the actual response
+        // validation span emitted by ValidateOrThrow on the retry response.
+        // Outcome tag intentionally omitted — the retry has not yet run, so
+        // "reject" was misleading; the previous failure's reason code lives on
+        // TagErrorType, and the retry's actual outcome is owned by the
+        // subsequent ValidateResponse span.
         using var activity = AiSafetyTelemetry.ActivitySource.StartActivity(
-            AiSafetyTelemetry.SpanValidateResponse,
+            AiSafetyTelemetry.SpanCitationRetry,
             ActivityKind.Internal);
         activity?.SetTag(AiSafetyTelemetry.TagProviderKey, _providerId.ToString());
         activity?.SetTag(AiSafetyTelemetry.TagSafetyInvariant, AiSafetyTelemetry.InvariantNumericTraceability);
-        activity?.SetTag(AiSafetyTelemetry.TagOutcome, AiSafetyTelemetry.OutcomeReject);
         activity?.SetTag(AiSafetyTelemetry.TagAiModel, ResolveModelTag(options));
         activity?.SetTag(AiSafetyTelemetry.TagRetryAttempt, attempt);
         activity?.SetTag(AiSafetyTelemetry.TagErrorType, failure.ReasonCode);
