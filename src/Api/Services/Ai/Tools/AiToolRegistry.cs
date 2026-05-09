@@ -39,6 +39,7 @@ namespace RajFinancial.Api.Services.Ai.Tools;
 internal sealed class AiToolRegistry : IAiToolRegistry
 {
     private readonly ImmutableArray<AIFunction> _all;
+    private readonly ImmutableArray<AIFunction> _modelVisible;
     private readonly FrozenDictionary<string, ImmutableArray<AIFunction>> _byScope;
 
     public AiToolRegistry(
@@ -60,6 +61,7 @@ internal sealed class AiToolRegistry : IAiToolRegistry
         ValidateDescriptorMetadata(descriptorList);
 
         var allBuilder = ImmutableArray.CreateBuilder<AIFunction>();
+        var modelVisibleBuilder = ImmutableArray.CreateBuilder<AIFunction>();
         var scopeBuilders = new Dictionary<string, ImmutableArray<AIFunction>.Builder>(StringComparer.Ordinal);
         var seen = new HashSet<(string Scope, string Name)>();
 
@@ -95,6 +97,16 @@ internal sealed class AiToolRegistry : IAiToolRegistry
             var wrapped = new TelemetryAIFunction(guarded, redactor, descriptor.Scope);
             allBuilder.Add(wrapped);
 
+            // Confirm-kind tools are dispatched by the host through the
+            // preview/confirm protocol; surfacing them to the model would
+            // invite hallucinated token values. They stay in `_all` (and in
+            // their scope bucket) for host-side dispatch but are filtered out
+            // of the model-visible list.
+            if (descriptor.Kind != AiToolKind.Confirm)
+            {
+                modelVisibleBuilder.Add(wrapped);
+            }
+
             if (!scopeBuilders.TryGetValue(descriptor.Scope, out var scopeList))
             {
                 scopeList = ImmutableArray.CreateBuilder<AIFunction>();
@@ -104,6 +116,7 @@ internal sealed class AiToolRegistry : IAiToolRegistry
         }
 
         _all = allBuilder.ToImmutable();
+        _modelVisible = modelVisibleBuilder.ToImmutable();
         _byScope = scopeBuilders.ToFrozenDictionary(
             kv => kv.Key,
             kv => kv.Value.ToImmutable(),
@@ -258,6 +271,8 @@ internal sealed class AiToolRegistry : IAiToolRegistry
     public int Count => _all.Length;
 
     public IReadOnlyList<AIFunction> GetAll() => _all;
+
+    public IReadOnlyList<AIFunction> GetModelVisibleTools() => _modelVisible;
 
     public IReadOnlyList<AIFunction> GetByScope(string scope)
     {

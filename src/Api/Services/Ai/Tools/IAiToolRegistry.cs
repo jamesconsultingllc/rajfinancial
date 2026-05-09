@@ -36,6 +36,28 @@ public interface IAiToolRegistry
     IReadOnlyList<AIFunction> GetAll();
 
     /// <summary>
+    /// Subset of <see cref="GetAll"/> that is safe to expose to a chat model's
+    /// tool-selection prompt: every tool except those classified as
+    /// <c>Confirm</c> in the registry's safety metadata.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>Why exclude Confirm tools:</b> a Confirm tool is meaningless without
+    /// a token previously minted by its partner WritePreview. Surfacing it to
+    /// the model invites hallucinated token values and turns
+    /// "preview-then-confirm" into "guess a token". The host dispatches Confirm
+    /// invocations through the preview/confirm protocol, not through model
+    /// selection.
+    /// </para>
+    /// <para>
+    /// Read / WritePreview / Diagnostic tools all remain visible. The list is
+    /// in registration order and shares the same telemetry decoration as
+    /// <see cref="GetAll"/>.
+    /// </para>
+    /// </remarks>
+    IReadOnlyList<AIFunction> GetModelVisibleTools();
+
+    /// <summary>
     /// Tools registered under <paramref name="scope"/> in registration order.
     /// Returns an empty list for unknown (but non-blank) scopes.
     /// </summary>

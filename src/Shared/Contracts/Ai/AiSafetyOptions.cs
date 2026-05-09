@@ -30,4 +30,10 @@ public sealed class AiSafetyOptions
     /// TTL for confirmation tokens issued by write-preview tools. Default 5 minutes.
     /// </summary>
     public TimeSpan ConfirmTokenTtl { get; set; } = TimeSpan.FromMinutes(5);
+
+    /// <summary>
+    /// Confirmation-token store configuration (AC4/5/6). Bound under
+    /// <c>Ai:Safety:Confirm</c>.
+    /// </summary>
+    public AiConfirmOptions Confirm { get; set; } = new();
 }
