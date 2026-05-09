@@ -74,6 +74,41 @@ public sealed class TableStorageConfirmationTokenStoreTests
         logger.Exceptions.Should().ContainSingle(loggedException => ReferenceEquals(loggedException, exception));
     }
 
+    [Fact]
+    public async Task CleanupExpiredAsync_StoreInitFailure_SwallowsAndReturnsZero()
+    {
+        // R5-1 regression: GetClientAsync wraps init failures in
+        // InvalidOperationException; CleanupExpiredAsync's catch must cover
+        // that path so cleanup remains best-effort per IConfirmationTokenStore.
+        var exception = new RequestFailedException(status: 500, message: PiiExceptionMessage);
+        var tableClient = new Mock<TableClient>();
+        tableClient
+            .Setup(c => c.CreateIfNotExistsAsync(It.IsAny<CancellationToken>()))
+            .ThrowsAsync(exception);
+
+        var tableServiceClient = new Mock<TableServiceClient>();
+        tableServiceClient
+            .Setup(c => c.GetTableClient(It.IsAny<string>()))
+            .Returns(tableClient.Object);
+
+        var logger = new TestLogger<TableStorageConfirmationTokenStore>();
+        var options = new AiOptions();
+        options.Safety.Confirm.Storage.TableName = "AiConfirmTokens";
+
+        var store = new TableStorageConfirmationTokenStore(
+            tableServiceClient.Object,
+            new TestOptionsMonitor<AiOptions>(options),
+            TimeProvider.System,
+            logger);
+
+        var deleted = await store.CleanupExpiredAsync(
+            DateTimeOffset.UtcNow,
+            CancellationToken.None);
+
+        deleted.Should().Be(0);
+        logger.Exceptions.Should().Contain(loggedException => ReferenceEquals(loggedException, exception));
+    }
+
     private static async Task<Activity?> CaptureIssueActivityAsync(Func<Task> action)
     {
         Activity? captured = null;

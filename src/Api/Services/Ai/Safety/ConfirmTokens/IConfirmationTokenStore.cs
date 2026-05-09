@@ -16,7 +16,7 @@ namespace RajFinancial.Api.Services.Ai.Safety.ConfirmTokens;
 /// <b>Security contract:</b>
 /// <list type="bullet">
 ///   <item>Raw tokens are NEVER persisted — only SHA256.</item>
-///   <item>Caller-subject hash is verified on every claim; mismatch surfaces as <see cref="ConfirmTokenClaimKind.CallerMismatch"/> (NOT a distinct error code at HTTP).</item>
+///   <item>Caller-subject hash is verified on every claim; mismatch surfaces as <see cref="ConfirmTokenClaimKind.CallerMismatch"/> (NOT a distinct error code at HTTP). Distributed stores partitioned by caller-subject hash MAY surface cross-user replays as <see cref="ConfirmTokenClaimKind.NotFound"/> instead — security guarantee (cross-user replay rejected) is preserved; only the diagnostic kind differs.</item>
 ///   <item>Stale <see cref="ConfirmationTokenState.InFlight"/> past grace → <see cref="ConfirmTokenClaimKind.ExecutionIncomplete"/>; NEVER silently re-executes.</item>
 ///   <item>Idempotent replay returns the cached <see cref="ConfirmationTokenEntry.ResultPayloadJson"/> only when (subject hash, payload hash) match exactly.</item>
 /// </list>

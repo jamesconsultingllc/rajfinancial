@@ -482,6 +482,13 @@ internal sealed partial class TableStorageConfirmationTokenStore : IConfirmation
         {
             client = await GetClientAsync(ct).ConfigureAwait(false);
         }
+        catch (InvalidOperationException)
+        {
+            // GetClientAsync wraps table-init RequestFailedException in
+            // InvalidOperationException after calling HandleStoreFailure.
+            // Cleanup is best-effort per IConfirmationTokenStore contract; swallow.
+            return 0;
+        }
         catch (RequestFailedException ex)
         {
             HandleStoreFailure(ex, Activity.Current);
