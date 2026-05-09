@@ -33,6 +33,7 @@ namespace RajFinancial.Api.Services.Ai.Safety;
 ///   <item><c>8113</c> ConfirmTokenCleanupSkipped (PR-C, gated on Storage.Type=Azure)</item>
 ///   <item><c>8114</c> ConfirmTokenCleanupCompleted (PR-C, sweep summary)</item>
 ///   <item><c>8115</c> ConfirmTokenCleanupFailed (PR-C, sweep error)</item>
+///   <item><c>8116</c> ConfirmTokenCleanupPageCapReached (PR-C, defensive page cap hit)</item>
 /// </list>
 /// </para>
 /// <para>

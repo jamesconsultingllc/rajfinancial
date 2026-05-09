@@ -127,7 +127,7 @@ internal sealed partial class TableStorageConfirmationTokenStore : IConfirmation
         }
 
         LogRetriesExhausted(RetryAttempts);
-        return ConfirmTokenClaimResult.NotFound();
+        throw new InvalidOperationException("CAS retries exhausted on ClaimAsync.");
     }
 
     private async Task<(ConfirmTokenClaimResult? outcome, bool retry)> TryClaimOnceAsync(
@@ -156,7 +156,7 @@ internal sealed partial class TableStorageConfirmationTokenStore : IConfirmation
         catch (RequestFailedException ex)
         {
             HandleStoreFailure(ex, Activity.Current);
-            return (ConfirmTokenClaimResult.NotFound(), false);
+            throw new InvalidOperationException("Confirmation token store unavailable.", ex);
         }
 
         if (entity is null)
@@ -255,7 +255,7 @@ internal sealed partial class TableStorageConfirmationTokenStore : IConfirmation
         catch (RequestFailedException ex)
         {
             HandleStoreFailure(ex, Activity.Current);
-            return (ConfirmTokenClaimResult.NotFound(), false);
+            throw new InvalidOperationException("Confirmation token store unavailable.", ex);
         }
     }
 
@@ -474,7 +474,10 @@ internal sealed partial class TableStorageConfirmationTokenStore : IConfirmation
         try
         {
             var pages = client.QueryAsync<ConfirmationTokenTableEntity>(
-                filter, maxPerPage: 100, cancellationToken: ct);
+                filter,
+                maxPerPage: 100,
+                select: new[] { "PartitionKey", "RowKey" },
+                cancellationToken: ct);
 
             var pageCount = 0;
             await foreach (var page in pages.AsPages().WithCancellation(ct).ConfigureAwait(false))

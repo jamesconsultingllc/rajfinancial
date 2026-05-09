@@ -322,7 +322,7 @@ public class InMemoryConfirmationTokenStoreTests
     }
 
     [Fact]
-    public async Task CleanupExpiredAsync_RemovesOnlyEntriesWithExpiresAtBeforeOlderThan()
+    public async Task CleanupExpiredAsync_RemovesOnlyEntriesWithExpiresAtOlderThanCutoff()
     {
         var store = CreateStore(out var time);
         var rawExpired = await store.IssueAsync(Caller, Scope, ToolName, PayloadHash, null, TimeSpan.FromMinutes(1), CancellationToken.None);

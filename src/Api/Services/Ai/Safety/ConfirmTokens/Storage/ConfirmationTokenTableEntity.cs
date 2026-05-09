@@ -24,9 +24,7 @@ internal sealed class ConfirmationTokenTableEntity : ITableEntity
     public static ConfirmationTokenTableEntity FromEntry(ConfirmationTokenEntry entry)
     {
         ArgumentNullException.ThrowIfNull(entry);
-        var partitionKey = entry.CallerSubjectHash.Length >= 32
-            ? entry.CallerSubjectHash[..32]
-            : entry.CallerSubjectHash;
+        var partitionKey = ConfirmTokenStoreHelpers.ComputePartitionKey(entry.CallerSubjectHash);
         return new ConfirmationTokenTableEntity
         {
             PartitionKey = partitionKey,
