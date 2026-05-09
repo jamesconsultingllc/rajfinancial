@@ -335,4 +335,26 @@ public class AiOptionsValidatorTests
         result.Failures.Should().Contain(f =>
             f.Contains("Storage:TableName") && f.Contains("required"));
     }
+
+    [Theory]
+    [InlineData("ab")]                    // too short
+    [InlineData("1table")]                // starts with digit
+    [InlineData("table-name")]            // contains hyphen
+    [InlineData("table_name")]            // contains underscore
+    [InlineData("table name")]            // contains whitespace
+    [InlineData("aVeryLongTableNameThatExceedsTheSixtyThreeCharacterLimitForAzure")] // 64 chars
+    public void Validate_fails_when_confirm_storage_table_name_violates_azure_naming(string invalidName)
+    {
+        var validator = new AiOptionsValidator(new StubEnvironment(Environments.Production));
+        var options = ValidOptions();
+        options.Safety.Confirm.Storage.Type = AiConfirmTokenStorageType.Azure;
+        options.Safety.Confirm.Storage.ConnectionStringName = "AiConfirmStorage";
+        options.Safety.Confirm.Storage.TableName = invalidName;
+
+        var result = validator.Validate(name: null, options);
+
+        result.Failed.Should().BeTrue();
+        result.Failures.Should().Contain(f =>
+            f.Contains("Storage:TableName") && f.Contains("Azure table naming rules"));
+    }
 }
