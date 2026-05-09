@@ -46,7 +46,7 @@ internal sealed partial class ConfirmTokenCleanupFunction(
         {
             stopwatch.Stop();
             AiSafetyTelemetry.RecordConfirmCleanupDuration(stopwatch.Elapsed.TotalMilliseconds);
-            activity?.SetTag("error.type", ex.GetType().FullName);
+            activity?.SetTag(AiSafetyTelemetry.TagErrorType, ex.GetType().FullName);
             activity?.SetStatus(ActivityStatusCode.Error);
             LogCleanupFailed(ex);
             return;

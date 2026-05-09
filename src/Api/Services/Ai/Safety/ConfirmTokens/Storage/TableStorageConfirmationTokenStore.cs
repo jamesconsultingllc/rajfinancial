@@ -495,13 +495,11 @@ internal sealed partial class TableStorageConfirmationTokenStore : IConfirmation
         catch (InvalidOperationException)
         {
             // GetClientAsync wraps table-init RequestFailedException in
-            // InvalidOperationException after calling HandleStoreFailure.
-            // Cleanup is best-effort per IConfirmationTokenStore contract; swallow.
-            return 0;
-        }
-        catch (RequestFailedException ex)
-        {
-            HandleStoreFailure(ex, Activity.Current);
+            // InvalidOperationException after calling HandleStoreFailure
+            // (which already logs + tags the activity). Cleanup is best-effort
+            // per IConfirmationTokenStore contract; swallow and return 0.
+            // A separate catch for the underlying Azure exception is
+            // unnecessary here because GetClientAsync never lets it escape.
             return 0;
         }
 
@@ -664,7 +662,7 @@ internal sealed partial class TableStorageConfirmationTokenStore : IConfirmation
             {
                 LogStoreUnavailable(ex);
                 Activity.Current?.SetStatus(ActivityStatusCode.Error, TableInitFailedReason);
-                Activity.Current?.SetTag("error.type", ex.GetType().Name);
+                Activity.Current?.SetTag(AiSafetyTelemetry.TagErrorType, ex.GetType().Name);
                 throw new InvalidOperationException("Confirmation token store unavailable.", ex);
             }
         }
@@ -678,6 +676,6 @@ internal sealed partial class TableStorageConfirmationTokenStore : IConfirmation
     {
         LogStoreUnavailable(ex);
         activity?.SetStatus(ActivityStatusCode.Error, RequestFailedReason);
-        activity?.SetTag("error.type", ex.GetType().Name);
+        activity?.SetTag(AiSafetyTelemetry.TagErrorType, ex.GetType().Name);
     }
 }
