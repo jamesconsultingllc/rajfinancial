@@ -202,7 +202,19 @@ public class AiOptionsValidatorTests
         var result = _validator.Validate(name: null, options);
 
         result.Failed.Should().BeTrue();
-        result.Failures.Should().Contain(f => f.Contains("CitationRetryBudget must be >= 0"));
+        result.Failures.Should().Contain(f => f.Contains("CitationRetryBudget must be in [0, 5]"));
+    }
+
+    [Fact]
+    public void Validate_fails_when_citation_retry_budget_exceeds_max()
+    {
+        var options = ValidOptions();
+        options.Safety.CitationRetryBudget = RajFinancial.Shared.Contracts.Ai.AiSafetyOptions.CitationRetryBudgetMax + 1;
+
+        var result = _validator.Validate(name: null, options);
+
+        result.Failed.Should().BeTrue();
+        result.Failures.Should().Contain(f => f.Contains("CitationRetryBudget must be in [0, 5]"));
     }
 
     [Fact]

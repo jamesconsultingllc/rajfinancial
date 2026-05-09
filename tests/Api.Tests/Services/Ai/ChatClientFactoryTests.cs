@@ -52,7 +52,13 @@ public class ChatClientFactoryTests
     {
         public AiOptions CurrentValue { get; } = value;
         public AiOptions Get(string? name) => CurrentValue;
-        public IDisposable? OnChange(Action<AiOptions, string?> listener) => null;
+        public IDisposable OnChange(Action<AiOptions, string?> listener) => NoopDisposable.Instance;
+    }
+
+    private sealed class NoopDisposable : IDisposable
+    {
+        public static readonly NoopDisposable Instance = new();
+        public void Dispose() { }
     }
 
     [Fact]

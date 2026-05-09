@@ -90,7 +90,7 @@ internal static class AiSafetyTelemetry
     /// Activity-only tag for the 1-based retry attempt index emitted by
     /// <c>CitationValidatingChatClient</c> (PR-A4). Bounded by
     /// <c>AiSafetyOptions.CitationRetryBudget</c> (default 1, validated
-    /// <c>&gt;= 0</c>) so cardinality is provably small. Kept activity-only —
+    /// in <c>[0, AiSafetyOptions.CitationRetryBudgetMax]</c>) so cardinality is provably small. Kept activity-only —
     /// not a metric tag — because the same data is reachable via the
     /// <c>CitationRetry</c> counter aggregate.
     /// </summary>

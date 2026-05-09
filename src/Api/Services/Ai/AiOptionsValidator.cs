@@ -135,10 +135,12 @@ internal sealed class AiOptionsValidator : IValidateOptions<AiOptions>
             return;
         }
 
-        if (safety.CitationRetryBudget < 0)
+        // Capped at AiSafetyOptions.CitationRetryBudgetMax so the safety.retry_attempt
+        // activity tag has provably-small cardinality (see AiSafetyTelemetry.TagRetryAttempt).
+        if (safety.CitationRetryBudget < 0 || safety.CitationRetryBudget > AiSafetyOptions.CitationRetryBudgetMax)
         {
             failures.Add(
-                $"{AiOptions.SectionName}:{AiSafetyOptions.SectionName}:CitationRetryBudget must be >= 0; " +
+                $"{AiOptions.SectionName}:{AiSafetyOptions.SectionName}:CitationRetryBudget must be in [0, {AiSafetyOptions.CitationRetryBudgetMax}]; " +
                 $"got {safety.CitationRetryBudget}.");
         }
 

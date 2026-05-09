@@ -9,10 +9,17 @@ public sealed class AiSafetyOptions
     public const string SectionName = "Safety";
 
     /// <summary>
+    /// Hard upper bound on <see cref="CitationRetryBudget"/>. Keeps the
+    /// <c>safety.retry_attempt</c> activity tag cardinality provably small
+    /// (see <c>AiSafetyTelemetry.TagRetryAttempt</c>).
+    /// </summary>
+    public const int CitationRetryBudgetMax = 5;
+
+    /// <summary>
     /// How many times the safety middleware may re-prompt a provider in
     /// <see cref="AiStructuredOutputMode.JsonModeWithValidationRetry"/> mode when the
-    /// response fails citation/schema validation. Bounded; further failures escalate
-    /// to a 422 with <c>AI_CITATION_VALIDATION_FAILED</c>. Default 1.
+    /// response fails citation/schema validation. Bounded to <c>[0, <see cref="CitationRetryBudgetMax"/>]</c>;
+    /// further failures escalate to a 422 with <c>AI_CITATION_VALIDATION_FAILED</c>. Default 1.
     /// </summary>
     public int CitationRetryBudget { get; set; } = 1;
 
