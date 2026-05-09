@@ -1,9 +1,8 @@
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
-using System.Text.Json;
-using System.Text.RegularExpressions;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using RajFinancial.Api.Services.Ai.Safety;
 using RajFinancial.Shared.Contracts.Ai;
 
@@ -58,35 +57,34 @@ namespace RajFinancial.Api.Services.Ai.Citation;
 /// </remarks>
 internal sealed partial class CitationValidatingChatClient : DelegatingChatClient
 {
-    private static readonly JsonSerializerOptions DeserializeOptions = new(JsonSerializerDefaults.Web);
-
-    // Tolerates Windows (\r\n) and Unix (\n) line endings around fence boundaries —
-    // model providers vary, and \r\n-wrapped JSON would otherwise fail StripCodeFence
-    // and surface as MalformedJson despite a well-formed payload.
-    private static readonly Regex CodeFenceRegex = new(
-        @"^\s*```(?:json)?\s*\r?\n?([\s\S]*?)\r?\n?```\s*$",
-        RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-
     private readonly AiProviderId _providerId;
     private readonly IAiRequestContextAccessor _accessor;
     private readonly string _configuredDefaultModel;
     private readonly ILogger<CitationValidatingChatClient> _logger;
+    private readonly IOptionsMonitor<AiOptions> _optionsMonitor;
+    private readonly IAiProviderCapabilities _capabilities;
 
     public CitationValidatingChatClient(
         IChatClient inner,
         AiProviderId providerId,
         IAiRequestContextAccessor accessor,
         string configuredDefaultModel,
+        IOptionsMonitor<AiOptions> optionsMonitor,
+        IAiProviderCapabilities capabilities,
         ILogger<CitationValidatingChatClient> logger)
         : base(inner)
     {
         ArgumentNullException.ThrowIfNull(accessor);
         ArgumentException.ThrowIfNullOrWhiteSpace(configuredDefaultModel);
+        ArgumentNullException.ThrowIfNull(optionsMonitor);
+        ArgumentNullException.ThrowIfNull(capabilities);
         ArgumentNullException.ThrowIfNull(logger);
 
         _providerId = providerId;
         _accessor = accessor;
         _configuredDefaultModel = configuredDefaultModel;
+        _optionsMonitor = optionsMonitor;
+        _capabilities = capabilities;
         _logger = logger;
     }
 
@@ -110,11 +108,127 @@ internal sealed partial class CitationValidatingChatClient : DelegatingChatClien
             return await base.GetResponseAsync(messages, options, cancellationToken).ConfigureAwait(false);
         }
 
-        var response = await base.GetResponseAsync(messages, options, cancellationToken).ConfigureAwait(false);
+        // Materialize once so the retry path can re-issue the same prompt
+        // without re-enumerating an upstream IEnumerable that may be
+        // single-shot (LINQ projections, generators, etc.).
+        var materializedMessages = messages as IList<ChatMessage> ?? [.. messages];
 
-        ValidateOrThrow(response, options);
+        var response = await base.GetResponseAsync(materializedMessages, options, cancellationToken).ConfigureAwait(false);
 
-        return response;
+        try
+        {
+            ValidateOrThrow(response, options);
+            return response;
+        }
+        catch (AiSafetyInvariantViolationException firstFailure)
+            when (firstFailure.ErrorCode == AiSafetyErrorCodes.CitationValidationFailed
+                  && firstFailure.Failure is not null
+                  && ShouldRetry(options))
+        {
+            // PR-A4: strict re-prompt under JsonModeWithValidationRetry.
+            // Tools cleared on retry so the model returns a JSON-only answer
+            // (the corrective system message also instructs no tool use).
+            var retryMessages = CitationRetryPlanner.BuildRetryMessages(materializedMessages, firstFailure.Failure);
+            var retryOptions = CitationRetryPlanner.BuildRetryOptions(options);
+
+            var attempt = 1;
+            var budget = _optionsMonitor.CurrentValue.Safety.CitationRetryBudget;
+
+            EmitRetryTelemetry(attempt, budget, firstFailure.Failure, options);
+
+            var retryResponse = await base.GetResponseAsync(retryMessages, retryOptions, cancellationToken).ConfigureAwait(false);
+
+            // Re-validate. On second failure, throw the SECOND exception
+            // (gpt-5.5 rubber-duck recommendation): the first failure is
+            // already preserved in the EventId 8109 log + counter, and the
+            // second is the most actionable for clients (it reflects the
+            // post-retry state). ValidateOrThrow will throw normally if the
+            // retry response also fails; the catch above is structurally
+            // unreachable for the retry path because ShouldRetry inspects
+            // the original options, not the retry options.
+            ValidateOrThrow(retryResponse, options);
+            return retryResponse;
+        }
+    }
+
+    /// <summary>
+    /// PR-A4: decide whether the original failed request is eligible for one
+    /// strict re-prompt. Short-circuits (returning false) on:
+    /// budget == 0 (degrades to "no retry decorator"); mode is not
+    /// <see cref="AiStructuredOutputMode.JsonModeWithValidationRetry"/>;
+    /// or the original request supplied tools (clearing them on retry could
+    /// produce a worse answer for tool-dependent prompts — gpt-5.5 blocker).
+    /// </summary>
+    private bool ShouldRetry(ChatOptions? options)
+    {
+        var safety = _optionsMonitor.CurrentValue.Safety;
+        if (safety.CitationRetryBudget <= 0)
+        {
+            return false;
+        }
+
+        if (HasTools(options))
+        {
+            return false;
+        }
+
+        var model = !string.IsNullOrWhiteSpace(options?.ModelId)
+            ? options.ModelId
+            : _configuredDefaultModel;
+        var mode = _capabilities.GetStructuredOutputMode(_providerId, model);
+        return mode == AiStructuredOutputMode.JsonModeWithValidationRetry;
+    }
+
+    private static bool HasTools(ChatOptions? options)
+    {
+        if (options is null)
+        {
+            return false;
+        }
+        if (options.Tools is { Count: > 0 })
+        {
+            return true;
+        }
+        // ToolMode.None and a null ToolMode both indicate "no tool use intended".
+        // Any other ToolMode (Auto, RequireAny, RequireSpecific) signals tool intent
+        // even when the Tools collection is currently empty (provider may inject).
+        return options.ToolMode is not null
+            && options.ToolMode is not NoneChatToolMode;
+    }
+
+    private void EmitRetryTelemetry(
+        int attempt,
+        int budget,
+        ValidationFailure failure,
+        ChatOptions? options)
+    {
+        using var activity = AiSafetyTelemetry.ActivitySource.StartActivity(
+            AiSafetyTelemetry.SpanValidateResponse,
+            ActivityKind.Internal);
+        activity?.SetTag(AiSafetyTelemetry.TagProviderKey, _providerId.ToString());
+        activity?.SetTag(AiSafetyTelemetry.TagSafetyInvariant, AiSafetyTelemetry.InvariantNumericTraceability);
+        activity?.SetTag(AiSafetyTelemetry.TagOutcome, AiSafetyTelemetry.OutcomeReject);
+        activity?.SetTag(AiSafetyTelemetry.TagAiModel, ResolveModelTag(options));
+        activity?.SetTag(AiSafetyTelemetry.TagRetryAttempt, attempt);
+        activity?.SetTag(AiSafetyTelemetry.TagErrorType, failure.ReasonCode);
+
+        AiSafetyTelemetry.CitationRetry.Add(
+            1,
+            new KeyValuePair<string, object?>(AiSafetyTelemetry.TagProviderKey, _providerId.ToString()),
+            new KeyValuePair<string, object?>(
+                AiSafetyTelemetry.TagSafetyInvariant,
+                AiSafetyTelemetry.InvariantNumericTraceability));
+
+        var callerHash = _accessor.Current?.CallerSubjectHash;
+        LogCitationRetryAttempted(
+            attempt,
+            budget,
+            _providerId,
+            failure.Kind,
+            failure.ReasonCode,
+            failure.Category,
+            failure.LengthBucket,
+            callerHash);
     }
 
     public override IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
@@ -184,70 +298,16 @@ internal sealed partial class CitationValidatingChatClient : DelegatingChatClien
             return;
         }
 
-        var payload = StripCodeFence(text);
+        var payload = CitationResponseParser.StripCodeFence(text);
 
-        AiAnsweredQuestion? parsed;
-        try
+        var shape = CitationResponseParser.ParseAndValidateShape(payload, out var parsed);
+        if (!shape.IsValid)
         {
-            parsed = JsonSerializer.Deserialize<AiAnsweredQuestion>(payload, DeserializeOptions);
-        }
-        catch (JsonException)
-        {
-            // Round-20: System.Text.Json throws JsonException for BOTH
-            // syntactically invalid JSON AND schema problems on `required`
-            // members (a well-formed payload missing `Answer`/`Question`/
-            // `Citations`). Mapping every JsonException to MalformedJson
-            // misclassifies the latter as `invalid_json`, skewing metrics
-            // and obscuring real schema-mismatch failures. Re-parse the
-            // payload as a raw JsonDocument: if that succeeds, the payload
-            // is well-formed JSON and the original throw was a missing-
-            // required-property failure — surface that as SchemaMismatch.
-            try
-            {
-                using var _ = JsonDocument.Parse(payload);
-                FailValidation(activity, AiCitationValidator.SchemaMismatch("missing_required_property"));
-            }
-            catch (JsonException)
-            {
-                FailValidation(activity, AiCitationValidator.MalformedJson("invalid_json"));
-            }
+            FailValidation(activity, shape);
             return;
         }
 
-        if (parsed is null)
-        {
-            FailValidation(activity, AiCitationValidator.SchemaMismatch("null_payload"));
-            return;
-        }
-
-        // Round-10: System.Text.Json's `required` enforcement only catches
-        // a property that is *absent* from the JSON — a property explicitly
-        // serialised as `null` (e.g. `"Answer": null`) or an empty string
-        // (`"Answer": ""`) sails through deserialization. AiCitationValidator
-        // currently treats a null/empty Answer as Success (no numerics to
-        // check), which would let a model return `{"Answer":null,"Citations":[]}`
-        // and pass safety. Explicitly fail-closed here on the missing-shape
-        // cases before delegating to the numeric validator. Citations being
-        // null is also a contract violation — the property has a default of
-        // `[]` for in-process construction, but a JSON payload with
-        // `"Citations": null` overrides that to a real null.
-        if (string.IsNullOrWhiteSpace(parsed.Answer))
-        {
-            FailValidation(activity, AiCitationValidator.SchemaMismatch("missing_answer"));
-            return;
-        }
-        if (string.IsNullOrWhiteSpace(parsed.Question))
-        {
-            FailValidation(activity, AiCitationValidator.SchemaMismatch("missing_question"));
-            return;
-        }
-        if (parsed.Citations is null)
-        {
-            FailValidation(activity, AiCitationValidator.SchemaMismatch("null_citations"));
-            return;
-        }
-
-        var result = AiCitationValidator.Validate(parsed);
+        var result = AiCitationValidator.Validate(parsed!);
         if (result.IsValid)
         {
             activity?.SetTag(AiSafetyTelemetry.TagOutcome, AiSafetyTelemetry.OutcomeAllow);
@@ -289,12 +349,7 @@ internal sealed partial class CitationValidatingChatClient : DelegatingChatClien
 
         throw new AiSafetyInvariantViolationException(
             AiSafetyErrorCodes.CitationValidationFailed,
-            $"Response failed citation validation: kind={failure.Kind} reason={failure.ReasonCode}.");
-    }
-
-    private static string StripCodeFence(string text)
-    {
-        var match = CodeFenceRegex.Match(text);
-        return match.Success ? match.Groups[1].Value : text;
+            $"Response failed citation validation: kind={failure.Kind} reason={failure.ReasonCode}.",
+            failure);
     }
 }

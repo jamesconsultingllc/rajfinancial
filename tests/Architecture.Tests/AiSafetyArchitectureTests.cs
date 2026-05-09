@@ -67,6 +67,7 @@ public class AiSafetyArchitectureTests
         "EntityScope",
         // Retry / attempt bookkeeping
         "Attempt",
+        "Budget",
         "BudgetRemaining",
         // Request bookkeeping (counts only, never bodies)
         "ToolCount",
@@ -401,6 +402,51 @@ public class AiSafetyArchitectureTests
             "All AI Function methods (under RajFinancial.Api.Functions.Ai.*) must carry " +
             "[RateLimitPolicy(RateLimitPolicyKind.AiToolCalling)] so the rate-limit middleware " +
             "applies the AI tool-calling quota. Missing attribute on: {0}",
+            string.Join(", ", violations));
+    }
+
+    [Fact]
+    public void Only_CitationValidatingChatClient_may_catch_AiSafetyInvariantViolationException()
+    {
+        // PR-A4: citation retry is the ONLY place in the API where we
+        // intentionally swallow an AiSafetyInvariantViolationException —
+        // and only to attempt one re-prompt against a JsonMode provider.
+        // Catching it elsewhere would let safety violations be silently
+        // recovered from, defeating the fail-closed contract enforced by
+        // ExceptionMiddleware (422). This test scans src/Api/**/*.cs for
+        // any `catch (AiSafetyInvariantViolationException` clause and
+        // allow-lists only the citation-retry decorator.
+        var apiSrcRoot = LocateApiSrcRoot();
+        const string AllowedRelativePath = "Services/Ai/Citation/CitationValidatingChatClient.cs";
+        const string CatchPattern = "catch (AiSafetyInvariantViolationException";
+
+        var violations = new List<string>();
+
+        foreach (var file in Directory.EnumerateFiles(apiSrcRoot, "*.cs", SearchOption.AllDirectories))
+        {
+            var rel = Path.GetRelativePath(apiSrcRoot, file).Replace('\\', '/');
+            if (string.Equals(rel, AllowedRelativePath, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            if (rel.StartsWith("obj/", StringComparison.Ordinal) || rel.StartsWith("bin/", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var text = File.ReadAllText(file);
+            text = StripCommentsForScan(text);
+            if (text.Contains(CatchPattern, StringComparison.Ordinal))
+            {
+                violations.Add(rel);
+            }
+        }
+
+        violations.Should().BeEmpty(
+            "Only CitationValidatingChatClient may catch AiSafetyInvariantViolationException " +
+            "(PR-A4 retry localization invariant). Catching it elsewhere silently defeats the " +
+            "fail-closed safety contract. Found unauthorized catches in: {0}",
             string.Join(", ", violations));
     }
 

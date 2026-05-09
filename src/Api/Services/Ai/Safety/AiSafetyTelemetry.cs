@@ -26,6 +26,7 @@ namespace RajFinancial.Api.Services.Ai.Safety;
 ///   <item><c>8106</c> ConfirmTokenExpired (AC5, warn)</item>
 ///   <item><c>8107</c> BypassAttempt (AC8)</item>
 ///   <item><c>8108</c> StreamingRejected (citation/AC1, fail-closed gate)</item>
+///   <item><c>8109</c> CitationRetryAttempted (citation/AC1, JsonMode strict re-prompt)</item>
 /// </list>
 /// </para>
 /// <para>
@@ -84,6 +85,16 @@ internal static class AiSafetyTelemetry
     /// bounded; metrics are not.
     /// </summary>
     internal const string TagAiModel = "ai.model";
+
+    /// <summary>
+    /// Activity-only tag for the 1-based retry attempt index emitted by
+    /// <c>CitationValidatingChatClient</c> (PR-A4). Bounded by
+    /// <c>AiSafetyOptions.CitationRetryBudget</c> (default 1, validated
+    /// <c>&gt;= 0</c>) so cardinality is provably small. Kept activity-only —
+    /// not a metric tag — because the same data is reachable via the
+    /// <c>CitationRetry</c> counter aggregate.
+    /// </summary>
+    internal const string TagRetryAttempt = "safety.retry_attempt";
 
     internal const string InvariantNumericTraceability = "numeric_traceability";
     internal const string InvariantEntityScope = "entity_scope";

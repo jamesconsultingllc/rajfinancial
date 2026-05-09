@@ -98,6 +98,7 @@ public sealed class ChatClientFactoryFunctionInvokerTests
 
         var factory = new ChatClientFactory(
             Microsoft.Extensions.Options.Options.Create(options),
+            new TestOptionsMonitor(options),
             [new FakeChatClientProvider(AiProviderId.Anthropic, _ => scripted)],
             registry,
             capabilities,

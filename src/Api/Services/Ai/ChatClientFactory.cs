@@ -38,6 +38,7 @@ namespace RajFinancial.Api.Services.Ai;
 internal sealed partial class ChatClientFactory : IChatClientFactory, IDisposable
 {
     private readonly AiOptions _options;
+    private readonly IOptionsMonitor<AiOptions> _optionsMonitor;
     private readonly IReadOnlyDictionary<AiProviderId, IChatClientProvider> _providers;
     private readonly IAiToolRegistry _toolRegistry;
     private readonly IAiProviderCapabilities _capabilities;
@@ -52,6 +53,7 @@ internal sealed partial class ChatClientFactory : IChatClientFactory, IDisposabl
 
     public ChatClientFactory(
         IOptions<AiOptions> options,
+        IOptionsMonitor<AiOptions> optionsMonitor,
         IEnumerable<IChatClientProvider> providers,
         IAiToolRegistry toolRegistry,
         IAiProviderCapabilities capabilities,
@@ -60,6 +62,7 @@ internal sealed partial class ChatClientFactory : IChatClientFactory, IDisposabl
         ILogger<ChatClientFactory> logger)
     {
         ArgumentNullException.ThrowIfNull(options);
+        ArgumentNullException.ThrowIfNull(optionsMonitor);
         ArgumentNullException.ThrowIfNull(providers);
         ArgumentNullException.ThrowIfNull(toolRegistry);
         ArgumentNullException.ThrowIfNull(capabilities);
@@ -69,6 +72,7 @@ internal sealed partial class ChatClientFactory : IChatClientFactory, IDisposabl
 
         _options = options.Value
             ?? throw new InvalidOperationException("AiOptions is null. Ensure AddRajFinancialAi(...) is called during startup.");
+        _optionsMonitor = optionsMonitor;
         _toolRegistry = toolRegistry;
         _capabilities = capabilities;
         _requestContextAccessor = requestContextAccessor;
@@ -181,6 +185,8 @@ internal sealed partial class ChatClientFactory : IChatClientFactory, IDisposabl
                 id,
                 _requestContextAccessor,
                 providerOptions.Model,
+                _optionsMonitor,
+                _capabilities,
                 _loggerFactory.CreateLogger<CitationValidatingChatClient>()));
 
         // FunctionInvokingChatClient stays registry-gated — no point

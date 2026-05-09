@@ -34,15 +34,19 @@ public class ChatClientFactoryTests
 
     private static ChatClientFactory CreateFactory(
         AiOptions options,
-        params IChatClientProvider[] providers) =>
-        new(
+        params IChatClientProvider[] providers)
+    {
+        var monitor = new TestOptionsMonitor(options);
+        return new(
             Options.Create(options),
+            monitor,
             providers,
             EmptyAiToolRegistry.Instance,
-            new AiProviderCapabilities(new TestOptionsMonitor(options)),
+            new AiProviderCapabilities(monitor),
             new AiRequestContextAccessor(),
             NullLoggerFactory.Instance,
             NullLogger<ChatClientFactory>.Instance);
+    }
 
     private sealed class TestOptionsMonitor(AiOptions value) : IOptionsMonitor<AiOptions>
     {
