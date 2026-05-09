@@ -23,12 +23,25 @@ internal static class CitationRetryPlanner
     {
         var retry = new List<ChatMessage>(originalMessages.Count + 1);
         var insertIndex = 0;
+        var stillInLeadingSystemBlock = true;
         foreach (var msg in originalMessages)
         {
             retry.Add(msg);
-            if (msg.Role == ChatRole.System)
+            if (stillInLeadingSystemBlock)
             {
-                insertIndex = retry.Count;
+                if (msg.Role == ChatRole.System)
+                {
+                    insertIndex = retry.Count;
+                }
+                else
+                {
+                    // First non-System role ends the leading-system block. Any
+                    // System messages later in the conversation must NOT shift
+                    // the insertion point — the corrective prompt belongs at
+                    // the boundary between the leading system block and the
+                    // first user/assistant turn.
+                    stillInLeadingSystemBlock = false;
+                }
             }
         }
 

@@ -181,13 +181,13 @@ Active risks for the AI subsystem. Each row links to its mitigation or open PR.
 
 | Gap | Source control(s) it weakens | Closes in |
 |-----|-------------------------------|-----------|
-| AI BDD scenarios under `tests/IntegrationTests/Features/Ai/` (no AI scenarios exist today; SR 11-7 independent validation currently rests on architecture + xUnit tests only) | SR 11-7 independent validation, NIST RMF Measure | PR-A4 / PR-D |
+| AI BDD scenarios under `tests/IntegrationTests/Features/Ai/` (no AI scenarios exist today; SR 11-7 independent validation currently rests on architecture + xUnit tests only) | SR 11-7 independent validation, NIST RMF Measure | PR-D / future |
 | Logger placeholder allowlist scan (R9) | LLM02, NIST SI-11 | PR-A4 |
 | Metric tag closed-set scan (R10) | LLM02, MS RAI Privacy | PR-A4 |
 | Bypass-flag namespace restriction arch test (R5) | LLM05 | PR-A4 |
 | Spelled-out / scale-suffix numerics (R3) | LLM05/09 | PR-A4 |
 | JsonMode retry semantics (avoids false-positive citation rejections) | LLM05 reliability | PR-A4 |
-| BDD rate-limit scenario on `/api/ai/ask` | LLM10, AGENTS.md test gate | PR-A4 |
+| BDD rate-limit scenario on `/api/ai/ask` | LLM10, AGENTS.md test gate | PR-D / future |
 | Write-tool preview/confirm protocol (R7) | LLM06, ISO 42001 A.7.4, EU AI Act Art.14 | PR-B |
 | `IConfirmationTokenStore` (Table Storage) | LLM06 | PR-B |
 | Synthetic AC7 adversarial suite (R8) | NIST RMF "Measure", SR 11-7 challenger testing | PR-D |
@@ -207,7 +207,7 @@ Active risks for the AI subsystem. Each row links to its mitigation or open PR.
 | **PR-A2** (#112) provider capability matrix | merged to train | LLM03, NIST RMF Value-Chain, R2 |
 | **PR-A3** (#113) citation validator | merged to train | LLM05, LLM09, NIST SI-10, R3, R4 |
 | **PR-A3.5** (#114) `POST /api/ai/ask` endpoint | merged to train | EU AI Act Art.13 surface, AGENTS.md endpoint contract |
-| **PR-A4** (next) JsonMode retry + numerics + BDD rate-limit + arch tests | not started | R5, R9, R10, plus R3 (extended) |
+| **PR-A4** (this PR) JsonMode retry + numerics directive + arch tests (placeholder allowlist, metric-tag closed-set, bypass-flag namespace) | in flight | R5, R9, R10, plus R3 (extended) |
 | **PR-B** preview/confirm token protocol | not started | LLM06, ISO 42001 A.7.4, EU AI Act Art.14, R7 |
 | **PR-D** synthetic AC7 + AC8 cross-cuts | not started | NIST RMF Measure, SR 11-7 challenger, R8 |
 

@@ -395,6 +395,51 @@ public class CitationValidatingChatClientRetryTests
         retryOptions.ModelId.Should().Be("override-model");
     }
 
+    // ---- Case 7b: trailing System message must NOT shift insertion point ----
+
+    [Fact]
+    public async Task Retry_inserts_corrective_system_only_after_LEADING_system_block()
+    {
+        // Regression: a System message that appears AFTER a user/assistant turn
+        // (e.g. mid-conversation provider directive) must NOT shift the
+        // corrective-prompt insertion point. The corrective prompt belongs at
+        // the boundary between the leading system block and the first
+        // user/assistant turn — not appended later.
+        var inner = new SequenceStubChatClient(UncitedNumericPayload(), ValidPayload());
+        var sut = Decorator(inner);
+
+        var originalMessages = new List<ChatMessage>
+        {
+            new(ChatRole.System, "Leading system."),
+            new(ChatRole.User, "First user turn."),
+            new(ChatRole.Assistant, "First assistant turn."),
+            new(ChatRole.System, "Mid-conversation system note."),
+            new(ChatRole.User, "Second user turn."),
+        };
+
+        await sut.GetResponseAsync(originalMessages, new ChatOptions());
+
+        inner.Calls.Should().HaveCount(2);
+        var (retryMessages, _) = inner.Calls[1];
+
+        // Original 5 messages + 1 corrective inserted at index 1 (after the
+        // single leading system, before the first user turn).
+        retryMessages.Should().HaveCount(6);
+        retryMessages[0].Role.Should().Be(ChatRole.System);
+        retryMessages[0].Text.Should().Contain("Leading system.");
+        retryMessages[1].Role.Should().Be(ChatRole.System);
+        retryMessages[1].Text.Should().NotBeNullOrWhiteSpace();
+        retryMessages[1].Text.Should().NotContain("Leading system.");
+        retryMessages[1].Text.Should().NotContain("Mid-conversation");
+        retryMessages[2].Role.Should().Be(ChatRole.User);
+        retryMessages[2].Text.Should().Contain("First user turn.");
+        retryMessages[3].Role.Should().Be(ChatRole.Assistant);
+        retryMessages[4].Role.Should().Be(ChatRole.System);
+        retryMessages[4].Text.Should().Contain("Mid-conversation");
+        retryMessages[5].Role.Should().Be(ChatRole.User);
+        retryMessages[5].Text.Should().Contain("Second user turn.");
+    }
+
     // ---- Case 8: bypass token short-circuits everything ----
 
     [Fact]
