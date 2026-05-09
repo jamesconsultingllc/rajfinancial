@@ -140,7 +140,8 @@ public class AiSafetyInvariantsTests
             .Where(t => storeInterface!.IsAssignableFrom(t))
             .Where(t => t is { IsClass: true, IsAbstract: false })
             .Where(t => t.Namespace is null
-                || !t.Namespace.StartsWith(ConfirmTokensNamespace, StringComparison.Ordinal))
+                || (t.Namespace != ConfirmTokensNamespace
+                    && !t.Namespace.StartsWith(ConfirmTokensNamespace + ".", StringComparison.Ordinal)))
             .Select(t => t.FullName)
             .ToList();
 
