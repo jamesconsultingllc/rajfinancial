@@ -173,6 +173,13 @@ internal sealed class AiOptionsValidator(IHostEnvironment env) : IValidateOption
                 $"must be positive; got {confirm.InFlightGrace}.");
         }
 
+        if (confirm.CleanupRetention <= TimeSpan.Zero)
+        {
+            failures.Add(
+                $"{AiOptions.SectionName}:{AiSafetyOptions.SectionName}:{AiConfirmOptions.SectionName}:CleanupRetention " +
+                $"must be positive; got {confirm.CleanupRetention}.");
+        }
+
         var storage = confirm.Storage;
         if (storage is null)
         {

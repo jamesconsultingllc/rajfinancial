@@ -1,0 +1,617 @@
+using System.Diagnostics;
+using Azure;
+using Azure.Data.Tables;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using RajFinancial.Shared.Contracts.Ai;
+
+namespace RajFinancial.Api.Services.Ai.Safety.ConfirmTokens.Storage;
+
+internal sealed partial class TableStorageConfirmationTokenStore : IConfirmationTokenStore
+{
+    private const int RetryAttempts = 5;
+    private const int JitterMaxMs = 50;
+    private const string TableInitFailedReason = "table_init_failed";
+    private const string RequestFailedReason = "request_failed";
+
+    private readonly TableServiceClient _tableServiceClient;
+    private readonly IOptionsMonitor<AiOptions> _options;
+    private readonly TimeProvider _timeProvider;
+    private readonly ILogger<TableStorageConfirmationTokenStore> _logger;
+    private readonly SemaphoreSlim _initLock = new(1, 1);
+    private TableClient? _cachedClient;
+
+    public TableStorageConfirmationTokenStore(
+        TableServiceClient tableServiceClient,
+        IOptionsMonitor<AiOptions> options,
+        TimeProvider timeProvider,
+        ILogger<TableStorageConfirmationTokenStore> logger)
+    {
+        ArgumentNullException.ThrowIfNull(tableServiceClient);
+        ArgumentNullException.ThrowIfNull(options);
+        ArgumentNullException.ThrowIfNull(timeProvider);
+        ArgumentNullException.ThrowIfNull(logger);
+
+        _tableServiceClient = tableServiceClient;
+        _options = options;
+        _timeProvider = timeProvider;
+        _logger = logger;
+    }
+
+    public async Task<string> IssueAsync(
+        string callerSubjectHash,
+        string toolScope,
+        string toolName,
+        string payloadHashSha256,
+        string? entityId,
+        TimeSpan ttl,
+        CancellationToken ct)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(callerSubjectHash);
+        ArgumentException.ThrowIfNullOrWhiteSpace(toolScope);
+        ArgumentException.ThrowIfNullOrWhiteSpace(toolName);
+        ArgumentException.ThrowIfNullOrWhiteSpace(payloadHashSha256);
+        if (ttl <= TimeSpan.Zero)
+        {
+            throw new ArgumentOutOfRangeException(nameof(ttl), ttl, "TTL must be positive.");
+        }
+
+        var client = await GetClientAsync(ct).ConfigureAwait(false);
+        var now = _timeProvider.GetUtcNow();
+
+        var rawToken = ConfirmTokenStoreHelpers.GenerateRawToken();
+        var tokenSha = ConfirmTokenStoreHelpers.ComputeSha256Hex(rawToken);
+
+        var entry = new ConfirmationTokenEntry
+        {
+            TokenSha256 = tokenSha,
+            CallerSubjectHash = callerSubjectHash,
+            ToolScope = toolScope,
+            ToolName = toolName,
+            PayloadHashSha256 = payloadHashSha256,
+            EntityId = entityId,
+            State = ConfirmationTokenState.Issued,
+            IssuedAt = now,
+            ExpiresAt = now + ttl,
+            InFlightSince = null,
+            ResultPayloadJson = null,
+            ETag = null,
+        };
+
+        var entity = ConfirmationTokenTableEntity.FromEntry(entry);
+
+        try
+        {
+            await client.AddEntityAsync(entity, ct).ConfigureAwait(false);
+        }
+        catch (RequestFailedException ex) when (ex.Status == 409)
+        {
+            throw new InvalidOperationException(
+                $"Confirmation token collision for token hash '{tokenSha}'.", ex);
+        }
+        catch (RequestFailedException ex)
+        {
+            HandleStoreFailure(ex, Activity.Current);
+            throw;
+        }
+
+        return rawToken;
+    }
+
+    public async Task<ConfirmTokenClaimResult> ClaimAsync(
+        string rawToken,
+        string callerSubjectHash,
+        string presentedPayloadHashSha256,
+        CancellationToken ct)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(rawToken);
+        ArgumentException.ThrowIfNullOrWhiteSpace(callerSubjectHash);
+        ArgumentException.ThrowIfNullOrWhiteSpace(presentedPayloadHashSha256);
+
+        var client = await GetClientAsync(ct).ConfigureAwait(false);
+        var tokenSha = ConfirmTokenStoreHelpers.ComputeSha256Hex(rawToken);
+        var partitionKey = ConfirmTokenStoreHelpers.ComputePartitionKey(callerSubjectHash);
+        var grace = _options.CurrentValue.Safety.Confirm.InFlightGrace;
+
+        for (var attempt = 0; attempt < RetryAttempts; attempt++)
+        {
+            var (outcome, retry) = await TryClaimOnceAsync(
+                client, partitionKey, tokenSha, callerSubjectHash,
+                presentedPayloadHashSha256, grace, attempt, ct).ConfigureAwait(false);
+
+            if (!retry)
+            {
+                return outcome!;
+            }
+        }
+
+        LogRetriesExhausted(RetryAttempts);
+        return ConfirmTokenClaimResult.NotFound();
+    }
+
+    private async Task<(ConfirmTokenClaimResult? outcome, bool retry)> TryClaimOnceAsync(
+        TableClient client,
+        string partitionKey,
+        string tokenSha,
+        string callerSubjectHash,
+        string presentedPayloadHashSha256,
+        TimeSpan grace,
+        int attempt,
+        CancellationToken ct)
+    {
+        ConfirmationTokenTableEntity? entity;
+        try
+        {
+            entity = await ConfirmTokenStoreHelpers
+                .GetEntityOrNullAsync(client, partitionKey, tokenSha, ct)
+                .ConfigureAwait(false);
+        }
+        catch (RequestFailedException ex) when (ConfirmTokenStoreHelpers.IsTransient(ex))
+        {
+            LogTransientFailure(ex, attempt);
+            await ConfirmTokenStoreHelpers.DelayJitterAsync(JitterMaxMs, ct).ConfigureAwait(false);
+            return (null, true);
+        }
+        catch (RequestFailedException ex)
+        {
+            HandleStoreFailure(ex, Activity.Current);
+            return (ConfirmTokenClaimResult.NotFound(), false);
+        }
+
+        if (entity is null)
+        {
+            return (ConfirmTokenClaimResult.NotFound(), false);
+        }
+
+        var current = entity.ToEntry(callerSubjectHash);
+        var preCas = EvaluateClaimDecision(current, presentedPayloadHashSha256, _timeProvider.GetUtcNow(), grace);
+        if (preCas is not null)
+        {
+            return (preCas, false);
+        }
+
+        return await TryGrantClaimAsync(client, entity, current, partitionKey, tokenSha, callerSubjectHash, attempt, ct)
+            .ConfigureAwait(false);
+    }
+
+    private static ConfirmTokenClaimResult? EvaluateClaimDecision(
+        ConfirmationTokenEntry current,
+        string presentedPayloadHashSha256,
+        DateTimeOffset now,
+        TimeSpan grace)
+    {
+        if (current.State == ConfirmationTokenState.Completed)
+        {
+            return string.Equals(current.PayloadHashSha256, presentedPayloadHashSha256, StringComparison.Ordinal)
+                ? ConfirmTokenClaimResult.AlreadyCompleted(current)
+                : ConfirmTokenClaimResult.HashMismatch();
+        }
+
+        if (now > current.ExpiresAt)
+        {
+            return ConfirmTokenClaimResult.Expired();
+        }
+
+        if (!string.Equals(current.PayloadHashSha256, presentedPayloadHashSha256, StringComparison.Ordinal))
+        {
+            return ConfirmTokenClaimResult.HashMismatch();
+        }
+
+        if (current.State == ConfirmationTokenState.InFlight)
+        {
+            var inflightSince = current.InFlightSince ?? current.IssuedAt;
+            return now - inflightSince > grace
+                ? ConfirmTokenClaimResult.ExecutionIncomplete()
+                : ConfirmTokenClaimResult.InFlightResult();
+        }
+
+        return null;
+    }
+
+    private async Task<(ConfirmTokenClaimResult? outcome, bool retry)> TryGrantClaimAsync(
+        TableClient client,
+        ConfirmationTokenTableEntity entity,
+        ConfirmationTokenEntry current,
+        string partitionKey,
+        string tokenSha,
+        string callerSubjectHash,
+        int attempt,
+        CancellationToken ct)
+    {
+        var next = current with
+        {
+            State = ConfirmationTokenState.InFlight,
+            InFlightSince = _timeProvider.GetUtcNow(),
+        };
+
+        var nextEntity = ConfirmationTokenTableEntity.FromEntry(next);
+        nextEntity.ETag = entity.ETag;
+
+        try
+        {
+            var resp = await client.UpdateEntityAsync(
+                nextEntity, entity.ETag, TableUpdateMode.Replace, ct).ConfigureAwait(false);
+            var updated = next with { ETag = resp.Headers.ETag?.ToString() };
+            return (ConfirmTokenClaimResult.Granted(updated), false);
+        }
+        catch (RequestFailedException ex) when (ConfirmTokenStoreHelpers.IsConflict(ex.Status))
+        {
+            var lost = await ResolveLostCasOutcomeAsync(client, partitionKey, tokenSha, callerSubjectHash, ct)
+                .ConfigureAwait(false);
+            return (lost, false);
+        }
+        catch (RequestFailedException ex) when (ConfirmTokenStoreHelpers.IsTransient(ex))
+        {
+            LogTransientFailure(ex, attempt);
+            await ConfirmTokenStoreHelpers.DelayJitterAsync(JitterMaxMs, ct).ConfigureAwait(false);
+            return (null, true);
+        }
+        catch (RequestFailedException ex)
+        {
+            HandleStoreFailure(ex, Activity.Current);
+            return (ConfirmTokenClaimResult.NotFound(), false);
+        }
+    }
+
+    public async Task CompleteAsync(
+        string rawToken,
+        string callerSubjectHash,
+        string resultPayloadJson,
+        CancellationToken ct)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(rawToken);
+        ArgumentException.ThrowIfNullOrWhiteSpace(callerSubjectHash);
+        ArgumentNullException.ThrowIfNull(resultPayloadJson);
+
+        var client = await GetClientAsync(ct).ConfigureAwait(false);
+        var tokenSha = ConfirmTokenStoreHelpers.ComputeSha256Hex(rawToken);
+        var partitionKey = ConfirmTokenStoreHelpers.ComputePartitionKey(callerSubjectHash);
+
+        for (var attempt = 0; attempt < RetryAttempts; attempt++)
+        {
+            var done = await TryCompleteOnceAsync(
+                client, partitionKey, tokenSha, callerSubjectHash, resultPayloadJson, attempt, ct)
+                .ConfigureAwait(false);
+            if (done)
+            {
+                return;
+            }
+        }
+
+        LogRetriesExhausted(RetryAttempts);
+        throw new InvalidOperationException("CAS retries exhausted on CompleteAsync.");
+    }
+
+    private async Task<bool> TryCompleteOnceAsync(
+        TableClient client,
+        string partitionKey,
+        string tokenSha,
+        string callerSubjectHash,
+        string resultPayloadJson,
+        int attempt,
+        CancellationToken ct)
+    {
+        var entity = await FetchForMutationAsync(client, partitionKey, tokenSha, attempt, ct, throwOnFailure: true)
+            .ConfigureAwait(false);
+
+        if (entity is null)
+        {
+            // null with throwOnFailure=true means "transient — retry"
+            return false;
+        }
+
+        var current = entity.ToEntry(callerSubjectHash);
+        EnsureCompletable(current, callerSubjectHash, tokenSha);
+
+        var next = current with
+        {
+            State = ConfirmationTokenState.Completed,
+            ResultPayloadJson = resultPayloadJson,
+        };
+
+        var nextEntity = ConfirmationTokenTableEntity.FromEntry(next);
+        nextEntity.ETag = entity.ETag;
+
+        try
+        {
+            await client.UpdateEntityAsync(
+                nextEntity, entity.ETag, TableUpdateMode.Replace, ct).ConfigureAwait(false);
+            return true;
+        }
+        catch (RequestFailedException ex) when (ConfirmTokenStoreHelpers.IsConflict(ex.Status))
+        {
+            return false;
+        }
+        catch (RequestFailedException ex) when (ConfirmTokenStoreHelpers.IsTransient(ex))
+        {
+            LogTransientFailure(ex, attempt);
+            await ConfirmTokenStoreHelpers.DelayJitterAsync(JitterMaxMs, ct).ConfigureAwait(false);
+            return false;
+        }
+        catch (RequestFailedException ex)
+        {
+            HandleStoreFailure(ex, Activity.Current);
+            throw new InvalidOperationException("Confirmation token store unavailable.", ex);
+        }
+    }
+
+    private static void EnsureCompletable(ConfirmationTokenEntry current, string callerSubjectHash, string tokenSha)
+    {
+        if (!string.Equals(current.CallerSubjectHash, callerSubjectHash, StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException("Caller mismatch on confirmation token complete.");
+        }
+
+        if (current.State != ConfirmationTokenState.InFlight)
+        {
+            throw new InvalidOperationException(
+                $"Confirmation token '{tokenSha}' must be InFlight to complete; current state is {current.State}.");
+        }
+    }
+
+    public async Task AbandonAsync(
+        string rawToken,
+        string callerSubjectHash,
+        CancellationToken ct)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(rawToken);
+        ArgumentException.ThrowIfNullOrWhiteSpace(callerSubjectHash);
+
+        var client = await GetClientAsync(ct).ConfigureAwait(false);
+        var tokenSha = ConfirmTokenStoreHelpers.ComputeSha256Hex(rawToken);
+        var partitionKey = ConfirmTokenStoreHelpers.ComputePartitionKey(callerSubjectHash);
+
+        for (var attempt = 0; attempt < RetryAttempts; attempt++)
+        {
+            var done = await TryAbandonOnceAsync(
+                client, partitionKey, tokenSha, callerSubjectHash, attempt, ct).ConfigureAwait(false);
+            if (done)
+            {
+                return;
+            }
+        }
+    }
+
+    private async Task<bool> TryAbandonOnceAsync(
+        TableClient client,
+        string partitionKey,
+        string tokenSha,
+        string callerSubjectHash,
+        int attempt,
+        CancellationToken ct)
+    {
+        ConfirmationTokenTableEntity? entity;
+        try
+        {
+            entity = await ConfirmTokenStoreHelpers
+                .GetEntityOrNullAsync(client, partitionKey, tokenSha, ct)
+                .ConfigureAwait(false);
+        }
+        catch (RequestFailedException ex) when (ConfirmTokenStoreHelpers.IsTransient(ex))
+        {
+            LogTransientFailure(ex, attempt);
+            await ConfirmTokenStoreHelpers.DelayJitterAsync(JitterMaxMs, ct).ConfigureAwait(false);
+            return false;
+        }
+        catch (RequestFailedException)
+        {
+            return true;
+        }
+
+        if (entity is null)
+        {
+            return true;
+        }
+
+        var current = entity.ToEntry(callerSubjectHash);
+        if (!ShouldAbandon(current, callerSubjectHash))
+        {
+            return true;
+        }
+
+        var next = current with
+        {
+            State = ConfirmationTokenState.Issued,
+            InFlightSince = null,
+        };
+        var nextEntity = ConfirmationTokenTableEntity.FromEntry(next);
+        nextEntity.ETag = entity.ETag;
+
+        try
+        {
+            await client.UpdateEntityAsync(
+                nextEntity, entity.ETag, TableUpdateMode.Replace, ct).ConfigureAwait(false);
+            return true;
+        }
+        catch (RequestFailedException ex) when (ConfirmTokenStoreHelpers.IsConflict(ex.Status))
+        {
+            return true;
+        }
+        catch (RequestFailedException ex) when (ConfirmTokenStoreHelpers.IsTransient(ex))
+        {
+            LogTransientFailure(ex, attempt);
+            await ConfirmTokenStoreHelpers.DelayJitterAsync(JitterMaxMs, ct).ConfigureAwait(false);
+            return false;
+        }
+        catch (RequestFailedException)
+        {
+            return true;
+        }
+    }
+
+    private static bool ShouldAbandon(ConfirmationTokenEntry current, string callerSubjectHash) =>
+        string.Equals(current.CallerSubjectHash, callerSubjectHash, StringComparison.Ordinal)
+        && current.State == ConfirmationTokenState.InFlight;
+
+    public async Task<long> CleanupExpiredAsync(
+        DateTimeOffset olderThan,
+        CancellationToken ct)
+    {
+        TableClient client;
+        try
+        {
+            client = await GetClientAsync(ct).ConfigureAwait(false);
+        }
+        catch (RequestFailedException ex)
+        {
+            HandleStoreFailure(ex, Activity.Current);
+            return 0;
+        }
+
+        var filter = TableClient.CreateQueryFilter($"ExpiresAt lt {olderThan}");
+        long deleted = 0;
+
+        try
+        {
+            var pages = client.QueryAsync<ConfirmationTokenTableEntity>(
+                filter, maxPerPage: 100, cancellationToken: ct);
+
+            await foreach (var page in pages.AsPages().WithCancellation(ct).ConfigureAwait(false))
+            {
+                deleted += await DeletePageAsync(client, page.Values, ct).ConfigureAwait(false);
+            }
+        }
+        catch (RequestFailedException ex)
+        {
+            HandleStoreFailure(ex, Activity.Current);
+        }
+
+        return deleted;
+    }
+
+    private static async Task<long> DeletePageAsync(
+        TableClient client,
+        IReadOnlyList<ConfirmationTokenTableEntity> entities,
+        CancellationToken ct)
+    {
+        long deleted = 0;
+        foreach (var partitionGroup in entities.GroupBy(e => e.PartitionKey))
+        {
+            var batch = new List<TableTransactionAction>();
+            foreach (var entity in partitionGroup)
+            {
+                batch.Add(new TableTransactionAction(
+                    TableTransactionActionType.Delete, entity, entity.ETag));
+                if (batch.Count >= 100)
+                {
+                    deleted += await ConfirmTokenStoreHelpers
+                        .SubmitBatchAsync(client, batch, ct).ConfigureAwait(false);
+                    batch.Clear();
+                }
+            }
+            if (batch.Count > 0)
+            {
+                deleted += await ConfirmTokenStoreHelpers
+                    .SubmitBatchAsync(client, batch, ct).ConfigureAwait(false);
+            }
+        }
+        return deleted;
+    }
+
+    private async Task<ConfirmationTokenTableEntity?> FetchForMutationAsync(
+        TableClient client,
+        string partitionKey,
+        string tokenSha,
+        int attempt,
+        CancellationToken ct,
+        bool throwOnFailure)
+    {
+        try
+        {
+            return await ConfirmTokenStoreHelpers
+                .GetEntityOrNullAsync(client, partitionKey, tokenSha, ct)
+                .ConfigureAwait(false);
+        }
+        catch (RequestFailedException ex) when (ConfirmTokenStoreHelpers.IsTransient(ex))
+        {
+            LogTransientFailure(ex, attempt);
+            await ConfirmTokenStoreHelpers.DelayJitterAsync(JitterMaxMs, ct).ConfigureAwait(false);
+            return null;
+        }
+        catch (RequestFailedException ex)
+        {
+            HandleStoreFailure(ex, Activity.Current);
+            if (throwOnFailure)
+            {
+                throw new InvalidOperationException("Confirmation token store unavailable.", ex);
+            }
+            return null;
+        }
+    }
+
+    private static async Task<ConfirmTokenClaimResult> ResolveLostCasOutcomeAsync(
+        TableClient client,
+        string partitionKey,
+        string tokenSha,
+        string callerSubjectHash,
+        CancellationToken ct)
+    {
+        ConfirmationTokenTableEntity? entity;
+        try
+        {
+            entity = await ConfirmTokenStoreHelpers
+                .GetEntityOrNullAsync(client, partitionKey, tokenSha, ct)
+                .ConfigureAwait(false);
+        }
+        catch (RequestFailedException)
+        {
+            return ConfirmTokenClaimResult.InFlightResult();
+        }
+
+        if (entity is null)
+        {
+            return ConfirmTokenClaimResult.NotFound();
+        }
+
+        var current = entity.ToEntry(callerSubjectHash);
+        return current.State switch
+        {
+            ConfirmationTokenState.Completed => ConfirmTokenClaimResult.AlreadyCompleted(current),
+            _ => ConfirmTokenClaimResult.InFlightResult(),
+        };
+    }
+
+    private async Task<TableClient> GetClientAsync(CancellationToken ct)
+    {
+        if (_cachedClient is not null)
+        {
+            return _cachedClient;
+        }
+
+        await _initLock.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (_cachedClient is not null)
+            {
+                return _cachedClient;
+            }
+
+            var tableName = _options.CurrentValue.Safety.Confirm.Storage.TableName;
+            try
+            {
+                var client = _tableServiceClient.GetTableClient(tableName);
+                await client.CreateIfNotExistsAsync(ct).ConfigureAwait(false);
+                _cachedClient = client;
+                return client;
+            }
+            catch (RequestFailedException ex)
+            {
+                LogStoreUnavailable(ex);
+                Activity.Current?.SetStatus(ActivityStatusCode.Error, TableInitFailedReason);
+                Activity.Current?.SetTag("error.type", ex.GetType().Name);
+                throw;
+            }
+        }
+        finally
+        {
+            _initLock.Release();
+        }
+    }
+
+    private void HandleStoreFailure(RequestFailedException ex, Activity? activity)
+    {
+        LogStoreUnavailable(ex);
+        activity?.SetStatus(ActivityStatusCode.Error, RequestFailedReason);
+        activity?.SetTag("error.type", ex.GetType().Name);
+    }
+}

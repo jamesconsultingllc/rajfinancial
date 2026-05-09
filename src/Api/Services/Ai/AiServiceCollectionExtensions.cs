@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using RajFinancial.Api.Services.Ai.Abstractions;
 using RajFinancial.Api.Services.Ai.Safety.ConfirmTokens;
+using RajFinancial.Api.Services.Ai.Safety.ConfirmTokens.Storage;
 using RajFinancial.Api.Services.Ai.Telemetry;
 using RajFinancial.Api.Services.Ai.Tools;
 using RajFinancial.Shared.Contracts.Ai;
@@ -96,18 +97,46 @@ internal static class AiServiceCollectionExtensions
         services.AddSingleton<IConfirmationTokenStore>(sp =>
         {
             var optionsMonitor = sp.GetRequiredService<IOptionsMonitor<AiOptions>>();
-            var storageType = optionsMonitor.CurrentValue.Safety.Confirm.Storage.Type;
+            var storageOptions = optionsMonitor.CurrentValue.Safety.Confirm.Storage;
+            var storageType = storageOptions.Type;
             return storageType switch
             {
                 AiConfirmTokenStorageType.InMemory => ActivatorUtilities.CreateInstance<InMemoryConfirmationTokenStore>(sp),
-                AiConfirmTokenStorageType.Azure => throw new NotSupportedException(
-                    "Azure confirmation-token store lands in PR-C (runtime wiring). " +
-                    "Set Ai:Safety:Confirm:Storage:Type=InMemory for Development or wait for PR-C in non-Dev hosts."),
+                AiConfirmTokenStorageType.Azure => CreateAzureStore(sp, storageOptions),
                 _ => throw new InvalidOperationException(
                     $"Unhandled AiConfirmTokenStorageType '{storageType}'. AiOptionsValidator should have rejected this at startup."),
             };
         });
 
         return services;
+    }
+
+    private static TableStorageConfirmationTokenStore CreateAzureStore(
+        IServiceProvider sp,
+        AiConfirmStorageOptions storageOptions)
+    {
+        var configuration = sp.GetRequiredService<IConfiguration>();
+
+        var connectionName = string.IsNullOrWhiteSpace(storageOptions.ConnectionStringName)
+            ? "AzureWebJobsStorage"
+            : storageOptions.ConnectionStringName!;
+
+        var connectionString =
+            configuration.GetConnectionString(connectionName)
+            ?? configuration[connectionName]
+            ?? Environment.GetEnvironmentVariable(connectionName)
+            ?? configuration.GetConnectionString("AzureWebJobsStorage")
+            ?? Environment.GetEnvironmentVariable("AzureWebJobsStorage");
+
+        if (string.IsNullOrWhiteSpace(connectionString))
+        {
+            throw new InvalidOperationException(
+                $"AI confirmation-token storage connection '{connectionName}' is not configured. " +
+                "Set it via ConnectionStrings, top-level config, or environment variable, " +
+                "or fall back to AzureWebJobsStorage.");
+        }
+
+        var tableServiceClient = new global::Azure.Data.Tables.TableServiceClient(connectionString);
+        return ActivatorUtilities.CreateInstance<TableStorageConfirmationTokenStore>(sp, tableServiceClient);
     }
 }

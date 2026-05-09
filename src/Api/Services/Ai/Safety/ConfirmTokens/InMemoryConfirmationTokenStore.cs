@@ -271,6 +271,36 @@ internal sealed class InMemoryConfirmationTokenStore : IConfirmationTokenStore
         return Task.CompletedTask;
     }
 
+    public Task<long> CleanupExpiredAsync(DateTimeOffset olderThan, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+
+        long deleted = 0;
+        // ConcurrentDictionary supports safe iteration alongside concurrent
+        // mutation: the snapshot may be slightly stale (a concurrent Issue may
+        // not be visible, a concurrent Abandon may flip a row's State after
+        // we evaluate it), but the per-entry CAS on TryRemove guarantees we
+        // only delete the exact entry we read. A racing IssueAsync that lands
+        // a NEW entry under the same hash before our TryRemove will fail CAS
+        // and be preserved — the cleanup is best-effort by contract, so a
+        // miss is tolerable; the next sweep will reap it.
+        foreach (var kvp in _entries)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (kvp.Value.ExpiresAt >= olderThan)
+            {
+                continue;
+            }
+
+            if (((ICollection<KeyValuePair<string, ConfirmationTokenEntry>>)_entries).Remove(kvp))
+            {
+                deleted++;
+            }
+        }
+
+        return Task.FromResult(deleted);
+    }
+
     private static string ComputeSha256Hex(string input)
     {
         var bytes = System.Text.Encoding.UTF8.GetBytes(input);

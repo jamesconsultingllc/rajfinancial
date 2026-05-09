@@ -88,4 +88,26 @@ internal interface IConfirmationTokenStore
         string rawToken,
         string callerSubjectHash,
         CancellationToken ct);
+
+    /// <summary>
+    /// Best-effort sweep that deletes rows whose <see cref="ConfirmationTokenEntry.ExpiresAt"/>
+    /// is older than <paramref name="olderThan"/>. Driven by a scheduled timer
+    /// (see <c>ConfirmTokenCleanupFunction</c>) because Azure Table Storage has
+    /// no native TTL.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Implementations MUST be best-effort: transient storage failures during
+    /// the sweep are logged and the partial-progress count returned, NEVER
+    /// re-thrown. The next scheduled run picks up where this one stopped.
+    /// </para>
+    /// <para>
+    /// Cleanup deletes rows in any state — including <see cref="ConfirmationTokenState.Completed"/>
+    /// — once they fall outside the retention window. The retention is set
+    /// longer than the issue TTL so the idempotent-replay window for
+    /// completed tokens stays preserved across the cleanup boundary.
+    /// </para>
+    /// </remarks>
+    /// <returns>Number of rows successfully deleted.</returns>
+    Task<long> CleanupExpiredAsync(DateTimeOffset olderThan, CancellationToken ct);
 }
