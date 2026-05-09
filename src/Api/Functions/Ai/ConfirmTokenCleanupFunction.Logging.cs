@@ -5,7 +5,7 @@ namespace RajFinancial.Api.Functions.Ai;
 internal sealed partial class ConfirmTokenCleanupFunction
 {
     [LoggerMessage(EventId = 8113, Level = LogLevel.Warning,
-        Message = "Confirmation token cleanup skipped: AI safety confirmation tokens not enabled or not using Azure storage.")]
+        Message = "Confirmation token cleanup skipped: confirmation-token cleanup only runs when AI safety confirmation token storage is configured for Azure Table Storage.")]
     private partial void LogCleanupSkipped();
 
     [LoggerMessage(EventId = 8114, Level = LogLevel.Information,

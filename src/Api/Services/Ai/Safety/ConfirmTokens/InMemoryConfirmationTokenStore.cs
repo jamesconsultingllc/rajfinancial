@@ -279,11 +279,13 @@ internal sealed class InMemoryConfirmationTokenStore : IConfirmationTokenStore
         // ConcurrentDictionary supports safe iteration alongside concurrent
         // mutation: the snapshot may be slightly stale (a concurrent Issue may
         // not be visible, a concurrent Abandon may flip a row's State after
-        // we evaluate it), but the per-entry CAS on TryRemove guarantees we
-        // only delete the exact entry we read. A racing IssueAsync that lands
-        // a NEW entry under the same hash before our TryRemove will fail CAS
-        // and be preserved — the cleanup is best-effort by contract, so a
-        // miss is tolerable; the next sweep will reap it.
+        // we evaluate it), but ICollection<KeyValuePair<,>>.Remove(kvp) on a
+        // ConcurrentDictionary atomically removes the entry only if both the
+        // key AND the captured value reference still match — equivalent to a
+        // per-entry CAS. A racing IssueAsync that lands a NEW entry under the
+        // same hash before our Remove will fail the value-equality check and
+        // be preserved — the cleanup is best-effort by contract, so a miss is
+        // tolerable; the next sweep will reap it.
         foreach (var kvp in _entries)
         {
             ct.ThrowIfCancellationRequested();

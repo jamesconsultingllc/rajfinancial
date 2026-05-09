@@ -93,7 +93,7 @@ internal sealed partial class TableStorageConfirmationTokenStore : IConfirmation
         catch (RequestFailedException ex)
         {
             HandleStoreFailure(ex, Activity.Current);
-            throw;
+            throw new InvalidOperationException("Confirmation token store unavailable.", ex);
         }
 
         return rawToken;
@@ -510,8 +510,12 @@ internal sealed partial class TableStorageConfirmationTokenStore : IConfirmation
             var batch = new List<TableTransactionAction>();
             foreach (var entity in partitionGroup)
             {
+                // Cleanup is unconditional reaping of expired rows; do not
+                // require optimistic concurrency. Entities here are projections
+                // (PartitionKey + RowKey only) so entity.ETag is the default
+                // value and would fail the precondition. ETag.All matches any.
                 batch.Add(new TableTransactionAction(
-                    TableTransactionActionType.Delete, entity, entity.ETag));
+                    TableTransactionActionType.Delete, entity, ETag.All));
                 if (batch.Count >= 100)
                 {
                     deleted += await ConfirmTokenStoreHelpers
