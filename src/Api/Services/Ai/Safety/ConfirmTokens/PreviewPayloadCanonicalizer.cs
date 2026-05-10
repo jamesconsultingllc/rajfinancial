@@ -12,8 +12,9 @@ namespace RajFinancial.Api.Services.Ai.Safety.ConfirmTokens;
 ///   <item>Object members are emitted with keys sorted by UTF-16 code-unit ordinal value (Ordinal compare).</item>
 ///   <item>Arrays preserve insertion order.</item>
 ///   <item>Strings are emitted with the minimal RFC 8259 §7 escape set (control characters U+0000–U+001F, <c>"</c>, and <c>\</c>) — non-ASCII characters are written literally as UTF-8 bytes, not <c>\uXXXX</c>-escaped. This matches the contract of <see cref="JavaScriptEncoder.UnsafeRelaxedJsonEscaping"/>, which is supplied explicitly to <see cref="Utf8JsonWriter"/> below so the canonical byte sequence does not depend on the runtime default encoder (<see cref="JavaScriptEncoder.Default"/> escapes additional characters and would change hashes across .NET releases or globalization settings).</item>
-///   <item>Numbers are emitted in their original textual form (System.Text.Json's <see cref="JsonElement.GetRawText"/> after a whitespace-stripping reparse) — callers are responsible for normalizing decimal precision before issuing the preview.</item>
-///   <item>Whitespace, comments, and trailing commas are stripped.</item>
+///   <item>Numbers are emitted in their original textual form via <see cref="JsonElement.GetRawText"/> — callers are responsible for normalizing decimal precision before issuing the preview.</item>
+///   <item>Insignificant whitespace between tokens does not survive into a <see cref="JsonElement"/>, so it is implicitly absent from the canonical output. Comments and trailing commas are not observable here either: <see cref="JsonDocument.Parse(string, JsonDocumentOptions)"/> rejects them by default before a <see cref="JsonElement"/> ever exists, so this canonicalizer never sees them.</item>
+///   <item>Duplicate property names within the same object are rejected (<see cref="InvalidOperationException"/>) to preserve the byte-for-byte determinism guarantee — <c>List&lt;T&gt;.Sort</c> is unstable, and RFC 8785 §3.2.3 likewise requires unique keys.</item>
 /// </list>
 /// </summary>
 /// <remarks>
@@ -132,6 +133,21 @@ internal static class PreviewPayloadCanonicalizer
             properties.Add(property);
         }
         properties.Sort(static (a, b) => string.CompareOrdinal(a.Name, b.Name));
+
+        // Reject duplicate keys: List<T>.Sort is not stable, so two properties
+        // with identical names would have an unspecified relative order across
+        // runtime versions, breaking the byte-for-byte determinism guarantee
+        // (and producing different SHA-256 hashes for the same logical input).
+        // RFC 8785 §3.2.3 (JCS) likewise treats duplicate names as an error.
+        for (var i = 1; i < properties.Count; i++)
+        {
+            if (string.Equals(properties[i].Name, properties[i - 1].Name, StringComparison.Ordinal))
+            {
+                throw new InvalidOperationException(
+                    $"Duplicate property name '{properties[i].Name}' in preview payload object — canonicalization requires unique keys.");
+            }
+        }
+
         return properties;
     }
 }

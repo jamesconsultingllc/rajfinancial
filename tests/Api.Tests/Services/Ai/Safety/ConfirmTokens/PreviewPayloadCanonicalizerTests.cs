@@ -155,6 +155,20 @@ public class PreviewPayloadCanonicalizerTests
             .Should().Be("""{"f":false,"n":null,"t":true}""");
     }
 
+    [Fact]
+    public void Canonicalize_DuplicatePropertyNames_Throws()
+    {
+        // System.Text.Json keeps both entries when an object literal repeats a key —
+        // EnumerateObject yields both. Canonicalization must reject this because
+        // List<T>.Sort is not stable and RFC 8785 §3.2.3 treats duplicates as an error.
+        var input = Parse("""{"a":1,"a":2}""");
+
+        var act = () => PreviewPayloadCanonicalizer.Canonicalize(input);
+
+        act.Should().Throw<InvalidOperationException>()
+            .WithMessage("*Duplicate property name 'a'*");
+    }
+
     private static JsonElement Parse(string json)
     {
         using var doc = JsonDocument.Parse(json);
