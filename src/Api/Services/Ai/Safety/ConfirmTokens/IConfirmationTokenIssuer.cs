@@ -39,7 +39,14 @@ internal interface IConfirmationTokenIssuer
     /// </param>
     /// <param name="rawPayload">
     /// The structured payload value returned by the inner write-preview tool.
-    /// Must be assignable to <see cref="AiToolDescriptor.PreviewPayloadType"/>.
+    /// Must be one of: (a) a <see cref="JsonElement"/> already serialized by
+    /// the SDK (the typical path when the inner tool is wrapped via
+    /// <c>AIFunctionFactory.Create</c>), or (b) a non-null POCO assignable to
+    /// <see cref="AiToolDescriptor.PreviewPayloadType"/> (the typical path
+    /// for direct invocations and tests). The implementation Clones the
+    /// element on path (a) so the resulting <see cref="AiPreview"/> outlives
+    /// the source <see cref="JsonDocument"/>; on path (b) it serializes
+    /// using <see cref="JsonSerializerDefaults.Web"/>.
     /// </param>
     /// <param name="callerSubjectHash">
     /// Base64url-encoded SHA-256 (43 chars, no padding) of the authenticated

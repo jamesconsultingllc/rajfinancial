@@ -185,10 +185,11 @@ public class SafetyAIFunctionTests
         var sp = BuildScopeServicesWithIssuer(principal);
         var args = ArgsWith(sp, ("ignored", "x"));
 
+        using var emptyDoc = System.Text.Json.JsonDocument.Parse("{}");
         var sentinel = new AiPreview
         {
             ConfirmationToken = "tok-sentinel",
-            Payload = System.Text.Json.JsonDocument.Parse("{}").RootElement,
+            Payload = emptyDoc.RootElement.Clone(),
             PayloadHashSha256 = "deadbeef",
             IssuedAt = DateTimeOffset.Parse("2026-01-15T10:00:00Z", System.Globalization.CultureInfo.InvariantCulture),
             ExpiresAt = DateTimeOffset.Parse("2026-01-15T10:05:00Z", System.Globalization.CultureInfo.InvariantCulture),

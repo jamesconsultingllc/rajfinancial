@@ -98,7 +98,8 @@ public class PreviewPayloadCanonicalizerTests
         var bytes = PreviewPayloadCanonicalizer.Canonicalize(input);
 
         // System.Text.Json applies its own escape policy; what matters is determinism + decodability.
-        var roundTripped = JsonDocument.Parse(bytes).RootElement.GetProperty("s").GetString();
+        using var roundTrippedDoc = JsonDocument.Parse(bytes);
+        var roundTripped = roundTrippedDoc.RootElement.GetProperty("s").GetString();
         roundTripped.Should().Be("a\"b\\c\nd\te");
     }
 
@@ -155,5 +156,8 @@ public class PreviewPayloadCanonicalizerTests
     }
 
     private static JsonElement Parse(string json)
-        => JsonDocument.Parse(json).RootElement.Clone();
+    {
+        using var doc = JsonDocument.Parse(json);
+        return doc.RootElement.Clone();
+    }
 }
