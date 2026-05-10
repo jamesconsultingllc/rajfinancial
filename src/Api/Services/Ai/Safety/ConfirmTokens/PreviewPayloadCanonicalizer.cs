@@ -1,8 +1,6 @@
 using System.Buffers;
-using System.Buffers.Text;
-using System.Globalization;
 using System.Security.Cryptography;
-using System.Text;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 
 namespace RajFinancial.Api.Services.Ai.Safety.ConfirmTokens;
@@ -13,7 +11,7 @@ namespace RajFinancial.Api.Services.Ai.Safety.ConfirmTokens;
 /// <list type="bullet">
 ///   <item>Object members are emitted with keys sorted by UTF-16 code-unit ordinal value (Ordinal compare).</item>
 ///   <item>Arrays preserve insertion order.</item>
-///   <item>Strings are emitted with the minimal JSON escape set (RFC 8259 §7).</item>
+///   <item>Strings are emitted with the minimal RFC 8259 §7 escape set (control characters U+0000–U+001F, <c>"</c>, and <c>\</c>) — non-ASCII characters are written literally as UTF-8 bytes, not <c>\uXXXX</c>-escaped. This matches the contract of <see cref="JavaScriptEncoder.UnsafeRelaxedJsonEscaping"/>, which is supplied explicitly to <see cref="Utf8JsonWriter"/> below so the canonical byte sequence does not depend on the runtime default encoder (<see cref="JavaScriptEncoder.Default"/> escapes additional characters and would change hashes across .NET releases or globalization settings).</item>
 ///   <item>Numbers are emitted in their original textual form (System.Text.Json's <see cref="JsonElement.GetRawText"/> after a whitespace-stripping reparse) — callers are responsible for normalizing decimal precision before issuing the preview.</item>
 ///   <item>Whitespace, comments, and trailing commas are stripped.</item>
 /// </list>
@@ -44,6 +42,15 @@ internal static class PreviewPayloadCanonicalizer
         {
             Indented = false,
             SkipValidation = false,
+            // Use UnsafeRelaxedJsonEscaping so the canonical byte sequence is
+            // the minimal RFC 8259 §7 escape set advertised in the type's
+            // remarks (only U+0000–U+001F, " and \). The default encoder
+            // (JavaScriptEncoder.Default) escapes a much larger set including
+            // <, >, &, ', + and most non-ASCII — which would change the hash
+            // depending on payload content and could change across runtime
+            // versions. "Unsafe" here refers to HTML/JS injection contexts;
+            // we are computing a hash of bytes, not embedding in HTML.
+            Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
         }))
         {
             WriteCanonical(writer, payload);

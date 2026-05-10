@@ -118,6 +118,19 @@ public class ConfirmationTokenIssuerTests
     }
 
     [Fact]
+    public async Task IssueAsync_RejectsRawPayloadOfWrongType()
+    {
+        // JsonElement payloads bypass the runtime type check (see
+        // ConfirmationTokenIssuer comments) because the SDK has already
+        // serialized them; only the non-JsonElement path validates assignability.
+        var (issuer, _, _, descriptor) = Build();
+
+        var act = async () => await issuer.IssueAsync(descriptor, rawPayload: "not-a-transfer", CallerHash, null, CancellationToken.None);
+
+        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*not assignable to the declared*");
+    }
+
+    [Fact]
     public async Task IssueAsync_RejectsBlankCallerSubjectHash()
     {
         var (issuer, _, _, descriptor) = Build();

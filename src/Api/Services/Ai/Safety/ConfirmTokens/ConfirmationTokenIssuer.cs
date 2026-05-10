@@ -75,9 +75,27 @@ internal sealed partial class ConfirmationTokenIssuer : IConfirmationTokenIssuer
         // and direct callers may also pass a raw POCO. Canonicalize both into
         // a JsonElement that matches what the SDK would serialize, so the
         // payload-hash issued here matches what AiConfirmFunction sees later.
-        var payloadElement = rawPayload is JsonElement je
-            ? je
-            : JsonSerializer.SerializeToElement(rawPayload, payloadType, SerializeOptions);
+        // For the non-JsonElement path we additionally validate the runtime
+        // type matches the registered PreviewPayloadType — this surfaces a
+        // clean InvalidOperationException naming the descriptor + types
+        // rather than letting JsonSerializer throw a less actionable
+        // serialization error from deep inside System.Text.Json.
+        JsonElement payloadElement;
+        if (rawPayload is JsonElement je)
+        {
+            payloadElement = je;
+        }
+        else
+        {
+            if (!payloadType.IsInstanceOfType(rawPayload))
+            {
+                throw new InvalidOperationException(
+                    $"WritePreview tool '{previewDescriptor.Name}' returned a payload of type " +
+                    $"'{rawPayload.GetType().FullName}', which is not assignable to the declared " +
+                    $"PreviewPayloadType '{payloadType.FullName}'.");
+            }
+            payloadElement = JsonSerializer.SerializeToElement(rawPayload, payloadType, SerializeOptions);
+        }
         var payloadHash = PreviewPayloadCanonicalizer.Sha256Hex(payloadElement);
 
         var ttl = _options.CurrentValue.Safety.ConfirmTokenTtl;

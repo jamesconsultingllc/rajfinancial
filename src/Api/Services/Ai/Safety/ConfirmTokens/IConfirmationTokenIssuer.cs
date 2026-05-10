@@ -42,8 +42,9 @@ internal interface IConfirmationTokenIssuer
     /// Must be assignable to <see cref="AiToolDescriptor.PreviewPayloadType"/>.
     /// </param>
     /// <param name="callerSubjectHash">
-    /// SHA-256 hex of the authenticated principal's subject id (already
-    /// hashed upstream by <c>CallerSubjectHasher</c>).
+    /// Base64url-encoded SHA-256 (43 chars, no padding) of the authenticated
+    /// principal's subject id, already hashed upstream by
+    /// <c>CallerSubjectHasher</c>. Not hex; do not validate as such.
     /// </param>
     /// <param name="entityId">
     /// Optional entity id binding the token to a specific entity (e.g.,
