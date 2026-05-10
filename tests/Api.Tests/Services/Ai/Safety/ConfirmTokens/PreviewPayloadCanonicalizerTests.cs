@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using FluentAssertions;
 using RajFinancial.Api.Services.Ai.Safety.ConfirmTokens;

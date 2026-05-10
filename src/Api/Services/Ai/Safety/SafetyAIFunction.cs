@@ -5,6 +5,7 @@ using System.Text.Json;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using RajFinancial.Api.Services.Ai.Safety.ConfirmTokens;
 using RajFinancial.Api.Services.Ai.Tools;
 using RajFinancial.Shared.Contracts.Ai;
 
@@ -68,17 +69,33 @@ internal sealed partial class SafetyAIFunction : AIFunction
     {
         ArgumentNullException.ThrowIfNull(arguments);
 
-        if (_descriptor.EntityScope is EntityScopeRequirement.None)
+        var requestContext = (_descriptor.EntityScope, _descriptor.Kind) switch
         {
-            return await _inner.InvokeAsync(arguments, cancellationToken).ConfigureAwait(false);
+            (EntityScopeRequirement.None, AiToolKind.WritePreview) => ResolveRequestContext(arguments),
+            (EntityScopeRequirement.None, _) => null,
+            _ => EnforceEntityScope(arguments),
+        };
+
+        var rawResult = await _inner.InvokeAsync(arguments, cancellationToken).ConfigureAwait(false);
+
+        if (_descriptor.Kind != AiToolKind.WritePreview)
+        {
+            return rawResult;
         }
 
-        EnforceEntityScope(arguments);
+        var ctx = requestContext ?? ResolveRequestContext(arguments);
+        var issuer = arguments.Services!.GetRequiredService<IConfirmationTokenIssuer>();
+        var entityId = ReadStringArgument(arguments, AiSafetyClaimTypes.EntityIdArgument);
 
-        return await _inner.InvokeAsync(arguments, cancellationToken).ConfigureAwait(false);
+        return await issuer.IssueAsync(
+            _descriptor,
+            rawResult,
+            ctx.CallerSubjectHash,
+            entityId,
+            cancellationToken).ConfigureAwait(false);
     }
 
-    private void EnforceEntityScope(AIFunctionArguments arguments)
+    private AiRequestContext EnforceEntityScope(AIFunctionArguments arguments)
     {
         var ctx = ResolveRequestContext(arguments);
         var principal = ctx.Principal;
@@ -87,10 +104,10 @@ internal sealed partial class SafetyAIFunction : AIFunction
         {
             case EntityScopeRequirement.RequiresEntityClaim:
                 EnforceEntityClaim(arguments, principal, ctx.CallerSubjectHash);
-                return;
+                break;
             case EntityScopeRequirement.RequiresHouseholdClaim:
                 EnforceHouseholdClaim(principal, ctx.CallerSubjectHash);
-                return;
+                break;
             case EntityScopeRequirement.None:
             case EntityScopeRequirement.Unknown:
             default:
@@ -98,6 +115,8 @@ internal sealed partial class SafetyAIFunction : AIFunction
                     $"Tool '{_inner.Name}' has invalid EntityScope '{_descriptor.EntityScope}'. " +
                     "Registry validation should have rejected this descriptor at startup.");
         }
+
+        return ctx;
     }
 
     private void EnforceEntityClaim(AIFunctionArguments arguments, ClaimsPrincipal principal, string callerSubjectHash)

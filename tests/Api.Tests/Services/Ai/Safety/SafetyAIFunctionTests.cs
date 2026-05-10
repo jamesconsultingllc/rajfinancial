@@ -158,4 +158,106 @@ public class SafetyAIFunctionTests
         fn.Description.Should().Be(inner.Description);
         fn.UnderlyingMethod.Should().BeSameAs(inner.UnderlyingMethod);
     }
+
+    public sealed record TransferPreviewPayload(string FromAccount, string ToAccount, decimal Amount);
+
+    [Fact]
+    public async Task WritePreview_tool_wraps_raw_payload_into_AiPreview_envelope()
+    {
+        var rawPayload = new TransferPreviewPayload("a", "b", 25m);
+        var inner = AIFunctionFactory.Create(
+            (string ignored) => rawPayload,
+            name: "money.transfer.preview");
+
+        var descriptor = new AiToolDescriptor(
+            "money",
+            inner.Name,
+            _ => inner,
+            AiToolKind.WritePreview,
+            EntityScopeRequirement.RequiresHouseholdClaim,
+            ConfirmToolName: "money.transfer.confirm",
+            PreviewPayloadType: typeof(TransferPreviewPayload));
+
+        var safety = new SafetyAIFunction(inner, descriptor, NullLogger<SafetyAIFunction>.Instance);
+
+        var principal = new ClaimsPrincipal(new ClaimsIdentity(
+            [new Claim(AiSafetyClaimTypes.HouseholdId, "hh-1")], "Test"));
+        var sp = BuildScopeServicesWithIssuer(principal);
+        var args = ArgsWith(sp, ("ignored", "x"));
+
+        var sentinel = new AiPreview
+        {
+            ConfirmationToken = "tok-sentinel",
+            Payload = System.Text.Json.JsonDocument.Parse("{}").RootElement,
+            PayloadHashSha256 = "deadbeef",
+            IssuedAt = DateTimeOffset.Parse("2026-01-15T10:00:00Z", System.Globalization.CultureInfo.InvariantCulture),
+            ExpiresAt = DateTimeOffset.Parse("2026-01-15T10:05:00Z", System.Globalization.CultureInfo.InvariantCulture),
+            ConfirmToolScope = "money",
+            ConfirmToolName = "money.transfer.confirm",
+        };
+        var fakeIssuer = sp.GetRequiredService<FakeIssuer>();
+        fakeIssuer.NextResult = sentinel;
+
+        var result = await safety.InvokeAsync(args, CancellationToken.None);
+
+        result.Should().BeSameAs(sentinel);
+        fakeIssuer.LastDescriptor.Should().BeSameAs(descriptor);
+        fakeIssuer.LastRawPayload.Should().NotBeNull();
+        fakeIssuer.LastCallerHash.Should().Be(CallerSubjectHash);
+    }
+
+    [Fact]
+    public async Task NonWritePreview_tool_returns_inner_result_unchanged_and_does_not_resolve_issuer()
+    {
+        var fn = Wrap(EntityScopeRequirement.None);
+        var sp = BuildScopeServicesWithIssuer(new ClaimsPrincipal(new ClaimsIdentity()));
+        var args = ArgsWith(sp, ("input", "hi"));
+
+        var result = await fn.InvokeAsync(args, CancellationToken.None);
+
+        result?.ToString().Should().Be("echo:hi");
+        sp.GetRequiredService<FakeIssuer>().Calls.Should().Be(0);
+    }
+
+    private static IServiceProvider BuildScopeServicesWithIssuer(ClaimsPrincipal principal)
+    {
+        var services = new ServiceCollection();
+        var accessor = new AiRequestContextAccessor();
+        services.AddSingleton<IAiRequestContextAccessor>(accessor);
+        var issuer = new FakeIssuer();
+        services.AddSingleton(issuer);
+        services.AddSingleton<RajFinancial.Api.Services.Ai.Safety.ConfirmTokens.IConfirmationTokenIssuer>(issuer);
+        var sp = services.BuildServiceProvider();
+        accessor.Current = new AiRequestContext(
+            principal,
+            CallerSubjectHash,
+            RequestActivity: null,
+            RequestScope: sp);
+        return sp;
+    }
+
+    private sealed class FakeIssuer : RajFinancial.Api.Services.Ai.Safety.ConfirmTokens.IConfirmationTokenIssuer
+    {
+        public AiPreview? NextResult { get; set; }
+        public AiToolDescriptor? LastDescriptor { get; private set; }
+        public object? LastRawPayload { get; private set; }
+        public string? LastCallerHash { get; private set; }
+        public string? LastEntityId { get; private set; }
+        public int Calls { get; private set; }
+
+        public Task<AiPreview> IssueAsync(
+            AiToolDescriptor previewDescriptor,
+            object? rawPayload,
+            string callerSubjectHash,
+            string? entityId,
+            CancellationToken ct)
+        {
+            Calls++;
+            LastDescriptor = previewDescriptor;
+            LastRawPayload = rawPayload;
+            LastCallerHash = callerSubjectHash;
+            LastEntityId = entityId;
+            return Task.FromResult(NextResult ?? throw new InvalidOperationException("NextResult not set."));
+        }
+    }
 }

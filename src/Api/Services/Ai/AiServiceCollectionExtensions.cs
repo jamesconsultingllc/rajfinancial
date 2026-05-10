@@ -31,7 +31,7 @@ namespace RajFinancial.Api.Services.Ai;
 /// later, lazily, inside <see cref="ChatClientFactory.GetClient(AiProviderId)"/>.
 /// </para>
 /// </remarks>
-internal static class AiServiceCollectionExtensions
+internal static partial class AiServiceCollectionExtensions
 {
     /// <summary>
     /// Registers the AI platform foundation services: options binding + validation +
@@ -108,36 +108,12 @@ internal static class AiServiceCollectionExtensions
             };
         });
 
+        // B2 PR-D1 (AB#657) — confirmation-token issuer. Singleton because all
+        // dependencies are singletons (store, options monitor, time provider,
+        // logger). SafetyAIFunction resolves this from AIFunctionArguments.Services
+        // when the wrapped tool is Kind=WritePreview.
+        services.AddSingleton<IConfirmationTokenIssuer, ConfirmationTokenIssuer>();
+
         return services;
-    }
-
-    private static TableStorageConfirmationTokenStore CreateAzureStore(
-        IServiceProvider sp,
-        AiConfirmStorageOptions storageOptions)
-    {
-        var configuration = sp.GetRequiredService<IConfiguration>();
-
-        var connectionName = storageOptions.ConnectionStringName;
-        if (string.IsNullOrWhiteSpace(connectionName))
-        {
-            throw new InvalidOperationException(
-                "AI confirmation-token storage 'ConnectionStringName' is not configured. " +
-                "Set 'Ai:Safety:Confirm:Storage:ConnectionStringName' (AiOptionsValidator should have rejected this at startup).");
-        }
-
-        var connectionString =
-            configuration.GetConnectionString(connectionName)
-            ?? configuration[connectionName]
-            ?? Environment.GetEnvironmentVariable(connectionName);
-
-        if (string.IsNullOrWhiteSpace(connectionString))
-        {
-            throw new InvalidOperationException(
-                $"AI confirmation-token storage connection '{connectionName}' is not configured. " +
-                "Set it via ConnectionStrings, top-level config, or environment variable.");
-        }
-
-        var tableServiceClient = new global::Azure.Data.Tables.TableServiceClient(connectionString);
-        return ActivatorUtilities.CreateInstance<TableStorageConfirmationTokenStore>(sp, tableServiceClient);
     }
 }

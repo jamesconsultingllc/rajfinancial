@@ -170,4 +170,53 @@ public class AiSafetyInvariantsTests
             "every IConfirmationTokenStore implementation must be sealed. Offenders: " +
             string.Join(", ", offenders));
     }
+
+    [Fact]
+    public void IConfirmationTokenIssuer_implementations_must_reside_in_ConfirmTokens_namespace()
+    {
+        // PR-D1 invariant (mirrors store rule): the issuer is the sole producer
+        // of AiPreview envelopes; co-locating implementations under
+        // Services.Ai.Safety.ConfirmTokens keeps the AC4 surface discoverable.
+        const string ConfirmTokensNamespace = SafetyNamespace + ".ConfirmTokens";
+        var issuerInterface = ApiAssembly.GetType(
+            "RajFinancial.Api.Services.Ai.Safety.ConfirmTokens.IConfirmationTokenIssuer",
+            throwOnError: false);
+
+        issuerInterface.Should().NotBeNull(
+            "IConfirmationTokenIssuer must exist in the ConfirmTokens namespace");
+
+        var offenders = ApiAssembly.GetTypes()
+            .Where(t => issuerInterface!.IsAssignableFrom(t))
+            .Where(t => t is { IsClass: true, IsAbstract: false })
+            .Where(t => t.Namespace is null
+                || (t.Namespace != ConfirmTokensNamespace
+                    && !t.Namespace.StartsWith(ConfirmTokensNamespace + ".", StringComparison.Ordinal)))
+            .Select(t => t.FullName)
+            .ToList();
+
+        offenders.Should().BeEmpty(
+            "every IConfirmationTokenIssuer implementation must reside under " +
+            $"{ConfirmTokensNamespace}. Offenders: " + string.Join(", ", offenders));
+    }
+
+    [Fact]
+    public void IConfirmationTokenIssuer_implementations_must_be_sealed()
+    {
+        var issuerInterface = ApiAssembly.GetType(
+            "RajFinancial.Api.Services.Ai.Safety.ConfirmTokens.IConfirmationTokenIssuer",
+            throwOnError: false);
+
+        issuerInterface.Should().NotBeNull();
+
+        var offenders = ApiAssembly.GetTypes()
+            .Where(t => issuerInterface!.IsAssignableFrom(t))
+            .Where(t => t is { IsClass: true, IsAbstract: false })
+            .Where(t => !t.IsSealed)
+            .Select(t => t.FullName)
+            .ToList();
+
+        offenders.Should().BeEmpty(
+            "every IConfirmationTokenIssuer implementation must be sealed. Offenders: " +
+            string.Join(", ", offenders));
+    }
 }

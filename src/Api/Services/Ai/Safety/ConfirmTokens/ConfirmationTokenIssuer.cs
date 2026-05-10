@@ -1,0 +1,138 @@
+using System.Text.Json;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using RajFinancial.Api.Services.Ai.Tools;
+using RajFinancial.Shared.Contracts.Ai;
+
+namespace RajFinancial.Api.Services.Ai.Safety.ConfirmTokens;
+
+/// <summary>
+/// Sole producer of <see cref="AiPreview"/> envelopes for write-preview AI
+/// tools (B2 PR-D1 / AC4 — AB#657). Wraps a tool's structured payload, hashes
+/// its canonical bytes, persists a confirmation-token row, and returns the
+/// envelope with the freshly issued bearer token.
+/// </summary>
+/// <remarks>
+/// <para>
+/// Single source of truth for the canonicalize → hash → persist flow.
+/// <c>SafetyAIFunction</c> is the only caller; <c>AiConfirmFunction</c>'s
+/// claim path uses the same <see cref="PreviewPayloadCanonicalizer"/> so
+/// hash parity is guaranteed.
+/// </para>
+/// </remarks>
+internal sealed partial class ConfirmationTokenIssuer : IConfirmationTokenIssuer
+{
+    private static readonly JsonSerializerOptions SerializeOptions = new(JsonSerializerDefaults.Web);
+
+    private readonly IConfirmationTokenStore _store;
+    private readonly IOptionsMonitor<AiOptions> _options;
+    private readonly TimeProvider _timeProvider;
+    private readonly ILogger<ConfirmationTokenIssuer> _logger;
+
+    public ConfirmationTokenIssuer(
+        IConfirmationTokenStore store,
+        IOptionsMonitor<AiOptions> options,
+        TimeProvider timeProvider,
+        ILogger<ConfirmationTokenIssuer> logger)
+    {
+        ArgumentNullException.ThrowIfNull(store);
+        ArgumentNullException.ThrowIfNull(options);
+        ArgumentNullException.ThrowIfNull(timeProvider);
+        ArgumentNullException.ThrowIfNull(logger);
+        _store = store;
+        _options = options;
+        _timeProvider = timeProvider;
+        _logger = logger;
+    }
+
+    public async Task<AiPreview> IssueAsync(
+        AiToolDescriptor previewDescriptor,
+        object? rawPayload,
+        string callerSubjectHash,
+        string? entityId,
+        CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(previewDescriptor);
+        ArgumentException.ThrowIfNullOrWhiteSpace(callerSubjectHash);
+
+        ValidateDescriptor(previewDescriptor);
+        var payloadType = previewDescriptor.PreviewPayloadType!;
+        var confirmToolName = previewDescriptor.ConfirmToolName!;
+
+        if (rawPayload is null)
+        {
+            throw new InvalidOperationException(
+                $"WritePreview tool '{previewDescriptor.Name}' returned a null payload. " +
+                "Preview tools must always return a non-null structured payload.");
+        }
+
+        using var activity = AiSafetyTelemetry.ActivitySource.StartActivity(AiSafetyTelemetry.SpanIssueToken);
+        activity?.SetTag(AiSafetyTelemetry.TagToolName, previewDescriptor.Name);
+        activity?.SetTag(AiSafetyTelemetry.TagToolScope, previewDescriptor.Scope);
+
+        // Inner WritePreview tools resolved via AIFunctionFactory.Create return
+        // a JsonElement (the SDK serializes the delegate's return value). Tests
+        // and direct callers may also pass a raw POCO. Canonicalize both into
+        // a JsonElement that matches what the SDK would serialize, so the
+        // payload-hash issued here matches what AiConfirmFunction sees later.
+        var payloadElement = rawPayload is JsonElement je
+            ? je
+            : JsonSerializer.SerializeToElement(rawPayload, payloadType, SerializeOptions);
+        var payloadHash = PreviewPayloadCanonicalizer.Sha256Hex(payloadElement);
+
+        var ttl = _options.CurrentValue.Safety.ConfirmTokenTtl;
+        var issuedAt = _timeProvider.GetUtcNow();
+        var expiresAt = issuedAt + ttl;
+
+        var rawToken = await _store.IssueAsync(
+            callerSubjectHash,
+            previewDescriptor.Scope,
+            previewDescriptor.Name,
+            payloadHash,
+            entityId,
+            ttl,
+            ct).ConfigureAwait(false);
+
+        LogConfirmTokenIssued(
+            previewDescriptor.Name,
+            previewDescriptor.Scope,
+            callerSubjectHash,
+            payloadHash);
+
+        return new AiPreview
+        {
+            ConfirmationToken = rawToken,
+            Payload = payloadElement,
+            PayloadHashSha256 = payloadHash,
+            IssuedAt = issuedAt,
+            ExpiresAt = expiresAt,
+            ConfirmToolScope = previewDescriptor.Scope,
+            ConfirmToolName = confirmToolName,
+        };
+    }
+
+    private static void ValidateDescriptor(AiToolDescriptor descriptor)
+    {
+        if (descriptor.Kind != AiToolKind.WritePreview)
+        {
+            throw new InvalidOperationException(
+                $"ConfirmationTokenIssuer.IssueAsync called with non-WritePreview tool " +
+                $"'{descriptor.Name}' (Kind={descriptor.Kind}). Registry validation should " +
+                "have prevented this.");
+        }
+
+        if (descriptor.PreviewPayloadType is null)
+        {
+            throw new InvalidOperationException(
+                $"WritePreview tool '{descriptor.Name}' has null PreviewPayloadType. " +
+                "Registry validation should have rejected this descriptor at startup.");
+        }
+
+        if (string.IsNullOrWhiteSpace(descriptor.ConfirmToolName))
+        {
+            throw new InvalidOperationException(
+                $"WritePreview tool '{descriptor.Name}' has null/empty ConfirmToolName. " +
+                "Registry validation should have rejected this descriptor at startup.");
+        }
+    }
+}
