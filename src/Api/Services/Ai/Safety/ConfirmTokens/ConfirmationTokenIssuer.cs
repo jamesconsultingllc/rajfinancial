@@ -83,7 +83,19 @@ internal sealed partial class ConfirmationTokenIssuer : IConfirmationTokenIssuer
         JsonElement payloadElement;
         if (rawPayload is JsonElement je)
         {
-            payloadElement = je;
+            // JsonElement instances can be backed by a JsonDocument that is
+            // owned by the SDK / inner tool's invocation scope. Once that
+            // scope's document is disposed, accessing the element throws
+            // ObjectDisposedException. Clone() returns a self-contained,
+            // disposal-independent JsonElement we can safely hash, store on
+            // the AiPreview envelope, and serialize at any later point.
+            if (je.ValueKind == JsonValueKind.Undefined)
+            {
+                throw new InvalidOperationException(
+                    $"WritePreview tool '{previewDescriptor.Name}' returned a JsonElement with " +
+                    "ValueKind=Undefined. Preview tools must return a structured JSON payload.");
+            }
+            payloadElement = je.Clone();
         }
         else
         {

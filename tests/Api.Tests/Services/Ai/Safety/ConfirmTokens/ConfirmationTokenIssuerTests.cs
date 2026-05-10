@@ -131,6 +131,32 @@ public class ConfirmationTokenIssuerTests
     }
 
     [Fact]
+    public async Task IssueAsync_RejectsJsonElementWithUndefinedValueKind()
+    {
+        var (issuer, _, _, descriptor) = Build();
+
+        var act = async () => await issuer.IssueAsync(descriptor, rawPayload: default(JsonElement), CallerHash, null, CancellationToken.None);
+
+        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*ValueKind=Undefined*");
+    }
+
+    [Fact]
+    public async Task IssueAsync_ClonesJsonElementSoEnvelopeOutlivesSourceDocument()
+    {
+        // JsonElement values can be tied to the lifetime of their backing
+        // JsonDocument; the issuer must Clone() so the AiPreview envelope
+        // remains valid after the inner tool's invocation scope disposes
+        // its document. We simulate that by disposing the source doc and
+        // verifying the returned Payload still reads.
+        var (issuer, _, _, descriptor) = Build();
+        var doc = JsonDocument.Parse("""{"fromAccount":"x","toAccount":"y","amount":1}""");
+        var preview = await issuer.IssueAsync(descriptor, doc.RootElement, CallerHash, null, CancellationToken.None);
+        doc.Dispose();
+
+        preview.Payload.GetProperty("fromAccount").GetString().Should().Be("x");
+    }
+
+    [Fact]
     public async Task IssueAsync_RejectsBlankCallerSubjectHash()
     {
         var (issuer, _, _, descriptor) = Build();
