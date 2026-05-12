@@ -86,6 +86,11 @@ public class AiSafetyArchitectureTests
         "ToolScope",
         "EntityId",
         "RequiredScope",
+        // Confirmation-token dimensions (SHA-256 hex of canonical preview
+        // payload JSON — deterministic operation fingerprint; no PII content
+        // is recoverable from a 256-bit hash, but two identical operations
+        // share a hash, which is intentional for confirm-time payload binding).
+        "PayloadHash",
         // Provider startup config (non-PII; env var names + URLs only,
         // never secret values)
         "BaseUrl",

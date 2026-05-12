@@ -35,6 +35,7 @@ namespace RajFinancial.Api.Services.Ai.Safety;
 ///   <item><c>8115</c> ConfirmTokenCleanupFailed (PR-C, sweep error)</item>
 ///   <item><c>8116</c> ConfirmTokenCleanupPageCapReached (PR-C, defensive page cap hit)</item>
 ///   <item><c>8117</c> ConfirmTokenCleanupBatchFailed (PR-C R8, per-batch best-effort swallow)</item>
+///   <item><c>8118</c> ConfirmTokenIssued (PR-D1, info; emitted by <c>ConfirmationTokenIssuer</c>)</item>
 /// </list>
 /// </para>
 /// <para>
