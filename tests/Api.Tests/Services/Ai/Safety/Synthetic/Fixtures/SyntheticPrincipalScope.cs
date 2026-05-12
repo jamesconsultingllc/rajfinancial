@@ -4,8 +4,9 @@ namespace RajFinancial.Api.Tests.Services.Ai.Safety.Synthetic.Fixtures;
 
 /// <summary>
 /// <see cref="IDisposable"/> wrapper that sets <see cref="IAiRequestContextAccessor.Current"/>
-/// on entry and clears it on dispose, mirroring the production
-/// <c>AiRequestContextMiddleware</c> finally-block contract.
+/// on entry and restores the prior context on dispose, mirroring the
+/// production <c>AiRequestContextMiddleware</c> finally-block contract and
+/// supporting nested scopes.
 /// </summary>
 /// <remarks>
 /// <para>

@@ -2,16 +2,17 @@ namespace RajFinancial.Api.Tests.Services.Ai.Safety.Synthetic.Fixtures;
 
 /// <summary>
 /// Deterministic <see cref="TimeProvider"/> for AI safety synthetic tests
-/// (PR-E / AB#660). Promoted from the nested
-/// <c>FakeTimeProvider</c> in <c>InMemoryConfirmationTokenStoreTests</c> so it
-/// can be shared across the synthetic-test fixtures (TTL-expiry, idempotency,
-/// issuer time-bounded behavior).
+/// (PR-E / AB#660). Shared across the synthetic-test fixtures (TTL-expiry,
+/// idempotency, issuer time-bounded behavior).
 /// </summary>
 /// <remarks>
-/// Primary-constructor signature is preserved verbatim from the original
-/// nested class — every existing call site (today only
-/// <c>InMemoryConfirmationTokenStoreTests</c>) only needs a <c>using</c>
-/// change, never a constructor rewrite.
+/// Intentionally a duplicate of the nested <c>FakeTimeProvider</c> classes in
+/// <c>InMemoryConfirmationTokenStoreTests</c> and
+/// <c>ConfirmationTokenIssuerTests</c>. PR-E is scoped to test additions only;
+/// promoting the nested copies into a single shared type would touch unrelated
+/// test files and is deferred to a follow-up. The primary-constructor
+/// signature mirrors the originals so a future consolidation needs only a
+/// <c>using</c> change at each call site, never a constructor rewrite.
 /// </remarks>
 internal sealed class FakeTimeProvider(DateTimeOffset start) : TimeProvider
 {
