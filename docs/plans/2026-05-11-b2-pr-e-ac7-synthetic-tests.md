@@ -279,11 +279,14 @@ tests/Api.Tests/Services/Ai/Safety/Synthetic/
 
 ### Modify
 
-```
-tests/Api.Tests/Services/Ai/Safety/ConfirmTokens/InMemoryConfirmationTokenStoreTests.cs
-  - Remove the nested `FakeTimeProvider` class
-  - Change `new FakeTimeProvider(...)` references to use the new shared fixture
-```
+_None — no existing files modified._ (v2.2 originally listed
+`InMemoryConfirmationTokenStoreTests.cs` for `FakeTimeProvider` consolidation,
+but during implementation the consolidation was deferred to keep PR-E
+strictly test-additions-only and avoid touching unrelated test files. The
+nested `FakeTimeProvider` copies in `InMemoryConfirmationTokenStoreTests` and
+`ConfirmationTokenIssuerTests` remain in place; the synthetic fixture is a
+deliberate duplicate documented as such in
+`Synthetic/Fixtures/FakeTimeProvider.cs`. Consolidation is a follow-up.)
 
 ### Not modified
 

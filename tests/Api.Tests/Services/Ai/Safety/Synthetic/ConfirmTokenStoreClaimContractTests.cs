@@ -27,9 +27,11 @@ public class ConfirmTokenStoreClaimContractTests
     {
         using var host = SyntheticAiHost.Create();
 
-        // Generate a plausible raw token format (base64url, 256 bits) so the
-        // store's input-validation does not short-circuit on shape. Any value
-        // that is not the SHA256 of an issued row MUST resolve to NotFound.
+        // Generate a plausible-looking raw token (base64url-encoded 256 bits) for
+        // realism in the test fixture. The store itself only enforces non-null/
+        // non-whitespace on `rawToken` — it does NOT validate token shape — so the
+        // anti-enumeration contract relies purely on the SHA256 lookup miss path:
+        // any value that is not the SHA256 of an issued row MUST resolve to NotFound.
         var rawToken = Convert.ToBase64String(new byte[32])
             .Replace('+', '-').Replace('/', '_').TrimEnd('=');
 

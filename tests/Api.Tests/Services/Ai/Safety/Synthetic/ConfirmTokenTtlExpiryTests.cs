@@ -54,11 +54,10 @@ public class ConfirmTokenTtlExpiryTests
         firstExpiredClaim.Outcome.Should().Be(ConfirmTokenClaimKind.Expired);
 
         // Assert: row state invariant ---------------------------------------
-        // Expired claim must NOT mutate the row. Re-issuing the same
-        // (caller, payload) succeeds AND a re-claim at the same now still
-        // returns Expired (rather than NotFound, which would prove the
-        // first claim deleted the row, or Granted, which would prove the
-        // first claim somehow rejuvenated it). This is the corrected
+        // Expired claim must NOT mutate the row. Re-claiming the same token at
+        // the same now still returns Expired (rather than NotFound, which would
+        // prove the first claim deleted the row, or Granted, which would prove
+        // the first claim somehow rejuvenated it). This is the corrected
         // assertion called out by gpt-5.5 in the v2.2 review (§Issues #4):
         // pin the invariant directly instead of reasoning about the random
         // raw token IssueAsync would generate next.
