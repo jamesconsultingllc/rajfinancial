@@ -548,4 +548,77 @@ public class AiConfirmFunctionTests
         ex.ErrorCode.Should().Be(AiSafetyErrorCodes.WriteRequiresPreview);
         store.Verify(s => s.AbandonAsync(Token, CallerSubjectHash, It.IsAny<CancellationToken>()), Times.Once);
     }
+
+    [Theory]
+    [InlineData("object")]
+    [InlineData("array")]
+    [InlineData("number")]
+    [InlineData("bool")]
+    public async Task SecurityArg_NonStringShape_RejectedAsMissing_StoreNeverCalled(string shape)
+    {
+        // Round 10 finding: ReadStringArgument's raw.ToString() fallback would
+        // stringify an attacker-controlled JsonElement of arbitrary size. The
+        // strict reader (used for confirmation_token and payload_hash) must
+        // treat any non-string shape as missing and funnel through the
+        // anti-enum surface without calling the store and without allocating
+        // a large string for logging.
+        var fn = Build(out var store);
+        var args = new AIFunctionArguments { Services = BuildScopeServices() };
+        var nonStringElement = shape switch
+        {
+            "object" => JsonDocument.Parse("{\"nested\":{\"deep\":\"value\"}}").RootElement,
+            "array" => JsonDocument.Parse("[1,2,3,4,5]").RootElement,
+            "number" => JsonDocument.Parse("12345").RootElement,
+            "bool" => JsonDocument.Parse("true").RootElement,
+            _ => throw new InvalidOperationException(),
+        };
+        // Inject the non-string shape on the SECURITY arg (token); leave the
+        // other security arg valid so we isolate this rejection arm.
+        args[AiConfirmArgumentNames.ConfirmationToken] = nonStringElement;
+        args[AiConfirmArgumentNames.PayloadHash] = PayloadHash;
+        args["input"] = "hi";
+
+        var ex = await Assert.ThrowsAsync<AiSafetyInvariantViolationException>(
+            () => fn.InvokeAsync(args, CancellationToken.None).AsTask());
+
+        ex.ErrorCode.Should().Be(AiSafetyErrorCodes.WriteRequiresPreview);
+        store.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task Granted_SerializesInnerResult_Using_InnerJsonSerializerOptions()
+    {
+        // Round 10 finding: HandleGrantedAsync must use the inner tool's
+        // serializer options so the cached payload round-trips through the
+        // same converter pipeline the model originally saw. Verify by
+        // capturing what's passed to CompleteAsync — the inner tool returns
+        // an object that AIFunctionFactory.Create canonicalizes via the
+        // inner's options. Equality of the persisted JSON with a re-serialize
+        // using _inner.JsonSerializerOptions is the contract.
+        var entityId = BoundEntityId;
+        var entry = MakeEntry(entityId: entityId);
+        var inner = AIFunctionFactory.Create(
+            (string input) => new { Echo = input, Length = input.Length },
+            name: ToolName);
+        var fn = Build(out var store, EntityScopeRequirement.RequiresEntityClaim, inner);
+        store.Setup(s => s.ClaimAsync(Token, CallerSubjectHash, PayloadHash, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(ConfirmTokenClaimResult.Granted(entry));
+        string? capturedJson = null;
+        store.Setup(s => s.CompleteAsync(Token, CallerSubjectHash, It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Callback<string, string, string, CancellationToken>((_, _, json, _) => capturedJson = json)
+            .Returns(Task.CompletedTask);
+
+        var sp = BuildScopeServices(PrincipalWithEntity(entityId));
+        await fn.InvokeAsync(Args(sp), CancellationToken.None);
+
+        capturedJson.Should().NotBeNull();
+        // The persisted JSON must equal what re-serializing with the inner's
+        // options would produce — if AiConfirmFunction had used a separate
+        // options instance with different conventions (e.g., PascalCase), the
+        // strings would diverge.
+        var expected = JsonSerializer.Serialize(
+            new { Echo = "hi", Length = 2 },
+            inner.JsonSerializerOptions);
+        capturedJson.Should().Be(expected);
+    }
 }

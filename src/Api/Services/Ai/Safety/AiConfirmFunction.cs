@@ -140,13 +140,13 @@ internal sealed partial class AiConfirmFunction : AIFunction
 
         var ctx = AiSafetyArgumentReader.ResolveRequestContext(arguments, _inner.Name, _descriptor.Scope);
 
-        var token = AiSafetyArgumentReader.ReadStringArgument(arguments, AiConfirmArgumentNames.ConfirmationToken);
+        var token = AiSafetyArgumentReader.ReadStringArgumentStrict(arguments, AiConfirmArgumentNames.ConfirmationToken);
         if (string.IsNullOrWhiteSpace(token))
         {
             return RejectMissingArgument(activity, AiConfirmArgumentNames.ConfirmationToken);
         }
 
-        var payloadHash = AiSafetyArgumentReader.ReadStringArgument(arguments, AiConfirmArgumentNames.PayloadHash);
+        var payloadHash = AiSafetyArgumentReader.ReadStringArgumentStrict(arguments, AiConfirmArgumentNames.PayloadHash);
         if (string.IsNullOrWhiteSpace(payloadHash))
         {
             return RejectMissingArgument(activity, AiConfirmArgumentNames.PayloadHash);
@@ -331,7 +331,15 @@ internal sealed partial class AiConfirmFunction : AIFunction
             throw;
         }
 
-        var resultJson = JsonSerializer.Serialize(innerResult, JsonOptions);
+        // Serialize with the inner tool's own JsonSerializerOptions so the
+        // cached payload round-trips through the same converter pipeline
+        // the model originally saw (round 10 finding: a separate web-default
+        // options instance could drift from custom converters the raw tool
+        // registered). Fall back to JsonOptions if the inner exposes a null
+        // (defensive — AIFunction.JsonSerializerOptions is non-null per
+        // contract, but Microsoft.Extensions.AI marks neither the getter
+        // nor its return non-nullable).
+        var resultJson = JsonSerializer.Serialize(innerResult, _inner.JsonSerializerOptions ?? JsonOptions);
         try
         {
             // Use CancellationToken.None for completion persistence: the inner

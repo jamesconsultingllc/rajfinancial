@@ -82,4 +82,33 @@ internal static class AiSafetyArgumentReader
             _ => raw.ToString(),
         };
     }
+
+    /// <summary>
+    /// Reads a string-shaped tool argument value from
+    /// <see cref="AIFunctionArguments"/> using STRICT shape acceptance —
+    /// only an actual <see cref="string"/> or a <see cref="JsonElement"/>
+    /// with <see cref="JsonValueKind.String"/> is returned. Any other shape
+    /// (object, array, number, bool, null literal) is treated as missing
+    /// and returns <c>null</c>. Use this for security-critical args
+    /// (<c>confirmation_token</c>, <c>payload_hash</c>) so the model can't
+    /// force <c>JsonElement.ToString()</c> stringification of an arbitrarily
+    /// large nested JSON tree as a memory/DoS vector.
+    /// </summary>
+    internal static string? ReadStringArgumentStrict(AIFunctionArguments arguments, string key)
+    {
+        ArgumentNullException.ThrowIfNull(arguments);
+        if (!arguments.TryGetValue(key, out var raw) || raw is null)
+        {
+            return null;
+        }
+
+        return raw switch
+        {
+            string s => s,
+            JsonElement je when je.ValueKind == JsonValueKind.String => je.GetString(),
+            // Any other shape (object/array/number/bool/JsonElement non-string) →
+            // treat as missing. Caller funnels through the anti-enum surface.
+            _ => null,
+        };
+    }
 }
