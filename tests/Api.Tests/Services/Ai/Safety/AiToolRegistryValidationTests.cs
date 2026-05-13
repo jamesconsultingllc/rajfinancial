@@ -28,7 +28,10 @@ public class AiToolRegistryValidationTests
         AIFunctionFactory.Create(() => "ok", name: name);
 
     private static AiToolRegistry Build(params AiToolDescriptor[] descriptors) =>
-        new(descriptors, RootServices(), Redactor(), Microsoft.Extensions.Logging.Abstractions.NullLogger<SafetyAIFunction>.Instance);
+        new(descriptors, RootServices(), Redactor(),
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<SafetyAIFunction>.Instance,
+            Moq.Mock.Of<RajFinancial.Api.Services.Ai.Safety.ConfirmTokens.IConfirmationTokenStore>(),
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<AiConfirmFunction>.Instance);
 
     [Fact]
     public void Kind_Unknown_is_rejected()

@@ -11,6 +11,30 @@
   <ItemGroup>
     <InternalsVisibleTo Include="RajFinancial.Api.Tests" />
     <InternalsVisibleTo Include="RajFinancial.Architecture.Tests" />
+    <!--
+      Castle DynamicProxy (used transitively by Moq) needs internals
+      visibility to generate proxies for the internal interfaces and types
+      it mocks.
+
+      Why we can't drop this IVT in favor of making the contracts public:
+      the Services.Ai.Safety namespace is governed by architecture test
+      `AiSafetyInvariantsTests.Safety_classes_should_be_sealed_and_non_public`,
+      which fails the build if any class under Services.Ai.Safety becomes
+      public. The .NET Framework SDK has no mechanism to expose internals
+      to Moq's dynamic proxy assembly other than this IVT.
+
+      Trust-boundary justification: RajFinancial.Api is a host-bundled
+      Azure Functions assembly. It is the entry point of the deployment
+      and is never loaded as a library by anything else (production
+      deployment never loads "untrusted" assemblies — there is no plugin
+      surface). The IVT therefore cannot be exploited at runtime; it is
+      a build/test-time metadata flag for the proxy generator.
+
+      Kept unconditional because CI runs the test step in Release
+      configuration (see .github/workflows/azure-functions.yml), so a
+      Debug-only condition would break Moq-based unit tests in CI.
+    -->
+    <InternalsVisibleTo Include="DynamicProxyGenAssembly2" />
   </ItemGroup>
 
   <PropertyGroup>

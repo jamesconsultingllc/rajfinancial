@@ -3,6 +3,7 @@ using System.Collections.Immutable;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
 using RajFinancial.Api.Services.Ai.Safety;
+using RajFinancial.Api.Services.Ai.Safety.ConfirmTokens;
 using RajFinancial.Api.Services.Ai.Telemetry;
 
 namespace RajFinancial.Api.Services.Ai.Tools;
@@ -46,12 +47,16 @@ internal sealed class AiToolRegistry : IAiToolRegistry
         IEnumerable<AiToolDescriptor> descriptors,
         IServiceProvider rootServices,
         IAiTelemetryRedactor redactor,
-        ILogger<SafetyAIFunction> safetyLogger)
+        ILogger<SafetyAIFunction> safetyLogger,
+        IConfirmationTokenStore confirmTokenStore,
+        ILogger<AiConfirmFunction> confirmLogger)
     {
         ArgumentNullException.ThrowIfNull(descriptors);
         ArgumentNullException.ThrowIfNull(rootServices);
         ArgumentNullException.ThrowIfNull(redactor);
         ArgumentNullException.ThrowIfNull(safetyLogger);
+        ArgumentNullException.ThrowIfNull(confirmTokenStore);
+        ArgumentNullException.ThrowIfNull(confirmLogger);
 
         // Materialize once so we can do cross-descriptor validation (write/confirm pairing)
         // before invoking any factory. Factories can have side effects (resolving services),
@@ -59,6 +64,18 @@ internal sealed class AiToolRegistry : IAiToolRegistry
         var descriptorList = descriptors.ToList();
 
         ValidateDescriptorMetadata(descriptorList);
+
+        // Build (scope, confirmName) → partnerPreviewName lookup. Keying on
+        // the composite tuple matches the registry's (scope, name) uniqueness
+        // contract — keying on the confirm name alone would collide if two
+        // scopes registered preview→confirm pairs that happened to share a
+        // confirm tool name. ValidateDescriptorMetadata above ensures every
+        // Confirm has exactly one referencing WritePreview within its own
+        // scope (orphan check + duplicate-reference check), so this
+        // dictionary is total for every Confirm-kind descriptor.
+        var confirmToPartnerPreview = descriptorList
+            .Where(d => d.Kind == AiToolKind.WritePreview && d.ConfirmToolName is not null)
+            .ToDictionary(d => (d.Scope, d.ConfirmToolName!), d => d.Name);
 
         var allBuilder = ImmutableArray.CreateBuilder<AIFunction>();
         var modelVisibleBuilder = ImmutableArray.CreateBuilder<AIFunction>();
@@ -92,8 +109,16 @@ internal sealed class AiToolRegistry : IAiToolRegistry
             // Composition order locked by AGENTS.md observability rules: telemetry is the
             // OUTERMOST wrapper so safety-invariant rejections surface as tool invocations
             // with `error` outcomes in the AI tool metric. Inner-to-outer:
-            //   raw → SafetyAIFunction → TelemetryAIFunction
-            var guarded = new SafetyAIFunction(raw, descriptor, safetyLogger);
+            //   raw → SafetyAIFunction → TelemetryAIFunction  (Read / WritePreview / Diagnostic)
+            //   raw → AiConfirmFunction → TelemetryAIFunction (Confirm)
+            //
+            // Confirm tools take a sibling decorator (AiConfirmFunction) instead of
+            // SafetyAIFunction. SafetyAIFunction invokes the inner BEFORE running any
+            // safety invariant, which would defeat AC4/AC5 — Confirm execution MUST
+            // be gated by ClaimAsync first. SafetyAIFunction also reads
+            // AiSafetyClaimTypes.EntityIdArgument from the args dict, which Confirm
+            // tools never carry (the bound entity is on the token entry).
+            AIFunction guarded = BuildGuardedFunction(descriptor, raw, confirmToPartnerPreview, confirmTokenStore, safetyLogger, confirmLogger);
             var wrapped = new TelemetryAIFunction(guarded, redactor, descriptor.Scope);
             allBuilder.Add(wrapped);
 
@@ -128,6 +153,32 @@ internal sealed class AiToolRegistry : IAiToolRegistry
     /// metadata bugs surface at boot with a clear remediation message instead of leaking
     /// into the chat-client pipeline as silent permissive behavior.
     /// </summary>
+    private static AIFunction BuildGuardedFunction(
+        AiToolDescriptor descriptor,
+        AIFunction raw,
+        IReadOnlyDictionary<(string Scope, string ConfirmName), string> confirmToPartnerPreview,
+        IConfirmationTokenStore confirmTokenStore,
+        ILogger<SafetyAIFunction> safetyLogger,
+        ILogger<AiConfirmFunction> confirmLogger)
+    {
+        if (descriptor.Kind != AiToolKind.Confirm)
+        {
+            return new SafetyAIFunction(raw, descriptor, safetyLogger);
+        }
+
+        if (!confirmToPartnerPreview.TryGetValue((descriptor.Scope, descriptor.Name), out var partnerPreviewName))
+        {
+            // Defensive: validation pass should have caught this, but a
+            // future change to ValidateDescriptorMetadata that drops the
+            // pairing check shouldn't silently produce a Confirm tool with
+            // no partner.
+            throw new InvalidOperationException(
+                $"Confirm tool '{descriptor.Scope}/{descriptor.Name}' has no registered WritePreview partner. " +
+                "Every Confirm tool must be referenced by exactly one WritePreview's ConfirmToolName within the same scope.");
+        }
+        return new AiConfirmFunction(raw, descriptor, partnerPreviewName, confirmTokenStore, confirmLogger);
+    }
+
     private static void ValidateDescriptorMetadata(IReadOnlyList<AiToolDescriptor> descriptors)
     {
         // Key by (scope, name) — the registry's true uniqueness constraint. Keying by
@@ -156,6 +207,55 @@ internal sealed class AiToolRegistry : IAiToolRegistry
             {
                 ValidateWritePreviewPair(descriptor, byScopedName);
             }
+        }
+
+        // Final pairing invariant: each Confirm tool must be referenced by
+        // EXACTLY ONE WritePreview's ConfirmToolName within its scope.
+        // Validation above ensures every WritePreview's ConfirmToolName
+        // resolves to a Confirm in the same scope, but it does NOT prevent
+        // two WritePreview descriptors from naming the same Confirm. Without
+        // this check, AiToolRegistry.Build's confirmToPartnerPreview
+        // ToDictionary would throw a generic "duplicate key" exception at
+        // startup with no actionable context. Catch it here with a precise
+        // remediation message.
+        var previewsByConfirm = descriptors
+            .Where(d => d.Kind == AiToolKind.WritePreview && d.ConfirmToolName is not null)
+            .GroupBy(d => (d.Scope, d.ConfirmToolName!))
+            .ToList();
+        foreach (var group in previewsByConfirm)
+        {
+            if (group.Count() > 1)
+            {
+                var competingPreviews = string.Join(", ", group.Select(d => $"'{d.Name}'"));
+                throw new InvalidOperationException(
+                    $"Multiple WritePreview tools in scope '{group.Key.Scope}' reference the same " +
+                    $"ConfirmToolName='{group.Key.Item2}': {competingPreviews}. " +
+                    "Each Confirm tool must be referenced by exactly one WritePreview within its scope.");
+            }
+        }
+
+        // Orphan-Confirm invariant: every Kind=Confirm descriptor must be
+        // referenced by exactly one WritePreview's ConfirmToolName within
+        // its scope. Without this pass, an orphan Confirm only fails later
+        // in BuildGuardedFunction AFTER the descriptor's factory has already
+        // been invoked — defeating the "fail fast on metadata before
+        // touching factories" contract this method exists to enforce.
+        // Materialize partner pairs as a HashSet keyed on (scope, confirmName)
+        // for O(1) lookup; previewsByConfirm groups are already de-duplicated
+        // (see above), so the set membership reflects "at least one reference".
+        var referencedConfirms = previewsByConfirm
+            .Select(g => (g.Key.Scope, ConfirmName: g.Key.Item2))
+            .ToHashSet();
+        var orphanConfirms = descriptors
+            .Where(d => d.Kind == AiToolKind.Confirm
+                        && !referencedConfirms.Contains((d.Scope, d.Name)))
+            .ToList();
+        if (orphanConfirms.Count > 0)
+        {
+            var orphans = string.Join(", ", orphanConfirms.Select(d => $"'{d.Scope}/{d.Name}'"));
+            throw new InvalidOperationException(
+                $"Orphan Confirm tool(s) found with no referencing WritePreview in the same scope: {orphans}. " +
+                "Every Confirm tool must be referenced by exactly one WritePreview's ConfirmToolName within its scope.");
         }
     }
 

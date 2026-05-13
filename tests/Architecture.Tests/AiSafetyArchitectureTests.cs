@@ -98,6 +98,27 @@ public class AiSafetyArchitectureTests
         // Exception type metadata (FullName only, never .Message)
         "ExceptionType",
         "ErrorType",
+        // Argument key from a closed allow-list (AiConfirmArgumentNames etc.).
+        // Never the argument *value* — that could carry PII; only the key
+        // name (e.g., "confirmation_token", "payload_hash") is logged.
+        "ArgName",
+        // Length-only stand-in for an attacker-controlled string (the raw
+        // payload_hash from the HTTP boundary). Logging only the length
+        // prevents log flooding / unsafe log content. Used by AiConfirmFunction
+        // when validating the presented payload_hash format.
+        "PayloadHashLength",
+        // Server-side payload-hash recomputation diagnostics (AiConfirmFunction
+        // re-canonicalizes the model-presented args at confirm time and
+        // compares to the model-presented hash; on mismatch we log only the
+        // bounded lengths of both inputs, NEVER the values themselves —
+        // presented is attacker-controlled, computed fingerprints user args).
+        "PresentedHashLength",
+        "ComputedHashLength",
+        // Partner WritePreview tool names — surfaced on a Confirm-tool binding
+        // mismatch so operators can spot cross-tool replay attempts. Never
+        // attacker-controlled (both names come from the registered tool set).
+        "ExpectedPreviewToolName",
+        "ActualPreviewToolName",
     };
 
     // Strip {{ and }} escape sequences (literal braces in LoggerMessage

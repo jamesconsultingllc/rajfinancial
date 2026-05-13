@@ -101,7 +101,9 @@ public sealed class ChatClientFactoryFunctionInvokerTests
             [registryDescriptor],
             new ServiceCollection().BuildServiceProvider(),
             Redactor(),
-            NullLogger<SafetyAIFunction>.Instance);
+            NullLogger<SafetyAIFunction>.Instance,
+            Moq.Mock.Of<RajFinancial.Api.Services.Ai.Safety.ConfirmTokens.IConfirmationTokenStore>(),
+            NullLogger<AiConfirmFunction>.Instance);
 
         var scripted = new ScriptedToolCallClient("probe");
         var options = Options();

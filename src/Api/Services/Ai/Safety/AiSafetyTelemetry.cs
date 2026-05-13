@@ -142,6 +142,49 @@ internal static class AiSafetyTelemetry
     internal const string InvariantPreviewConfirm = "preview_confirm";
     internal const string InvariantProviderCapability = "provider_capability";
 
+    /// <summary>
+    /// Activity-only tag identifying the dispatch outcome inside
+    /// <c>AiConfirmFunction</c>. The full set of values emitted by the
+    /// implementation:
+    /// <list type="bullet">
+    /// <item><description>Store-claim outcomes (one of the <c>ConfirmTokenClaimKind</c>
+    /// names): <c>Granted</c>, <c>AlreadyCompleted</c>, <c>NotFound</c>,
+    /// <c>CallerMismatch</c>, <c>HashMismatch</c>, <c>InFlight</c>,
+    /// <c>ExecutionIncomplete</c>, <c>Expired</c>.</description></item>
+    /// <item><description><c>"MissingArgument"</c> — pre-store rejection when the
+    /// caller-supplied <c>confirmation_token</c> or <c>payload_hash</c> arg is
+    /// missing or empty.</description></item>
+    /// <item><description><c>"MalformedPayloadHash"</c> — pre-store rejection when
+    /// <c>payload_hash</c> is present but not a valid SHA-256 lowercase hex string
+    /// (boundary format check before <c>ClaimAsync</c>).</description></item>
+    /// <item><description><c>"PayloadHashRecomputeMismatch"</c> — the model-presented
+    /// <c>payload_hash</c> did not equal the server-recomputed canonical hash of the
+    /// request args (round 6 binding-bypass defense).</description></item>
+    /// <item><description><c>"ToolBindingMismatch"</c> — a successfully-claimed token
+    /// was issued for a Confirm tool whose partner WritePreview differs from this
+    /// tool's partner WritePreview (cross-tool replay defense).</description></item>
+    /// </list>
+    /// All MissingArgument / MalformedPayloadHash / PayloadHashRecomputeMismatch /
+    /// ToolBindingMismatch / NotFound / CallerMismatch / HashMismatch outcomes are
+    /// funneled through the same anti-enum <c>WriteRequiresPreview</c> surface for
+    /// clients — only this activity tag distinguishes them for operators.
+    /// NEVER use as a metric label — the anti-enumeration policy on
+    /// <c>ConfirmTokenClaimResult</c> requires NotFound/CallerMismatch/HashMismatch
+    /// to surface IDENTICALLY at the HTTP boundary, and a metric label would
+    /// re-enable the enumeration vector through Prometheus or App Insights metric
+    /// queries. Operators can still distinguish via this activity-only tag during
+    /// incident triage where access to traces is already gated.
+    /// </summary>
+    internal const string TagConfirmOutcome = "confirm.outcome";
+
+    /// <summary>
+    /// Activity-only boolean tag indicating whether <c>AiConfirmFunction</c>
+    /// invoked the wrapped inner write tool during this claim. True on
+    /// <c>Granted</c>; false on every other outcome including the cache
+    /// replay of <c>AlreadyCompleted</c>.
+    /// </summary>
+    internal const string TagConfirmInnerInvoked = "confirm.inner_invoked";
+
     internal static readonly ActivitySource ActivitySource = AiToolTelemetry.ActivitySource;
 
     /// <summary>The AI-domain meter. Re-exposed (NOT re-declared) so callers don't import telemetry namespace directly.</summary>
