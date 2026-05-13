@@ -3,6 +3,7 @@ using System.Collections.Immutable;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
 using RajFinancial.Api.Services.Ai.Safety;
+using RajFinancial.Api.Services.Ai.Safety.ConfirmTokens;
 using RajFinancial.Api.Services.Ai.Telemetry;
 
 namespace RajFinancial.Api.Services.Ai.Tools;
@@ -46,12 +47,16 @@ internal sealed class AiToolRegistry : IAiToolRegistry
         IEnumerable<AiToolDescriptor> descriptors,
         IServiceProvider rootServices,
         IAiTelemetryRedactor redactor,
-        ILogger<SafetyAIFunction> safetyLogger)
+        ILogger<SafetyAIFunction> safetyLogger,
+        IConfirmationTokenStore confirmTokenStore,
+        ILogger<AiConfirmFunction> confirmLogger)
     {
         ArgumentNullException.ThrowIfNull(descriptors);
         ArgumentNullException.ThrowIfNull(rootServices);
         ArgumentNullException.ThrowIfNull(redactor);
         ArgumentNullException.ThrowIfNull(safetyLogger);
+        ArgumentNullException.ThrowIfNull(confirmTokenStore);
+        ArgumentNullException.ThrowIfNull(confirmLogger);
 
         // Materialize once so we can do cross-descriptor validation (write/confirm pairing)
         // before invoking any factory. Factories can have side effects (resolving services),
@@ -92,8 +97,18 @@ internal sealed class AiToolRegistry : IAiToolRegistry
             // Composition order locked by AGENTS.md observability rules: telemetry is the
             // OUTERMOST wrapper so safety-invariant rejections surface as tool invocations
             // with `error` outcomes in the AI tool metric. Inner-to-outer:
-            //   raw → SafetyAIFunction → TelemetryAIFunction
-            var guarded = new SafetyAIFunction(raw, descriptor, safetyLogger);
+            //   raw → SafetyAIFunction → TelemetryAIFunction  (Read / WritePreview / Diagnostic)
+            //   raw → AiConfirmFunction → TelemetryAIFunction (Confirm)
+            //
+            // Confirm tools take a sibling decorator (AiConfirmFunction) instead of
+            // SafetyAIFunction. SafetyAIFunction invokes the inner BEFORE running any
+            // safety invariant, which would defeat AC4/AC5 — Confirm execution MUST
+            // be gated by ClaimAsync first. SafetyAIFunction also reads
+            // AiSafetyClaimTypes.EntityIdArgument from the args dict, which Confirm
+            // tools never carry (the bound entity is on the token entry).
+            AIFunction guarded = descriptor.Kind == AiToolKind.Confirm
+                ? new AiConfirmFunction(raw, descriptor, confirmTokenStore, confirmLogger)
+                : new SafetyAIFunction(raw, descriptor, safetyLogger);
             var wrapped = new TelemetryAIFunction(guarded, redactor, descriptor.Scope);
             allBuilder.Add(wrapped);
 

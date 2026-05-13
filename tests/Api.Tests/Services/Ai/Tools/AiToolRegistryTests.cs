@@ -32,7 +32,7 @@ public class AiToolRegistryTests
     [Fact]
     public void Empty_descriptors_yields_empty_registry()
     {
-        var registry = new AiToolRegistry([], RootServices(), BuildRedactor(), BuildSafetyLogger());
+        var registry = new AiToolRegistry([], RootServices(), BuildRedactor(), BuildSafetyLogger(), Moq.Mock.Of<RajFinancial.Api.Services.Ai.Safety.ConfirmTokens.IConfirmationTokenStore>(), NullLogger<AiConfirmFunction>.Instance);
 
         registry.IsEmpty.Should().BeTrue();
         registry.Count.Should().Be(0);
@@ -47,7 +47,7 @@ public class AiToolRegistryTests
         var d2 = Diag(AiToolScopes.Diagnostics, "diag.echo", _ => MakeTool("diag.echo"));
         var d3 = Diag(AiToolScopes.Assets, "assets.summary", _ => MakeTool("assets.summary"));
 
-        var registry = new AiToolRegistry([d1, d2, d3], RootServices(), BuildRedactor(), BuildSafetyLogger());
+        var registry = new AiToolRegistry([d1, d2, d3], RootServices(), BuildRedactor(), BuildSafetyLogger(), Moq.Mock.Of<RajFinancial.Api.Services.Ai.Safety.ConfirmTokens.IConfirmationTokenStore>(), NullLogger<AiConfirmFunction>.Instance);
 
         registry.IsEmpty.Should().BeFalse();
         registry.Count.Should().Be(3);
@@ -60,7 +60,7 @@ public class AiToolRegistryTests
     public void Wraps_each_tool_in_TelemetryAIFunction()
     {
         var d = Diag(AiToolScopes.Diagnostics, "diag.ping", _ => MakeTool("diag.ping"));
-        var registry = new AiToolRegistry([d], RootServices(), BuildRedactor(), BuildSafetyLogger());
+        var registry = new AiToolRegistry([d], RootServices(), BuildRedactor(), BuildSafetyLogger(), Moq.Mock.Of<RajFinancial.Api.Services.Ai.Safety.ConfirmTokens.IConfirmationTokenStore>(), NullLogger<AiConfirmFunction>.Instance);
 
         registry.GetAll().Single().Should().BeOfType<TelemetryAIFunction>();
     }
@@ -71,7 +71,7 @@ public class AiToolRegistryTests
         var d1 = Diag(AiToolScopes.Diagnostics, "diag.ping", _ => MakeTool("diag.ping"));
         var d2 = Diag(AiToolScopes.Diagnostics, "diag.ping", _ => MakeTool("diag.ping"));
 
-        var act = () => new AiToolRegistry([d1, d2], RootServices(), BuildRedactor(), BuildSafetyLogger());
+        var act = () => new AiToolRegistry([d1, d2], RootServices(), BuildRedactor(), BuildSafetyLogger(), Moq.Mock.Of<RajFinancial.Api.Services.Ai.Safety.ConfirmTokens.IConfirmationTokenStore>(), NullLogger<AiConfirmFunction>.Instance);
 
         act.Should().Throw<InvalidOperationException>().WithMessage("*Duplicate AI tool registration*");
     }
@@ -82,7 +82,7 @@ public class AiToolRegistryTests
         var d1 = Diag(AiToolScopes.Diagnostics, "ping", _ => MakeTool("ping"));
         var d2 = Diag(AiToolScopes.Assets, "ping", _ => MakeTool("ping"));
 
-        var registry = new AiToolRegistry([d1, d2], RootServices(), BuildRedactor(), BuildSafetyLogger());
+        var registry = new AiToolRegistry([d1, d2], RootServices(), BuildRedactor(), BuildSafetyLogger(), Moq.Mock.Of<RajFinancial.Api.Services.Ai.Safety.ConfirmTokens.IConfirmationTokenStore>(), NullLogger<AiConfirmFunction>.Instance);
 
         registry.Count.Should().Be(2);
     }
@@ -92,7 +92,7 @@ public class AiToolRegistryTests
     {
         var d = Diag(AiToolScopes.Diagnostics, "diag.ping", _ => null!);
 
-        var act = () => new AiToolRegistry([d], RootServices(), BuildRedactor(), BuildSafetyLogger());
+        var act = () => new AiToolRegistry([d], RootServices(), BuildRedactor(), BuildSafetyLogger(), Moq.Mock.Of<RajFinancial.Api.Services.Ai.Safety.ConfirmTokens.IConfirmationTokenStore>(), NullLogger<AiConfirmFunction>.Instance);
 
         act.Should().Throw<InvalidOperationException>().WithMessage("*returned null*");
     }
@@ -102,7 +102,7 @@ public class AiToolRegistryTests
     {
         var d = Diag(AiToolScopes.Diagnostics, "diag.ping", _ => MakeTool("not_ping"));
 
-        var act = () => new AiToolRegistry([d], RootServices(), BuildRedactor(), BuildSafetyLogger());
+        var act = () => new AiToolRegistry([d], RootServices(), BuildRedactor(), BuildSafetyLogger(), Moq.Mock.Of<RajFinancial.Api.Services.Ai.Safety.ConfirmTokens.IConfirmationTokenStore>(), NullLogger<AiConfirmFunction>.Instance);
 
         act.Should().Throw<InvalidOperationException>()
             .WithMessage("*AIFunction.Name='not_ping'*registered as 'diag.ping'*");
@@ -117,7 +117,7 @@ public class AiToolRegistryTests
             "diag.ping",
             _ => { Interlocked.Increment(ref calls); return MakeTool("diag.ping"); });
 
-        var registry = new AiToolRegistry([d], RootServices(), BuildRedactor(), BuildSafetyLogger());
+        var registry = new AiToolRegistry([d], RootServices(), BuildRedactor(), BuildSafetyLogger(), Moq.Mock.Of<RajFinancial.Api.Services.Ai.Safety.ConfirmTokens.IConfirmationTokenStore>(), NullLogger<AiConfirmFunction>.Instance);
 
         // Multiple reads of the snapshot must not re-invoke the factory.
         _ = registry.GetAll();
@@ -130,7 +130,7 @@ public class AiToolRegistryTests
     public void Empty_or_whitespace_scope_throws()
     {
         var d = Diag(" ", "ping", _ => MakeTool("ping"));
-        var act2 = () => new AiToolRegistry([d], RootServices(), BuildRedactor(), BuildSafetyLogger());
+        var act2 = () => new AiToolRegistry([d], RootServices(), BuildRedactor(), BuildSafetyLogger(), Moq.Mock.Of<RajFinancial.Api.Services.Ai.Safety.ConfirmTokens.IConfirmationTokenStore>(), NullLogger<AiConfirmFunction>.Instance);
         act2.Should().Throw<ArgumentException>();
     }
 
@@ -138,7 +138,7 @@ public class AiToolRegistryTests
     public void GetByScope_with_unknown_scope_returns_empty()
     {
         var d = Diag(AiToolScopes.Diagnostics, "diag.ping", _ => MakeTool("diag.ping"));
-        var registry = new AiToolRegistry([d], RootServices(), BuildRedactor(), BuildSafetyLogger());
+        var registry = new AiToolRegistry([d], RootServices(), BuildRedactor(), BuildSafetyLogger(), Moq.Mock.Of<RajFinancial.Api.Services.Ai.Safety.ConfirmTokens.IConfirmationTokenStore>(), NullLogger<AiConfirmFunction>.Instance);
 
         registry.GetByScope("nonexistent").Should().BeEmpty();
     }
@@ -156,7 +156,7 @@ public class AiToolRegistryTests
     [Fact]
     public void GetModelVisibleTools_empty_registry_returns_empty()
     {
-        var registry = new AiToolRegistry([], RootServices(), BuildRedactor(), BuildSafetyLogger());
+        var registry = new AiToolRegistry([], RootServices(), BuildRedactor(), BuildSafetyLogger(), Moq.Mock.Of<RajFinancial.Api.Services.Ai.Safety.ConfirmTokens.IConfirmationTokenStore>(), NullLogger<AiConfirmFunction>.Instance);
 
         registry.GetModelVisibleTools().Should().BeEmpty();
     }
@@ -170,7 +170,7 @@ public class AiToolRegistryTests
         var confirm = Confirm(AiToolScopes.Assets, "asset.update.confirm", _ => MakeTool("asset.update.confirm"));
         var diag = Diag(AiToolScopes.Diagnostics, "diag.ping", _ => MakeTool("diag.ping"));
 
-        var registry = new AiToolRegistry([read, preview, confirm, diag], RootServices(), BuildRedactor(), BuildSafetyLogger());
+        var registry = new AiToolRegistry([read, preview, confirm, diag], RootServices(), BuildRedactor(), BuildSafetyLogger(), Moq.Mock.Of<RajFinancial.Api.Services.Ai.Safety.ConfirmTokens.IConfirmationTokenStore>(), NullLogger<AiConfirmFunction>.Instance);
 
         registry.GetModelVisibleTools().Select(t => t.Name).Should().Equal(
             "assets.list", "asset.update.preview", "diag.ping");
@@ -183,7 +183,7 @@ public class AiToolRegistryTests
             _ => MakeTool("asset.update.preview"));
         var confirm = Confirm(AiToolScopes.Assets, "asset.update.confirm", _ => MakeTool("asset.update.confirm"));
 
-        var registry = new AiToolRegistry([preview, confirm], RootServices(), BuildRedactor(), BuildSafetyLogger());
+        var registry = new AiToolRegistry([preview, confirm], RootServices(), BuildRedactor(), BuildSafetyLogger(), Moq.Mock.Of<RajFinancial.Api.Services.Ai.Safety.ConfirmTokens.IConfirmationTokenStore>(), NullLogger<AiConfirmFunction>.Instance);
 
         registry.GetAll().Should().HaveCount(2);
         registry.GetModelVisibleTools().Select(t => t.Name).Should().BeEquivalentTo("asset.update.preview");
@@ -194,7 +194,7 @@ public class AiToolRegistryTests
     public void GetModelVisibleTools_returns_TelemetryAIFunction_wrapped_instances()
     {
         var read = Read(AiToolScopes.Assets, "assets.list", _ => MakeTool("assets.list"));
-        var registry = new AiToolRegistry([read], RootServices(), BuildRedactor(), BuildSafetyLogger());
+        var registry = new AiToolRegistry([read], RootServices(), BuildRedactor(), BuildSafetyLogger(), Moq.Mock.Of<RajFinancial.Api.Services.Ai.Safety.ConfirmTokens.IConfirmationTokenStore>(), NullLogger<AiConfirmFunction>.Instance);
 
         registry.GetModelVisibleTools().Single().Should().BeOfType<TelemetryAIFunction>();
     }

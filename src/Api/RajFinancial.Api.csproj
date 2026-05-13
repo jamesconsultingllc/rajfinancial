@@ -11,6 +11,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="RajFinancial.Api.Tests" />
     <InternalsVisibleTo Include="RajFinancial.Architecture.Tests" />
+    <InternalsVisibleTo Include="DynamicProxyGenAssembly2" />
   </ItemGroup>
 
   <PropertyGroup>

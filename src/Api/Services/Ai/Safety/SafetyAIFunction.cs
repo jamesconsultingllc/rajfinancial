@@ -121,17 +121,14 @@ internal sealed partial class SafetyAIFunction : AIFunction
 
     private void EnforceEntityClaim(AIFunctionArguments arguments, ClaimsPrincipal principal, string callerSubjectHash)
     {
-        var requestedEntityId = ReadStringArgument(arguments, AiSafetyClaimTypes.EntityIdArgument);
+        var requestedEntityId = AiSafetyArgumentReader.ReadStringArgument(arguments, AiSafetyClaimTypes.EntityIdArgument);
         if (string.IsNullOrWhiteSpace(requestedEntityId))
         {
             RejectScope(callerSubjectHash, "missing_entity_id_argument");
+            return;
         }
 
-        var hasMatchingClaim = principal
-            .FindAll(AiSafetyClaimTypes.EntityId)
-            .Any(c => string.Equals(c.Value, requestedEntityId, StringComparison.Ordinal));
-
-        if (!hasMatchingClaim)
+        if (!EntityClaimMatcher.PrincipalHasMatchingEntityClaim(principal, requestedEntityId))
         {
             RejectScope(callerSubjectHash, "entity_claim_mismatch");
         }
@@ -171,38 +168,9 @@ internal sealed partial class SafetyAIFunction : AIFunction
         AiSafetyTelemetry.BypassAttempt.Add(1, tags);
     }
 
-    private AiRequestContext ResolveRequestContext(AIFunctionArguments arguments)
-    {
-        var services = arguments.Services
-            ?? throw new InvalidOperationException(
-                $"AIFunctionArguments.Services is null for tool '{_inner.Name}' " +
-                $"(scope='{_descriptor.Scope}'). ChatClientFactory's FunctionInvoker " +
-                "hook must populate it from the request scope. This usually " +
-                "means the tool was invoked outside the AI request pipeline.");
+    private AiRequestContext ResolveRequestContext(AIFunctionArguments arguments) =>
+        AiSafetyArgumentReader.ResolveRequestContext(arguments, _inner.Name, _descriptor.Scope);
 
-        var accessor = services.GetRequiredService<IAiRequestContextAccessor>();
-        return accessor.Current
-            ?? throw new InvalidOperationException(
-                $"IAiRequestContextAccessor.Current is null for tool '{_inner.Name}' " +
-                $"(scope='{_descriptor.Scope}'). Either AiRequestContextMiddleware " +
-                "didn't run before tool invocation, OR it ran but published a null " +
-                "snapshot because no authenticated principal was attached to the " +
-                "request (anonymous call, missing oid claim, etc.). Tool execution " +
-                "requires an authenticated AI request context.");
-    }
-
-    private static string? ReadStringArgument(AIFunctionArguments arguments, string key)
-    {
-        if (!arguments.TryGetValue(key, out var raw) || raw is null)
-        {
-            return null;
-        }
-
-        return raw switch
-        {
-            string s => s,
-            JsonElement je when je.ValueKind == JsonValueKind.String => je.GetString(),
-            _ => raw.ToString(),
-        };
-    }
+    private static string? ReadStringArgument(AIFunctionArguments arguments, string key) =>
+        AiSafetyArgumentReader.ReadStringArgument(arguments, key);
 }

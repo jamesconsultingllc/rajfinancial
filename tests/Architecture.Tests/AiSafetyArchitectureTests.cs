@@ -98,6 +98,10 @@ public class AiSafetyArchitectureTests
         // Exception type metadata (FullName only, never .Message)
         "ExceptionType",
         "ErrorType",
+        // Argument key from a closed allow-list (AiConfirmArgumentNames etc.).
+        // Never the argument *value* — that could carry PII; only the key
+        // name (e.g., "confirmation_token", "payload_hash") is logged.
+        "ArgName",
     };
 
     // Strip {{ and }} escape sequences (literal braces in LoggerMessage

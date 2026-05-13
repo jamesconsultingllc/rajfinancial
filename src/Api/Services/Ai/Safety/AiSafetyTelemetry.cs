@@ -142,6 +142,27 @@ internal static class AiSafetyTelemetry
     internal const string InvariantPreviewConfirm = "preview_confirm";
     internal const string InvariantProviderCapability = "provider_capability";
 
+    /// <summary>
+    /// Activity-only tag identifying the underlying <c>ConfirmTokenClaimKind</c>
+    /// (Granted, AlreadyCompleted, NotFound, CallerMismatch, HashMismatch,
+    /// InFlight, ExecutionIncomplete, Expired). NEVER use as a metric label —
+    /// the anti-enumeration policy on <c>ConfirmTokenClaimResult</c> requires
+    /// NotFound/CallerMismatch/HashMismatch to surface IDENTICALLY at the
+    /// HTTP boundary, and a metric label would re-enable the enumeration
+    /// vector through Prometheus or App Insights metric queries. Operators
+    /// can still distinguish via this activity-only tag during incident
+    /// triage where access to traces is already gated.
+    /// </summary>
+    internal const string TagConfirmOutcome = "confirm.outcome";
+
+    /// <summary>
+    /// Activity-only boolean tag indicating whether <c>AiConfirmFunction</c>
+    /// invoked the wrapped inner write tool during this claim. True on
+    /// <c>Granted</c>; false on every other outcome including the cache
+    /// replay of <c>AlreadyCompleted</c>.
+    /// </summary>
+    internal const string TagConfirmInnerInvoked = "confirm.inner_invoked";
+
     internal static readonly ActivitySource ActivitySource = AiToolTelemetry.ActivitySource;
 
     /// <summary>The AI-domain meter. Re-exposed (NOT re-declared) so callers don't import telemetry namespace directly.</summary>
