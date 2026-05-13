@@ -68,13 +68,6 @@ internal sealed partial class AiConfirmFunction : AIFunction
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
-    // SHA-256 lowercase hex = exactly 64 chars from [0-9a-f]. The issuer
-    // produces this format (PreviewPayloadCanonicalizer.Sha256Hex). Anything
-    // else from the boundary is rejected via the anti-enum surface BEFORE
-    // touching the store or logging the value verbatim — prevents log
-    // flooding / unsafe log content via an attacker-controlled string.
-    private const int PayloadHashLength = 64;
-
     private readonly AIFunction _inner;
     private readonly AiToolDescriptor _descriptor;
     private readonly IConfirmationTokenStore _store;
@@ -242,7 +235,13 @@ internal sealed partial class AiConfirmFunction : AIFunction
 
     private static bool IsValidPayloadHash(string value)
     {
-        if (value.Length != PayloadHashLength)
+        // SHA-256 lowercase hex = exactly 64 chars from [0-9a-f]. Shared
+        // contract owned by ConfirmPayloadHashRecomputer so the canonicalizer
+        // and the boundary validator can never drift apart. Anything else
+        // from the boundary is rejected via the anti-enum surface BEFORE
+        // touching the store or logging the value verbatim — prevents log
+        // flooding / unsafe log content via an attacker-controlled string.
+        if (value.Length != ConfirmPayloadHashRecomputer.HashHexLength)
         {
             return false;
         }

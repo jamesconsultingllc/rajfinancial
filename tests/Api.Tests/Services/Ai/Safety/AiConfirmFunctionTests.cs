@@ -103,9 +103,10 @@ public class AiConfirmFunctionTests
         var args = new AIFunctionArguments { Services = sp };
         if (token is not null) args[AiConfirmArgumentNames.ConfirmationToken] = token;
         // Default (hash == OmitHash sentinel): use the server-recomputable
-        // PayloadHash. Explicit null/whitespace: omit (used by missing-arg
-        // tests). Any other string: pass through verbatim (used by tampered/
-        // recompute-mismatch tests).
+        // PayloadHash. Explicit null: omit the arg entirely (drives the
+        // missing-arg anti-enum tests). Any other string — including empty
+        // or whitespace — is passed through verbatim so boundary-validation
+        // tests (IsValidPayloadHash) see the literal value the test supplied.
         if (ReferenceEquals(hash, OmitHash))
         {
             args[AiConfirmArgumentNames.PayloadHash] = PayloadHash;

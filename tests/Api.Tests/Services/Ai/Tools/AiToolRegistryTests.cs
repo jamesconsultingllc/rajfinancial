@@ -218,4 +218,23 @@ public class AiToolRegistryTests
         act.Should().Throw<InvalidOperationException>()
             .WithMessage("*Multiple WritePreview tools*asset.shared.confirm*asset.updateA.preview*asset.updateB.preview*");
     }
+
+    [Fact]
+    public void Constructor_throws_when_Confirm_tool_is_orphan_with_no_referencing_WritePreview()
+    {
+        // An orphan Confirm — registered but no WritePreview in the same scope
+        // names it via ConfirmToolName — must fail in ValidateDescriptorMetadata
+        // BEFORE any factory is invoked. Without the orphan check, the failure
+        // is deferred to BuildGuardedFunction at descriptor-iteration time,
+        // which happens AFTER raw factories have already been called and
+        // potentially produced side effects (resolving services, opening
+        // connections). Catch it up-front with an actionable message.
+        var orphanConfirm = Confirm(AiToolScopes.Assets, "asset.orphan.confirm",
+            _ => MakeTool("asset.orphan.confirm"));
+
+        Action act = () => new AiToolRegistry([orphanConfirm], RootServices(), BuildRedactor(), BuildSafetyLogger(), Moq.Mock.Of<RajFinancial.Api.Services.Ai.Safety.ConfirmTokens.IConfirmationTokenStore>(), NullLogger<AiConfirmFunction>.Instance);
+
+        act.Should().Throw<InvalidOperationException>()
+            .WithMessage("*Orphan Confirm tool*asset.orphan.confirm*");
+    }
 }

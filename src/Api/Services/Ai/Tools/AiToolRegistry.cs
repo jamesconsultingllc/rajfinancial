@@ -65,18 +65,13 @@ internal sealed class AiToolRegistry : IAiToolRegistry
 
         ValidateDescriptorMetadata(descriptorList);
 
-        // Build a Confirm-tool name → partner WritePreview tool name lookup.
-        // The validation pass above already guarantees every Confirm tool is
-        // referenced by exactly one WritePreview's ConfirmToolName, so this
-        // lookup is total for Kind=Confirm descriptors. AiConfirmFunction
-        // uses it to enforce that a redeemed token was issued for THIS
-        // confirm tool's partner (cross-tool replay defense).
         // Build (scope, confirmName) → partnerPreviewName lookup. Keying on
         // the composite tuple matches the registry's (scope, name) uniqueness
         // contract — keying on the confirm name alone would collide if two
         // scopes registered preview→confirm pairs that happened to share a
-        // confirm tool name. Validation already ensures every Confirm has
-        // exactly one referencing WritePreview within its own scope, so this
+        // confirm tool name. ValidateDescriptorMetadata above ensures every
+        // Confirm has exactly one referencing WritePreview within its own
+        // scope (orphan check + duplicate-reference check), so this
         // dictionary is total for every Confirm-kind descriptor.
         var confirmToPartnerPreview = descriptorList
             .Where(d => d.Kind == AiToolKind.WritePreview && d.ConfirmToolName is not null)
@@ -225,7 +220,8 @@ internal sealed class AiToolRegistry : IAiToolRegistry
         // remediation message.
         var previewsByConfirm = descriptors
             .Where(d => d.Kind == AiToolKind.WritePreview && d.ConfirmToolName is not null)
-            .GroupBy(d => (d.Scope, d.ConfirmToolName!));
+            .GroupBy(d => (d.Scope, d.ConfirmToolName!))
+            .ToList();
         foreach (var group in previewsByConfirm)
         {
             if (group.Count() > 1)
@@ -236,6 +232,30 @@ internal sealed class AiToolRegistry : IAiToolRegistry
                     $"ConfirmToolName='{group.Key.Item2}': {competingPreviews}. " +
                     "Each Confirm tool must be referenced by exactly one WritePreview within its scope.");
             }
+        }
+
+        // Orphan-Confirm invariant: every Kind=Confirm descriptor must be
+        // referenced by exactly one WritePreview's ConfirmToolName within
+        // its scope. Without this pass, an orphan Confirm only fails later
+        // in BuildGuardedFunction AFTER the descriptor's factory has already
+        // been invoked — defeating the "fail fast on metadata before
+        // touching factories" contract this method exists to enforce.
+        // Materialize partner pairs as a HashSet keyed on (scope, confirmName)
+        // for O(1) lookup; previewsByConfirm groups are already de-duplicated
+        // (see above), so the set membership reflects "at least one reference".
+        var referencedConfirms = previewsByConfirm
+            .Select(g => (g.Key.Scope, ConfirmName: g.Key.Item2))
+            .ToHashSet();
+        var orphanConfirms = descriptors
+            .Where(d => d.Kind == AiToolKind.Confirm
+                        && !referencedConfirms.Contains((d.Scope, d.Name)))
+            .ToList();
+        if (orphanConfirms.Count > 0)
+        {
+            var orphans = string.Join(", ", orphanConfirms.Select(d => $"'{d.Scope}/{d.Name}'"));
+            throw new InvalidOperationException(
+                $"Orphan Confirm tool(s) found with no referencing WritePreview in the same scope: {orphans}. " +
+                "Every Confirm tool must be referenced by exactly one WritePreview's ConfirmToolName within its scope.");
         }
     }
 
