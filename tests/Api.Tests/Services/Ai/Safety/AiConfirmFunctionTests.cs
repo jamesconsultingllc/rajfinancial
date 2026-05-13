@@ -706,4 +706,30 @@ public class AiConfirmFunctionTests
             s => s.AbandonAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()),
             Times.Never);
     }
+
+    [Fact]
+    public async Task ClaimAsync_Cancelled_BestEffortAbandonRunsBeforeRethrow()
+    {
+        // Round 12 finding: a cancellation during ClaimAsync could leave the
+        // row stuck InFlight if the store transitioned the row before being
+        // interrupted. AiConfirmFunction must best-effort Abandon (with an
+        // unbound CancellationToken) before rethrowing the OCE.
+        var fn = Build(out var store);
+        var cts = new CancellationTokenSource();
+        store.Setup(s => s.ClaimAsync(Token, CallerSubjectHash, PayloadHash, It.IsAny<CancellationToken>()))
+            .Callback(() => cts.Cancel())
+            .ThrowsAsync(new OperationCanceledException());
+        store.Setup(s => s.AbandonAsync(Token, CallerSubjectHash, It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask);
+
+        var sp = BuildScopeServices(PrincipalWithEntity(BoundEntityId));
+        Func<Task> act = () => fn.InvokeAsync(Args(sp), cts.Token).AsTask();
+
+        await act.Should().ThrowAsync<OperationCanceledException>();
+        // The abandon must run even though the request token is cancelled —
+        // the implementation must pass a non-cancelled token to AbandonAsync.
+        store.Verify(
+            s => s.AbandonAsync(Token, CallerSubjectHash, It.IsAny<CancellationToken>()),
+            Times.Once);
+    }
 }

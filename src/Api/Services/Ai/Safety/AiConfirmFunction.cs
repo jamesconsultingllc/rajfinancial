@@ -178,7 +178,26 @@ internal sealed partial class AiConfirmFunction : AIFunction
             return RejectPayloadHashRecomputeMismatch(activity, payloadHash.Length, computedHash.Length);
         }
 
-        var result = await _store.ClaimAsync(token, ctx.CallerSubjectHash, computedHash, cancellationToken).ConfigureAwait(false);
+        // Round 12 finding: if cancellation triggers during ClaimAsync (e.g.,
+        // HTTP request cancel/timeout) AFTER the store has transitioned the
+        // row to InFlight but BEFORE we receive the result, propagating the
+        // OperationCanceledException would leave the row stuck InFlight until
+        // TTL cleanup and break legitimate retries / idempotent replay. We
+        // best-effort Abandon (with CancellationToken.None so the abandon
+        // itself can't be re-cancelled) before rethrowing. AbandonAsync is a
+        // no-op when the row is not in InFlight, so it's safe to call
+        // unconditionally — covers both the "cancelled before transition"
+        // and "cancelled after transition" races.
+        ConfirmTokenClaimResult result;
+        try
+        {
+            result = await _store.ClaimAsync(token, ctx.CallerSubjectHash, computedHash, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            await AbandonQuietlyAsync(token, ctx.CallerSubjectHash).ConfigureAwait(false);
+            throw;
+        }
         activity?.SetTag(AiSafetyTelemetry.TagConfirmOutcome, result.Outcome.ToString());
 
         return result.Outcome switch
