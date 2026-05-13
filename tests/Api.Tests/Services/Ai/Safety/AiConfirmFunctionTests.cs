@@ -93,27 +93,22 @@ public class AiConfirmFunctionTests
         return sp;
     }
 
-    // Sentinel value used by Args() to indicate "omit the hash arg entirely"
-    // (vs the default behavior of populating it with the recomputed PayloadHash).
-    // Tests pass this explicitly when exercising the missing-arg arm.
-    private const string OmitHash = "__OMIT__";
-
-    private static AIFunctionArguments Args(IServiceProvider sp, string? token = Token, string? hash = OmitHash)
+    private static AIFunctionArguments Args(IServiceProvider sp, string? token = Token, string? hash = null, bool omitHash = false)
     {
         var args = new AIFunctionArguments { Services = sp };
         if (token is not null) args[AiConfirmArgumentNames.ConfirmationToken] = token;
-        // Default (hash == OmitHash sentinel): use the server-recomputable
-        // PayloadHash. Explicit null: omit the arg entirely (drives the
-        // missing-arg anti-enum tests). Any other string — including empty
-        // or whitespace — is passed through verbatim so boundary-validation
-        // tests (IsValidPayloadHash) see the literal value the test supplied.
-        if (ReferenceEquals(hash, OmitHash))
+        // Tri-state for the payload-hash arg:
+        //   1. omitHash == true: drop the arg entirely (drives the missing-arg
+        //      anti-enum tests).
+        //   2. hash != null: pass that literal verbatim (drives boundary
+        //      validation tests — empty, whitespace, malformed, etc.).
+        //   3. default (hash == null, omitHash == false): populate with the
+        //      server-recomputable PayloadHash (the common happy-path case).
+        // Using a bool flag for "omit" instead of a string sentinel avoids
+        // any string-interning ambiguity with a literal sentinel.
+        if (!omitHash)
         {
-            args[AiConfirmArgumentNames.PayloadHash] = PayloadHash;
-        }
-        else if (hash is not null)
-        {
-            args[AiConfirmArgumentNames.PayloadHash] = hash;
+            args[AiConfirmArgumentNames.PayloadHash] = hash ?? PayloadHash;
         }
         args["input"] = "hi";
         return args;
@@ -390,7 +385,7 @@ public class AiConfirmFunctionTests
     {
         var fn = Build(out _);
         var ex = await Assert.ThrowsAsync<AiSafetyInvariantViolationException>(
-            () => fn.InvokeAsync(Args(BuildScopeServices(), hash: null), CancellationToken.None).AsTask());
+            () => fn.InvokeAsync(Args(BuildScopeServices(), omitHash: true), CancellationToken.None).AsTask());
         ex.ErrorCode.Should().Be(AiSafetyErrorCodes.WriteRequiresPreview);
     }
 
