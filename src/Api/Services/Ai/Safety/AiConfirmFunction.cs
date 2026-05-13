@@ -206,16 +206,20 @@ internal sealed partial class AiConfirmFunction : AIFunction
     }
 
     /// <summary>
-    /// Re-canonicalizes the model-presented arguments (excluding the two
-    /// security keys <see cref="AiConfirmArgumentNames.ConfirmationToken"/>
-    /// and <see cref="AiConfirmArgumentNames.PayloadHash"/>) and returns
-    /// the server-side SHA-256 hex matching the issuer's hashing scheme
-    /// (<see cref="PreviewPayloadCanonicalizer.Sha256Hex"/>). The result is
-    /// the authoritative hash passed to the store — the client-supplied
-    /// <c>payload_hash</c> is treated as an echo for the model's own
-    /// bookkeeping, never as authorization input. Implementation lives in
-    /// <see cref="ConfirmPayloadHashRecomputer"/> to keep this class's type
-    /// fan-out (S1200) under the 30-dependency cap.
+    /// Anti-enumeration rejection for the payload-hash recompute mismatch
+    /// path: the model-presented <c>payload_hash</c> arg did not equal the
+    /// hash the server re-derived from the canonicalized request arguments
+    /// (excluding the two security keys
+    /// <see cref="AiConfirmArgumentNames.ConfirmationToken"/> and
+    /// <see cref="AiConfirmArgumentNames.PayloadHash"/>). The actual
+    /// re-canonicalization lives in
+    /// <see cref="ConfirmPayloadHashRecomputer.ComputeCanonicalHash"/>,
+    /// which is invoked from <see cref="InvokeCoreAsync"/> before this
+    /// method is called; this method only emits the AC8 bypass-attempt
+    /// telemetry, the operator log (with hash <em>lengths</em>, never the
+    /// hash values themselves), and throws the same anti-enum exception
+    /// type/code/message as NotFound / CallerMismatch / HashMismatch so
+    /// the four reject paths are indistinguishable at the boundary.
     /// </summary>
     private object? RejectPayloadHashRecomputeMismatch(Activity? activity, int presentedLength, int computedLength)
     {
@@ -513,15 +517,21 @@ internal sealed partial class AiConfirmFunction : AIFunction
             AntiEnumMessage(_inner.Name));
     }
 
-    private object? ThrowAntiEnum(ConfirmTokenClaimKind outcome, AiRequestContext ctx, string presentedHash)
+    private object? ThrowAntiEnum(ConfirmTokenClaimKind outcome, AiRequestContext ctx, string hash)
     {
         var tags = BuildAntiEnumTags();
         AiSafetyTelemetry.PreviewRequired.Add(1, tags);
         AiSafetyTelemetry.BypassAttempt.Add(1, tags);
-        // presentedHash is format-validated (64 lowercase hex chars) before
-        // we reach the store, so it's bounded; still log only its length to
-        // keep the log line size constant regardless of issuer changes.
-        LogClaimRejected(outcome.ToString(), _inner.Name, ctx.CallerSubjectHash, presentedHash.Length);
+        // `hash` is the SERVER-RECOMPUTED canonical hash (call sites pass
+        // the recomputed value because that's what was passed to ClaimAsync
+        // and is what the store keyed on). The presented hash never reaches
+        // this method — round 6 made the recomputed value the authoritative
+        // input. Both have the same bounded format (64 lowercase hex chars),
+        // so length logging is safe and constant-size regardless of which
+        // is in scope. Logging only the length avoids leaking either a
+        // user-args fingerprint (recomputed) or attacker-controlled input
+        // (presented) into operator logs.
+        LogClaimRejected(outcome.ToString(), _inner.Name, ctx.CallerSubjectHash, hash.Length);
         throw new AiSafetyInvariantViolationException(
             AiSafetyErrorCodes.WriteRequiresPreview,
             AntiEnumMessage(_inner.Name));

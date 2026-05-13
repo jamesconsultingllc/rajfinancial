@@ -11,16 +11,16 @@
   <ItemGroup>
     <InternalsVisibleTo Include="RajFinancial.Api.Tests" />
     <InternalsVisibleTo Include="RajFinancial.Architecture.Tests" />
-  </ItemGroup>
-
-  <!--
-    Castle DynamicProxy (used transitively by Moq to create mock proxies for
-    internal types referenced by Api.Tests) needs internals visibility into
-    this assembly. Limit to Debug so deployed Release artifacts don't carry
-    the friend-assembly grant — narrowing the surface area of internals
-    visibility in production binaries.
-  -->
-  <ItemGroup Condition="'$(Configuration)' == 'Debug'">
+    <!--
+      Castle DynamicProxy (used transitively by Moq to create mock proxies for
+      internal types referenced by Api.Tests) needs internals visibility into
+      this assembly. Kept unconditional because CI runs the test step in
+      Release configuration (see .github/workflows/azure-functions.yml), so
+      a Debug-only condition would break Moq-based unit tests in CI. The
+      grant is metadata-only (no runtime code, no exposed types beyond what
+      InternalsVisibleTo already permits to RajFinancial.Api.Tests) and
+      DynamicProxyGenAssembly2 is the well-known Castle proxy assembly name.
+    -->
     <InternalsVisibleTo Include="DynamicProxyGenAssembly2" />
   </ItemGroup>
 
