@@ -197,7 +197,12 @@ internal sealed partial class AiConfirmFunction : AIFunction
         {
             try
             {
-                await _store.AbandonAsync(token, ctx.CallerSubjectHash, ct).ConfigureAwait(false);
+                // Use CancellationToken.None for the rollback so a client-aborted
+                // or timed-out request still gets a best-effort Abandon (otherwise
+                // the row sits InFlight until TTL cleanup, forcing the next claim
+                // to surface ConfirmInFlight). The original cancellation has
+                // already taken effect on the inner tool invocation above.
+                await _store.AbandonAsync(token, ctx.CallerSubjectHash, CancellationToken.None).ConfigureAwait(false);
             }
             catch (Exception abandonEx)
             {
@@ -238,7 +243,7 @@ internal sealed partial class AiConfirmFunction : AIFunction
     /// </summary>
     private void EnsureEntityOwnership(AiRequestContext ctx, ConfirmationTokenEntry entry)
     {
-        if (entry.EntityId is null)
+        if (string.IsNullOrWhiteSpace(entry.EntityId))
         {
             return;
         }

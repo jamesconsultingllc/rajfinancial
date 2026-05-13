@@ -271,17 +271,17 @@ public class AiConfirmFunctionTests
     [Fact]
     public async Task NotFound_CallerMismatch_HashMismatch_Have_Identical_Code_And_Message()
     {
-        AiSafetyInvariantViolationException MakeAndCatch(ConfirmTokenClaimResult outcome)
+        async Task<AiSafetyInvariantViolationException> MakeAndCatchAsync(ConfirmTokenClaimResult outcome)
         {
             var fn = Build(out var store);
             store.Setup(s => s.ClaimAsync(Token, CallerSubjectHash, PayloadHash, It.IsAny<CancellationToken>()))
                  .ReturnsAsync(outcome);
-            return Assert.ThrowsAsync<AiSafetyInvariantViolationException>(
-                () => fn.InvokeAsync(Args(BuildScopeServices()), CancellationToken.None).AsTask()).Result;
+            return await Assert.ThrowsAsync<AiSafetyInvariantViolationException>(
+                () => fn.InvokeAsync(Args(BuildScopeServices()), CancellationToken.None).AsTask());
         }
-        var a = MakeAndCatch(ConfirmTokenClaimResult.NotFound());
-        var b = MakeAndCatch(ConfirmTokenClaimResult.CallerMismatch());
-        var c = MakeAndCatch(ConfirmTokenClaimResult.HashMismatch());
+        var a = await MakeAndCatchAsync(ConfirmTokenClaimResult.NotFound());
+        var b = await MakeAndCatchAsync(ConfirmTokenClaimResult.CallerMismatch());
+        var c = await MakeAndCatchAsync(ConfirmTokenClaimResult.HashMismatch());
 
         a.ErrorCode.Should().Be(b.ErrorCode).And.Be(c.ErrorCode).And.Be(AiSafetyErrorCodes.WriteRequiresPreview);
         a.Message.Should().Be(b.Message).And.Be(c.Message);

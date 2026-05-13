@@ -143,9 +143,15 @@ internal static class AiSafetyTelemetry
     internal const string InvariantProviderCapability = "provider_capability";
 
     /// <summary>
-    /// Activity-only tag identifying the underlying <c>ConfirmTokenClaimKind</c>
-    /// (Granted, AlreadyCompleted, NotFound, CallerMismatch, HashMismatch,
-    /// InFlight, ExecutionIncomplete, Expired). NEVER use as a metric label —
+    /// Activity-only tag identifying the dispatch outcome inside
+    /// <c>AiConfirmFunction</c>. Normally one of the <c>ConfirmTokenClaimKind</c>
+    /// names (Granted, AlreadyCompleted, NotFound, CallerMismatch, HashMismatch,
+    /// InFlight, ExecutionIncomplete, Expired). May also be set to
+    /// <c>"MissingArgument"</c> on the pre-store rejection path when the
+    /// caller-supplied <c>confirmation_token</c> or <c>payload_hash</c> argument
+    /// is missing or empty (the store is never reached in that case, so no
+    /// claim-kind value exists; the request is funneled through the anti-enum
+    /// WriteRequiresPreview surface for clients). NEVER use as a metric label —
     /// the anti-enumeration policy on <c>ConfirmTokenClaimResult</c> requires
     /// NotFound/CallerMismatch/HashMismatch to surface IDENTICALLY at the
     /// HTTP boundary, and a metric label would re-enable the enumeration

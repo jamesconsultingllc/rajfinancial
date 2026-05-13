@@ -59,6 +59,16 @@ internal sealed partial class ConfirmationTokenIssuer : IConfirmationTokenIssuer
         var payloadType = previewDescriptor.PreviewPayloadType!;
         var confirmToolName = previewDescriptor.ConfirmToolName!;
 
+        // Normalize empty/whitespace entityId to null so storage represents
+        // "no bound entity" with a single canonical value. AiConfirmFunction's
+        // re-check treats whitespace as unbound too — keeping both sides
+        // aligned prevents an empty-string entityId from sneaking through
+        // and forcing a confirm-time entity-recheck against a meaningless id.
+        if (string.IsNullOrWhiteSpace(entityId))
+        {
+            entityId = null;
+        }
+
         if (rawPayload is null)
         {
             throw new InvalidOperationException(
