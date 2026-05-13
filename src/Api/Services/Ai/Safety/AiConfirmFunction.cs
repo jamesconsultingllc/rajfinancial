@@ -213,7 +213,26 @@ internal sealed partial class AiConfirmFunction : AIFunction
         }
 
         var resultJson = JsonSerializer.Serialize(innerResult, JsonOptions);
-        await _store.CompleteAsync(token, ctx.CallerSubjectHash, resultJson, ct).ConfigureAwait(false);
+        try
+        {
+            // Use CancellationToken.None for completion persistence: the inner
+            // write already succeeded, so the durable Completed transition is
+            // critical for idempotent replay. A client-aborted or timed-out
+            // request that cancels here would leave the row InFlight forever
+            // (TTL cleanup eventually clears it, but every replay in between
+            // surfaces ConfirmInFlight/ExecutionIncomplete to the user even
+            // though the write actually applied).
+            await _store.CompleteAsync(token, ctx.CallerSubjectHash, resultJson, CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception completeEx)
+        {
+            // Operator-visible: the write applied but we couldn't durably
+            // record completion. Cleanup sweep will eventually clear the
+            // InFlight row via TTL; until then replays surface InFlight or
+            // ExecutionIncomplete. Returning the inner result still gives
+            // the caller a useful response for this invocation.
+            LogCompleteFailed(completeEx, _inner.Name, completeEx.GetType().FullName ?? "unknown");
+        }
         return innerResult;
     }
 

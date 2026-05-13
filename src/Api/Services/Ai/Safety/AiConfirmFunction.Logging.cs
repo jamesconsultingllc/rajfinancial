@@ -63,4 +63,10 @@ internal sealed partial class AiConfirmFunction
         Level = LogLevel.Warning,
         Message = "Confirm tool {ToolName} invoked with missing or empty argument {ArgName}")]
     private partial void LogMissingArgument(string toolName, string argName);
+
+    [LoggerMessage(
+        EventId = 8129,
+        Level = LogLevel.Error,
+        Message = "Confirm token CompleteAsync failed for tool {ToolName}; inner write applied but row stays InFlight until TTL cleanup ({ExceptionType})")]
+    private partial void LogCompleteFailed(Exception ex, string toolName, string exceptionType);
 }
