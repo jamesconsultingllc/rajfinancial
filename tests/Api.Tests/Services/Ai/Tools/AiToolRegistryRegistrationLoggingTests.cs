@@ -43,8 +43,21 @@ public class AiToolRegistryRegistrationLoggingTests
                 HmacPrefixLength = 12,
             }));
 
-    private static (CapturingLogger<AiToolRegistry> Logger, CapturingMeterListener Meter) Capture()
-        => (new CapturingLogger<AiToolRegistry>(), new CapturingMeterListener());
+    /// <summary>
+    /// Test fixture for one scenario: pairs a <see cref="CapturingLogger{T}"/>
+    /// with a <see cref="CapturingMeterListener"/>. Implements
+    /// <see cref="IDisposable"/> so the test's <c>using var</c> always disposes
+    /// the underlying <see cref="MeterListener"/> — without disposal, listeners
+    /// remain active process-wide and observe measurements from later tests in
+    /// the shared "AiToolTelemetry" collection (Meter is global state).
+    /// </summary>
+    private sealed class CaptureScope : IDisposable
+    {
+        public CapturingLogger<AiToolRegistry> Logger { get; } = new();
+        public CapturingMeterListener Meter { get; } = new();
+
+        public void Dispose() => Meter.Dispose();
+    }
 
     private static void AssertViolation(
         CapturingMeterListener meter,
@@ -54,27 +67,29 @@ public class AiToolRegistryRegistrationLoggingTests
         string toolScope,
         string toolName)
     {
-        var counter = meter.Counters.SingleOrDefault(c => c.Name == CounterName);
-        counter.Should().NotBe(default((string, long, IReadOnlyList<KeyValuePair<string, object?>>)),
-            $"counter '{CounterName}' must be incremented for error_type={errorType}");
+        var counters = meter.Counters.Where(c =>
+            c.Name == CounterName
+            && c.Tags.Any(t => t.Key == AiSafetyTelemetry.TagErrorType && (string?)t.Value == errorType)
+            && c.Tags.Any(t => t.Key == AiSafetyTelemetry.TagToolName && (string?)t.Value == toolName))
+            .ToList();
+        counters.Should().ContainSingle(
+            $"counter '{CounterName}' must be incremented exactly once for error_type={errorType} tool_name={toolName}");
+        var counter = counters[0];
         counter.Value.Should().Be(1);
         counter.Tags.Should().ContainEquivalentOf(
             new KeyValuePair<string, object?>(AiSafetyTelemetry.TagSafetyInvariant, safetyInvariant));
         counter.Tags.Should().ContainEquivalentOf(
-            new KeyValuePair<string, object?>(AiSafetyTelemetry.TagErrorType, errorType));
-        counter.Tags.Should().ContainEquivalentOf(
             new KeyValuePair<string, object?>(AiSafetyTelemetry.TagToolScope, toolScope));
-        counter.Tags.Should().ContainEquivalentOf(
-            new KeyValuePair<string, object?>(AiSafetyTelemetry.TagToolName, toolName));
 
-        var entry = logger.Entries.SingleOrDefault(e => e.EventId.Id == 8140);
+        var entry = logger.Entries.SingleOrDefault(e =>
+            e.EventId.Id == 8140
+            && e.Message.Contains(errorType, StringComparison.Ordinal)
+            && e.Message.Contains(toolName, StringComparison.Ordinal));
         entry.Should().NotBe(default((LogLevel, EventId, string)),
-            $"log EventId 8140 must be emitted for error_type={errorType}");
+            $"log EventId 8140 must be emitted for error_type={errorType} tool_name={toolName}");
         entry.Level.Should().Be(LogLevel.Warning);
         entry.Message.Should().Contain(safetyInvariant);
-        entry.Message.Should().Contain(errorType);
         entry.Message.Should().Contain(toolScope);
-        entry.Message.Should().Contain(toolName);
     }
 
     private static AiToolRegistry Build(
@@ -92,7 +107,9 @@ public class AiToolRegistryRegistrationLoggingTests
     [Fact]
     public void Duplicate_registration_logs_and_counts()
     {
-        var (logger, meter) = Capture();
+        using var scope = new CaptureScope();
+        var logger = scope.Logger;
+        var meter = scope.Meter;
         var d1 = new AiToolDescriptor(
             AiToolScopes.Diagnostics, "dup", _ => MakeTool("dup"),
             AiToolKind.Diagnostic, EntityScopeRequirement.None);
@@ -115,7 +132,9 @@ public class AiToolRegistryRegistrationLoggingTests
     [Fact]
     public void Kind_Unknown_logs_and_counts()
     {
-        var (logger, meter) = Capture();
+        using var scope = new CaptureScope();
+        var logger = scope.Logger;
+        var meter = scope.Meter;
         var d = new AiToolDescriptor(
             AiToolScopes.Diagnostics, "x", _ => MakeTool("x"),
             AiToolKind.Unknown, EntityScopeRequirement.None);
@@ -133,7 +152,9 @@ public class AiToolRegistryRegistrationLoggingTests
     [Fact]
     public void EntityScope_Unknown_logs_and_counts()
     {
-        var (logger, meter) = Capture();
+        using var scope = new CaptureScope();
+        var logger = scope.Logger;
+        var meter = scope.Meter;
         var d = new AiToolDescriptor(
             AiToolScopes.Diagnostics, "x", _ => MakeTool("x"),
             AiToolKind.Read, EntityScopeRequirement.Unknown);
@@ -151,7 +172,9 @@ public class AiToolRegistryRegistrationLoggingTests
     [Fact]
     public void EntityScope_None_on_non_diagnostic_logs_and_counts()
     {
-        var (logger, meter) = Capture();
+        using var scope = new CaptureScope();
+        var logger = scope.Logger;
+        var meter = scope.Meter;
         var d = new AiToolDescriptor(
             AiToolScopes.Diagnostics, "x", _ => MakeTool("x"),
             AiToolKind.Read, EntityScopeRequirement.None);
@@ -169,7 +192,9 @@ public class AiToolRegistryRegistrationLoggingTests
     [Fact]
     public void WritePreview_missing_ConfirmName_logs_and_counts()
     {
-        var (logger, meter) = Capture();
+        using var scope = new CaptureScope();
+        var logger = scope.Logger;
+        var meter = scope.Meter;
         var d = new AiToolDescriptor(
             "domain", "w", _ => MakeTool("w"),
             AiToolKind.WritePreview, EntityScopeRequirement.RequiresEntityClaim,
@@ -188,7 +213,9 @@ public class AiToolRegistryRegistrationLoggingTests
     [Fact]
     public void WritePreview_missing_PayloadType_logs_and_counts()
     {
-        var (logger, meter) = Capture();
+        using var scope = new CaptureScope();
+        var logger = scope.Logger;
+        var meter = scope.Meter;
         var d = new AiToolDescriptor(
             "domain", "w", _ => MakeTool("w"),
             AiToolKind.WritePreview, EntityScopeRequirement.RequiresEntityClaim,
@@ -207,7 +234,9 @@ public class AiToolRegistryRegistrationLoggingTests
     [Fact]
     public void ConfirmName_on_non_WritePreview_logs_and_counts()
     {
-        var (logger, meter) = Capture();
+        using var scope = new CaptureScope();
+        var logger = scope.Logger;
+        var meter = scope.Meter;
         var d = new AiToolDescriptor(
             AiToolScopes.Diagnostics, "x", _ => MakeTool("x"),
             AiToolKind.Diagnostic, EntityScopeRequirement.None,
@@ -226,7 +255,9 @@ public class AiToolRegistryRegistrationLoggingTests
     [Fact]
     public void PayloadType_on_non_WritePreview_logs_and_counts()
     {
-        var (logger, meter) = Capture();
+        using var scope = new CaptureScope();
+        var logger = scope.Logger;
+        var meter = scope.Meter;
         var d = new AiToolDescriptor(
             AiToolScopes.Diagnostics, "x", _ => MakeTool("x"),
             AiToolKind.Diagnostic, EntityScopeRequirement.None,
@@ -245,7 +276,9 @@ public class AiToolRegistryRegistrationLoggingTests
     [Fact]
     public void Confirm_not_registered_logs_and_counts()
     {
-        var (logger, meter) = Capture();
+        using var scope = new CaptureScope();
+        var logger = scope.Logger;
+        var meter = scope.Meter;
         var preview = new AiToolDescriptor(
             "domain", "wp", _ => MakeTool("wp"),
             AiToolKind.WritePreview, EntityScopeRequirement.RequiresEntityClaim,
@@ -264,7 +297,9 @@ public class AiToolRegistryRegistrationLoggingTests
     [Fact]
     public void Referenced_tool_kind_mismatch_logs_and_counts()
     {
-        var (logger, meter) = Capture();
+        using var scope = new CaptureScope();
+        var logger = scope.Logger;
+        var meter = scope.Meter;
         var preview = new AiToolDescriptor(
             "domain", "wp", _ => MakeTool("wp"),
             AiToolKind.WritePreview, EntityScopeRequirement.RequiresEntityClaim,
@@ -287,7 +322,9 @@ public class AiToolRegistryRegistrationLoggingTests
     [Fact]
     public void Confirm_scope_mismatch_logs_and_counts()
     {
-        var (logger, meter) = Capture();
+        using var scope = new CaptureScope();
+        var logger = scope.Logger;
+        var meter = scope.Meter;
         var preview = new AiToolDescriptor(
             "domain", "wp", _ => MakeTool("wp"),
             AiToolKind.WritePreview, EntityScopeRequirement.RequiresEntityClaim,
@@ -309,7 +346,9 @@ public class AiToolRegistryRegistrationLoggingTests
     [Fact]
     public void Confirm_double_referenced_logs_and_counts()
     {
-        var (logger, meter) = Capture();
+        using var scope = new CaptureScope();
+        var logger = scope.Logger;
+        var meter = scope.Meter;
         var p1 = new AiToolDescriptor(
             "domain", "wp1", _ => MakeTool("wp1"),
             AiToolKind.WritePreview, EntityScopeRequirement.RequiresEntityClaim,
@@ -325,36 +364,55 @@ public class AiToolRegistryRegistrationLoggingTests
         FluentActions.Invoking(() => Build(logger, p1, p2, partner))
             .Should().Throw<InvalidOperationException>();
 
+        // Per-violator semantics: one log+counter event for EACH competing
+        // WritePreview tool (wp1 and wp2), then a single aggregate throw.
         AssertViolation(
             meter, logger,
             AiSafetyTelemetry.InvariantRegistrationPairing,
             AiSafetyTelemetry.ErrorTypeConfirmDoubleReferenced,
-            "domain", "c");
+            "domain", "wp1");
+        AssertViolation(
+            meter, logger,
+            AiSafetyTelemetry.InvariantRegistrationPairing,
+            AiSafetyTelemetry.ErrorTypeConfirmDoubleReferenced,
+            "domain", "wp2");
     }
 
     [Fact]
     public void Orphan_confirm_logs_and_counts()
     {
-        var (logger, meter) = Capture();
-        // Confirm with no WritePreview referencing it.
-        var orphan = new AiToolDescriptor(
-            "domain", "c", _ => MakeTool("c"),
+        using var scope = new CaptureScope();
+        var logger = scope.Logger;
+        var meter = scope.Meter;
+        // Two orphan Confirms — verify per-orphan emit.
+        var o1 = new AiToolDescriptor(
+            "domain", "c1", _ => MakeTool("c1"),
+            AiToolKind.Confirm, EntityScopeRequirement.RequiresEntityClaim);
+        var o2 = new AiToolDescriptor(
+            "domain", "c2", _ => MakeTool("c2"),
             AiToolKind.Confirm, EntityScopeRequirement.RequiresEntityClaim);
 
-        FluentActions.Invoking(() => Build(logger, orphan))
+        FluentActions.Invoking(() => Build(logger, o1, o2))
             .Should().Throw<InvalidOperationException>();
 
         AssertViolation(
             meter, logger,
             AiSafetyTelemetry.InvariantRegistrationPairing,
             AiSafetyTelemetry.ErrorTypeOrphanConfirm,
-            "domain", "c");
+            "domain", "c1");
+        AssertViolation(
+            meter, logger,
+            AiSafetyTelemetry.InvariantRegistrationPairing,
+            AiSafetyTelemetry.ErrorTypeOrphanConfirm,
+            "domain", "c2");
     }
 
     [Fact]
     public void Valid_registry_emits_no_violation_log_or_counter()
     {
-        var (logger, meter) = Capture();
+        using var scope = new CaptureScope();
+        var logger = scope.Logger;
+        var meter = scope.Meter;
         var d = new AiToolDescriptor(
             AiToolScopes.Diagnostics, "ok", _ => MakeTool("ok"),
             AiToolKind.Diagnostic, EntityScopeRequirement.None);

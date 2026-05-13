@@ -1,7 +1,6 @@
 using System.Collections.Frozen;
 using System.Collections.Immutable;
 using System.Diagnostics;
-using System.Diagnostics.Metrics;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
 using RajFinancial.Api.Services.Ai.Safety;
@@ -232,34 +231,59 @@ internal sealed partial class AiToolRegistry : IAiToolRegistry
             .Where(d => d.Kind == AiToolKind.WritePreview && d.ConfirmToolName is not null)
             .GroupBy(d => (d.Scope, d.ConfirmToolName!))
             .ToList();
-        foreach (var group in previewsByConfirm)
+        EnsureNoDoubleReferencedConfirms(previewsByConfirm);
+        EnsureNoOrphanConfirms(descriptors, previewsByConfirm);
+    }
+
+    /// <summary>
+    /// AC8 cat 5 sub-check: rejects multiple WritePreview descriptors that
+    /// reference the same Confirm tool within a scope. Emits one telemetry
+    /// event per offending WritePreview before throwing a single aggregate
+    /// <see cref="InvalidOperationException"/>.
+    /// </summary>
+    private void EnsureNoDoubleReferencedConfirms(
+        IReadOnlyList<IGrouping<(string Scope, string), AiToolDescriptor>> previewsByConfirm)
+    {
+        var doubleReferenced = previewsByConfirm.Where(g => g.Count() > 1).ToList();
+        if (doubleReferenced.Count == 0)
         {
-            if (group.Count() > 1)
+            return;
+        }
+        foreach (var group in doubleReferenced)
+        {
+            foreach (var preview in group)
             {
-                var competingPreviews = string.Join(", ", group.Select(d => $"'{d.Name}'"));
-                // Emit one log/counter per competing WritePreview so dashboards
-                // reflect each conflicting registration; throw on the first
-                // group (existing fail-fast behavior preserved by LogAndThrow).
-                LogRegistrationViolationAndThrow(
+                RecordRegistrationViolation(
                     AiSafetyTelemetry.InvariantRegistrationPairing,
                     AiSafetyTelemetry.ErrorTypeConfirmDoubleReferenced,
-                    group.Key.Scope,
-                    group.Key.Item2!,
-                    $"Multiple WritePreview tools in scope '{group.Key.Scope}' reference the same " +
-                    $"ConfirmToolName='{group.Key.Item2}': {competingPreviews}. " +
-                    "Each Confirm tool must be referenced by exactly one WritePreview within its scope.");
+                    preview.Scope,
+                    preview.Name);
             }
         }
+        var first = doubleReferenced[0];
+        var competingPreviews = string.Join(", ", first.Select(d => $"'{d.Name}'"));
+        throw new InvalidOperationException(
+            $"Multiple WritePreview tools in scope '{first.Key.Scope}' reference the same " +
+            $"ConfirmToolName='{first.Key.Item2}': {competingPreviews}. " +
+            "Each Confirm tool must be referenced by exactly one WritePreview within its scope.");
+    }
 
-        // Orphan-Confirm invariant: every Kind=Confirm descriptor must be
-        // referenced by exactly one WritePreview's ConfirmToolName within
-        // its scope. Without this pass, an orphan Confirm only fails later
-        // in BuildGuardedFunction AFTER the descriptor's factory has already
-        // been invoked — defeating the "fail fast on metadata before
-        // touching factories" contract this method exists to enforce.
+    /// <summary>
+    /// AC8 cat 5 sub-check: rejects Kind=Confirm descriptors that no
+    /// WritePreview references inside the same scope. Emits one telemetry
+    /// event per orphan Confirm before throwing a single aggregate
+    /// <see cref="InvalidOperationException"/>. Failing here keeps the
+    /// "fail fast on metadata before touching factories" contract — without
+    /// this pass an orphan Confirm would only surface later in
+    /// <c>BuildGuardedFunction</c> AFTER the descriptor's factory has run.
+    /// </summary>
+    private void EnsureNoOrphanConfirms(
+        IReadOnlyList<AiToolDescriptor> descriptors,
+        IReadOnlyList<IGrouping<(string Scope, string), AiToolDescriptor>> previewsByConfirm)
+    {
         // Materialize partner pairs as a HashSet keyed on (scope, confirmName)
-        // for O(1) lookup; previewsByConfirm groups are already de-duplicated
-        // (see above), so the set membership reflects "at least one reference".
+        // for O(1) lookup; previewsByConfirm groups are already de-duplicated,
+        // so set membership reflects "at least one reference".
         var referencedConfirms = previewsByConfirm
             .Select(g => (g.Key.Scope, ConfirmName: g.Key.Item2))
             .ToHashSet();
@@ -267,20 +291,22 @@ internal sealed partial class AiToolRegistry : IAiToolRegistry
             .Where(d => d.Kind == AiToolKind.Confirm
                         && !referencedConfirms.Contains((d.Scope, d.Name)))
             .ToList();
-        if (orphanConfirms.Count > 0)
+        if (orphanConfirms.Count == 0)
         {
-            // Emit one log/counter per orphan Confirm — see "double-referenced"
-            // loop above for the same per-violation alerting rationale.
-            var orphans = string.Join(", ", orphanConfirms.Select(d => $"'{d.Scope}/{d.Name}'"));
-            var first = orphanConfirms[0];
-            LogRegistrationViolationAndThrow(
+            return;
+        }
+        foreach (var orphan in orphanConfirms)
+        {
+            RecordRegistrationViolation(
                 AiSafetyTelemetry.InvariantRegistrationPairing,
                 AiSafetyTelemetry.ErrorTypeOrphanConfirm,
-                first.Scope,
-                first.Name,
-                $"Orphan Confirm tool(s) found with no referencing WritePreview in the same scope: {orphans}. " +
-                "Every Confirm tool must be referenced by exactly one WritePreview's ConfirmToolName within its scope.");
+                orphan.Scope,
+                orphan.Name);
         }
+        var orphans = string.Join(", ", orphanConfirms.Select(d => $"'{d.Scope}/{d.Name}'"));
+        throw new InvalidOperationException(
+            $"Orphan Confirm tool(s) found with no referencing WritePreview in the same scope: {orphans}. " +
+            "Every Confirm tool must be referenced by exactly one WritePreview's ConfirmToolName within its scope.");
     }
 
     private void ValidateSingleDescriptor(AiToolDescriptor descriptor)
@@ -460,6 +486,23 @@ internal sealed partial class AiToolRegistry : IAiToolRegistry
         string toolName,
         string detail)
     {
+        RecordRegistrationViolation(safetyInvariant, errorType, toolScope, toolName);
+        throw new InvalidOperationException(detail);
+    }
+
+    /// <summary>
+    /// AC8 cat 5: emit one structured Warning log + one
+    /// <c>ai.safety.registration_violation.count</c> increment WITHOUT throwing.
+    /// Used by aggregate validators (double-referenced Confirm, orphan Confirm)
+    /// that need to emit one observable event per offending tool before failing
+    /// the boot with a single aggregate <see cref="InvalidOperationException"/>.
+    /// </summary>
+    private void RecordRegistrationViolation(
+        string safetyInvariant,
+        string errorType,
+        string toolScope,
+        string toolName)
+    {
         var tags = new TagList
         {
             { AiSafetyTelemetry.TagSafetyInvariant, safetyInvariant },
@@ -469,6 +512,5 @@ internal sealed partial class AiToolRegistry : IAiToolRegistry
         };
         AiSafetyTelemetry.RegistrationViolation.Add(1, tags);
         LogRegistrationViolation(safetyInvariant, errorType, toolScope, toolName);
-        throw new InvalidOperationException(detail);
     }
 }
