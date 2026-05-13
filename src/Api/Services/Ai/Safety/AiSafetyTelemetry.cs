@@ -36,6 +36,7 @@ namespace RajFinancial.Api.Services.Ai.Safety;
 ///   <item><c>8116</c> ConfirmTokenCleanupPageCapReached (PR-C, defensive page cap hit)</item>
 ///   <item><c>8117</c> ConfirmTokenCleanupBatchFailed (PR-C R8, per-batch best-effort swallow)</item>
 ///   <item><c>8118</c> ConfirmTokenIssued (PR-D1, info; emitted by <c>ConfirmationTokenIssuer</c>)</item>
+///   <item><c>8140</c> RegistrationViolation (AC8 cat 5; emitted by <c>AiToolRegistry</c> validation)</item>
 /// </list>
 /// </para>
 /// <para>
@@ -142,6 +143,28 @@ internal static class AiSafetyTelemetry
     internal const string InvariantPreviewConfirm = "preview_confirm";
     internal const string InvariantProviderCapability = "provider_capability";
 
+    // PR-F (AB#661 cat 5): registration-time invariant taxonomy. Locked names —
+    // alerts/dashboards filter on safety.invariant + error.type. Keep values
+    // stable across releases.
+    internal const string InvariantRegistrationUniqueness = "registration_uniqueness";
+    internal const string InvariantRegistrationMetadata = "registration_metadata";
+    internal const string InvariantRegistrationPairing = "preview_confirm_pairing";
+
+    // PR-F: closed set of error.type values emitted by AiToolRegistry validation.
+    internal const string ErrorTypeDuplicateRegistration = "duplicate_registration";
+    internal const string ErrorTypeKindUnknown = "kind_unknown";
+    internal const string ErrorTypeEntityScopeUnknown = "entity_scope_unknown";
+    internal const string ErrorTypeEntityScopeNoneOnNonDiagnostic = "entity_scope_none_on_non_diagnostic";
+    internal const string ErrorTypeWritePreviewMissingConfirmName = "write_preview_missing_confirm_name";
+    internal const string ErrorTypeWritePreviewMissingPayloadType = "write_preview_missing_payload_type";
+    internal const string ErrorTypeConfirmNameOnNonWritePreview = "confirm_name_on_non_write_preview";
+    internal const string ErrorTypePayloadTypeOnNonWritePreview = "payload_type_on_non_write_preview";
+    internal const string ErrorTypeConfirmNotRegistered = "confirm_not_registered";
+    internal const string ErrorTypeReferencedKindMismatch = "referenced_kind_mismatch";
+    internal const string ErrorTypeConfirmScopeMismatch = "confirm_scope_mismatch";
+    internal const string ErrorTypeConfirmDoubleReferenced = "confirm_double_referenced";
+    internal const string ErrorTypeOrphanConfirm = "orphan_confirm";
+
     /// <summary>
     /// Activity-only tag identifying the dispatch outcome inside
     /// <c>AiConfirmFunction</c>. The full set of values emitted by the
@@ -238,6 +261,20 @@ internal static class AiSafetyTelemetry
     internal static readonly Counter<long> ConfirmCleanupBatchFailed =
         Meter.CreateCounter<long>("ai.safety.confirm_cleanup.batch_failed.count",
             description: "Best-effort cleanup batches that failed and were skipped so the remaining batches/pages could continue (PR-C).");
+
+    /// <summary>
+    /// PR-F (AB#661 cat 5): per-violation counter emitted by
+    /// <c>AiToolRegistry</c> during startup metadata validation. Tags:
+    /// <see cref="TagSafetyInvariant"/>, <see cref="TagErrorType"/>,
+    /// <see cref="TagToolScope"/>, <see cref="TagToolName"/>. Each violation
+    /// also throws <see cref="InvalidOperationException"/> (preserving the
+    /// existing fail-fast startup contract); the counter exists so abuse
+    /// detection / ops dashboards can trend misconfiguration without parsing
+    /// unhandled-exception text from the host log.
+    /// </summary>
+    internal static readonly Counter<long> RegistrationViolation =
+        Meter.CreateCounter<long>("ai.safety.registration_violation.count",
+            description: "AI tool registry invariant violations detected at startup (AC8 cat 5).");
 
     internal static void RecordConfirmCleanupDuration(double elapsedMs) =>
         ConfirmCleanupDuration.Record(elapsedMs);

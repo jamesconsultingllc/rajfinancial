@@ -98,6 +98,9 @@ public class AiSafetyArchitectureTests
         // Exception type metadata (FullName only, never .Message)
         "ExceptionType",
         "ErrorType",
+        // AC8 safety-invariant taxonomy (closed-set values defined in
+        // AiSafetyTelemetry.Invariant* constants).
+        "SafetyInvariant",
         // Argument key from a closed allow-list (AiConfirmArgumentNames etc.).
         // Never the argument *value* — that could carry PII; only the key
         // name (e.g., "confirmation_token", "payload_hash") is logged.

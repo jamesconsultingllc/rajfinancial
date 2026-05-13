@@ -39,7 +39,8 @@ public class AiToolRegistryCompositionTests
             Redactor(),
             NullLogger<SafetyAIFunction>.Instance,
             Mock.Of<IConfirmationTokenStore>(),
-            NullLogger<AiConfirmFunction>.Instance);
+            NullLogger<AiConfirmFunction>.Instance,
+            NullLogger<AiToolRegistry>.Instance);
 
     [Fact]
     public void Read_tool_is_wrapped_raw_SafetyAIFunction_TelemetryAIFunction()

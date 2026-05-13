@@ -1,5 +1,6 @@
 using System.Collections.Frozen;
 using System.Collections.Immutable;
+using System.Diagnostics;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
 using RajFinancial.Api.Services.Ai.Safety;
@@ -37,11 +38,12 @@ namespace RajFinancial.Api.Services.Ai.Tools;
 /// </list>
 /// </para>
 /// </remarks>
-internal sealed class AiToolRegistry : IAiToolRegistry
+internal sealed partial class AiToolRegistry : IAiToolRegistry
 {
     private readonly ImmutableArray<AIFunction> _all;
     private readonly ImmutableArray<AIFunction> _modelVisible;
     private readonly FrozenDictionary<string, ImmutableArray<AIFunction>> _byScope;
+    private readonly ILogger<AiToolRegistry> _registryLogger;
 
     public AiToolRegistry(
         IEnumerable<AiToolDescriptor> descriptors,
@@ -49,7 +51,8 @@ internal sealed class AiToolRegistry : IAiToolRegistry
         IAiTelemetryRedactor redactor,
         ILogger<SafetyAIFunction> safetyLogger,
         IConfirmationTokenStore confirmTokenStore,
-        ILogger<AiConfirmFunction> confirmLogger)
+        ILogger<AiConfirmFunction> confirmLogger,
+        ILogger<AiToolRegistry> registryLogger)
     {
         ArgumentNullException.ThrowIfNull(descriptors);
         ArgumentNullException.ThrowIfNull(rootServices);
@@ -57,6 +60,8 @@ internal sealed class AiToolRegistry : IAiToolRegistry
         ArgumentNullException.ThrowIfNull(safetyLogger);
         ArgumentNullException.ThrowIfNull(confirmTokenStore);
         ArgumentNullException.ThrowIfNull(confirmLogger);
+        ArgumentNullException.ThrowIfNull(registryLogger);
+        _registryLogger = registryLogger;
 
         // Materialize once so we can do cross-descriptor validation (write/confirm pairing)
         // before invoking any factory. Factories can have side effects (resolving services),
@@ -179,7 +184,7 @@ internal sealed class AiToolRegistry : IAiToolRegistry
         return new AiConfirmFunction(raw, descriptor, partnerPreviewName, confirmTokenStore, confirmLogger);
     }
 
-    private static void ValidateDescriptorMetadata(IReadOnlyList<AiToolDescriptor> descriptors)
+    private void ValidateDescriptorMetadata(IReadOnlyList<AiToolDescriptor> descriptors)
     {
         // Key by (scope, name) — the registry's true uniqueness constraint. Keying by
         // Name alone would silently pair a WritePreview against a Confirm tool in a
@@ -196,7 +201,11 @@ internal sealed class AiToolRegistry : IAiToolRegistry
             // "expected Kind=Confirm") because TryAdd would silently keep the first one.
             if (!byScopedName.TryAdd((descriptor.Scope, descriptor.Name), descriptor))
             {
-                throw new InvalidOperationException(
+                LogRegistrationViolationAndThrow(
+                    AiSafetyTelemetry.InvariantRegistrationUniqueness,
+                    AiSafetyTelemetry.ErrorTypeDuplicateRegistration,
+                    descriptor.Scope,
+                    descriptor.Name,
                     $"Duplicate AI tool registration: scope='{descriptor.Scope}', name='{descriptor.Name}'.");
             }
         }
@@ -222,27 +231,59 @@ internal sealed class AiToolRegistry : IAiToolRegistry
             .Where(d => d.Kind == AiToolKind.WritePreview && d.ConfirmToolName is not null)
             .GroupBy(d => (d.Scope, d.ConfirmToolName!))
             .ToList();
-        foreach (var group in previewsByConfirm)
+        EnsureNoDoubleReferencedConfirms(previewsByConfirm);
+        EnsureNoOrphanConfirms(descriptors, previewsByConfirm);
+    }
+
+    /// <summary>
+    /// AC8 cat 5 sub-check: rejects multiple WritePreview descriptors that
+    /// reference the same Confirm tool within a scope. Emits one telemetry
+    /// event per offending WritePreview before throwing a single aggregate
+    /// <see cref="InvalidOperationException"/>.
+    /// </summary>
+    private void EnsureNoDoubleReferencedConfirms(
+        IReadOnlyList<IGrouping<(string Scope, string), AiToolDescriptor>> previewsByConfirm)
+    {
+        var doubleReferenced = previewsByConfirm.Where(g => g.Count() > 1).ToList();
+        if (doubleReferenced.Count == 0)
         {
-            if (group.Count() > 1)
+            return;
+        }
+        foreach (var group in doubleReferenced)
+        {
+            foreach (var preview in group)
             {
-                var competingPreviews = string.Join(", ", group.Select(d => $"'{d.Name}'"));
-                throw new InvalidOperationException(
-                    $"Multiple WritePreview tools in scope '{group.Key.Scope}' reference the same " +
-                    $"ConfirmToolName='{group.Key.Item2}': {competingPreviews}. " +
-                    "Each Confirm tool must be referenced by exactly one WritePreview within its scope.");
+                RecordRegistrationViolation(
+                    AiSafetyTelemetry.InvariantRegistrationPairing,
+                    AiSafetyTelemetry.ErrorTypeConfirmDoubleReferenced,
+                    preview.Scope,
+                    preview.Name);
             }
         }
+        var first = doubleReferenced[0];
+        var competingPreviews = string.Join(", ", first.Select(d => $"'{d.Name}'"));
+        throw new InvalidOperationException(
+            $"Multiple WritePreview tools in scope '{first.Key.Scope}' reference the same " +
+            $"ConfirmToolName='{first.Key.Item2}': {competingPreviews}. " +
+            "Each Confirm tool must be referenced by exactly one WritePreview within its scope.");
+    }
 
-        // Orphan-Confirm invariant: every Kind=Confirm descriptor must be
-        // referenced by exactly one WritePreview's ConfirmToolName within
-        // its scope. Without this pass, an orphan Confirm only fails later
-        // in BuildGuardedFunction AFTER the descriptor's factory has already
-        // been invoked — defeating the "fail fast on metadata before
-        // touching factories" contract this method exists to enforce.
+    /// <summary>
+    /// AC8 cat 5 sub-check: rejects Kind=Confirm descriptors that no
+    /// WritePreview references inside the same scope. Emits one telemetry
+    /// event per orphan Confirm before throwing a single aggregate
+    /// <see cref="InvalidOperationException"/>. Failing here keeps the
+    /// "fail fast on metadata before touching factories" contract — without
+    /// this pass an orphan Confirm would only surface later in
+    /// <c>BuildGuardedFunction</c> AFTER the descriptor's factory has run.
+    /// </summary>
+    private void EnsureNoOrphanConfirms(
+        IReadOnlyList<AiToolDescriptor> descriptors,
+        IReadOnlyList<IGrouping<(string Scope, string), AiToolDescriptor>> previewsByConfirm)
+    {
         // Materialize partner pairs as a HashSet keyed on (scope, confirmName)
-        // for O(1) lookup; previewsByConfirm groups are already de-duplicated
-        // (see above), so the set membership reflects "at least one reference".
+        // for O(1) lookup; previewsByConfirm groups are already de-duplicated,
+        // so set membership reflects "at least one reference".
         var referencedConfirms = previewsByConfirm
             .Select(g => (g.Key.Scope, ConfirmName: g.Key.Item2))
             .ToHashSet();
@@ -250,16 +291,25 @@ internal sealed class AiToolRegistry : IAiToolRegistry
             .Where(d => d.Kind == AiToolKind.Confirm
                         && !referencedConfirms.Contains((d.Scope, d.Name)))
             .ToList();
-        if (orphanConfirms.Count > 0)
+        if (orphanConfirms.Count == 0)
         {
-            var orphans = string.Join(", ", orphanConfirms.Select(d => $"'{d.Scope}/{d.Name}'"));
-            throw new InvalidOperationException(
-                $"Orphan Confirm tool(s) found with no referencing WritePreview in the same scope: {orphans}. " +
-                "Every Confirm tool must be referenced by exactly one WritePreview's ConfirmToolName within its scope.");
+            return;
         }
+        foreach (var orphan in orphanConfirms)
+        {
+            RecordRegistrationViolation(
+                AiSafetyTelemetry.InvariantRegistrationPairing,
+                AiSafetyTelemetry.ErrorTypeOrphanConfirm,
+                orphan.Scope,
+                orphan.Name);
+        }
+        var orphans = string.Join(", ", orphanConfirms.Select(d => $"'{d.Scope}/{d.Name}'"));
+        throw new InvalidOperationException(
+            $"Orphan Confirm tool(s) found with no referencing WritePreview in the same scope: {orphans}. " +
+            "Every Confirm tool must be referenced by exactly one WritePreview's ConfirmToolName within its scope.");
     }
 
-    private static void ValidateSingleDescriptor(AiToolDescriptor descriptor)
+    private void ValidateSingleDescriptor(AiToolDescriptor descriptor)
     {
         // Validate the most basic invariants FIRST so error messages point at
         // the root cause. Kind/Scope/pairing validation below assumes Name and
@@ -271,7 +321,11 @@ internal sealed class AiToolRegistry : IAiToolRegistry
 
         if (descriptor.Kind == AiToolKind.Unknown)
         {
-            throw new InvalidOperationException(
+            LogRegistrationViolationAndThrow(
+                AiSafetyTelemetry.InvariantRegistrationMetadata,
+                AiSafetyTelemetry.ErrorTypeKindUnknown,
+                descriptor.Scope,
+                descriptor.Name,
                 $"AI tool '{descriptor.Name}' has Kind=Unknown. Set Kind explicitly to one of " +
                 $"{nameof(AiToolKind.Read)}, {nameof(AiToolKind.WritePreview)}, " +
                 $"{nameof(AiToolKind.Confirm)}, or {nameof(AiToolKind.Diagnostic)}.");
@@ -279,7 +333,11 @@ internal sealed class AiToolRegistry : IAiToolRegistry
 
         if (descriptor.EntityScope == EntityScopeRequirement.Unknown)
         {
-            throw new InvalidOperationException(
+            LogRegistrationViolationAndThrow(
+                AiSafetyTelemetry.InvariantRegistrationMetadata,
+                AiSafetyTelemetry.ErrorTypeEntityScopeUnknown,
+                descriptor.Scope,
+                descriptor.Name,
                 $"AI tool '{descriptor.Name}' has EntityScope=Unknown. Set EntityScope explicitly to one of " +
                 $"{nameof(EntityScopeRequirement.None)} (Diagnostic only), " +
                 $"{nameof(EntityScopeRequirement.RequiresEntityClaim)}, or " +
@@ -289,7 +347,11 @@ internal sealed class AiToolRegistry : IAiToolRegistry
         if (descriptor.EntityScope == EntityScopeRequirement.None
             && descriptor.Kind != AiToolKind.Diagnostic)
         {
-            throw new InvalidOperationException(
+            LogRegistrationViolationAndThrow(
+                AiSafetyTelemetry.InvariantEntityScope,
+                AiSafetyTelemetry.ErrorTypeEntityScopeNoneOnNonDiagnostic,
+                descriptor.Scope,
+                descriptor.Name,
                 $"AI tool '{descriptor.Name}' has EntityScope=None but Kind={descriptor.Kind}. " +
                 $"EntityScope=None is permitted only for Kind=Diagnostic.");
         }
@@ -297,19 +359,27 @@ internal sealed class AiToolRegistry : IAiToolRegistry
         ValidateKindSpecificMetadata(descriptor);
     }
 
-    private static void ValidateKindSpecificMetadata(AiToolDescriptor descriptor)
+    private void ValidateKindSpecificMetadata(AiToolDescriptor descriptor)
     {
         if (descriptor.Kind == AiToolKind.WritePreview)
         {
             if (string.IsNullOrWhiteSpace(descriptor.ConfirmToolName))
             {
-                throw new InvalidOperationException(
+                LogRegistrationViolationAndThrow(
+                    AiSafetyTelemetry.InvariantRegistrationPairing,
+                    AiSafetyTelemetry.ErrorTypeWritePreviewMissingConfirmName,
+                    descriptor.Scope,
+                    descriptor.Name,
                     $"AI tool '{descriptor.Name}' is Kind=WritePreview but has no ConfirmToolName. " +
                     $"WritePreview tools must declare a partner Confirm tool.");
             }
             if (descriptor.PreviewPayloadType is null)
             {
-                throw new InvalidOperationException(
+                LogRegistrationViolationAndThrow(
+                    AiSafetyTelemetry.InvariantRegistrationPairing,
+                    AiSafetyTelemetry.ErrorTypeWritePreviewMissingPayloadType,
+                    descriptor.Scope,
+                    descriptor.Name,
                     $"AI tool '{descriptor.Name}' is Kind=WritePreview but has no PreviewPayloadType. " +
                     $"WritePreview tools must declare the structured payload type returned in the preview.");
             }
@@ -318,19 +388,27 @@ internal sealed class AiToolRegistry : IAiToolRegistry
 
         if (descriptor.ConfirmToolName is not null)
         {
-            throw new InvalidOperationException(
+            LogRegistrationViolationAndThrow(
+                AiSafetyTelemetry.InvariantRegistrationPairing,
+                AiSafetyTelemetry.ErrorTypeConfirmNameOnNonWritePreview,
+                descriptor.Scope,
+                descriptor.Name,
                 $"AI tool '{descriptor.Name}' has Kind={descriptor.Kind} but specifies ConfirmToolName. " +
                 $"ConfirmToolName is only valid on Kind=WritePreview.");
         }
         if (descriptor.PreviewPayloadType is not null)
         {
-            throw new InvalidOperationException(
+            LogRegistrationViolationAndThrow(
+                AiSafetyTelemetry.InvariantRegistrationPairing,
+                AiSafetyTelemetry.ErrorTypePayloadTypeOnNonWritePreview,
+                descriptor.Scope,
+                descriptor.Name,
                 $"AI tool '{descriptor.Name}' has Kind={descriptor.Kind} but specifies PreviewPayloadType. " +
                 $"PreviewPayloadType is only valid on Kind=WritePreview.");
         }
     }
 
-    private static void ValidateWritePreviewPair(
+    private void ValidateWritePreviewPair(
         AiToolDescriptor descriptor,
         IReadOnlyDictionary<(string Scope, string Name), AiToolDescriptor> byScopedName)
     {
@@ -339,15 +417,23 @@ internal sealed class AiToolRegistry : IAiToolRegistry
         // name and pair-resolution silently picks the wrong one.
         if (!byScopedName.TryGetValue((descriptor.Scope, descriptor.ConfirmToolName!), out var confirmDescriptor))
         {
-            throw new InvalidOperationException(
+            LogRegistrationViolationAndThrow(
+                AiSafetyTelemetry.InvariantRegistrationPairing,
+                AiSafetyTelemetry.ErrorTypeConfirmNotRegistered,
+                descriptor.Scope,
+                descriptor.Name,
                 $"AI tool '{descriptor.Name}' (Scope='{descriptor.Scope}', Kind=WritePreview) references " +
                 $"ConfirmToolName='{descriptor.ConfirmToolName}', but no tool by that name is registered " +
                 $"in the same scope. Confirm tools must be registered in the same scope as their WritePreview partner.");
         }
 
-        if (confirmDescriptor.Kind != AiToolKind.Confirm)
+        if (confirmDescriptor!.Kind != AiToolKind.Confirm)
         {
-            throw new InvalidOperationException(
+            LogRegistrationViolationAndThrow(
+                AiSafetyTelemetry.InvariantRegistrationPairing,
+                AiSafetyTelemetry.ErrorTypeReferencedKindMismatch,
+                descriptor.Scope,
+                descriptor.Name,
                 $"AI tool '{descriptor.Name}' (Kind=WritePreview) references ConfirmToolName='{descriptor.ConfirmToolName}', " +
                 $"but that tool has Kind={confirmDescriptor.Kind} (expected Kind=Confirm).");
         }
@@ -358,7 +444,11 @@ internal sealed class AiToolRegistry : IAiToolRegistry
         // entity-scope check. Fail fast at registry build with an actionable message.
         if (confirmDescriptor.EntityScope != descriptor.EntityScope)
         {
-            throw new InvalidOperationException(
+            LogRegistrationViolationAndThrow(
+                AiSafetyTelemetry.InvariantEntityScope,
+                AiSafetyTelemetry.ErrorTypeConfirmScopeMismatch,
+                descriptor.Scope,
+                descriptor.Name,
                 $"AI tool '{descriptor.Name}' (Kind=WritePreview, EntityScope={descriptor.EntityScope}) references " +
                 $"ConfirmToolName='{descriptor.ConfirmToolName}', but that tool has " +
                 $"EntityScope={confirmDescriptor.EntityScope}. Confirm tools MUST declare the same EntityScope " +
@@ -378,5 +468,49 @@ internal sealed class AiToolRegistry : IAiToolRegistry
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(scope);
         return _byScope.TryGetValue(scope, out var list) ? list : ImmutableArray<AIFunction>.Empty;
+    }
+
+    /// <summary>
+    /// AC8 cat 5: emit one structured Warning log + one
+    /// <c>ai.safety.registration_violation.count</c> increment for a registry
+    /// metadata-validation failure, then throw <see cref="InvalidOperationException"/>
+    /// with the human-readable detail message. Preserves the existing fail-fast
+    /// boot contract while making the violation observable from
+    /// metrics/dashboards/alerts without parsing the host's unhandled-exception text.
+    /// </summary>
+    [System.Diagnostics.CodeAnalysis.DoesNotReturn]
+    private void LogRegistrationViolationAndThrow(
+        string safetyInvariant,
+        string errorType,
+        string toolScope,
+        string toolName,
+        string detail)
+    {
+        RecordRegistrationViolation(safetyInvariant, errorType, toolScope, toolName);
+        throw new InvalidOperationException(detail);
+    }
+
+    /// <summary>
+    /// AC8 cat 5: emit one structured Warning log + one
+    /// <c>ai.safety.registration_violation.count</c> increment WITHOUT throwing.
+    /// Used by aggregate validators (double-referenced Confirm, orphan Confirm)
+    /// that need to emit one observable event per offending tool before failing
+    /// the boot with a single aggregate <see cref="InvalidOperationException"/>.
+    /// </summary>
+    private void RecordRegistrationViolation(
+        string safetyInvariant,
+        string errorType,
+        string toolScope,
+        string toolName)
+    {
+        var tags = new TagList
+        {
+            { AiSafetyTelemetry.TagSafetyInvariant, safetyInvariant },
+            { AiSafetyTelemetry.TagErrorType, errorType },
+            { AiSafetyTelemetry.TagToolScope, toolScope },
+            { AiSafetyTelemetry.TagToolName, toolName },
+        };
+        AiSafetyTelemetry.RegistrationViolation.Add(1, tags);
+        LogRegistrationViolation(safetyInvariant, errorType, toolScope, toolName);
     }
 }

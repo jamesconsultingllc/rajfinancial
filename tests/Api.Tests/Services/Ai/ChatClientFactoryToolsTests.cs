@@ -103,7 +103,8 @@ public class ChatClientFactoryToolsTests
             Redactor(),
             NullLogger<SafetyAIFunction>.Instance,
             Moq.Mock.Of<RajFinancial.Api.Services.Ai.Safety.ConfirmTokens.IConfirmationTokenStore>(),
-            NullLogger<AiConfirmFunction>.Instance);
+            NullLogger<AiConfirmFunction>.Instance,
+            NullLogger<AiToolRegistry>.Instance);
 
         var options = Options();
         var factory = new ChatClientFactory(
