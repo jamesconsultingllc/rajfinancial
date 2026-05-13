@@ -198,4 +198,24 @@ public class AiToolRegistryTests
 
         registry.GetModelVisibleTools().Single().Should().BeOfType<TelemetryAIFunction>();
     }
+
+    [Fact]
+    public void Constructor_throws_when_two_WritePreviews_in_same_scope_reference_same_Confirm()
+    {
+        // Two distinct WritePreview tools in the same scope both naming
+        // the same ConfirmToolName would otherwise blow up the
+        // confirmToPartnerPreview ToDictionary with a generic
+        // "An item with the same key has already been added" error at
+        // startup. Validation must catch this with an actionable message.
+        var previewA = WritePreview(AiToolScopes.Assets, "asset.updateA.preview", "asset.shared.confirm",
+            _ => MakeTool("asset.updateA.preview"));
+        var previewB = WritePreview(AiToolScopes.Assets, "asset.updateB.preview", "asset.shared.confirm",
+            _ => MakeTool("asset.updateB.preview"));
+        var confirm = Confirm(AiToolScopes.Assets, "asset.shared.confirm", _ => MakeTool("asset.shared.confirm"));
+
+        Action act = () => new AiToolRegistry([previewA, previewB, confirm], RootServices(), BuildRedactor(), BuildSafetyLogger(), Moq.Mock.Of<RajFinancial.Api.Services.Ai.Safety.ConfirmTokens.IConfirmationTokenStore>(), NullLogger<AiConfirmFunction>.Instance);
+
+        act.Should().Throw<InvalidOperationException>()
+            .WithMessage("*Multiple WritePreview tools*asset.shared.confirm*asset.updateA.preview*asset.updateB.preview*");
+    }
 }

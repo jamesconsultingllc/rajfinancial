@@ -230,7 +230,7 @@ internal sealed partial class AiConfirmFunction : AIFunction
         // confirm.B's inner write. Funnel mismatches through the anti-enum
         // WriteRequiresPreview surface and abandon the row so the original
         // pair's Granted state doesn't leak into another tool's InFlight.
-        if (!EnsureToolBinding(entry, token, ctx, activity, ct, abandonOnMismatch: true))
+        if (!EnsureToolBinding(entry, token, ctx, activity, abandonOnMismatch: true))
         {
             // EnsureToolBinding threw; unreachable.
             return null;
@@ -312,7 +312,7 @@ internal sealed partial class AiConfirmFunction : AIFunction
         // already-completed row is durable and not in-flight so no Abandon.
         // Crucially we must NOT return the cached payload on a tool mismatch:
         // returning it would let confirm.B replay confirm.A's prior result.
-        EnsureToolBinding(entry, token: string.Empty, ctx, activity, ct: default, abandonOnMismatch: false);
+        EnsureToolBinding(entry, token: string.Empty, ctx, activity, abandonOnMismatch: false);
 
         EnsureEntityOwnership(ctx, entry);
 
@@ -347,7 +347,6 @@ internal sealed partial class AiConfirmFunction : AIFunction
         string token,
         AiRequestContext ctx,
         Activity? activity,
-        CancellationToken ct,
         bool abandonOnMismatch)
     {
         if (string.Equals(entry.ToolName, _partnerPreviewToolName, StringComparison.Ordinal))

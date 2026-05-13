@@ -213,6 +213,30 @@ internal sealed class AiToolRegistry : IAiToolRegistry
                 ValidateWritePreviewPair(descriptor, byScopedName);
             }
         }
+
+        // Final pairing invariant: each Confirm tool must be referenced by
+        // EXACTLY ONE WritePreview's ConfirmToolName within its scope.
+        // Validation above ensures every WritePreview's ConfirmToolName
+        // resolves to a Confirm in the same scope, but it does NOT prevent
+        // two WritePreview descriptors from naming the same Confirm. Without
+        // this check, AiToolRegistry.Build's confirmToPartnerPreview
+        // ToDictionary would throw a generic "duplicate key" exception at
+        // startup with no actionable context. Catch it here with a precise
+        // remediation message.
+        var previewsByConfirm = descriptors
+            .Where(d => d.Kind == AiToolKind.WritePreview && d.ConfirmToolName is not null)
+            .GroupBy(d => (d.Scope, d.ConfirmToolName!));
+        foreach (var group in previewsByConfirm)
+        {
+            if (group.Count() > 1)
+            {
+                var competingPreviews = string.Join(", ", group.Select(d => $"'{d.Name}'"));
+                throw new InvalidOperationException(
+                    $"Multiple WritePreview tools in scope '{group.Key.Scope}' reference the same " +
+                    $"ConfirmToolName='{group.Key.Item2}': {competingPreviews}. " +
+                    "Each Confirm tool must be referenced by exactly one WritePreview within its scope.");
+            }
+        }
     }
 
     private static void ValidateSingleDescriptor(AiToolDescriptor descriptor)
