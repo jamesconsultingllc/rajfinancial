@@ -565,14 +565,22 @@ public class AiConfirmFunctionTests
         // a large string for logging.
         var fn = Build(out var store);
         var args = new AIFunctionArguments { Services = BuildScopeServices() };
-        var nonStringElement = shape switch
+        // Parse into a disposable JsonDocument and clone the RootElement so
+        // the document can be released immediately — keeping the document
+        // alive for the duration of the test would leak its pooled buffers.
+        var json = shape switch
         {
-            "object" => JsonDocument.Parse("{\"nested\":{\"deep\":\"value\"}}").RootElement,
-            "array" => JsonDocument.Parse("[1,2,3,4,5]").RootElement,
-            "number" => JsonDocument.Parse("12345").RootElement,
-            "bool" => JsonDocument.Parse("true").RootElement,
+            "object" => "{\"nested\":{\"deep\":\"value\"}}",
+            "array" => "[1,2,3,4,5]",
+            "number" => "12345",
+            "bool" => "true",
             _ => throw new InvalidOperationException(),
         };
+        JsonElement nonStringElement;
+        using (var doc = JsonDocument.Parse(json))
+        {
+            nonStringElement = doc.RootElement.Clone();
+        }
         // Inject the non-string shape on the SECURITY arg (token); leave the
         // other security arg valid so we isolate this rejection arm.
         args[AiConfirmArgumentNames.ConfirmationToken] = nonStringElement;
