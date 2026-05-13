@@ -156,7 +156,7 @@ internal sealed class AiToolRegistry : IAiToolRegistry
     private static AIFunction BuildGuardedFunction(
         AiToolDescriptor descriptor,
         AIFunction raw,
-        IReadOnlyDictionary<(string Scope, string Name), string> confirmToPartnerPreview,
+        IReadOnlyDictionary<(string Scope, string ConfirmName), string> confirmToPartnerPreview,
         IConfirmationTokenStore confirmTokenStore,
         ILogger<SafetyAIFunction> safetyLogger,
         ILogger<AiConfirmFunction> confirmLogger)
