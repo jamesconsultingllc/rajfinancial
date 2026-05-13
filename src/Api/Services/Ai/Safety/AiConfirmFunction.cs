@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 using System.Text.Json;
 using Microsoft.Extensions.AI;
@@ -235,7 +236,17 @@ internal sealed partial class AiConfirmFunction : AIFunction
             return null;
         }
 
-        EnsureEntityOwnership(ctx, entry);
+        if (HasEntityScopeViolation(ctx, entry))
+        {
+            // Same rollback rationale as the cross-tool binding mismatch above:
+            // ClaimAsync has already transitioned the row to InFlight, so a
+            // post-claim entity-ownership failure must best-effort Abandon
+            // (CancellationToken.None) — otherwise the row sits InFlight
+            // until TTL cleanup and subsequent retries surface ConfirmInFlight
+            // / ExecutionIncomplete instead of the real authorization failure.
+            await AbandonQuietlyAsync(token, ctx.CallerSubjectHash).ConfigureAwait(false);
+            ThrowEntityScopeViolation(entry);
+        }
 
         activity?.SetTag(AiSafetyTelemetry.TagConfirmInnerInvoked, true);
         LogGranted(_inner.Name, _descriptor.Scope, ctx.CallerSubjectHash);
@@ -396,14 +407,32 @@ internal sealed partial class AiConfirmFunction : AIFunction
     /// </summary>
     private void EnsureEntityOwnership(AiRequestContext ctx, ConfirmationTokenEntry entry)
     {
+        if (HasEntityScopeViolation(ctx, entry))
+        {
+            ThrowEntityScopeViolation(entry);
+        }
+    }
+
+    /// <summary>
+    /// Predicate form of the entity-ownership re-check: emits the bypass
+    /// telemetry/log on failure (so callers can rely on a single side-effect
+    /// surface) but does NOT throw. Callers decide whether to perform
+    /// rollback (e.g., AbandonAsync on the Granted path) before surfacing
+    /// the EntityScopeViolation through <see cref="ThrowEntityScopeViolation"/>.
+    /// Splitting the check from the throw keeps the rollback path inside the
+    /// caller without resorting to a catch of <see cref="AiSafetyInvariantViolationException"/>
+    /// (which architecture tests forbid outside CitationValidatingChatClient).
+    /// </summary>
+    private bool HasEntityScopeViolation(AiRequestContext ctx, ConfirmationTokenEntry entry)
+    {
         if (string.IsNullOrWhiteSpace(entry.EntityId))
         {
-            return;
+            return false;
         }
 
         if (EntityClaimMatcher.PrincipalHasMatchingEntityClaim(ctx.Principal, entry.EntityId))
         {
-            return;
+            return false;
         }
 
         const string reason = "entity_revoked_post_issue";
@@ -417,11 +446,14 @@ internal sealed partial class AiConfirmFunction : AIFunction
         AiSafetyTelemetry.EntityScopeBlocked.Add(1, tags);
         AiSafetyTelemetry.BypassAttempt.Add(1, tags);
         LogEntityRecheckFailed(_inner.Name, entry.EntityId, reason);
+        return true;
+    }
 
+    [DoesNotReturn]
+    private void ThrowEntityScopeViolation(ConfirmationTokenEntry entry) =>
         throw new AiSafetyInvariantViolationException(
             AiSafetyErrorCodes.EntityScopeViolation,
             $"Tool '{_inner.Name}' rejected: caller no longer owns the entity bound to this confirmation token.");
-    }
 
     private object? RejectMissingArgument(Activity? activity, string argName)
     {

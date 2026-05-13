@@ -170,12 +170,17 @@ public class AiConfirmFunctionTests
         var fn = Build(out var store, EntityScopeRequirement.RequiresEntityClaim, inner);
         store.Setup(s => s.ClaimAsync(Token, CallerSubjectHash, PayloadHash, It.IsAny<CancellationToken>()))
              .ReturnsAsync(ConfirmTokenClaimResult.Granted(MakeEntry(entityId: BoundEntityId)));
+        store.Setup(s => s.AbandonAsync(Token, CallerSubjectHash, It.IsAny<CancellationToken>()))
+             .Returns(Task.CompletedTask);
 
         Func<Task> act = () => fn.InvokeAsync(Args(BuildScopeServices(PrincipalWithEntity("other-ent"))), CancellationToken.None).AsTask();
 
         (await act.Should().ThrowAsync<AiSafetyInvariantViolationException>())
             .Which.ErrorCode.Should().Be(AiSafetyErrorCodes.EntityScopeViolation);
         invoked.Should().BeFalse();
+        // Granted-path entity-scope failure must best-effort abandon the InFlight row
+        // so subsequent retries surface the real authorization error, not ConfirmInFlight.
+        store.Verify(s => s.AbandonAsync(Token, CallerSubjectHash, It.IsAny<CancellationToken>()), Times.Once);
         store.Verify(s => s.CompleteAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 

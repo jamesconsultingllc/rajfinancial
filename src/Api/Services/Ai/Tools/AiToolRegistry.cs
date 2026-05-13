@@ -71,9 +71,16 @@ internal sealed class AiToolRegistry : IAiToolRegistry
         // lookup is total for Kind=Confirm descriptors. AiConfirmFunction
         // uses it to enforce that a redeemed token was issued for THIS
         // confirm tool's partner (cross-tool replay defense).
+        // Build (scope, confirmName) → partnerPreviewName lookup. Keying on
+        // the composite tuple matches the registry's (scope, name) uniqueness
+        // contract — keying on the confirm name alone would collide if two
+        // scopes registered preview→confirm pairs that happened to share a
+        // confirm tool name. Validation already ensures every Confirm has
+        // exactly one referencing WritePreview within its own scope, so this
+        // dictionary is total for every Confirm-kind descriptor.
         var confirmToPartnerPreview = descriptorList
             .Where(d => d.Kind == AiToolKind.WritePreview && d.ConfirmToolName is not null)
-            .ToDictionary(d => d.ConfirmToolName!, d => d.Name, StringComparer.Ordinal);
+            .ToDictionary(d => (d.Scope, d.ConfirmToolName!), d => d.Name);
 
         var allBuilder = ImmutableArray.CreateBuilder<AIFunction>();
         var modelVisibleBuilder = ImmutableArray.CreateBuilder<AIFunction>();
@@ -154,7 +161,7 @@ internal sealed class AiToolRegistry : IAiToolRegistry
     private static AIFunction BuildGuardedFunction(
         AiToolDescriptor descriptor,
         AIFunction raw,
-        IReadOnlyDictionary<string, string> confirmToPartnerPreview,
+        IReadOnlyDictionary<(string Scope, string Name), string> confirmToPartnerPreview,
         IConfirmationTokenStore confirmTokenStore,
         ILogger<SafetyAIFunction> safetyLogger,
         ILogger<AiConfirmFunction> confirmLogger)
@@ -164,15 +171,15 @@ internal sealed class AiToolRegistry : IAiToolRegistry
             return new SafetyAIFunction(raw, descriptor, safetyLogger);
         }
 
-        if (!confirmToPartnerPreview.TryGetValue(descriptor.Name, out var partnerPreviewName))
+        if (!confirmToPartnerPreview.TryGetValue((descriptor.Scope, descriptor.Name), out var partnerPreviewName))
         {
             // Defensive: validation pass should have caught this, but a
             // future change to ValidateDescriptorMetadata that drops the
             // pairing check shouldn't silently produce a Confirm tool with
             // no partner.
             throw new InvalidOperationException(
-                $"Confirm tool '{descriptor.Name}' has no registered WritePreview partner. " +
-                "Every Confirm tool must be referenced by exactly one WritePreview's ConfirmToolName.");
+                $"Confirm tool '{descriptor.Scope}/{descriptor.Name}' has no registered WritePreview partner. " +
+                "Every Confirm tool must be referenced by exactly one WritePreview's ConfirmToolName within the same scope.");
         }
         return new AiConfirmFunction(raw, descriptor, partnerPreviewName, confirmTokenStore, confirmLogger);
     }
