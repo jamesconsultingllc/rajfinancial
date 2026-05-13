@@ -31,7 +31,8 @@ public class AiToolRegistryTests
     // list). Round 13 readability fix.
     private static AiToolRegistry BuildRegistry(IReadOnlyList<AiToolDescriptor> descriptors) =>
         new(descriptors, RootServices(), BuildRedactor(), BuildSafetyLogger(),
-            Mock.Of<IConfirmationTokenStore>(), NullLogger<AiConfirmFunction>.Instance);
+            Mock.Of<IConfirmationTokenStore>(), NullLogger<AiConfirmFunction>.Instance,
+            NullLogger<AiToolRegistry>.Instance);
 
     private static AIFunction MakeTool(string name) =>
         AIFunctionFactory.Create((string input) => $"echo:{input}", name: name);
