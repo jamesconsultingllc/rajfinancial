@@ -81,4 +81,10 @@ internal sealed partial class AiConfirmFunction
         Level = LogLevel.Warning,
         Message = "Confirm tool {ToolName} rejected: malformed payload_hash argument (length={PayloadHashLength}, expected 64 lowercase hex chars)")]
     private partial void LogMalformedPayloadHash(string toolName, int payloadHashLength);
+
+    [LoggerMessage(
+        EventId = 8132,
+        Level = LogLevel.Warning,
+        Message = "Confirm tool {ToolName} rejected: model-presented payload_hash does not match server-recomputed hash (presentedLength={PresentedHashLength}, computedLength={ComputedHashLength})")]
+    private partial void LogPayloadHashRecomputeMismatch(string toolName, int presentedHashLength, int computedHashLength);
 }

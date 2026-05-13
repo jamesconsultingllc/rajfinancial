@@ -39,10 +39,26 @@ public class AiConfirmFunctionTests
     private const string ToolName = "synthetic.confirm";
     private const string ToolScope = AiToolScopes.Diagnostics;
     private const string Token = "raw-token-abcdef";
-    private const string PayloadHash = "deadbeefcafebabedeadbeefcafebabedeadbeefcafebabedeadbeefcafebabe";
+    // PayloadHash MUST equal the server-side recomputed hash for the args
+    // produced by the Args() helper (which sets a single domain key
+    // "input"="hi"). AiConfirmFunction now re-canonicalizes the model-
+    // presented args at confirm time and rejects on mismatch (round 6
+    // payload-binding fix); a hardcoded test constant would no longer match.
+    // Compute it once via the same code path the production decorator uses.
+    private static readonly string PayloadHash = ConfirmPayloadHashRecomputer.ComputeCanonicalHash(BuildBaselineArgs());
+    // Anti-enum surface: a well-formed-but-wrong hex hash a test can pass to
+    // exercise the recompute-mismatch arm without tripping format validation.
+    private const string AlternateValidHash = "deadbeefcafebabedeadbeefcafebabedeadbeefcafebabedeadbeefcafebabe";
     private const string BoundEntityId = "ent-42";
 
     private const string PartnerPreviewToolName = "preview.test";
+
+    private static AIFunctionArguments BuildBaselineArgs()
+    {
+        var args = new AIFunctionArguments();
+        args["input"] = "hi";
+        return args;
+    }
 
     private static AIFunction MakeInner(Func<string, string>? impl = null) =>
         AIFunctionFactory.Create((string input) => (impl ?? (s => $"echo:{s}"))(input), name: ToolName);
@@ -77,11 +93,27 @@ public class AiConfirmFunctionTests
         return sp;
     }
 
-    private static AIFunctionArguments Args(IServiceProvider sp, string? token = Token, string? hash = PayloadHash)
+    // Sentinel value used by Args() to indicate "omit the hash arg entirely"
+    // (vs the default behavior of populating it with the recomputed PayloadHash).
+    // Tests pass this explicitly when exercising the missing-arg arm.
+    private const string OmitHash = "__OMIT__";
+
+    private static AIFunctionArguments Args(IServiceProvider sp, string? token = Token, string? hash = OmitHash)
     {
         var args = new AIFunctionArguments { Services = sp };
         if (token is not null) args[AiConfirmArgumentNames.ConfirmationToken] = token;
-        if (hash is not null) args[AiConfirmArgumentNames.PayloadHash] = hash;
+        // Default (hash == OmitHash sentinel): use the server-recomputable
+        // PayloadHash. Explicit null/whitespace: omit (used by missing-arg
+        // tests). Any other string: pass through verbatim (used by tampered/
+        // recompute-mismatch tests).
+        if (ReferenceEquals(hash, OmitHash))
+        {
+            args[AiConfirmArgumentNames.PayloadHash] = PayloadHash;
+        }
+        else if (hash is not null)
+        {
+            args[AiConfirmArgumentNames.PayloadHash] = hash;
+        }
         args["input"] = "hi";
         return args;
     }
@@ -434,5 +466,85 @@ public class AiConfirmFunctionTests
             () => fn.InvokeAsync(args, CancellationToken.None).AsTask());
         ex.ErrorCode.Should().Be(AiSafetyErrorCodes.WriteRequiresPreview);
         store.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task PayloadHashRecomputeMismatch_AntiEnumRejection_StoreNeverCalled()
+    {
+        // Round 6 fix (a): the model presents a well-formed-but-WRONG hash.
+        // It passes format validation (64 lowercase hex), but the server
+        // re-canonicalizes the args ("input"="hi") and computes a different
+        // hash. The decorator MUST reject through the anti-enum
+        // WriteRequiresPreview surface BEFORE calling ClaimAsync — otherwise
+        // a model could reuse a valid (token, hash) pair while mutating other
+        // args to execute a different write than was previewed. Strict mock
+        // ensures ClaimAsync is never called.
+        var fn = Build(out var store);
+        var args = Args(BuildScopeServices(), token: Token, hash: AlternateValidHash);
+        // Sanity: AlternateValidHash MUST differ from the recomputed hash.
+        AlternateValidHash.Should().NotBe(PayloadHash);
+
+        var ex = await Assert.ThrowsAsync<AiSafetyInvariantViolationException>(
+            () => fn.InvokeAsync(args, CancellationToken.None).AsTask());
+        ex.ErrorCode.Should().Be(AiSafetyErrorCodes.WriteRequiresPreview);
+        store.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task PayloadHashRecompute_PassesServerComputedHash_NotPresentedHash_To_ClaimAsync()
+    {
+        // Round 6 fix (a): when the presented hash matches the server-recomputed
+        // hash, ClaimAsync MUST receive the SERVER-COMPUTED value (not the
+        // attacker-controlled presented one). In practice the two are
+        // byte-equal once they pass FixedTimeHashEquals — this test pins the
+        // contract by asserting ClaimAsync was called with exactly the
+        // canonicalizer-derived value, so any future implementation that
+        // routes the presented value past the comparator will fail.
+        string? observedHash = null;
+        var fn = Build(out var store);
+        store.Setup(s => s.ClaimAsync(Token, CallerSubjectHash, It.IsAny<string>(), It.IsAny<CancellationToken>()))
+             .Callback((string _, string _, string h, CancellationToken _) => observedHash = h)
+             .ReturnsAsync(ConfirmTokenClaimResult.Granted(MakeEntry()));
+        store.Setup(s => s.CompleteAsync(Token, CallerSubjectHash, It.IsAny<string>(), It.IsAny<CancellationToken>()))
+             .Returns(Task.CompletedTask);
+
+        await fn.InvokeAsync(Args(BuildScopeServices()), CancellationToken.None);
+
+        observedHash.Should().Be(PayloadHash, "ClaimAsync must receive the server-recomputed canonical hash");
+    }
+
+    [Fact]
+    public async Task Granted_TokenIssuedForDifferentPartner_AwaitsAbandon_Before_Throwing()
+    {
+        // Round 6 fix (b): the rollback abandon on a tool-binding mismatch
+        // MUST be awaited before the anti-enum exception surfaces. A
+        // fire-and-forget abandon could race against a legitimate confirm
+        // landing on the original partner pair: the legitimate call would
+        // see the row still InFlight and surface ConfirmInFlight to a
+        // well-formed caller. We pin the ordering by gating AbandonAsync
+        // on a TaskCompletionSource and asserting InvokeAsync has NOT yet
+        // thrown until the TCS completes.
+        var abandonGate = new TaskCompletionSource();
+        var fn = Build(out var store, EntityScopeRequirement.None);
+        var crossEntry = MakeEntry(toolName: "preview.someone_else");
+        store.Setup(s => s.ClaimAsync(Token, CallerSubjectHash, PayloadHash, It.IsAny<CancellationToken>()))
+             .ReturnsAsync(ConfirmTokenClaimResult.Granted(crossEntry));
+        store.Setup(s => s.AbandonAsync(Token, CallerSubjectHash, It.IsAny<CancellationToken>()))
+             .Returns(abandonGate.Task);
+
+        var invokeTask = fn.InvokeAsync(Args(BuildScopeServices()), CancellationToken.None).AsTask();
+
+        // Yield once so AiConfirmFunction reaches the awaited Abandon. The
+        // task MUST still be running — fire-and-forget would have already
+        // surfaced the exception.
+        await Task.Yield();
+        invokeTask.IsCompleted.Should().BeFalse(
+            "rollback abandon must be awaited before the anti-enum exception is thrown");
+
+        abandonGate.SetResult();
+
+        var ex = await Assert.ThrowsAsync<AiSafetyInvariantViolationException>(() => invokeTask);
+        ex.ErrorCode.Should().Be(AiSafetyErrorCodes.WriteRequiresPreview);
+        store.Verify(s => s.AbandonAsync(Token, CallerSubjectHash, It.IsAny<CancellationToken>()), Times.Once);
     }
 }

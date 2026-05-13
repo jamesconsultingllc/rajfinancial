@@ -169,7 +169,23 @@ internal sealed partial class AiConfirmFunction : AIFunction
             return RejectMalformedPayloadHash(activity, payloadHash.Length);
         }
 
-        var result = await _store.ClaimAsync(token, ctx.CallerSubjectHash, payloadHash, cancellationToken).ConfigureAwait(false);
+        // Server-side payload-binding (AiPreview docs: "the server NEVER
+        // trusts the client-supplied hash; it re-canonicalizes the payload
+        // presented at confirm time"). Re-derive the canonical hash from the
+        // arguments dict (excluding the two security keys) and use the
+        // SERVER-COMPUTED value as ClaimAsync's authoritative hash. Without
+        // this, a model could send a valid (token, payload_hash) pair while
+        // mutating the rest of the args, executing a different write than
+        // was previewed. We additionally compare the model-presented hash to
+        // the recomputed one (constant time) and surface a mismatch through
+        // the anti-enum surface so a tampered hash never reaches the store.
+        var computedHash = ConfirmPayloadHashRecomputer.ComputeCanonicalHash(arguments);
+        if (!ConfirmPayloadHashRecomputer.FixedTimeHashEquals(payloadHash, computedHash))
+        {
+            return RejectPayloadHashRecomputeMismatch(activity, payloadHash.Length, computedHash.Length);
+        }
+
+        var result = await _store.ClaimAsync(token, ctx.CallerSubjectHash, computedHash, cancellationToken).ConfigureAwait(false);
         activity?.SetTag(AiSafetyTelemetry.TagConfirmOutcome, result.Outcome.ToString());
 
         return result.Outcome switch
@@ -185,15 +201,43 @@ internal sealed partial class AiConfirmFunction : AIFunction
             ConfirmTokenClaimKind.ExecutionIncomplete =>
                 ThrowExecutionIncomplete(),
             ConfirmTokenClaimKind.NotFound =>
-                ThrowAntiEnum(result.Outcome, ctx, payloadHash),
+                ThrowAntiEnum(result.Outcome, ctx, computedHash),
             ConfirmTokenClaimKind.CallerMismatch =>
-                ThrowAntiEnum(result.Outcome, ctx, payloadHash),
+                ThrowAntiEnum(result.Outcome, ctx, computedHash),
             ConfirmTokenClaimKind.HashMismatch =>
-                ThrowAntiEnum(result.Outcome, ctx, payloadHash),
+                ThrowAntiEnum(result.Outcome, ctx, computedHash),
             _ => throw new InvalidOperationException(
                 $"AiConfirmFunction received unknown ConfirmTokenClaimKind '{result.Outcome}' " +
                 $"for tool '{_inner.Name}'. The store must be updated to handle this outcome explicitly."),
         };
+    }
+
+    /// <summary>
+    /// Re-canonicalizes the model-presented arguments (excluding the two
+    /// security keys <see cref="AiConfirmArgumentNames.ConfirmationToken"/>
+    /// and <see cref="AiConfirmArgumentNames.PayloadHash"/>) and returns
+    /// the server-side SHA-256 hex matching the issuer's hashing scheme
+    /// (<see cref="PreviewPayloadCanonicalizer.Sha256Hex"/>). The result is
+    /// the authoritative hash passed to the store — the client-supplied
+    /// <c>payload_hash</c> is treated as an echo for the model's own
+    /// bookkeeping, never as authorization input. Implementation lives in
+    /// <see cref="ConfirmPayloadHashRecomputer"/> to keep this class's type
+    /// fan-out (S1200) under the 30-dependency cap.
+    /// </summary>
+    private object? RejectPayloadHashRecomputeMismatch(Activity? activity, int presentedLength, int computedLength)
+    {
+        var tags = BuildAntiEnumTags();
+        AiSafetyTelemetry.PreviewRequired.Add(1, tags);
+        AiSafetyTelemetry.BypassAttempt.Add(1, tags);
+        activity?.SetTag(AiSafetyTelemetry.TagConfirmOutcome, "PayloadHashRecomputeMismatch");
+        // NEVER log either hash value — the presented one is attacker-
+        // controlled and the computed one fingerprints the user's args
+        // (which may carry PII). Lengths are bounded constants and only
+        // useful as a sanity check that both inputs reached the comparator.
+        LogPayloadHashRecomputeMismatch(_inner.Name, presentedLength, computedLength);
+        throw new AiSafetyInvariantViolationException(
+            AiSafetyErrorCodes.WriteRequiresPreview,
+            AntiEnumMessage(_inner.Name));
     }
 
     private static bool IsValidPayloadHash(string value)
@@ -227,13 +271,15 @@ internal sealed partial class AiConfirmFunction : AIFunction
         // not the tool name the token was issued for. Without this guard, a
         // token issued for write-preview pair (preview.A, confirm.A) could be
         // replayed against confirm.B (same caller + same hash) and reach
-        // confirm.B's inner write. Funnel mismatches through the anti-enum
-        // WriteRequiresPreview surface and abandon the row so the original
-        // pair's Granted state doesn't leak into another tool's InFlight.
-        if (!EnsureToolBinding(entry, token, ctx, activity, abandonOnMismatch: true))
+        // confirm.B's inner write. On mismatch we MUST await the abandon
+        // before throwing — fire-and-forget races against the legitimate
+        // confirm on the original pair, which would then surface ConfirmInFlight
+        // to a well-formed caller. Pattern mirrors the entity-scope rollback
+        // below: predicate -> await abandon -> [DoesNotReturn] throw.
+        if (HasToolBindingMismatch(entry, activity))
         {
-            // EnsureToolBinding threw; unreachable.
-            return null;
+            await AbandonQuietlyAsync(token, ctx.CallerSubjectHash).ConfigureAwait(false);
+            ThrowToolBindingMismatch(entry);
         }
 
         if (HasEntityScopeViolation(ctx, entry))
@@ -309,10 +355,14 @@ internal sealed partial class AiConfirmFunction : AIFunction
     private object? HandleAlreadyCompleted(AiRequestContext ctx, ConfirmationTokenEntry entry, Activity? activity)
     {
         // Same cross-tool-replay guard as HandleGrantedAsync, but the
-        // already-completed row is durable and not in-flight so no Abandon.
-        // Crucially we must NOT return the cached payload on a tool mismatch:
-        // returning it would let confirm.B replay confirm.A's prior result.
-        EnsureToolBinding(entry, token: string.Empty, ctx, activity, abandonOnMismatch: false);
+        // already-completed row is durable and not in-flight so no Abandon
+        // is required (and the path stays sync). Crucially we must NOT
+        // return the cached payload on a tool mismatch: returning it
+        // would let confirm.B replay confirm.A's prior result.
+        if (HasToolBindingMismatch(entry, activity))
+        {
+            ThrowToolBindingMismatch(entry);
+        }
 
         EnsureEntityOwnership(ctx, entry);
 
@@ -330,34 +380,22 @@ internal sealed partial class AiConfirmFunction : AIFunction
     }
 
     /// <summary>
-    /// Verifies the redeemed token was issued for THIS confirm tool's partner
-    /// WritePreview. ClaimAsync matches only on caller-subject hash + payload
-    /// hash, so without this guard a token issued for (preview.A, confirm.A)
-    /// could be replayed against an unrelated confirm.B that happened to have
-    /// the same caller and (coincidentally or maliciously) the same payload
-    /// hash. On mismatch we funnel through the anti-enum WriteRequiresPreview
-    /// surface — same exception type/code/message as NotFound — so attackers
-    /// can't probe "this token exists, but for a different tool" via error
-    /// shape. Returns <c>true</c> if the binding matches; otherwise throws.
-    /// When <paramref name="abandonOnMismatch"/> is <c>true</c> (Granted path)
-    /// the in-flight row is best-effort abandoned to avoid leaving it stuck.
+    /// Predicate form of the partner-WritePreview re-check. Emits the
+    /// anti-enum bypass telemetry/log on mismatch (so the side-effect surface
+    /// is in one place) but does NOT throw. Callers decide whether to perform
+    /// rollback (e.g., AbandonAsync on the Granted path) before surfacing the
+    /// mismatch via <see cref="ThrowToolBindingMismatch"/>. Splitting the
+    /// check from the throw keeps the rollback in the caller without
+    /// resorting to a catch of <see cref="AiSafetyInvariantViolationException"/>
+    /// (which architecture tests forbid outside CitationValidatingChatClient)
+    /// and lets the caller <c>await</c> the abandon — fire-and-forget would
+    /// race against a legitimate confirm on the original partner pair.
     /// </summary>
-    private bool EnsureToolBinding(
-        ConfirmationTokenEntry entry,
-        string token,
-        AiRequestContext ctx,
-        Activity? activity,
-        bool abandonOnMismatch)
+    private bool HasToolBindingMismatch(ConfirmationTokenEntry entry, Activity? activity)
     {
         if (string.Equals(entry.ToolName, _partnerPreviewToolName, StringComparison.Ordinal))
         {
-            return true;
-        }
-
-        if (abandonOnMismatch && !string.IsNullOrEmpty(token))
-        {
-            // Fire-and-forget abandon (best-effort, never block the rejection).
-            _ = AbandonQuietlyAsync(token, ctx.CallerSubjectHash);
+            return false;
         }
 
         var tags = BuildAntiEnumTags();
@@ -365,10 +403,14 @@ internal sealed partial class AiConfirmFunction : AIFunction
         AiSafetyTelemetry.BypassAttempt.Add(1, tags);
         activity?.SetTag(AiSafetyTelemetry.TagConfirmOutcome, "ToolBindingMismatch");
         LogToolBindingMismatch(_inner.Name, _partnerPreviewToolName, entry.ToolName);
+        return true;
+    }
+
+    [DoesNotReturn]
+    private void ThrowToolBindingMismatch(ConfirmationTokenEntry entry) =>
         throw new AiSafetyInvariantViolationException(
             AiSafetyErrorCodes.WriteRequiresPreview,
             AntiEnumMessage(_inner.Name));
-    }
 
     private async Task AbandonQuietlyAsync(string token, string callerSubjectHash)
     {

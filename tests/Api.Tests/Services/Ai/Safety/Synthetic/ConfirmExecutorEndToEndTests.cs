@@ -40,7 +40,7 @@ public class ConfirmExecutorEndToEndTests
     {
         var invocations = 0;
         var inner = AIFunctionFactory.Create(
-            (string entity_id, string newName) =>
+            (string entityId, string newName) =>
             {
                 invocations++;
                 return new { Applied = true, NewName = newName };
@@ -60,10 +60,16 @@ public class ConfirmExecutorEndToEndTests
     }
 
     private static AIFunctionArguments ConfirmArgs(SyntheticAiHost host, AiPreview preview) =>
+        // Args MUST be byte-canonical-equivalent (sans security keys) to the
+        // canonical form of AiPreview.Payload — AiConfirmFunction
+        // re-canonicalizes the presented args at confirm time and rejects on
+        // mismatch (round 6 payload-binding fix). The issuer canonicalizes
+        // SyntheticPreviewPayload via JsonSerializerDefaults.Web, which
+        // produces camelCase keys "entityId" and "newName"; mirror that here.
         host.CreateArguments(
             (AiConfirmArgumentNames.ConfirmationToken, preview.ConfirmationToken),
             (AiConfirmArgumentNames.PayloadHash, preview.PayloadHashSha256),
-            ("entity_id", EntityId),
+            ("entityId", EntityId),
             ("newName", "after"));
 
     // (a) First-call Granted: inner runs once, store transitions to Completed.
