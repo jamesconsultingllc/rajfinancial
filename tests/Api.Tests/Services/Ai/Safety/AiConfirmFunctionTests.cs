@@ -69,7 +69,7 @@ public class AiConfirmFunctionTests
 
     private static AiConfirmFunction Build(
         out Mock<IConfirmationTokenStore> store,
-        EntityScopeRequirement scope = EntityScopeRequirement.None,
+        EntityScopeRequirement scope = EntityScopeRequirement.RequiresEntityClaim,
         AIFunction? inner = null)
     {
         inner ??= MakeInner();
@@ -139,6 +139,12 @@ public class AiConfirmFunctionTests
     private static ClaimsPrincipal PrincipalWithEntity(string entityId) =>
         new(new ClaimsIdentity([new Claim(AiSafetyClaimTypes.EntityId, entityId)], "Test"));
 
+    private static ClaimsPrincipal PrincipalWithHousehold(string householdId) =>
+        new(new ClaimsIdentity([new Claim(AiSafetyClaimTypes.HouseholdId, householdId)], "Test"));
+
+    private static ClaimsPrincipal PrincipalWithoutClaims() =>
+        new(new ClaimsIdentity(authenticationType: "Test"));
+
     // -------------------------------------------------------------------- 1
     [Fact]
     public void JsonSchema_Augments_Inner_With_ConfirmationToken_And_PayloadHash()
@@ -163,7 +169,7 @@ public class AiConfirmFunctionTests
     {
         var invocations = 0;
         var inner = AIFunctionFactory.Create((string input) => { invocations++; return $"ok:{input}"; }, name: ToolName);
-        var fn = Build(out var store, EntityScopeRequirement.None, inner);
+        var fn = Build(out var store, EntityScopeRequirement.RequiresEntityClaim, inner);
         store.Setup(s => s.ClaimAsync(Token, CallerSubjectHash, PayloadHash, It.IsAny<CancellationToken>()))
              .ReturnsAsync(ConfirmTokenClaimResult.Granted(MakeEntry()));
         store.Setup(s => s.CompleteAsync(Token, CallerSubjectHash, It.IsAny<string>(), It.IsAny<CancellationToken>()))
@@ -222,7 +228,7 @@ public class AiConfirmFunctionTests
     public async Task Granted_InnerThrows_AbandonAsync_Called_OriginalRethrown()
     {
         var inner = AIFunctionFactory.Create((Func<string, string>)((string input) => throw new InvalidOperationException("inner-fail")), name: ToolName);
-        var fn = Build(out var store, EntityScopeRequirement.None, inner);
+        var fn = Build(out var store, EntityScopeRequirement.RequiresEntityClaim, inner);
         store.Setup(s => s.ClaimAsync(Token, CallerSubjectHash, PayloadHash, It.IsAny<CancellationToken>()))
              .ReturnsAsync(ConfirmTokenClaimResult.Granted(MakeEntry()));
         store.Setup(s => s.AbandonAsync(Token, CallerSubjectHash, It.IsAny<CancellationToken>()))
@@ -240,7 +246,7 @@ public class AiConfirmFunctionTests
     public async Task Granted_InnerCanceled_DoesNotAbandon_OcRethrown()
     {
         var inner = AIFunctionFactory.Create((Func<string, string>)((string input) => throw new OperationCanceledException()), name: ToolName);
-        var fn = Build(out var store, EntityScopeRequirement.None, inner);
+        var fn = Build(out var store, EntityScopeRequirement.RequiresEntityClaim, inner);
         store.Setup(s => s.ClaimAsync(Token, CallerSubjectHash, PayloadHash, It.IsAny<CancellationToken>()))
              .ReturnsAsync(ConfirmTokenClaimResult.Granted(MakeEntry()));
 
@@ -256,7 +262,7 @@ public class AiConfirmFunctionTests
     {
         var invoked = false;
         var inner = AIFunctionFactory.Create((string input) => { invoked = true; return "fresh"; }, name: ToolName);
-        var fn = Build(out var store, EntityScopeRequirement.None, inner);
+        var fn = Build(out var store, EntityScopeRequirement.RequiresEntityClaim, inner);
         store.Setup(s => s.ClaimAsync(Token, CallerSubjectHash, PayloadHash, It.IsAny<CancellationToken>()))
              .ReturnsAsync(ConfirmTokenClaimResult.AlreadyCompleted(MakeEntry(resultJson: "\"cached\"")));
 
@@ -406,7 +412,7 @@ public class AiConfirmFunctionTests
     public void Constructor_Throws_For_NonConfirm_Descriptor()
     {
         var inner = MakeInner();
-        var badDescriptor = new AiToolDescriptor(ToolScope, ToolName, _ => inner, AiToolKind.Read, EntityScopeRequirement.None);
+        var badDescriptor = new AiToolDescriptor(ToolScope, ToolName, _ => inner, AiToolKind.Read, EntityScopeRequirement.RequiresEntityClaim);
         var store = Mock.Of<IConfirmationTokenStore>();
 
         Action act = () => new AiConfirmFunction(inner, badDescriptor, PartnerPreviewToolName, store, NullLogger<AiConfirmFunction>.Instance);
@@ -420,7 +426,7 @@ public class AiConfirmFunctionTests
     {
         var invoked = false;
         var inner = AIFunctionFactory.Create((string input) => { invoked = true; return "ok"; }, name: ToolName);
-        var fn = Build(out var store, EntityScopeRequirement.None, inner);
+        var fn = Build(out var store, EntityScopeRequirement.RequiresEntityClaim, inner);
         // Entry was issued by a DIFFERENT WritePreview tool than this Confirm's partner.
         var crossEntry = MakeEntry(toolName: "preview.someone_else");
         store.Setup(s => s.ClaimAsync(Token, CallerSubjectHash, PayloadHash, It.IsAny<CancellationToken>()))
@@ -526,7 +532,7 @@ public class AiConfirmFunctionTests
         // on a TaskCompletionSource and asserting InvokeAsync has NOT yet
         // thrown until the TCS completes.
         var abandonGate = new TaskCompletionSource();
-        var fn = Build(out var store, EntityScopeRequirement.None);
+        var fn = Build(out var store, EntityScopeRequirement.RequiresEntityClaim);
         var crossEntry = MakeEntry(toolName: "preview.someone_else");
         store.Setup(s => s.ClaimAsync(Token, CallerSubjectHash, PayloadHash, It.IsAny<CancellationToken>()))
              .ReturnsAsync(ConfirmTokenClaimResult.Granted(crossEntry));
@@ -620,5 +626,84 @@ public class AiConfirmFunctionTests
             new { Echo = "hi", Length = 2 },
             inner.JsonSerializerOptions);
         capturedJson.Should().Be(expected);
+    }
+
+    [Fact]
+    public async Task RequiresHouseholdClaim_Granted_PrincipalLostHousehold_RollsBack_ThrowsEntityScopeViolation()
+    {
+        // Round 11 finding (AB#669): a Confirm tool registered with
+        // EntityScopeRequirement.RequiresHouseholdClaim previously skipped the
+        // confirm-time scope re-check (because entry.EntityId was null) and
+        // would execute the cached write even after the user lost their
+        // household claim. AiConfirmFunction must mirror SafetyAIFunction's
+        // RequiresHouseholdClaim enforcement at confirm time.
+        var fn = Build(out var store, EntityScopeRequirement.RequiresHouseholdClaim);
+        // Granted with NO bound entity (household-scoped tools don't bind a
+        // specific entity at issue time).
+        store.Setup(s => s.ClaimAsync(Token, CallerSubjectHash, PayloadHash, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(ConfirmTokenClaimResult.Granted(MakeEntry()));
+        store.Setup(s => s.AbandonAsync(Token, CallerSubjectHash, It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask);
+
+        // Principal carries no household claim — simulates a household
+        // revoked between preview and confirm.
+        var sp = BuildScopeServices(PrincipalWithoutClaims());
+        Func<Task> act = () => fn.InvokeAsync(Args(sp), CancellationToken.None).AsTask();
+
+        var ex = await act.Should().ThrowAsync<AiSafetyInvariantViolationException>();
+        ex.Which.ErrorCode.Should().Be(AiSafetyErrorCodes.EntityScopeViolation);
+        // Best-effort rollback must run so the InFlight row is released.
+        store.Verify(s => s.AbandonAsync(Token, CallerSubjectHash, It.IsAny<CancellationToken>()), Times.Once);
+        // CompleteAsync must NOT run — the write is rejected before serialization.
+        store.Verify(
+            s => s.CompleteAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
+    [Fact]
+    public async Task RequiresHouseholdClaim_AlreadyCompleted_PrincipalLostHousehold_DoesNotReturnCached()
+    {
+        // Idempotent-replay arm of the same finding: even if the row is
+        // AlreadyCompleted (a previous confirm succeeded), serving the cached
+        // payload to a caller who has since lost their household claim would
+        // leak a write whose authorization changed. Withhold the cached
+        // payload and surface EntityScopeViolation (no rollback — the row
+        // is already terminal).
+        var fn = Build(out var store, EntityScopeRequirement.RequiresHouseholdClaim);
+        store.Setup(s => s.ClaimAsync(Token, CallerSubjectHash, PayloadHash, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(ConfirmTokenClaimResult.AlreadyCompleted(MakeEntry(resultJson: "\"sensitive\"")));
+
+        var sp = BuildScopeServices(PrincipalWithoutClaims());
+        Func<Task> act = () => fn.InvokeAsync(Args(sp), CancellationToken.None).AsTask();
+
+        var ex = await act.Should().ThrowAsync<AiSafetyInvariantViolationException>();
+        ex.Which.ErrorCode.Should().Be(AiSafetyErrorCodes.EntityScopeViolation);
+        // No rollback for AlreadyCompleted — the row is already terminal.
+        store.Verify(
+            s => s.AbandonAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
+    [Fact]
+    public async Task RequiresHouseholdClaim_Granted_PrincipalHasHousehold_InvokesInner()
+    {
+        // Positive baseline: principal still carries a household claim —
+        // confirm-time re-check passes, inner runs, payload is persisted.
+        var fn = Build(out var store, EntityScopeRequirement.RequiresHouseholdClaim);
+        store.Setup(s => s.ClaimAsync(Token, CallerSubjectHash, PayloadHash, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(ConfirmTokenClaimResult.Granted(MakeEntry()));
+        store.Setup(s => s.CompleteAsync(Token, CallerSubjectHash, It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask);
+
+        var sp = BuildScopeServices(PrincipalWithHousehold("hh-1"));
+        var result = await fn.InvokeAsync(Args(sp), CancellationToken.None);
+
+        result.Should().NotBeNull();
+        store.Verify(
+            s => s.CompleteAsync(Token, CallerSubjectHash, It.IsAny<string>(), It.IsAny<CancellationToken>()),
+            Times.Once);
+        store.Verify(
+            s => s.AbandonAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()),
+            Times.Never);
     }
 }

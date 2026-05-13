@@ -42,4 +42,20 @@ internal static class EntityClaimMatcher
             .FindAll(AiSafetyClaimTypes.EntityId)
             .Any(c => string.Equals(c.Value, entityId, StringComparison.Ordinal));
     }
+
+    /// <summary>
+    /// Returns <c>true</c> when <paramref name="principal"/> carries at least
+    /// one non-empty <see cref="AiSafetyClaimTypes.HouseholdId"/> claim. Used
+    /// by both <c>SafetyAIFunction</c> (preview-time, see
+    /// <c>EnforceHouseholdClaim</c>) and <c>AiConfirmFunction</c> (confirm-time
+    /// re-check) so a household revoked between preview and confirm blocks
+    /// the cached write.
+    /// </summary>
+    internal static bool PrincipalHasHouseholdClaim(ClaimsPrincipal principal)
+    {
+        ArgumentNullException.ThrowIfNull(principal);
+        return principal
+            .FindAll(AiSafetyClaimTypes.HouseholdId)
+            .Any(c => !string.IsNullOrWhiteSpace(c.Value));
+    }
 }

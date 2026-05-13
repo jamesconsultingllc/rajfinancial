@@ -136,11 +136,7 @@ internal sealed partial class SafetyAIFunction : AIFunction
 
     private void EnforceHouseholdClaim(ClaimsPrincipal principal, string callerSubjectHash)
     {
-        var hasHousehold = principal
-            .FindAll(AiSafetyClaimTypes.HouseholdId)
-            .Any(c => !string.IsNullOrWhiteSpace(c.Value));
-
-        if (!hasHousehold)
+        if (!EntityClaimMatcher.PrincipalHasHouseholdClaim(principal))
         {
             RejectScope(callerSubjectHash, "missing_household_claim");
         }

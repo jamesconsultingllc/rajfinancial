@@ -466,28 +466,69 @@ internal sealed partial class AiConfirmFunction : AIFunction
     }
 
     /// <summary>
-    /// Predicate form of the entity-ownership re-check: emits the bypass
-    /// telemetry/log on failure (so callers can rely on a single side-effect
-    /// surface) but does NOT throw. Callers decide whether to perform
-    /// rollback (e.g., AbandonAsync on the Granted path) before surfacing
-    /// the EntityScopeViolation through <see cref="ThrowEntityScopeViolation"/>.
-    /// Splitting the check from the throw keeps the rollback path inside the
-    /// caller without resorting to a catch of <see cref="AiSafetyInvariantViolationException"/>
-    /// (which architecture tests forbid outside CitationValidatingChatClient).
+    /// Predicate form of the entity-scope re-check at confirm time. Mirrors
+    /// <c>SafetyAIFunction</c>'s preview-time scope enforcement against the
+    /// descriptor's <see cref="EntityScopeRequirement"/>:
+    /// <list type="bullet">
+    /// <item><description><see cref="EntityScopeRequirement.RequiresEntityClaim"/>
+    /// with a bound entity on the entry — verifies the principal still holds a
+    /// matching entity claim.</description></item>
+    /// <item><description><see cref="EntityScopeRequirement.RequiresHouseholdClaim"/> —
+    /// verifies the principal still holds at least one non-empty household
+    /// claim. Round 11 finding (AB#669): a user who lost their household claim
+    /// between preview and confirm could otherwise still execute the cached
+    /// write.</description></item>
+    /// </list>
+    /// Emits the bypass telemetry/log on failure (so callers can rely on a
+    /// single side-effect surface) but does NOT throw. Callers decide whether
+    /// to perform rollback (e.g., AbandonAsync on the Granted path) before
+    /// surfacing the EntityScopeViolation through
+    /// <see cref="ThrowEntityScopeViolation"/>. Splitting the check from the
+    /// throw keeps the rollback path inside the caller without resorting to a
+    /// catch of <see cref="AiSafetyInvariantViolationException"/> (which
+    /// architecture tests forbid outside CitationValidatingChatClient).
     /// </summary>
     private bool HasEntityScopeViolation(AiRequestContext ctx, ConfirmationTokenEntry entry)
     {
-        if (string.IsNullOrWhiteSpace(entry.EntityId))
+        switch (_descriptor.EntityScope)
         {
-            return false;
-        }
+            case EntityScopeRequirement.RequiresEntityClaim:
+                if (string.IsNullOrWhiteSpace(entry.EntityId))
+                {
+                    return false;
+                }
 
-        if (EntityClaimMatcher.PrincipalHasMatchingEntityClaim(ctx.Principal, entry.EntityId))
-        {
-            return false;
-        }
+                if (EntityClaimMatcher.PrincipalHasMatchingEntityClaim(ctx.Principal, entry.EntityId))
+                {
+                    return false;
+                }
 
-        const string reason = "entity_revoked_post_issue";
+                EmitEntityScopeBypass(entry.EntityId, "entity_revoked_post_issue");
+                return true;
+
+            case EntityScopeRequirement.RequiresHouseholdClaim:
+                if (EntityClaimMatcher.PrincipalHasHouseholdClaim(ctx.Principal))
+                {
+                    return false;
+                }
+
+                EmitEntityScopeBypass(entry.EntityId, "household_revoked_post_issue");
+                return true;
+
+            case EntityScopeRequirement.None:
+            case EntityScopeRequirement.Unknown:
+            default:
+                // Registry validation forbids None/Unknown for Confirm tools at
+                // startup; surface as a defensive InvalidOperationException
+                // rather than silently allowing the write.
+                throw new InvalidOperationException(
+                    $"Tool '{_inner.Name}' has invalid EntityScope '{_descriptor.EntityScope}'. " +
+                    "Registry validation should have rejected this descriptor at startup.");
+        }
+    }
+
+    private void EmitEntityScopeBypass(string? entityId, string reason)
+    {
         var tags = new TagList
         {
             { AiSafetyTelemetry.TagSafetyInvariant, AiSafetyTelemetry.InvariantEntityScope },
@@ -497,8 +538,7 @@ internal sealed partial class AiConfirmFunction : AIFunction
         };
         AiSafetyTelemetry.EntityScopeBlocked.Add(1, tags);
         AiSafetyTelemetry.BypassAttempt.Add(1, tags);
-        LogEntityRecheckFailed(_inner.Name, entry.EntityId, reason);
-        return true;
+        LogEntityRecheckFailed(_inner.Name, entityId ?? string.Empty, reason);
     }
 
     [DoesNotReturn]
