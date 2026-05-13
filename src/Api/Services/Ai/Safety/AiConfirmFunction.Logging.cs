@@ -25,8 +25,8 @@ internal sealed partial class AiConfirmFunction
     [LoggerMessage(
         EventId = 8122,
         Level = LogLevel.Warning,
-        Message = "Confirm token claim rejected {Outcome} for tool {ToolName} (caller={CallerSubjectHash}, payloadHash={PayloadHash})")]
-    private partial void LogClaimRejected(string outcome, string toolName, string callerSubjectHash, string payloadHash);
+        Message = "Confirm token claim rejected {Outcome} for tool {ToolName} (caller={CallerSubjectHash}, payloadHashLength={PayloadHashLength})")]
+    private partial void LogClaimRejected(string outcome, string toolName, string callerSubjectHash, int payloadHashLength);
 
     [LoggerMessage(
         EventId = 8123,
@@ -69,4 +69,16 @@ internal sealed partial class AiConfirmFunction
         Level = LogLevel.Error,
         Message = "Confirm token CompleteAsync failed for tool {ToolName}; inner write applied but row stays InFlight until TTL cleanup ({ExceptionType})")]
     private partial void LogCompleteFailed(Exception ex, string toolName, string exceptionType);
+
+    [LoggerMessage(
+        EventId = 8130,
+        Level = LogLevel.Warning,
+        Message = "Confirm tool {ToolName} rejected: token issued for partner WritePreview {ExpectedPreviewToolName} but bound to {ActualPreviewToolName}")]
+    private partial void LogToolBindingMismatch(string toolName, string expectedPreviewToolName, string actualPreviewToolName);
+
+    [LoggerMessage(
+        EventId = 8131,
+        Level = LogLevel.Warning,
+        Message = "Confirm tool {ToolName} rejected: malformed payload_hash argument (length={PayloadHashLength}, expected 64 lowercase hex chars)")]
+    private partial void LogMalformedPayloadHash(string toolName, int payloadHashLength);
 }

@@ -65,6 +65,16 @@ internal sealed class AiToolRegistry : IAiToolRegistry
 
         ValidateDescriptorMetadata(descriptorList);
 
+        // Build a Confirm-tool name → partner WritePreview tool name lookup.
+        // The validation pass above already guarantees every Confirm tool is
+        // referenced by exactly one WritePreview's ConfirmToolName, so this
+        // lookup is total for Kind=Confirm descriptors. AiConfirmFunction
+        // uses it to enforce that a redeemed token was issued for THIS
+        // confirm tool's partner (cross-tool replay defense).
+        var confirmToPartnerPreview = descriptorList
+            .Where(d => d.Kind == AiToolKind.WritePreview && d.ConfirmToolName is not null)
+            .ToDictionary(d => d.ConfirmToolName!, d => d.Name, StringComparer.Ordinal);
+
         var allBuilder = ImmutableArray.CreateBuilder<AIFunction>();
         var modelVisibleBuilder = ImmutableArray.CreateBuilder<AIFunction>();
         var scopeBuilders = new Dictionary<string, ImmutableArray<AIFunction>.Builder>(StringComparer.Ordinal);
@@ -106,9 +116,7 @@ internal sealed class AiToolRegistry : IAiToolRegistry
             // be gated by ClaimAsync first. SafetyAIFunction also reads
             // AiSafetyClaimTypes.EntityIdArgument from the args dict, which Confirm
             // tools never carry (the bound entity is on the token entry).
-            AIFunction guarded = descriptor.Kind == AiToolKind.Confirm
-                ? new AiConfirmFunction(raw, descriptor, confirmTokenStore, confirmLogger)
-                : new SafetyAIFunction(raw, descriptor, safetyLogger);
+            AIFunction guarded = BuildGuardedFunction(descriptor, raw, confirmToPartnerPreview, confirmTokenStore, safetyLogger, confirmLogger);
             var wrapped = new TelemetryAIFunction(guarded, redactor, descriptor.Scope);
             allBuilder.Add(wrapped);
 
@@ -143,6 +151,32 @@ internal sealed class AiToolRegistry : IAiToolRegistry
     /// metadata bugs surface at boot with a clear remediation message instead of leaking
     /// into the chat-client pipeline as silent permissive behavior.
     /// </summary>
+    private static AIFunction BuildGuardedFunction(
+        AiToolDescriptor descriptor,
+        AIFunction raw,
+        IReadOnlyDictionary<string, string> confirmToPartnerPreview,
+        IConfirmationTokenStore confirmTokenStore,
+        ILogger<SafetyAIFunction> safetyLogger,
+        ILogger<AiConfirmFunction> confirmLogger)
+    {
+        if (descriptor.Kind != AiToolKind.Confirm)
+        {
+            return new SafetyAIFunction(raw, descriptor, safetyLogger);
+        }
+
+        if (!confirmToPartnerPreview.TryGetValue(descriptor.Name, out var partnerPreviewName))
+        {
+            // Defensive: validation pass should have caught this, but a
+            // future change to ValidateDescriptorMetadata that drops the
+            // pairing check shouldn't silently produce a Confirm tool with
+            // no partner.
+            throw new InvalidOperationException(
+                $"Confirm tool '{descriptor.Name}' has no registered WritePreview partner. " +
+                "Every Confirm tool must be referenced by exactly one WritePreview's ConfirmToolName.");
+        }
+        return new AiConfirmFunction(raw, descriptor, partnerPreviewName, confirmTokenStore, confirmLogger);
+    }
+
     private static void ValidateDescriptorMetadata(IReadOnlyList<AiToolDescriptor> descriptors)
     {
         // Key by (scope, name) — the registry's true uniqueness constraint. Keying by

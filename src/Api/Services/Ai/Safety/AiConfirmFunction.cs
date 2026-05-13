@@ -67,20 +67,36 @@ internal sealed partial class AiConfirmFunction : AIFunction
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
+    // SHA-256 lowercase hex = exactly 64 chars from [0-9a-f]. The issuer
+    // produces this format (PreviewPayloadCanonicalizer.Sha256Hex). Anything
+    // else from the boundary is rejected via the anti-enum surface BEFORE
+    // touching the store or logging the value verbatim — prevents log
+    // flooding / unsafe log content via an attacker-controlled string.
+    private const int PayloadHashLength = 64;
+
     private readonly AIFunction _inner;
     private readonly AiToolDescriptor _descriptor;
     private readonly IConfirmationTokenStore _store;
     private readonly ILogger<AiConfirmFunction> _logger;
     private readonly Lazy<JsonElement> _augmentedSchema;
+    // Name of the WritePreview tool this Confirm tool partners with.
+    // The registry validates the pairing at construction (each Confirm
+    // is referenced by exactly one WritePreview's ConfirmToolName); we
+    // re-verify at claim time that the redeemed token was issued for
+    // *this* partner, preventing cross-tool replay of a same-caller +
+    // same-hash token between unrelated write pairs.
+    private readonly string _partnerPreviewToolName;
 
     internal AiConfirmFunction(
         AIFunction inner,
         AiToolDescriptor descriptor,
+        string partnerPreviewToolName,
         IConfirmationTokenStore store,
         ILogger<AiConfirmFunction> logger)
     {
         ArgumentNullException.ThrowIfNull(inner);
         ArgumentNullException.ThrowIfNull(descriptor);
+        ArgumentException.ThrowIfNullOrWhiteSpace(partnerPreviewToolName);
         ArgumentNullException.ThrowIfNull(store);
         ArgumentNullException.ThrowIfNull(logger);
         if (descriptor.Kind != AiToolKind.Confirm)
@@ -92,6 +108,7 @@ internal sealed partial class AiConfirmFunction : AIFunction
 
         _inner = inner;
         _descriptor = descriptor;
+        _partnerPreviewToolName = partnerPreviewToolName;
         _store = store;
         _logger = logger;
         // Build once, lazily — JsonSchema is queried per-request by the SDK.
@@ -141,6 +158,16 @@ internal sealed partial class AiConfirmFunction : AIFunction
             return RejectMissingArgument(activity, AiConfirmArgumentNames.PayloadHash);
         }
 
+        // Validate payload_hash format BEFORE calling the store or logging.
+        // SHA-256 lowercase hex = 64 chars [0-9a-f]. The issuer produces
+        // exactly this shape; an attacker-controlled deviation is funneled
+        // through the anti-enum WriteRequiresPreview surface without ever
+        // logging the raw value (prevents log flooding / unsafe log content).
+        if (!IsValidPayloadHash(payloadHash))
+        {
+            return RejectMalformedPayloadHash(activity, payloadHash.Length);
+        }
+
         var result = await _store.ClaimAsync(token, ctx.CallerSubjectHash, payloadHash, cancellationToken).ConfigureAwait(false);
         activity?.SetTag(AiSafetyTelemetry.TagConfirmOutcome, result.Outcome.ToString());
 
@@ -168,6 +195,25 @@ internal sealed partial class AiConfirmFunction : AIFunction
         };
     }
 
+    private static bool IsValidPayloadHash(string value)
+    {
+        if (value.Length != PayloadHashLength)
+        {
+            return false;
+        }
+        for (var i = 0; i < value.Length; i++)
+        {
+            var c = value[i];
+            var isDigit = c is >= '0' and <= '9';
+            var isLowerHex = c is >= 'a' and <= 'f';
+            if (!isDigit && !isLowerHex)
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
     private async ValueTask<object?> HandleGrantedAsync(
         AIFunctionArguments arguments,
         AiRequestContext ctx,
@@ -176,6 +222,19 @@ internal sealed partial class AiConfirmFunction : AIFunction
         Activity? activity,
         CancellationToken ct)
     {
+        // Tool-binding re-check: ClaimAsync only matches caller + payload-hash,
+        // not the tool name the token was issued for. Without this guard, a
+        // token issued for write-preview pair (preview.A, confirm.A) could be
+        // replayed against confirm.B (same caller + same hash) and reach
+        // confirm.B's inner write. Funnel mismatches through the anti-enum
+        // WriteRequiresPreview surface and abandon the row so the original
+        // pair's Granted state doesn't leak into another tool's InFlight.
+        if (!EnsureToolBinding(entry, token, ctx, activity, ct, abandonOnMismatch: true))
+        {
+            // EnsureToolBinding threw; unreachable.
+            return null;
+        }
+
         EnsureEntityOwnership(ctx, entry);
 
         activity?.SetTag(AiSafetyTelemetry.TagConfirmInnerInvoked, true);
@@ -238,6 +297,12 @@ internal sealed partial class AiConfirmFunction : AIFunction
 
     private object? HandleAlreadyCompleted(AiRequestContext ctx, ConfirmationTokenEntry entry, Activity? activity)
     {
+        // Same cross-tool-replay guard as HandleGrantedAsync, but the
+        // already-completed row is durable and not in-flight so no Abandon.
+        // Crucially we must NOT return the cached payload on a tool mismatch:
+        // returning it would let confirm.B replay confirm.A's prior result.
+        EnsureToolBinding(entry, token: string.Empty, ctx, activity, ct: default, abandonOnMismatch: false);
+
         EnsureEntityOwnership(ctx, entry);
 
         LogAlreadyCompleted(_inner.Name);
@@ -251,6 +316,75 @@ internal sealed partial class AiConfirmFunction : AIFunction
         var json = entry.ResultPayloadJson ?? "null";
         using var doc = JsonDocument.Parse(json);
         return doc.RootElement.Clone();
+    }
+
+    /// <summary>
+    /// Verifies the redeemed token was issued for THIS confirm tool's partner
+    /// WritePreview. ClaimAsync matches only on caller-subject hash + payload
+    /// hash, so without this guard a token issued for (preview.A, confirm.A)
+    /// could be replayed against an unrelated confirm.B that happened to have
+    /// the same caller and (coincidentally or maliciously) the same payload
+    /// hash. On mismatch we funnel through the anti-enum WriteRequiresPreview
+    /// surface — same exception type/code/message as NotFound — so attackers
+    /// can't probe "this token exists, but for a different tool" via error
+    /// shape. Returns <c>true</c> if the binding matches; otherwise throws.
+    /// When <paramref name="abandonOnMismatch"/> is <c>true</c> (Granted path)
+    /// the in-flight row is best-effort abandoned to avoid leaving it stuck.
+    /// </summary>
+    private bool EnsureToolBinding(
+        ConfirmationTokenEntry entry,
+        string token,
+        AiRequestContext ctx,
+        Activity? activity,
+        CancellationToken ct,
+        bool abandonOnMismatch)
+    {
+        if (string.Equals(entry.ToolName, _partnerPreviewToolName, StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        if (abandonOnMismatch && !string.IsNullOrEmpty(token))
+        {
+            // Fire-and-forget abandon (best-effort, never block the rejection).
+            _ = AbandonQuietlyAsync(token, ctx.CallerSubjectHash);
+        }
+
+        var tags = BuildAntiEnumTags();
+        AiSafetyTelemetry.PreviewRequired.Add(1, tags);
+        AiSafetyTelemetry.BypassAttempt.Add(1, tags);
+        activity?.SetTag(AiSafetyTelemetry.TagConfirmOutcome, "ToolBindingMismatch");
+        LogToolBindingMismatch(_inner.Name, _partnerPreviewToolName, entry.ToolName);
+        throw new AiSafetyInvariantViolationException(
+            AiSafetyErrorCodes.WriteRequiresPreview,
+            AntiEnumMessage(_inner.Name));
+    }
+
+    private async Task AbandonQuietlyAsync(string token, string callerSubjectHash)
+    {
+        try
+        {
+            await _store.AbandonAsync(token, callerSubjectHash, CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            LogAbandonFailed(ex, _inner.Name, ex.GetType().FullName ?? "unknown");
+        }
+    }
+
+    private object? RejectMalformedPayloadHash(Activity? activity, int presentedLength)
+    {
+        var tags = BuildAntiEnumTags();
+        AiSafetyTelemetry.PreviewRequired.Add(1, tags);
+        AiSafetyTelemetry.BypassAttempt.Add(1, tags);
+        activity?.SetTag(AiSafetyTelemetry.TagConfirmOutcome, "MalformedPayloadHash");
+        // NEVER log the raw presented value here — payload_hash is
+        // attacker-controlled at the HTTP boundary. Log only the bounded
+        // length so operators have a triage signal without log flooding.
+        LogMalformedPayloadHash(_inner.Name, presentedLength);
+        throw new AiSafetyInvariantViolationException(
+            AiSafetyErrorCodes.WriteRequiresPreview,
+            AntiEnumMessage(_inner.Name));
     }
 
     /// <summary>
@@ -312,7 +446,10 @@ internal sealed partial class AiConfirmFunction : AIFunction
         var tags = BuildAntiEnumTags();
         AiSafetyTelemetry.PreviewRequired.Add(1, tags);
         AiSafetyTelemetry.BypassAttempt.Add(1, tags);
-        LogClaimRejected(outcome.ToString(), _inner.Name, ctx.CallerSubjectHash, presentedHash);
+        // presentedHash is format-validated (64 lowercase hex chars) before
+        // we reach the store, so it's bounded; still log only its length to
+        // keep the log line size constant regardless of issuer changes.
+        LogClaimRejected(outcome.ToString(), _inner.Name, ctx.CallerSubjectHash, presentedHash.Length);
         throw new AiSafetyInvariantViolationException(
             AiSafetyErrorCodes.WriteRequiresPreview,
             AntiEnumMessage(_inner.Name));

@@ -102,6 +102,16 @@ public class AiSafetyArchitectureTests
         // Never the argument *value* — that could carry PII; only the key
         // name (e.g., "confirmation_token", "payload_hash") is logged.
         "ArgName",
+        // Length-only stand-in for an attacker-controlled string (the raw
+        // payload_hash from the HTTP boundary). Logging only the length
+        // prevents log flooding / unsafe log content. Used by AiConfirmFunction
+        // when validating the presented payload_hash format.
+        "PayloadHashLength",
+        // Partner WritePreview tool names — surfaced on a Confirm-tool binding
+        // mismatch so operators can spot cross-tool replay attempts. Never
+        // attacker-controlled (both names come from the registered tool set).
+        "ExpectedPreviewToolName",
+        "ActualPreviewToolName",
     };
 
     // Strip {{ and }} escape sequences (literal braces in LoggerMessage

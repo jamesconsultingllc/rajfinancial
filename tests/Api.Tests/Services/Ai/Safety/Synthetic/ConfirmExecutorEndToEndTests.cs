@@ -55,7 +55,7 @@ public class ConfirmExecutorEndToEndTests
             AiToolKind.Confirm,
             EntityScopeRequirement.RequiresEntityClaim);
 
-        var fn = new AiConfirmFunction(inner, descriptor, store, NullLogger<AiConfirmFunction>.Instance);
+        var fn = new AiConfirmFunction(inner, descriptor, SyntheticTools.PreviewUpdateAssetName, store, NullLogger<AiConfirmFunction>.Instance);
         return (fn, () => invocations.Should().Be(1), () => invocations);
     }
 

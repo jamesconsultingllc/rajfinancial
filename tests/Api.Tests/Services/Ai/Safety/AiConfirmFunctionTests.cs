@@ -39,8 +39,10 @@ public class AiConfirmFunctionTests
     private const string ToolName = "synthetic.confirm";
     private const string ToolScope = AiToolScopes.Diagnostics;
     private const string Token = "raw-token-abcdef";
-    private const string PayloadHash = "deadbeefcafebabe";
+    private const string PayloadHash = "deadbeefcafebabedeadbeefcafebabedeadbeefcafebabedeadbeefcafebabe";
     private const string BoundEntityId = "ent-42";
+
+    private const string PartnerPreviewToolName = "preview.test";
 
     private static AIFunction MakeInner(Func<string, string>? impl = null) =>
         AIFunctionFactory.Create((string input) => (impl ?? (s => $"echo:{s}"))(input), name: ToolName);
@@ -59,6 +61,7 @@ public class AiConfirmFunctionTests
         return new AiConfirmFunction(
             inner,
             Descriptor(scope, inner),
+            PartnerPreviewToolName,
             store.Object,
             NullLogger<AiConfirmFunction>.Instance);
     }
@@ -84,13 +87,14 @@ public class AiConfirmFunctionTests
     }
 
     private static ConfirmationTokenEntry MakeEntry(string? entityId = null, string? resultJson = null,
-        ConfirmationTokenState state = ConfirmationTokenState.Issued) =>
+        ConfirmationTokenState state = ConfirmationTokenState.Issued,
+        string? toolName = null) =>
         new()
         {
             TokenSha256 = "sha-of-token",
             CallerSubjectHash = CallerSubjectHash,
             ToolScope = ToolScope,
-            ToolName = ToolName,
+            ToolName = toolName ?? PartnerPreviewToolName,
             PayloadHashSha256 = PayloadHash,
             EntityId = entityId,
             State = state,
@@ -367,8 +371,63 @@ public class AiConfirmFunctionTests
         var badDescriptor = new AiToolDescriptor(ToolScope, ToolName, _ => inner, AiToolKind.Read, EntityScopeRequirement.None);
         var store = Mock.Of<IConfirmationTokenStore>();
 
-        Action act = () => new AiConfirmFunction(inner, badDescriptor, store, NullLogger<AiConfirmFunction>.Instance);
+        Action act = () => new AiConfirmFunction(inner, badDescriptor, PartnerPreviewToolName, store, NullLogger<AiConfirmFunction>.Instance);
 
         act.Should().Throw<InvalidOperationException>().WithMessage("*Kind=Read*");
+    }
+
+    // --- round 3: cross-tool replay (tool-name binding) -------------------
+    [Fact]
+    public async Task Granted_TokenIssuedForDifferentPartner_AntiEnumRejection_AbandonsRow()
+    {
+        var invoked = false;
+        var inner = AIFunctionFactory.Create((string input) => { invoked = true; return "ok"; }, name: ToolName);
+        var fn = Build(out var store, EntityScopeRequirement.None, inner);
+        // Entry was issued by a DIFFERENT WritePreview tool than this Confirm's partner.
+        var crossEntry = MakeEntry(toolName: "preview.someone_else");
+        store.Setup(s => s.ClaimAsync(Token, CallerSubjectHash, PayloadHash, It.IsAny<CancellationToken>()))
+             .ReturnsAsync(ConfirmTokenClaimResult.Granted(crossEntry));
+        store.Setup(s => s.AbandonAsync(Token, CallerSubjectHash, It.IsAny<CancellationToken>()))
+             .Returns(Task.CompletedTask);
+
+        var ex = await ExpectAntiEnum(fn);
+        ex.ErrorCode.Should().Be(AiSafetyErrorCodes.WriteRequiresPreview);
+        invoked.Should().BeFalse();
+        // Inner never ran, but the row is now InFlight — must be best-effort abandoned.
+        store.Verify(s => s.AbandonAsync(Token, CallerSubjectHash, It.IsAny<CancellationToken>()), Times.Once);
+        store.Verify(s => s.CompleteAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task AlreadyCompleted_TokenIssuedForDifferentPartner_AntiEnumRejection_NoAbandon_NoCachedPayload()
+    {
+        var fn = Build(out var store);
+        var crossEntry = MakeEntry(resultJson: "\"sensitive\"", toolName: "preview.someone_else");
+        store.Setup(s => s.ClaimAsync(Token, CallerSubjectHash, PayloadHash, It.IsAny<CancellationToken>()))
+             .ReturnsAsync(ConfirmTokenClaimResult.AlreadyCompleted(crossEntry));
+
+        var ex = await ExpectAntiEnum(fn);
+        ex.ErrorCode.Should().Be(AiSafetyErrorCodes.WriteRequiresPreview);
+        // AlreadyCompleted: no in-flight state to clean up; do NOT abandon (would mutate a Completed row).
+        store.Verify(s => s.AbandonAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    // --- round 3: malformed payload-hash format ---------------------------
+    [Theory]
+    [InlineData("")]                                                              // empty
+    [InlineData("not-hex-not-hex-not-hex-not-hex-not-hex-not-hex-not-hex-not!hex")] // wrong chars (64 len, invalid)
+    [InlineData("DEADBEEFCAFEBABEDEADBEEFCAFEBABEDEADBEEFCAFEBABEDEADBEEFCAFEBABE")] // uppercase
+    [InlineData("deadbeef")]                                                       // too short
+    [InlineData("deadbeefcafebabedeadbeefcafebabedeadbeefcafebabedeadbeefcafebabeXX")] // too long
+    public async Task MalformedPayloadHash_AntiEnumRejection_StoreNeverCalled(string malformed)
+    {
+        var fn = Build(out var store);
+        // Strict mock — any unconfigured call fails the test.
+
+        var args = Args(BuildScopeServices(), token: Token, hash: malformed);
+        var ex = await Assert.ThrowsAsync<AiSafetyInvariantViolationException>(
+            () => fn.InvokeAsync(args, CancellationToken.None).AsTask());
+        ex.ErrorCode.Should().Be(AiSafetyErrorCodes.WriteRequiresPreview);
+        store.VerifyNoOtherCalls();
     }
 }
