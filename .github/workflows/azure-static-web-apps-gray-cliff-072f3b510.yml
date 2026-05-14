@@ -23,12 +23,15 @@ permissions:
   id-token: write
   contents: read
 
-# Cancel stale SWA builds for the same PR, but never cancel in-flight deploys
-# triggered by pushes to protected branches (main/develop/release/**) or by PR-closed
-# cleanup events. Deploys must run to completion to keep Azure state consistent.
+# This workflow only fires on workflow_dispatch, pushes to protected branches
+# (main/develop/release/**), and pull_request closed events — there is no
+# "open/synchronize" PR trigger here, so there's nothing stale to cancel.
+# Group runs by event + ref/PR number for observability and pin
+# cancel-in-progress=false so deploys always run to completion (keeps Azure
+# state consistent).
 concurrency:
   group: swa-${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action != 'closed' }}
+  cancel-in-progress: false
 
 jobs:
   detect_changes:
