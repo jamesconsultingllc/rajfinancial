@@ -12,8 +12,11 @@ on:
       - .github/workflows/copilot-setup-steps.yml
 
 # Cancel stale setup-steps validation runs when a new commit is pushed.
+# Key off (workflow, source repo, branch) so:
+#   - push and pull_request events on the same branch share a group (mutual cancel),
+#   - fork PRs from the same-named branch don't collide with same-repo branches.
 concurrency:
-  group: copilot-setup-${{ github.event.pull_request.number || github.ref }}
+  group: copilot-setup-${{ github.workflow }}-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
 jobs:
