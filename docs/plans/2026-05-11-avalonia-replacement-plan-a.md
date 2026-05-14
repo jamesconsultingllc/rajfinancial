@@ -47,7 +47,7 @@
 ### v5 → v6 change-log (what changed since v5)
 
 1. **Header overclaim closed.** v5's line-6 sentence "applies all 8" contradicted v5's own honest status table. v6 fixes the sentence to match the table pattern; both this v5→v6 entry and the v4→v5 table above are explicit about which items v5 actually shipped clean vs partial.
-2. **§6.3 ID-route stragglers removed.** The `/assets/123` example in the technical-approach section is now non-ID (`rajfinancial://assets`); the deep-link validator's `AssetId` allowlist rule is dropped — validating an ID-typed parameter on a route table that doesn't expose IDs was incoherent. Validator now only enforces "route ∈ `ClientUrls.KnownRoutes`" + structural URI hygiene.
+2. **§6.3 ID-route stragglers removed.** The `/assets/123` example in the technical-approach section is now non-ID (`rajfinancial://app/assets` — see §6.3 canonical deep-link form below); the deep-link validator's `AssetId` allowlist rule is dropped — validating an ID-typed parameter on a route table that doesn't expose IDs was incoherent. Validator now only enforces "route ∈ `ClientUrls.KnownRoutes`" + structural URI hygiene + fixed `app` authority.
 3. **§3.8 command syntax fixed.** `dotnet test` and `dotnet format` accept only one project/solution argument; v5's space-separated multi-arg invocations would have failed. v6 splits Path A into per-project test runs and per-project format checks. Optional `dotnet sln filter` consolidation noted as a future cleanup but not required.
 
 ### v3 → v4 status table (corrects the prior "all 11 applied" header overclaim)
@@ -88,7 +88,7 @@
 3. **#3 Linux on-demand propagated** to remaining sections: §3.5 a11y matrix (Orca demoted from per-slice to Phase-7 smoke only), §7 Phase 1b gate ("Win + macOS" not "all three desktop OSes"), §12 acceptance criteria.
 4. **#4 Stale locale TODOs deleted** in §3.6 and §5 — §4.4 audit resolved to `en` only; TODO markers removed.
 5. **#5 Phase 2 AI Keys wording:** "AI Keys done in Phase 1" replaced with "AI Keys placeholder ships in Phase 1b; real implementation deferred to BYOK un-park."
-6. **#6 §6.3 deep-link test scenarios** corrected — ID-bearing URIs (`rajfinancial://assets/123`) removed. SPA has no `/assets/:id` route; asset/contact detail is intra-app drill-down, not URL-addressable. Test scenarios now use only the 7 SPA-parity destinations from the §4.4 audit.
+6. **#6 §6.3 deep-link test scenarios** corrected — ID-bearing URIs (`rajfinancial://app/assets/123` or earlier authority-form variants) removed. SPA has no `/assets/:id` route; asset/contact detail is intra-app drill-down, not URL-addressable. Test scenarios now use only the 7 SPA-parity destinations from the §4.4 audit, all in the canonical `rajfinancial://app/<route>` form (see §6.3).
 7. **#7 Linux token cache:** custom-crypto pretense (`/etc/machine-id`-derived KDF) dropped. v4 uses **libsecret when available (Secret Service API), plaintext file with `0600` permissions + clearly logged warning when not.** No security theater.
 8. **#8 xdg-mime fallback** now surfaces as an **in-app toast + Settings notification**, not stderr. GUI users will see the registration-failure message.
 9. **#9 §11 risk row** for embedded-binary notarization rejection reworded to credit v3's mitigation (all embedded binaries signed) — was leaving an implication of unmitigated risk.
@@ -163,15 +163,16 @@ This does not change Phase 0–4 phasing or acceptance criteria. It only resolve
 
 ### 1.4 API dependencies (not API changes)
 
-The client does not drive API design. However, three server-side additions are required before specific phases can complete:
+The client does not drive API design. However, four server-side additions are required before specific phases can complete:
 
 | Endpoint | Required by | Status |
 |---|---|---|
 | `GET /api/version` | §8.9 DTO version handshake | **AB#671** (child of parent Feature **AB#670**). 1-day server change. Returns `{ apiVersion, minClientVersion, dtoSchemaHash }`. |
 | Assets CRUD API | Phase 4 | **AB#672** (child of parent Feature **AB#670**). Confirm ETA before Phase 4 starts. Required for the assets UI to load real data instead of stubs. |
 | `GET /api/ai/tools` | BYOK un-park (not this plan) | **AB#673** (child of parent Feature **AB#670**). 1-day server change; file-now-execute-on-BYOK-un-park. |
+| `Statement-Redacted: true` request-header / metadata contract on the asset-statement upload endpoint(s) | Phase 4b statement uploads (§1.5, §13 #18 sub-gate (e)) | **AB#TBD** (will be filed as a child Task of parent Feature **AB#670** once Phase 4b is scheduled — gated on `Anonymize.Engine.*` `v1.0.0` release ETA). Server contract: accept the header on uploads from the Avalonia client, store the flag on the upload record, surface it in admin/audit views. Detailed design lives with the API track; Plan A only depends on the header being honored. |
 
-Parent Feature **AB#670** — "Avalonia Desktop Client — API Dependencies" — tracks all three. Filed 2026-05-12.
+Parent Feature **AB#670** — "Avalonia Desktop Client — API Dependencies" — tracks all four (AB#671, AB#672, AB#673 already filed; the `Statement-Redacted` Task to be filed when Phase 4b is scheduled).
 
 These are tracked here because they affect plan sequencing but are owned by the API track. The "no API changes" non-goal means the client does not dictate endpoint design — it doesn't mean these endpoints already exist.
 
@@ -529,19 +530,20 @@ Avalonia has no built-in URL-bar, so deep-link support requires:
    - **macOS:** macOS handles single-instance natively for `.app` bundles. A second launch of an already-running `.app` triggers `NSApplicationDelegate.application(_:open:)` (URLs) or `application(_:openURLs:)` on the existing instance. The Avalonia entry point hooks `AppDelegate.application(_:openURLs:)` via `NSApplication.shared.setDelegate(_:)` in `Program.cs` (using `Avalonia.AppKit` interop or P/Invoke). No mutex needed.
    - **Linux:** D-Bus session bus. App registers a well-known name `com.rajfinancial.Client` on the session bus at startup. Second launch checks `dbus-send` for that name; if present, calls `OpenUri` method with the deep-link URI as arg and exits. Existing instance handles via `IDBusConnection` subscription. Fallback when D-Bus is unavailable (rare on modern Linux desktops): use abstract-namespace Unix domain socket `\0com.rajfinancial.client.{uid}`. xdg-portal `org.freedesktop.portal.OpenURI` is the system-side complement but not a single-instance mechanism.
 
-3. **Auth-safe handling** — deep links arriving before sign-in must queue the target route and redirect to sign-in first. Deep-link payload is **never** trusted: the validator enforces `route ∈ ClientUrls.KnownRoutes` (the 7 SPA-parity destinations from §4.4) and structural URI hygiene (scheme = `rajfinancial`, no embedded credentials, no fragment overflow); reject anything else with a telemetry event before instantiating any VM. Because v1 has no ID-bearing routes (§6.3 intent + §4.4 audit), there are no entity-ID parameters to allowlist — the route-membership check is the entire allowlist. Server-side authz is still authoritative for the post-navigation API calls each landed view makes. See §11 risk matrix for deep-link injection.
+3. **Auth-safe handling** — deep links arriving before sign-in must queue the target route and redirect to sign-in first. **Canonical deep-link form: `rajfinancial://app/<route>`** — RFC 3986 authority-form with the literal authority `app` as a fixed placeholder, and the SPA-parity route as the path. Examples: `rajfinancial://app/assets`, `rajfinancial://app/dashboard`, `rajfinancial://app/settings/profile`. Rationale: bare `rajfinancial://assets` is parsed by RFC-3986-compliant parsers (incl. `System.Uri`) as authority=`assets` / path=empty, which would never match a path-based allowlist like `/assets`; the explicit `app` authority resolves the ambiguity without dropping the visually-familiar `://` form. The validator (a) parses with `System.Uri` in `UriKind.Absolute` mode, (b) requires `Scheme == "rajfinancial"` and `Host == "app"` (case-insensitive, both rejected if absent), (c) extracts `AbsolutePath`, (d) enforces `AbsolutePath ∈ ClientUrls.KnownRoutes` (the 7 SPA-parity destinations from §4.4), (e) enforces structural URI hygiene (no embedded credentials in `UserInfo`, no fragment, query-string keys allowlisted per route — currently empty for all v1 routes). Anything failing any of (a)–(e) is rejected with a security telemetry event before any VM is instantiated. Because v1 has no ID-bearing routes (§6.3 intent + §4.4 audit), there are no entity-ID parameters to allowlist — the route-membership check is the entire path allowlist. Server-side authz is still authoritative for the post-navigation API calls each landed view makes. See §11 risk matrix for deep-link injection.
 
 4. **Internal navigation state** — `INavigationService` tracks a route stack (string-based URI-like paths). `ContentControl` + `ViewLocator` resolves routes to VMs. Route definitions live in `ClientUrls.cs` (no magic strings).
 
 5. **Tests** — Reqnroll scenarios required. The SPA has no `/:id` routes; asset/contact detail is intra-app drill-down, not URL-addressable. Deep-link targets are the 7 SPA-parity destinations from §4.4:
-   - `Given the app is not running / When the OS opens rajfinancial://assets / Then the app launches and navigates to the assets list after sign-in`
-   - `Given the app is running and signed in / When the OS opens rajfinancial://contacts / Then the existing instance navigates to contacts (no second process spawned)`
-   - `Given the app is running / When a malformed URI rajfinancial://<script>alert(1)</script> arrives / Then the URI is rejected and a security telemetry event is emitted (route not in ClientUrls.KnownRoutes)`
-   - `Given the app is running / When a URI with an unrecognized scheme path arrives (rajfinancial://unknown-route) / Then the URI is rejected and the user is shown the current view unchanged`
-   - `Given the app is not running / When a deep link to /admin/users arrives for a non-admin user / Then the user is signed in and redirected to /dashboard with a "Not authorized" toast`
-   - `Given the app is running and signed in / When the OS opens rajfinancial://settings/profile / Then the existing instance switches to the Settings shell with the Profile tab active`
+   - `Given the app is not running / When the OS opens rajfinancial://app/assets / Then the app launches and navigates to the assets list after sign-in`
+   - `Given the app is running and signed in / When the OS opens rajfinancial://app/contacts / Then the existing instance navigates to contacts (no second process spawned)`
+   - `Given the app is running / When a malformed URI rajfinancial://app/<script>alert(1)</script> arrives / Then the URI is rejected and a security telemetry event is emitted (route not in ClientUrls.KnownRoutes)`
+   - `Given the app is running / When a URI with an unrecognized scheme path arrives (rajfinancial://app/unknown-route) / Then the URI is rejected and the user is shown the current view unchanged`
+   - `Given the app is running / When a URI with the wrong authority arrives (rajfinancial://evil/assets) / Then the URI is rejected and a security telemetry event is emitted (host != "app")`
+   - `Given the app is not running / When a deep link to rajfinancial://app/admin/users arrives for a non-admin user / Then the user is signed in and redirected to /dashboard with a "Not authorized" toast`
+   - `Given the app is running and signed in / When the OS opens rajfinancial://app/settings/profile / Then the existing instance switches to the Settings shell with the Profile tab active`
 
-   **Note:** asset detail / contact detail deep links (e.g. `rajfinancial://assets/{id}`) are out of scope for v1 — they have no SPA parity. If demand surfaces, add as a follow-up that extends `ClientUrls.KnownRoutes` AND adds a corresponding SPA route to maintain symmetry.
+   **Note:** asset detail / contact detail deep links (e.g. `rajfinancial://app/assets/{id}`) are out of scope for v1 — they have no SPA parity. If demand surfaces, add as a follow-up that extends `ClientUrls.KnownRoutes` AND adds a corresponding SPA route to maintain symmetry.
 
 **Phase 0 exit gate for §6.3:** custom URI scheme registration tested end-to-end on Win + macOS dev builds before Phase 1 starts. Not deferrable — the installer must know which schemes to register from day one.
 
