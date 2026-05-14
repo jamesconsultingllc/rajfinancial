@@ -1,6 +1,8 @@
 # Avalonia Desktop Migration Plan
 
-**Status:** Draft — pending stakeholder review
+> **⚠️ SUPERSEDED — HISTORICAL ARTIFACT.** This document is the early co-existence-style desktop-migration sketch from 2026-05-03 and is **not** the active Avalonia plan. It is preserved here only as a historical reference for the decision trail (it informed the v2 replacement plan, which in turn informed Plan A). The **active, authoritative plan is `2026-05-11-avalonia-replacement-plan-a.md`** (v9, replacement chosen 2026-05-13). Do not implement against this file. Do not file ADO work items against this file. The "pending stakeholder review" status below refers to its 2026-05-03 state and is no longer accurate.
+
+**Status:** SUPERSEDED 2026-05-13 by `2026-05-11-avalonia-replacement-plan-a.md` (v9). Original 2026-05-03 status: Draft — pending stakeholder review.
 **Date:** 2026-05-03
 **Owner:** _TBD_
 **Related:**

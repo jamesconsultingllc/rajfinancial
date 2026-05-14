@@ -11,7 +11,7 @@
 
 # Raj Financial: 100% Native Avalonia Desktop Implementation Plan
 
-**Status:** Draft — pending stakeholder review
+**Status:** ARCHIVED 2026-05-11 — superseded by `2026-05-11-avalonia-replacement-plan-a.md` (current Plan A) and `2026-05-11-byok-client-agent-parked.md` (parked BYOK design). See banner above for rejection rationale. Original v0 status was "Draft — pending stakeholder review".
 **Date:** 2026-05-11
 **Owner:** _TBD_
 **Supersedes:** `2026-05-03-avalonia-desktop-migration-plan.md` (co-existence sketch), `2026-05-03-avalonia-full-replacement-plan.md` (six-target full replacement)

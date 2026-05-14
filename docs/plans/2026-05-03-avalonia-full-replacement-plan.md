@@ -1,6 +1,8 @@
 # Avalonia Full-Replacement Migration Plan (v2)
 
-**Status:** Draft — pending stakeholder review
+> **⚠️ SUPERSEDED — HISTORICAL ARTIFACT.** This document is the v2 full-replacement sketch from 2026-05-03 and is **not** the active Avalonia plan. It is preserved here only as a historical reference for the decision trail — it was the direct input to Plan A but has been entirely superseded by the v3 → v9 iteration captured there. The **active, authoritative plan is `2026-05-11-avalonia-replacement-plan-a.md`** (v9, replacement chosen 2026-05-13). Do not implement against this file. Do not file ADO work items against this file. The "pending stakeholder review" status below refers to its 2026-05-03 state and is no longer accurate.
+
+**Status:** SUPERSEDED 2026-05-13 by `2026-05-11-avalonia-replacement-plan-a.md` (v9). Original 2026-05-03 status: Draft — pending stakeholder review.
 **Date:** 2026-05-03
 **Owner:** _TBD_
 **Supersedes:** the desktop-only co-existence sketch (same date) — this version replaces React entirely.
