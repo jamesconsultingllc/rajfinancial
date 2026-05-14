@@ -21,6 +21,7 @@ on:
       - 'tests/Api.Tests/**'
       - 'tests/IntegrationTests/**'
       - '.github/workflows/azure-functions.yml'
+      - '.github/actions/functions-warmup/**'
   pull_request:
     branches:
       - main
@@ -31,6 +32,7 @@ on:
       - 'tests/Api.Tests/**'
       - 'tests/IntegrationTests/**'
       - '.github/workflows/azure-functions.yml'
+      - '.github/actions/functions-warmup/**'
 
 permissions:
   id-token: write
