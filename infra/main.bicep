@@ -70,6 +70,11 @@ param sqlLocation string = ''
 @description('Override location for Function App (some regions have quota issues)')
 param functionAppLocation string = ''
 
+@description('Secret used by Ai:Telemetry:MerchantHashSecret to hash merchant strings before they enter telemetry. Must be at least 32 characters of high-entropy random material. Required outside Development. Source from a GitHub Actions secret / env var via .bicepparam.')
+@secure()
+@minLength(32)
+param aiTelemetryMerchantHashSecret string
+
 @description('Tags to apply to all resources')
 param tags object = {
   Project: 'RAJ Financial'
@@ -187,6 +192,7 @@ module functions 'modules/functions.bicep' = {
     appRoleClient: appRoleClient
     appRoleAdministrator: appRoleAdministrator
     appRoleAdvisor: appRoleAdvisor
+    aiTelemetryMerchantHashSecret: aiTelemetryMerchantHashSecret
     tags: tags
   }
 }

@@ -44,6 +44,10 @@ param sqlLocation = 'centralus'
 // Function App location override (no Dynamic VM quota in South Central US)
 param functionAppLocation = 'centralus'
 
+// AI telemetry merchant-hash secret. Sourced from a GitHub Actions secret
+// (AI_MERCHANT_HASH_SECRET_PROD) at infra-deploy time.
+param aiTelemetryMerchantHashSecret = readEnvironmentVariable('AI_MERCHANT_HASH_SECRET_PROD', '')
+
 param tags = {
   Project: 'RAJ Financial'
   Environment: 'prod'

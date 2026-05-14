@@ -56,6 +56,11 @@ param appRoleAdministrator string
 @description('Advisor App Role GUID')
 param appRoleAdvisor string
 
+@description('Secret used by Ai:Telemetry:MerchantHashSecret to hash merchant strings before they enter telemetry. Must be at least 32 characters of high-entropy random material. Required outside Development.')
+@secure()
+@minLength(32)
+param aiTelemetryMerchantHashSecret string
+
 @description('Tags to apply to resources')
 param tags object
 
@@ -127,6 +132,20 @@ resource functionApp 'Microsoft.Web/sites@2023-12-01' = {
           name: 'AzureWebJobsStorage__accountName'
           value: storageAccountName
         }
+        // Full key-based connection string (resolved at deploy time via listKeys
+        // on the same storage account that hosts AzureWebJobsStorage). Required by:
+        //   - AI Safety confirm-token store (TableServiceClient(connectionString))
+        //   - Rate-limit store (TableServiceClient(connectionString))
+        // Both currently take a connection string, not an identity-based account
+        // name. Keeping the AzureWebJobsStorage__accountName setting above means
+        // the Functions runtime itself still uses managed identity for queues +
+        // blobs; only the AI/RateLimit services use this key-based string.
+        // TODO(infra-#653-followup): switch AI/RateLimit to identity-based
+        // TableServiceClient (TokenCredential overload) and remove this setting.
+        {
+          name: 'AzureStorageConnection'
+          value: 'DefaultEndpointsProtocol=https;AccountName=${storageAccountName};AccountKey=${listKeys(resourceId('Microsoft.Storage/storageAccounts', storageAccountName), '2023-01-01').keys[0].value};EndpointSuffix=core.windows.net'
+        }
         {
           name: 'FUNCTIONS_EXTENSION_VERSION'
           value: '~4'
@@ -138,6 +157,40 @@ resource functionApp 'Microsoft.Web/sites@2023-12-01' = {
         {
           name: 'WEBSITE_RUN_FROM_PACKAGE'
           value: '1'
+        }
+        // ====================================================================
+        // AI Safety — confirm-token distributed store (B2 AC6 / PR #124)
+        // Validator (AiOptionsValidator) demands these in non-Development envs;
+        // missing them would crash startup with OptionsValidationException.
+        // ====================================================================
+        {
+          name: 'Ai__Safety__Confirm__Storage__Type'
+          value: 'Azure'
+        }
+        {
+          name: 'Ai__Safety__Confirm__Storage__ConnectionStringName'
+          value: 'AzureStorageConnection'
+        }
+        {
+          name: 'Ai__Safety__Confirm__Storage__TableName'
+          value: 'AiConfirmTokens'
+        }
+        // ====================================================================
+        // AI Telemetry — merchant string hash secret (PR #124)
+        // Validator demands non-default 32+ char secret outside Development.
+        // ====================================================================
+        {
+          name: 'Ai__Telemetry__MerchantHashSecret'
+          value: aiTelemetryMerchantHashSecret
+        }
+        // ====================================================================
+        // Rate-limit — point storage at the full connection string above.
+        // Default is 'AzureWebJobsStorage', which on Azure is identity-based
+        // and cannot be parsed by TableServiceClient(connectionString).
+        // ====================================================================
+        {
+          name: 'RateLimit__StorageConnectionName'
+          value: 'AzureStorageConnection'
         }
         // ====================================================================
         // Monitoring
