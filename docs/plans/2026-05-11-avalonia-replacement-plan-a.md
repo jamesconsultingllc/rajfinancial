@@ -140,7 +140,7 @@
 
 Deliver an Avalonia 11 (or 12 — see §4 audit) / .NET 10 desktop application that reaches **functional parity** with all authenticated SPA pages (Dashboard, Admin, Assets, Contacts, Settings), reuses `RajFinancial.Shared.csproj` MemoryPack DTOs as a direct `ProjectReference`, and meets AGENTS.md standards (BDD-first, born-instrumented, no magic strings, vertical-slice delivery, WCAG 2.1 AA).
 
-Whether this desktop client **replaces** or **runs alongside** the React SPA is a pending strategic decision (see §1.3). The plan is designed for either outcome; the difference is only the SPA retirement timeline in §6.6.
+This desktop client **replaces** the React SPA (decided 2026-05-13 — see §1.3). Both ship in parallel during the migration; SPA retirement is gated on the ≥6-month parallel-run window in §6.6 closing successfully and is a Phase 5+ deliverable, not part of this plan.
 
 ### Non-goals (client-driven)
 
@@ -401,7 +401,7 @@ These are blocking gates. Estimated lead times in parens.
 
 ### 4.3 Phase-0 technical spikes (1-2 days each — status snapshot 2026-05-12)
 
-Each spike has a target week relative to Phase-0 start (P0+wk_N). Status: NOT STARTED until Phase 0 is formally kicked off (gated on §1.3 strategic 1-pager and §13 #2 named owner).
+Each spike has a target week relative to Phase-0 start (P0+wk_N). Status: NOT STARTED until Phase 0 is formally kicked off (gated on §13 #2 named owner and Phase 0 scheduling — the §1.3 strategic 1-pager is no longer required since the replacement decision was resolved 2026-05-13).
 
 | Spike | Effort | Target | Status | Notes |
 |---|---|---|---|---|
