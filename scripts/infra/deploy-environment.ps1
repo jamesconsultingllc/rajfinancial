@@ -127,6 +127,26 @@ if (-not $SkipInfra) {
         exit 1
     }
 
+    # Fail-fast preflight for required environment-injected secrets that the
+    # bicepparam files read via readEnvironmentVariable(). Without this guard
+    # the deployment fails much later inside ARM/Bicep validation with a less
+    # actionable error (typically @minLength on a @secure() parameter).
+    $secretEnvVar = "AI_MERCHANT_HASH_SECRET_$($Environment.ToUpperInvariant())"
+    $secretValue = [System.Environment]::GetEnvironmentVariable($secretEnvVar)
+    if ([string]::IsNullOrWhiteSpace($secretValue)) {
+        Write-Error ("Required environment variable '$secretEnvVar' is not set. " +
+            "It supplies Ai:Telemetry:MerchantHashSecret to the Function App " +
+            "(must be 32+ characters of high-entropy random material). " +
+            "Set it before re-running, e.g. (PowerShell):`n" +
+            "  `$env:$secretEnvVar = ([Convert]::ToBase64String((1..48 | ForEach-Object { Get-Random -Maximum 256 }))).Substring(0,48)")
+        exit 1
+    }
+    if ($secretValue.Length -lt 32) {
+        Write-Error "$secretEnvVar is set but only $($secretValue.Length) characters; minimum is 32 (Bicep @minLength gate)."
+        exit 1
+    }
+    Write-Host "  ✓ Required secret '$secretEnvVar' present ($($secretValue.Length) chars)" -ForegroundColor Green
+
     Write-Host "  Template: $templateFile" -ForegroundColor Gray
     Write-Host "  Parameters: $paramFile" -ForegroundColor Gray
     Write-Host ""
