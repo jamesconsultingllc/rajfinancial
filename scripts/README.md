@@ -259,6 +259,8 @@ These secrets are required for CI/CD workflows:
 | `ENTRA_DEV_TENANT_ID` | Entra External ID tenant ID | Known value |
 | `ENTRA_SPA_APP_OBJECT_ID` | SPA app Object ID (for redirect URI management) | Entra Portal |
 | `AZURE_STATIC_WEB_APPS_API_TOKEN_*` | SWA deployment token | Azure Portal |
+| `AI_MERCHANT_HASH_SECRET_DEV` | 32+ char high-entropy secret used by `Ai:Telemetry:MerchantHashSecret` to hash merchant strings before they enter telemetry. **Must NOT equal the committed dev placeholder** `rajfin-telemetry-dev-only-do-not-use-in-prod`. Required by `infra/parameters/dev.bicepparam` and preflighted by `scripts/infra/deploy-environment.ps1`. | `[Convert]::ToBase64String([System.Security.Cryptography.RandomNumberGenerator]::GetBytes(48))` |
+| `AI_MERCHANT_HASH_SECRET_PROD` | Same as above, for the Prod environment. Required by `infra/parameters/prod.bicepparam`. **Generate independently from the Dev secret.** | Same as above |
 
 ---
 

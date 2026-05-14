@@ -44,6 +44,12 @@ param sqlLocation = 'centralus'
 // Function App location override (no Dynamic VM quota in South Central US)
 param functionAppLocation = 'centralus'
 
+// AI telemetry merchant-hash secret. Sourced from a GitHub Actions secret
+// (AI_MERCHANT_HASH_SECRET_DEV) at infra-deploy time. The default empty
+// fallback intentionally fails Bicep's @minLength(32) validation if the env
+// var is not set — this is a hard gate, not a soft warning.
+param aiTelemetryMerchantHashSecret = readEnvironmentVariable('AI_MERCHANT_HASH_SECRET_DEV', '')
+
 param tags = {
   Project: 'RAJ Financial'
   Environment: 'dev'

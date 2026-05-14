@@ -127,6 +127,44 @@ if (-not $SkipInfra) {
         exit 1
     }
 
+    # Fail-fast preflight for required environment-injected secrets that the
+    # bicepparam files read via readEnvironmentVariable(). Without this guard
+    # the deployment fails much later inside ARM/Bicep validation with a less
+    # actionable error (typically @minLength on a @secure() parameter).
+    $secretEnvVar = "AI_MERCHANT_HASH_SECRET_$($Environment.ToUpperInvariant())"
+    $secretRaw = [System.Environment]::GetEnvironmentVariable($secretEnvVar)
+    # Trim whitespace defensively — operators often paste values with a
+    # trailing newline (Get-Clipboard, here-strings, copy from terminal).
+    # Without trimming, ' placeholder\n' would slip past the -eq check.
+    $secretValue = if ($null -eq $secretRaw) { $null } else { $secretRaw.Trim() }
+    # Mirrors AiTelemetryRedactorOptions.DevPlaceholderSecret; rejecting the
+    # known committed default here prevents an operator from passing it through
+    # and watching the Function App crash at startup with the runtime
+    # validator's "must be explicitly configured" failure.
+    $devPlaceholder = "rajfin-telemetry-dev-only-do-not-use-in-prod"
+    if ([string]::IsNullOrWhiteSpace($secretValue)) {
+        Write-Error ("Required environment variable '$secretEnvVar' is not set (or is whitespace-only). " +
+            "It supplies Ai:Telemetry:MerchantHashSecret to the Function App " +
+            "(must be 32+ characters of high-entropy random material, and must NOT " +
+            "equal the committed dev placeholder '$devPlaceholder'). " +
+            "Generate one with a cryptographic RNG, e.g. (PowerShell):`n" +
+            "  `$env:$secretEnvVar = [Convert]::ToBase64String([System.Security.Cryptography.RandomNumberGenerator]::GetBytes(48))")
+        exit 1
+    }
+    if ($secretValue.Length -lt 32) {
+        Write-Error "$secretEnvVar is set but only $($secretValue.Length) characters after trim; minimum is 32 (Bicep @minLength gate)."
+        exit 1
+    }
+    if ($secretValue -eq $devPlaceholder) {
+        Write-Error "$secretEnvVar is set to the committed dev placeholder '$devPlaceholder' (whitespace was trimmed before this check). The runtime validator (AiTelemetryRedactorOptionsValidator) rejects this in non-Development environments and the Function App will crash at startup. Generate a fresh secret with a cryptographic RNG."
+        exit 1
+    }
+    # Re-export the trimmed value so the bicepparam readEnvironmentVariable()
+    # call and the deployment see the cleaned form, not the raw whitespace-
+    # wrapped original.
+    [System.Environment]::SetEnvironmentVariable($secretEnvVar, $secretValue)
+    Write-Host "  ✓ Required secret '$secretEnvVar' present ($($secretValue.Length) chars after trim, not the dev placeholder)" -ForegroundColor Green
+
     Write-Host "  Template: $templateFile" -ForegroundColor Gray
     Write-Host "  Parameters: $paramFile" -ForegroundColor Gray
     Write-Host ""
