@@ -1,0 +1,117 @@
+name: Functions deploy warmup
+description: >
+  Probe a freshly-deployed Azure Function App to confirm liveness, readiness,
+  and that the auth middleware is loaded and rejecting unauthenticated
+  requests. Fails fast (with the response body printed) on the first
+  unrecoverable status — including 200 from /api/profile/me, which would
+  indicate an auth-protection regression.
+
+  Background (2026-05): the previous in-line warmup was permissive
+  (!= 503 && != 000) and silently passed 404s after /api/health and
+  /api/profile were renamed. PR #124 hid for 60s behind that gate. This
+  action requires explicit success codes per probe so a startup-validator
+  failure surfaces immediately.
+
+inputs:
+  base-url:
+    description: "Function App base URL, e.g. https://func-rajfinancial-dev.azurewebsites.net"
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Probe liveness, readiness, and auth middleware
+      shell: bash
+      env:
+        BASE_URL: ${{ inputs.base-url }}
+      run: |
+        set -uo pipefail
+
+        # --- Helper: probe an endpoint until it returns the expected status,
+        # printing the response body on the LAST attempt if it never succeeded.
+        probe() {
+          local label="$1" path="$2" expected="$3" failure_hint="$4"
+          local last_status="" last_body=""
+          for attempt in 1 2 3 4 5 6; do
+            echo "$label probe attempt $attempt/6..."
+            # -w on stdout (status), -o body file. Keep them separated so we can
+            # print the body verbatim on the final failed attempt.
+            local body_file
+            body_file=$(mktemp)
+            last_status=$(curl -s -o "$body_file" -w "%{http_code}" --max-time 10 "$BASE_URL$path")
+            last_body=$(cat "$body_file")
+            rm -f "$body_file"
+            if [ "$last_status" = "$expected" ]; then
+              echo "✓ $label passed (HTTP $expected)"
+              return 0
+            fi
+            echo "  $label HTTP $last_status (expected $expected); retrying in 10s..."
+            sleep 10
+          done
+          echo "❌ $label failed: $path never returned $expected after 6 attempts (last status: $last_status)"
+          if [ -n "$failure_hint" ]; then
+            echo "   Likely cause: $failure_hint"
+          fi
+          echo "   Last response body:"
+          echo "$last_body" | sed 's/^/     /'
+          return 1
+        }
+
+        # --- Helper: like probe(), but also fails IMMEDIATELY (no retry) if a
+        # specific status is observed — used for the auth probe, where 200 to
+        # an unauthenticated request indicates a regression and retrying would
+        # only delay the failure.
+        probe_strict() {
+          local label="$1" path="$2" expected="$3" forbidden="$4" failure_hint="$5"
+          local last_status="" last_body=""
+          for attempt in 1 2 3 4 5 6; do
+            echo "$label probe attempt $attempt/6..."
+            local body_file
+            body_file=$(mktemp)
+            last_status=$(curl -s -o "$body_file" -w "%{http_code}" --max-time 10 "$BASE_URL$path")
+            last_body=$(cat "$body_file")
+            rm -f "$body_file"
+            if [ "$last_status" = "$expected" ]; then
+              echo "✓ $label passed (HTTP $expected as expected)"
+              return 0
+            fi
+            if [ "$last_status" = "$forbidden" ]; then
+              echo "❌ $label REGRESSION: $path returned $forbidden to an unauthenticated probe."
+              echo "   This indicates auth middleware is missing, misconfigured, or the route is unintentionally anonymous."
+              echo "   Failing fast — retrying will not change this."
+              echo "   Response body:"
+              echo "$last_body" | sed 's/^/     /'
+              return 2
+            fi
+            echo "  $label HTTP $last_status (expected $expected); retrying in 10s..."
+            sleep 10
+          done
+          echo "❌ $label failed: $path never returned $expected after 6 attempts (last status: $last_status)"
+          if [ -n "$failure_hint" ]; then
+            echo "   Likely cause: $failure_hint"
+          fi
+          echo "   Last response body:"
+          echo "$last_body" | sed 's/^/     /'
+          return 1
+        }
+
+        echo "Waiting for deployment to stabilize..."
+        echo "Base URL: $BASE_URL"
+        echo
+
+        # 1. Liveness — process is up and accepting traffic.
+        probe "Liveness" "/api/health/live" 200 \
+          "Process didn't reach the HTTP listener — host crashed at startup, or the app is still cold."
+
+        # 2. Readiness — DB reachable AND startup options validators all passed.
+        # This is the gate that would have caught PR #124 (B2 release train) —
+        # AiOptionsValidator + AiTelemetryRedactorOptionsValidator failures
+        # surface here as 503 with a JSON body naming the failing option.
+        probe "Readiness" "/api/health/ready" 200 \
+          "Startup options validator failed (e.g. AiOptionsValidator, AiTelemetryRedactorOptionsValidator, RateLimitOptionsValidator), DB unreachable, or a required dependency is down. The response body above usually names the failing component."
+
+        # 3. Auth middleware — protected route returns 401 to an unauthenticated
+        # probe. 200 means the middleware is missing or the route was made
+        # anonymous by mistake — fail-fast, no retry helps.
+        probe_strict "Auth middleware" "/api/profile/me" 401 200 \
+          "Auth middleware did not load and did not return 401 within 6 attempts."
