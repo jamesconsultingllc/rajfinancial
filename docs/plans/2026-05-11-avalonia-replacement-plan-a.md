@@ -372,7 +372,7 @@ Every PR for Plan A work — including phase-deliverable PRs, scaffolding PRs, a
 6. Human reviewer (named owner per §13 #2) does final pass
 7. Merge
 
-The `iterate-pr-review` skill (in repo plugin set) automates steps 2-5. Local pre-commit gate (§3.8) catches the common Copilot findings (CA1848 logging violations, magic strings, missing `[LoggerMessage]`) before the loop starts — reduces loop iterations.
+Steps 2-5 can be performed manually by following the canonical runbook in [AGENTS.md § Pull Request Review Workflow](../../AGENTS.md#pull-request-review-workflow) or automated with the optional user-scoped `iterate-pr-review` Copilot/Claude CLI skill. That skill is a per-developer install, not a repo-scoped skill committed under `.claude/skills/`, so this plan must not depend on it. Local pre-commit gate (§3.8) catches common Copilot findings (CA1848 logging violations, magic strings, missing `[LoggerMessage]`) before the loop starts, reducing review iterations.
 
 ---
 
