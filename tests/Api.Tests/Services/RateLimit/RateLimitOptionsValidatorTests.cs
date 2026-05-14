@@ -1,5 +1,6 @@
 using FluentAssertions;
 using RajFinancial.Api.Services.RateLimit;
+using RajFinancial.Shared.Entities.Users;
 
 namespace RajFinancial.Api.Tests.Services.RateLimit;
 
@@ -13,11 +14,20 @@ public sealed class RateLimitOptionsValidatorTests
         RetryAttempts = 5,
         JitterMaxMs = 50,
         CleanupRetention = TimeSpan.FromDays(7),
-        AiPolicy = new AiPolicyOptions
+        AiTierPolicies = new Dictionary<SubscriptionTier, AiPolicyOptions>
         {
-            RequestsPerMinute = 60,
-            RequestsPerHour = 1000,
-            FailureMode = RateLimitFailureMode.FailClosed,
+            [SubscriptionTier.Premium] = new()
+            {
+                RequestsPerMinute = 60,
+                RequestsPerHour = 1000,
+                FailureMode = RateLimitFailureMode.FailClosed,
+            },
+            [SubscriptionTier.Free] = new()
+            {
+                RequestsPerMinute = 20,
+                RequestsPerHour = 200,
+                FailureMode = RateLimitFailureMode.FailClosed,
+            },
         },
     };
 

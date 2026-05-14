@@ -1,3 +1,5 @@
+using RajFinancial.Shared.Entities.Users;
+
 namespace RajFinancial.Api.Services.RateLimit;
 
 /// <summary>Strongly-typed binding for the <c>RateLimit</c> configuration section.</summary>
@@ -28,8 +30,14 @@ public sealed class RateLimitOptions
     /// <summary>Retention for cleanup of expired counter rows. Defaults to 7 days.</summary>
     public TimeSpan CleanupRetention { get; set; } = TimeSpan.FromDays(7);
 
-    /// <summary>Limits for <see cref="RateLimitPolicyKind.AiToolCalling" /> endpoints.</summary>
-    public AiPolicyOptions AiPolicy { get; set; } = new();
+    /// <summary>
+    ///     Per-<see cref="SubscriptionTier" /> limits for
+    ///     <see cref="RateLimitPolicyKind.AiToolCalling" /> endpoints.
+    ///     <see cref="SubscriptionTier.Premium" /> entry is REQUIRED when <see cref="Enabled" /> is <c>true</c>
+    ///     and serves as the most-permissive fallback when a caller's tier is missing or unknown.
+    /// </summary>
+    public IDictionary<SubscriptionTier, AiPolicyOptions> AiTierPolicies { get; set; }
+        = new Dictionary<SubscriptionTier, AiPolicyOptions>();
 }
 
 /// <summary>Per-policy numeric limits and failure mode.</summary>

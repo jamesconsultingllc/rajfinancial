@@ -45,4 +45,11 @@ public static class FunctionContextKeys
 
     /// <summary>Negotiated response <c>Content-Type</c>; populated by <c>ContentNegotiationMiddleware</c>.</summary>
     public const string ResponseContentType = "ResponseContentType";
+
+    /// <summary>
+    ///     Caller's <see cref="RajFinancial.Shared.Entities.Users.SubscriptionTier" />; populated by
+    ///     <c>UserProfileProvisioningMiddleware</c> from the resolved <c>UserProfile</c>. Consumed by
+    ///     <c>DefaultRateLimitPolicyResolver</c> to select per-tier rate-limit policy.
+    /// </summary>
+    public const string SubscriptionTier = "SubscriptionTier";
 }

@@ -44,7 +44,7 @@ public sealed class RateLimitMiddlewareTests
     public async Task Invoke_NoOpPolicy_PassesThrough()
     {
         var (mw, resolver, store) = Build();
-        resolver.Setup(r => r.Resolve(It.IsAny<FunctionContext>())).Returns(RateLimitPolicy.None);
+        resolver.Setup(r => r.Resolve(It.IsAny<FunctionContext>())).Returns(RateLimitResolution.None);
         var called = false;
 
         await mw.Invoke(Ctx("Foo", "u1"), Next(_ => called = true));
@@ -58,7 +58,7 @@ public sealed class RateLimitMiddlewareTests
     public async Task Invoke_BypassPolicy_PassesThrough()
     {
         var (mw, resolver, store) = Build();
-        resolver.Setup(r => r.Resolve(It.IsAny<FunctionContext>())).Returns(RateLimitPolicy.Bypass);
+        resolver.Setup(r => r.Resolve(It.IsAny<FunctionContext>())).Returns(RateLimitResolution.Bypass);
 
         await mw.Invoke(Ctx("Health", "u1"), Next());
 
@@ -70,7 +70,7 @@ public sealed class RateLimitMiddlewareTests
     public async Task Invoke_MissingUserId_PassesThroughWithoutCallingStore()
     {
         var (mw, resolver, store) = Build();
-        resolver.Setup(r => r.Resolve(It.IsAny<FunctionContext>())).Returns(AiPolicy);
+        resolver.Setup(r => r.Resolve(It.IsAny<FunctionContext>())).Returns(new RateLimitResolution(AiPolicy, RajFinancial.Shared.Entities.Users.SubscriptionTier.Premium));
 
         await mw.Invoke(Ctx("AiFn", userId: null), Next());
 
@@ -85,7 +85,7 @@ public sealed class RateLimitMiddlewareTests
     public async Task Invoke_BlankUserId_BypassesRateLimitWithoutCallingStore(string userId)
     {
         var (mw, resolver, store) = Build();
-        resolver.Setup(r => r.Resolve(It.IsAny<FunctionContext>())).Returns(AiPolicy);
+        resolver.Setup(r => r.Resolve(It.IsAny<FunctionContext>())).Returns(new RateLimitResolution(AiPolicy, RajFinancial.Shared.Entities.Users.SubscriptionTier.Premium));
 
         await mw.Invoke(Ctx("AiFn", userId), Next());
 
@@ -97,7 +97,7 @@ public sealed class RateLimitMiddlewareTests
     public async Task Invoke_AllowedDecision_CallsNext()
     {
         var (mw, resolver, store) = Build();
-        resolver.Setup(r => r.Resolve(It.IsAny<FunctionContext>())).Returns(AiPolicy);
+        resolver.Setup(r => r.Resolve(It.IsAny<FunctionContext>())).Returns(new RateLimitResolution(AiPolicy, RajFinancial.Shared.Entities.Users.SubscriptionTier.Premium));
         store.Setup(s => s.TryConsumeAsync(It.IsAny<string>(), AiPolicy, It.IsAny<CancellationToken>()))
             .ReturnsAsync(RateLimitDecision.Allow());
         var called = false;
@@ -111,7 +111,7 @@ public sealed class RateLimitMiddlewareTests
     public async Task Invoke_HashesUserIdBeforeCallingStore()
     {
         var (mw, resolver, store) = Build();
-        resolver.Setup(r => r.Resolve(It.IsAny<FunctionContext>())).Returns(AiPolicy);
+        resolver.Setup(r => r.Resolve(It.IsAny<FunctionContext>())).Returns(new RateLimitResolution(AiPolicy, RajFinancial.Shared.Entities.Users.SubscriptionTier.Premium));
         string? capturedKey = null;
         store.Setup(s => s.TryConsumeAsync(It.IsAny<string>(), AiPolicy, It.IsAny<CancellationToken>()))
             .Callback<string, RateLimitPolicy, CancellationToken>((k, _, _) => capturedKey = k)
@@ -127,7 +127,7 @@ public sealed class RateLimitMiddlewareTests
     public async Task Invoke_RejectedDecision_ThrowsRateLimitedException()
     {
         var (mw, resolver, store) = Build();
-        resolver.Setup(r => r.Resolve(It.IsAny<FunctionContext>())).Returns(AiPolicy);
+        resolver.Setup(r => r.Resolve(It.IsAny<FunctionContext>())).Returns(new RateLimitResolution(AiPolicy, RajFinancial.Shared.Entities.Users.SubscriptionTier.Premium));
         var rejection = RateLimitDecision.RejectWindow(RateLimitWindow.Minute, TimeSpan.FromSeconds(45));
         store.Setup(s => s.TryConsumeAsync(It.IsAny<string>(), AiPolicy, It.IsAny<CancellationToken>()))
             .ReturnsAsync(rejection);
@@ -144,7 +144,7 @@ public sealed class RateLimitMiddlewareTests
     public async Task Invoke_FailClosedOnStoreException_ThrowsWithStoreUnavailable()
     {
         var (mw, resolver, store) = Build();
-        resolver.Setup(r => r.Resolve(It.IsAny<FunctionContext>())).Returns(AiPolicy);
+        resolver.Setup(r => r.Resolve(It.IsAny<FunctionContext>())).Returns(new RateLimitResolution(AiPolicy, RajFinancial.Shared.Entities.Users.SubscriptionTier.Premium));
         store.Setup(s => s.TryConsumeAsync(It.IsAny<string>(), AiPolicy, It.IsAny<CancellationToken>()))
             .ThrowsAsync(new InvalidOperationException("storage offline"));
 
@@ -159,7 +159,7 @@ public sealed class RateLimitMiddlewareTests
     {
         var (mw, resolver, store) = Build();
         var failOpen = AiPolicy with { FailureMode = RateLimitFailureMode.FailOpen };
-        resolver.Setup(r => r.Resolve(It.IsAny<FunctionContext>())).Returns(failOpen);
+        resolver.Setup(r => r.Resolve(It.IsAny<FunctionContext>())).Returns(new RateLimitResolution(failOpen, RajFinancial.Shared.Entities.Users.SubscriptionTier.Premium));
         store.Setup(s => s.TryConsumeAsync(It.IsAny<string>(), failOpen, It.IsAny<CancellationToken>()))
             .ThrowsAsync(new InvalidOperationException("storage offline"));
         var called = false;
@@ -173,7 +173,7 @@ public sealed class RateLimitMiddlewareTests
     public async Task Invoke_OperationCanceled_Propagates()
     {
         var (mw, resolver, store) = Build();
-        resolver.Setup(r => r.Resolve(It.IsAny<FunctionContext>())).Returns(AiPolicy);
+        resolver.Setup(r => r.Resolve(It.IsAny<FunctionContext>())).Returns(new RateLimitResolution(AiPolicy, RajFinancial.Shared.Entities.Users.SubscriptionTier.Premium));
         store.Setup(s => s.TryConsumeAsync(It.IsAny<string>(), AiPolicy, It.IsAny<CancellationToken>()))
             .ThrowsAsync(new OperationCanceledException());
 
@@ -187,7 +187,7 @@ public sealed class RateLimitMiddlewareTests
     {
         var (mw, resolver, store) = Build();
         var failOpen = AiPolicy with { FailureMode = RateLimitFailureMode.FailOpen };
-        resolver.Setup(r => r.Resolve(It.IsAny<FunctionContext>())).Returns(failOpen);
+        resolver.Setup(r => r.Resolve(It.IsAny<FunctionContext>())).Returns(new RateLimitResolution(failOpen, RajFinancial.Shared.Entities.Users.SubscriptionTier.Premium));
         store.Setup(s => s.TryConsumeAsync(It.IsAny<string>(), failOpen, It.IsAny<CancellationToken>()))
             .ThrowsAsync(new InvalidOperationException("storage offline"));
 
@@ -201,7 +201,7 @@ public sealed class RateLimitMiddlewareTests
     public async Task Invoke_FailClosedOnStoreException_TagsActivityWithStoreError()
     {
         var (mw, resolver, store) = Build();
-        resolver.Setup(r => r.Resolve(It.IsAny<FunctionContext>())).Returns(AiPolicy);
+        resolver.Setup(r => r.Resolve(It.IsAny<FunctionContext>())).Returns(new RateLimitResolution(AiPolicy, RajFinancial.Shared.Entities.Users.SubscriptionTier.Premium));
         store.Setup(s => s.TryConsumeAsync(It.IsAny<string>(), AiPolicy, It.IsAny<CancellationToken>()))
             .ThrowsAsync(new InvalidOperationException("storage offline"));
 
