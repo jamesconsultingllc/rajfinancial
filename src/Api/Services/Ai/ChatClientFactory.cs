@@ -3,6 +3,9 @@ using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using RajFinancial.Api.Services.Ai.Abstractions;
+using RajFinancial.Api.Services.Ai.Citation;
+using RajFinancial.Api.Services.Ai.Safety;
+using RajFinancial.Api.Services.Ai.Tools;
 using RajFinancial.Shared.Contracts.Ai;
 
 namespace RajFinancial.Api.Services.Ai;
@@ -35,7 +38,12 @@ namespace RajFinancial.Api.Services.Ai;
 internal sealed partial class ChatClientFactory : IChatClientFactory, IDisposable
 {
     private readonly AiOptions _options;
+    private readonly IOptionsMonitor<AiOptions> _optionsMonitor;
     private readonly IReadOnlyDictionary<AiProviderId, IChatClientProvider> _providers;
+    private readonly IAiToolRegistry _toolRegistry;
+    private readonly IAiProviderCapabilities _capabilities;
+    private readonly IAiRequestContextAccessor _requestContextAccessor;
+    private readonly ILoggerFactory _loggerFactory;
     private readonly ConcurrentDictionary<AiProviderId, Lazy<IChatClient>> _clients = new();
     private readonly object _gate = new();
     private readonly ILogger<ChatClientFactory> _logger;
@@ -45,15 +53,30 @@ internal sealed partial class ChatClientFactory : IChatClientFactory, IDisposabl
 
     public ChatClientFactory(
         IOptions<AiOptions> options,
+        IOptionsMonitor<AiOptions> optionsMonitor,
         IEnumerable<IChatClientProvider> providers,
+        IAiToolRegistry toolRegistry,
+        IAiProviderCapabilities capabilities,
+        IAiRequestContextAccessor requestContextAccessor,
+        ILoggerFactory loggerFactory,
         ILogger<ChatClientFactory> logger)
     {
         ArgumentNullException.ThrowIfNull(options);
+        ArgumentNullException.ThrowIfNull(optionsMonitor);
         ArgumentNullException.ThrowIfNull(providers);
+        ArgumentNullException.ThrowIfNull(toolRegistry);
+        ArgumentNullException.ThrowIfNull(capabilities);
+        ArgumentNullException.ThrowIfNull(requestContextAccessor);
+        ArgumentNullException.ThrowIfNull(loggerFactory);
         ArgumentNullException.ThrowIfNull(logger);
 
         _options = options.Value
             ?? throw new InvalidOperationException("AiOptions is null. Ensure AddRajFinancialAi(...) is called during startup.");
+        _optionsMonitor = optionsMonitor;
+        _toolRegistry = toolRegistry;
+        _capabilities = capabilities;
+        _requestContextAccessor = requestContextAccessor;
+        _loggerFactory = loggerFactory;
         _logger = logger;
 
         // Materialize providers into a dictionary once. Duplicate provider ids are rejected
@@ -121,22 +144,86 @@ internal sealed partial class ChatClientFactory : IChatClientFactory, IDisposabl
             var lazy = _clients.GetOrAdd(
                 providerId,
                 id => new Lazy<IChatClient>(
-                    () =>
-                    {
-                        var client = provider.CreateClient(providerOptions);
-                        if (client is null)
-                        {
-                            throw new InvalidOperationException(
-                                $"IChatClientProvider for '{id}' returned a null IChatClient.");
-                        }
-
-                        LogProviderClientCreated(id, providerOptions.Model);
-                        return client;
-                    },
+                    () => BuildPipeline(id, provider, providerOptions),
                     LazyThreadSafetyMode.ExecutionAndPublication));
 
             return lazy.Value;
         }
+    }
+
+    private IChatClient BuildPipeline(AiProviderId id, IChatClientProvider provider, AiProviderOptions providerOptions)
+    {
+        var client = provider.CreateClient(providerOptions);
+        if (client is null)
+        {
+            throw new InvalidOperationException(
+                $"IChatClientProvider for '{id}' returned a null IChatClient.");
+        }
+
+        // B2 AC2 (AB#649): install the capability-enforcing decorator
+        // UNCONDITIONALLY (NOT gated on registry). A caller can supply
+        // tools on the ChatOptions request directly even when the
+        // registry is empty; gating the decorator on registry-non-empty
+        // would leave AC2 bypassable at the very provider boundary it
+        // protects.
+        //
+        // Composition order is load-bearing: ChatClientBuilder.Build()
+        // wires handlers in reverse registration order, so first .Use(...)
+        // = outermost. Capability OUTERMOST (per v3 blocker #2) so
+        // streaming + tools + Unavailable produces the precise
+        // AI_PROVIDER_LACKS_STRUCTURED_OUTPUT diagnostic instead of being
+        // masked by the streaming gate. Citation immediately inside.
+        var builder = new ChatClientBuilder(client)
+            .Use(inner => new CapabilityEnforcingChatClient(
+                inner,
+                id,
+                _capabilities,
+                providerOptions.Model,
+                _loggerFactory.CreateLogger<CapabilityEnforcingChatClient>()))
+            .Use(inner => new CitationValidatingChatClient(
+                inner,
+                id,
+                _requestContextAccessor,
+                providerOptions.Model,
+                _optionsMonitor,
+                _capabilities,
+                _loggerFactory.CreateLogger<CitationValidatingChatClient>()));
+
+        // FunctionInvokingChatClient stays registry-gated — no point
+        // installing the function-invocation pipeline if no tools are
+        // registered to call.
+        if (!_toolRegistry.IsEmpty)
+        {
+            // V5 spike-verified: install a custom FunctionInvoker so the
+            // request-scoped IServiceProvider (captured on the singleton
+            // accessor by AiRequestContextMiddleware) flows into
+            // AIFunctionArguments.Services. Calling
+            // ctx.Function.InvokeAsync(ctx.Arguments, ct) bypasses the
+            // default invoker which substitutes its own synthetic SP
+            // and would otherwise discard our scope assignment.
+            var accessor = _requestContextAccessor;
+            builder = builder.UseFunctionInvocation(loggerFactory: null, configure: fic =>
+            {
+                fic.FunctionInvoker = async (ctx, ct) =>
+                {
+                    // Round-A3-rev2 (Copilot review): always overwrite
+                    // ctx.Arguments.Services — including with null when no
+                    // AI request context is active — so tool DI behavior is
+                    // deterministic and fail-loud outside the AI request
+                    // pipeline. If FunctionInvokingChatClient (or a future
+                    // M.E.AI release) ever pre-populates Services with a
+                    // synthetic/stale provider, this assignment ensures
+                    // tools still observe the request scope (or none).
+                    ctx.Arguments.Services = accessor.Current?.RequestScope;
+                    return await ctx.Function.InvokeAsync(ctx.Arguments, ct).ConfigureAwait(false);
+                };
+            });
+            LogToolCallingEnabled(id, _toolRegistry.Count);
+        }
+
+        var built = builder.Build();
+        LogProviderClientCreated(id, providerOptions.Model);
+        return built;
     }
 
     public void Dispose()

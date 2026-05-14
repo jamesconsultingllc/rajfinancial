@@ -498,7 +498,8 @@ public sealed class BusinessEventsInterceptorTests : IDisposable
                 CreatedAt TEXT NOT NULL,
                 UpdatedAt TEXT NULL,
                 LastLoginAt TEXT NULL,
-                PreferencesJson TEXT NULL
+                PreferencesJson TEXT NULL,
+                SubscriptionTier TEXT NOT NULL DEFAULT 'Premium'
             );
             """;
         cmd.ExecuteNonQuery();

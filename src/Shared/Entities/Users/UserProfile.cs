@@ -54,6 +54,16 @@ public class UserProfile
     public UserRole Role { get; set; } = UserRole.Client;
 
     /// <summary>
+    ///     The user's subscription tier, used to select per-tier AI rate-limit policy.
+    /// </summary>
+    /// <remarks>
+    ///     Defaults to <see cref="SubscriptionTier.Premium" /> to preserve existing
+    ///     behavior on existing rows backfilled by the migration; downgrade to
+    ///     <see cref="SubscriptionTier.Free" /> is explicit via future admin tooling.
+    /// </remarks>
+    public SubscriptionTier SubscriptionTier { get; set; } = SubscriptionTier.Premium;
+
+    /// <summary>
     ///     The tenant ID this user belongs to.
     /// </summary>
     public Guid TenantId { get; set; }
