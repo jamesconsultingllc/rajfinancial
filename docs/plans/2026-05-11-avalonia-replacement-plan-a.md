@@ -16,6 +16,7 @@
 7. **§13 #13 license question simplified.** The AGPL subprocess-isolation analysis is dropped (engine is now Apache-2.0). Counsel sign-off on the Avalonia binary's overall posture still required, but the question is materially easier.
 8. **Plan-side scrub of `asset-service.ts` references:** §1.4 / §6.2 / §7 reworded — the SPA's mock asset-service is being discarded along with the SPA, so there is no carryover; AB#672 still required for Phase 4 regardless.
 9. **Consuming-phase locked: Phase 4 statement uploads (owner-decided 2026-05-13).** §1.5 expanded with Phase 4 consuming-surface details (original-never-leaves-device redaction guarantee, failure modes, API-contract implications). §7 Phase 4 split into 4a (asset CRUD shell, no engine dependency) + 4b (statement upload with client-side redaction, gated on engine release). §7 Phase 7 packaging notes updated to reflect NuGet-based sidecar distribution (no more manual `pdf-anonymize` bundle fetching; AGPL signing carve-out dropped since engine is Apache-2.0). §11 risk row updated to gate Phase 4b only, not Phase 4 as a whole. §13 #18 marks "consuming phase" gate RESOLVED; remaining gates are engine release ETA + protocol negotiation + Ollama + installer-size + server-side `Statement-Redacted` contract.
+10. **AGPL / pdf-anonymize cleanup pass (2026-05-13, owner-directed: "don't have things we aren't going to do or done elsewhere").** Deleted the entire legacy §6.5 AGPL/PyInstaller/Artifex-fallback analysis (~90 lines) and replaced it with a 4-line pointer to §1.5; deleted the §11 v9 SUPERSEDED-rows banner paragraph and the three superseded risk rows themselves (AGPL §13 mere-aggregation, PyInstaller bundle failure, supply-chain pdf-anonymize tamper); deleted the §10 `pdf-anonymize` pipeline-artifact-fetch bullet (NuGet restore handles it); deleted the §4.3 pdf-anonymize packaging spike row (upstream owns it); deleted the §12 SUPERSEDED AGPL-compliance checklist line; deleted the §4.2 AGPL counsel narrow-scope task (replaced with permissive-deps + EULA + privacy counsel item routed through §13 #13). Renamed §6.1 `Tools/` comment, §8.10 `{ProfileName}` rule, §8.10 stderr-sanitization clause, §11 Apple-notarization row, §13 #13 wording, §3.8 anonymizer integration-test description. Strict rule: in-place historical change-log entries from v1-v8 (§1.2 "v2 → v3 change-log" and similar) are RETAINED as audit trail and NOT modified.
 
 ### v5 → v6 status table (added in v7 per the v3→v4 / v4→v5 pattern)
 
@@ -209,7 +210,7 @@ Beyond the server-side API additions in §1.4, Plan A consumes a first-party SDK
 
 1. **Protocol-version negotiation strategy in our client.** `Anonymize.Engine.Client` exposes `GetProtocolVersionAsync` and throws `IncompatibleProtocolException` if engine is too old/new. Mirror the §8.9 DTO-version-handshake pattern: min/max protocol version pinned per Avalonia client release, fail-fast on mismatch with a localized error.
 2. **Ollama optional-AI surface.** The anonymize engine has an optional `--ollama-model` layer for context-dependent PII; it's external (user installs Ollama themselves). Plan A's AI Ask feature also has an opinion on local-LLM use (see §8 BYOK-parked notes). **Do not double-up** — pick one local-LLM story for the Avalonia client or the user will be configuring two model paths in Settings. Phase 4b can punt this (use engine without `--ollama-model`, deterministic-rules-only) and revisit when AI Ask unparks.
-3. **Distribution-size budget impact.** Each Runtime NuGet is ~50 MB (sidecar + Tesseract). Plan A §6.7 / §10 installer-size targets must absorb this for the RIDs we ship (~50 MB on Win+macOS tier-1, +50 MB on Linux if we bundle there).
+3. **Distribution-size budget impact.** Each Runtime NuGet is ~50 MB (sidecar + Tesseract). The Avalonia client's installer-size budget (no hard target set today — open Phase-0 deliverable) must absorb this on every shipped RID. Cross-ref §6.7 for the Linux-bundling decision.
 4. **ETA for engine `v1.0.0`.** Gates Phase 4b only. Track separately from AB#670 (API track) because ownership is the same person but cadence is different.
 5. **Server-side acceptance contract.** Does the API need a `Statement-Redacted: true` header / metadata field so logging / audit can flag "this artifact arrived already-redacted"? Likely yes for §8.10 audit posture. Affects §1.4 (new API addition) — file as a child Task of AB#670 once Phase 4b is scheduled.
 
@@ -345,7 +346,7 @@ Mixed diffs run **both** halves. Never use Path A as a shortcut on a mixed diff.
 
 **E2E (real-OS) tests are NOT in the pre-commit gate** for either path — they run in CI on the appropriate runner (Windows agent for FlaUI/WinAppDriver, macOS agent for Mac2 driver). E2E is a PR-gate, not a commit-gate, because driving a real OS UI is slow and brittle for per-commit cadence.
 
-**`pdf-anonymize` subprocess integration test** (lands Phase 7): an additional Path-A test invokes the bundled binary against a fixture PDF, asserts hash-deterministic output, runs in <30s, no network. Added to the Path-A test list above when it ships.
+**Anonymize sidecar smoke test** (lands Phase 4b): an additional Path-A test invokes the `Anonymize.Engine.Client` SDK against a fixture PDF, asserts the NDJSON event stream completes with a `Done` event and a non-empty output path, runs in <30s, no network. Added to the Path-A test list above when Phase 4b ships.
 
 **Documentation-only exception** (from AGENTS.md): if the diff touches only `*.md`, `docs/`, `.github/copilot-instructions.md`, `CLAUDE.md`, or `AGENTS.md`, integration tier may be skipped. Unit + architecture tests still required. Path A or B selection unchanged.
 
@@ -395,7 +396,7 @@ These are blocking gates. Estimated lead times in parens.
 - [ ] **Azure Trusted Signing setup** (alternative to EV cert; identity validation required). Cost: ~$10/mo + identity verification. Owner: _TODO_.
 - [ ] **Apple Developer Program enrollment** (1-2 weeks). Cost: $99/yr. Owner: _TODO_.
 - [ ] **Apple notarization pipeline** (separate config + secrets). Owner: _TODO_.
-- [ ] **AGPL counsel review — narrow scope** (1-2 week lead time). The Avalonia client itself is proprietary; AGPL exposure is limited to the bundled `pdf-anonymize` tool (see §6.5). Counsel must confirm: (a) subprocess invocation + sibling-binary packaging qualifies as "mere aggregation" under GPL FAQ guidance, not a "combined work"; (b) AGPL §13 network-use clause does not apply to a locally-invoked CLI not exposed over network; (c) NOTICES/LICENSE bundling pattern in §6.5 satisfies AGPL §4-§6 distribution obligations. Owner: _TODO_. This is a much smaller question than the v0 plan's "is the entire client AGPL" — should be a quick read for any software-licensing attorney.
+- [ ] **Legal sign-off — overall client licensing posture** (1-2 week lead time). The Avalonia client itself is proprietary; all bundled dependencies are permissive (Avalonia MIT, CommunityToolkit MIT, `Anonymize.Engine.*` Apache-2.0, MSAL.NET MIT). Counsel review scope is now narrow: confirm proprietary-binary + permissive-dependency NOTICES sufficiency, EULA template, privacy-policy alignment for client-side OCR. Tracked under §13 #13. Owner: _TODO_.
 - [ ] **Entra Admin Center: new native public-client app registration** in dev tenant for spike. Owner: _TODO (infra)_.
 
 ### 4.3 Phase-0 technical spikes (1-2 days each — status snapshot 2026-05-12)
@@ -410,10 +411,9 @@ Each spike has a target week relative to Phase-0 start (P0+wk_N). Status: NOT ST
 | **macOS broker (WAM equivalent)** — MSAL.NET 4.62+ Company Portal broker investigation; without it, macOS falls back to system browser (no app-to-app SSO) | 1-2 days | P0+wk2 | Not started | Outcome is decision, not gate — document trade-off |
 | **LiveChartsCore vs ScottPlot** | 1 day | P0+wk3 | Not started | Phase 5 dependency |
 | **Semi.Avalonia vs FluentAvaloniaUI** | 1 day | P0+wk2 | Not started | Phase 1b dependency (theming requires control lib decision) |
-| **`pdf-anonymize` packaging spike** (§6.5: PyInstaller onefile/onedir vs Nuitka vs platform-native) | 2-3 days | P0+wk3 | Not started | Phase 7 dependency; output ADR-recorded |
 | **E2E tooling decision** (§4.4 / §9: Playwright .NET vs Appium + WinAppDriver/Mac2 vs FlaUI; Avalonia.Headless explicitly ineligible) | 1 day research + 1 day prototype | P0+wk4 | Not started | **Phase 0 exit gate per AGENTS.md** — Phase 1 cannot start without this resolved |
 
-**Phase 0 elapsed window:** spikes overlap, so P0 wall-clock is ~4 weeks even though raw spike effort sums to ~10 days. Procurement (§4.2: code-signing cert 2-6wk, AGPL counsel 1-2wk, Apple Developer 1-2wk) runs in parallel and is typically the actual long pole.
+**Phase 0 elapsed window:** spikes overlap, so P0 wall-clock is ~4 weeks even though raw spike effort sums to ~10 days. Procurement (§4.2: code-signing cert 2-6wk, legal sign-off 1-2wk, Apple Developer 1-2wk) runs in parallel and is typically the actual long pole.
 
 ### 4.4 Phase-0 short audits (≤2 hours each — RESOLVED INLINE 2026-05-12)
 
@@ -492,7 +492,7 @@ src/
 │   ├── Localization/
 │   ├── Configuration/                   # EntraConstants, ApiPaths, ClientUrls, ClientObservabilityDomains
 │   ├── Observability/                   # Source-gen log methods, ActivitySource, Meter
-│   ├── Tools/                           # IPdfAnonymizerService (subprocess wrapper — see §6.5)
+│   ├── Tools/                           # `Anonymize.Engine.Client` consumer (PackageReference — see §1.5)
 │   └── RajFinancial.Client.Core.csproj
 ├── Shared/                              # EXISTING — MemoryPack DTOs (audited clean)
 └── Api/                                 # EXISTING — independent track
@@ -500,7 +500,7 @@ src/
 
 **Layering rule:** `Client.Core` has zero Avalonia dependency. Architecture test enforces.
 
-**Client license:** **Proprietary / closed-source.** The earlier AGPL concern was driven by integration with the `pdf-anonymize` tool (AGPL-3.0 via PyMuPDF). That tool is now isolated as a bundled-but-separate process — see §6.5. The Avalonia client itself ships under the standard proprietary RAJ Financial product license.
+**Client license:** **Proprietary / closed-source.** All bundled dependencies (Avalonia MIT, CommunityToolkit.Mvvm MIT, `Anonymize.Engine.*` Apache-2.0, MSAL.NET MIT) are permissive — no copyleft obligations on the client binary. **Third-party notices** are generated at packaging time by a NOTICES-aggregation step (e.g., `dotnet-project-licenses` or equivalent) and bundled in the installer + accessible from Help → About → Third-Party Notices. Apache-2.0 §4(d) attribution is satisfied by the aggregated NOTICE file. NuGet license-metadata surfacing is the source for the aggregator — not a substitute for shipping the notices file. Counsel sign-off on overall posture tracked in §13 #13.
 
 ### 6.2 No plugin host in v1
 
@@ -559,105 +559,15 @@ SPA users have:
 
 Recommend (a) with clear release-note copy.
 
-### 6.5 Bundled third-party tool: `pdf-anonymize` (AGPL — subprocess-isolated) — **SUPERSEDED by §1.5 as of 2026-05-13**
+### 6.5 PDF anonymizer — see §1.5
 
-> **⚠️ HISTORICAL — DO NOT IMPLEMENT.** The entire §6.5 analysis below was written when the anonymizer was Python AGPL-3.0 and would have to be bundled as a sibling binary with NOTICES / LICENSE / pinned source archive / re-sign instructions. **As of 2026-05-13 that is no longer the plan.** The engine has relicensed to **Apache-2.0** and is being distributed as the `Anonymize.Engine.Client` + 4 `Anonymize.Engine.Runtime.{rid}` NuGet family on nuget.org — see §1.5. The NuGets carry their own license metadata, signed sidecar binaries, and Tesseract bundle; consumer-side packaging is `<PackageReference>` not artifact-fetching. The packaging spike (§4.2), AGPL counsel review (§4.2), NOTICES bundling, pinned source archives, hash-verification, re-sign instructions, and Artifex commercial-PyMuPDF fallback are **all moot**. §7 Phase 7 packaging notes were updated to reflect the NuGet path. The content below is retained for revision history and to make the v9 simplification auditable; it must not drive any implementation decision. Counsel review (§13 #13) remains required for the Avalonia binary's overall licensing posture, but the question is now "client + permissively-licensed dependencies" not "client + AGPL bundled tool".
-
----
-
-The PDF anonymization feature uses `pdf-anonymize` (https://github.com/jamesconsultingllc/pdf-anonymize). **The `pdf-anonymize` package itself is licensed AGPL-3.0-or-later**, with PyMuPDF (also AGPL-3.0) as the underlying copyleft cause; all other Python dependencies (python-docx, openpyxl, pyyaml) are MIT. Either way, the `pdf-anonymize` artifact RAJ Financial bundles carries an AGPL-3.0 obligation independent of how it got there.
-
-**Why subprocess isolation, not in-process linking:** AGPL §0 / §5 propagation applies to "combined works" — programs sharing an address space, linked at build/load time, or sharing state via in-process APIs. Programs that communicate at arms-length (separate processes, stdin/stdout, pipes, files, sockets) constitute "mere aggregation" under the GPL FAQ and FSF guidance, and do not require the calling program to be AGPL-licensed. This is the same legal mechanism used by every commercial installer that ships GPL tools (7-Zip, ffmpeg, Ghostscript) alongside proprietary applications. **Counsel sign-off (§4.2) is still required before this argument is committed in writing.**
-
-**Packaging approach — Phase-0 spike required, no default:**
-
-The upstream `pdf-anonymize` repo currently has no published binaries; it ships as a Python package. RAJ Financial's installer needs a bundled artifact, which requires a packaging decision. **This is not a "PyInstaller, done" decision** — each option has tradeoffs that change cold-start UX, binary size, signing surface, and supply-chain complexity. Phase 0 spike must evaluate:
-
-| Option | Pros | Cons |
-|---|---|---|
-| **PyInstaller onefile** | Single binary, simple | Self-extracts to temp on every launch → slow cold start, AV false positives, tricky on macOS sealed bundles |
-| **PyInstaller onedir** | Faster cold start, no temp extraction | Many files; must wrap dir in macOS `.app` bundle for notarization |
-| **Nuitka standalone** | Compiled C-extension, faster runtime, smaller binary than PyInstaller | Build time 5-10x PyInstaller; less battle-tested for PyMuPDF |
-| **Platform-native bundles** | macOS `.app` + Win MSIX + Linux AppImage; clean OS integration | 3 build pipelines instead of 1 |
-
-**Phase-0 deliverable:** prototype each option, measure cold-start time + binary size + notarization viability on macOS, pick one with rationale recorded in ADR. **Default fallback if spike runs out of time:** PyInstaller **onedir** wrapped in a macOS `.app` bundle on macOS; onedir flat on Win + Linux. Reason: avoids the onefile-extraction pathology and macOS notarization requires a proper `.app` anyway.
-
-**Installer layout (RID-conditional):**
-
-```
-Windows %LOCALAPPDATA%\Programs\RajFinancial\
-├── RajFinancial.exe              (proprietary Avalonia client, signed)
-├── tools\
-│   ├── pdf-anonymize\
-│   │   ├── pdf-anonymize.exe     (PyInstaller onedir entry, signed)
-│   │   └── …                      (interpreter + PyMuPDF + script files)
-│   ├── NOTICES-pdf-anonymize.txt
-│   ├── LICENSE-pdf-anonymize.txt
-│   └── SOURCE-pdf-anonymize-v{X.Y.Z}.tar.gz  (pinned upstream source archive)
-
-macOS /Applications/RajFinancial.app/Contents/
-├── MacOS/RajFinancial             (signed, notarized)
-└── Resources/tools/pdf-anonymize.app/  (signed, notarized as embedded bundle)
-    ├── Contents/MacOS/pdf-anonymize
-    ├── NOTICES-pdf-anonymize.txt
-    ├── LICENSE-pdf-anonymize.txt
-    └── SOURCE-pdf-anonymize-v{X.Y.Z}.tar.gz
-
-Linux AppImage: pdf-anonymize embedded as a sibling binary in the AppImage root (Linux is on-demand v1 — see §6.7)
-```
-
-**Signing posture — SIGN, with documented re-sign path:**
-
-The v2 plan proposed shipping `pdf-anonymize` unsigned to preserve AGPL substitutability. **This is wrong on macOS** — macOS notarization rejects bundles containing unsigned executables, breaking the entire installer for all users. v3 corrects:
-
-- **`pdf-anonymize` IS signed** with RAJ Financial's Developer ID (macOS) and code-signing cert (Win), same as the main client. Required for notarization, SmartScreen reputation, and EV-cert chain validity.
-- **AGPL substitution preserved via documented re-sign instructions**, not by shipping unsigned. NOTICES file includes a section: "Replacing the bundled pdf-anonymize binary":
-  1. Build your own `pdf-anonymize` from source (link to upstream + pinned-version tag)
-  2. Sign it with your own Apple Developer ID / Authenticode cert (instructions for `codesign` and `signtool`)
-  3. Replace `tools/pdf-anonymize{.exe,.app}` in the install directory
-  4. If on macOS, re-sign the parent bundle or accept that the outer notarization seal is invalidated (acceptable per AGPL — user keeps the right to modify, even if it breaks notarization UX)
-- **The installer does not enforce signature-pinning on the sibling binary at runtime** (no Authenticode strict-mode check that would reject a user re-sign). The Avalonia client checks the sibling binary's bundled-hash against an expected value (for supply-chain attestation) but treats hash mismatch as a warning + log, not a hard-fail — so user re-signs work.
-
-**`IPdfAnonymizerService` design (`Client.Core/Tools/`):**
-
-- Strongly-typed wrapper over `Process.Start()` invocation; never shell-invoked (`UseShellExecute = false`)
-- Inputs passed as separate `ArgumentList` entries (not concatenated `Arguments` string) — prevents argument injection
-- Input: source PDF path, output PDF path, profile name (YAML), OCR options
-- Output: success / error result with **sanitized stderr** capture (see below)
-- Times out after configurable threshold (default 5 min for large PDFs); cancellation via `CancellationToken` → `Process.Kill(entireProcessTree: true)`
-- Tool path resolution via `IToolPathResolver` (looks up `tools/pdf-anonymize` relative to `AppContext.BaseDirectory`; validates path is inside install dir to prevent path-traversal)
-- Bundled-hash verification on first invocation per session; mismatch → warn log + telemetry event, do not block
-
-**Privacy & observability (cross-ref §8.10):**
-
-- **`{ProfileName}` is PII-class** — YAML profiles encode user-defined patterns that may include account-number formats, names, or other client-identifying tokens. Logged only as `{ProfileHash}` (SHA-256 of profile contents, first 12 hex chars). Never log the literal name.
-- **stderr is sanitized before logging** — `pdf-anonymize` may emit file paths, PyMuPDF error contexts containing PDF object snippets, or OCR-text fragments. The wrapper applies a redaction pass before any log/breadcrumb: file paths → `<path>`, all-digit runs ≥4 → `<num>`, anything matching SSN/EIN/credit-card patterns → `<redacted>`. Only the redacted form ever leaves the wrapper.
-- Structured log keys: `{ProfileHash}`, `{InputBytes}`, `{OutputBytes}`, `{DurationMs}`, `{ExitCode}`. No paths, no profile names, no PDF content.
-- `ActivitySource` span tag policy follows §8.10 trace-tag rules — same redaction.
-
-**AGPL compliance checklist (v3):**
-
-- [ ] `NOTICES-pdf-anonymize.txt` shipped in installer with:
-  - AGPL-3.0 notice
-  - Source URLs: upstream `pdf-anonymize` repo + upstream PyMuPDF repo
-  - **Pinned source archive** of the exact `pdf-anonymize` version bundled (`SOURCE-pdf-anonymize-v{X.Y.Z}.tar.gz`) — hosted in the installer alongside the binary AND at a stable URL on RAJ Financial infrastructure (e.g., `releases.rajfinancial.com/oss/pdf-anonymize/v{X.Y.Z}/source.tar.gz`) with **a 3-year retention guarantee** in the release ops runbook. GitHub URL is a courtesy pointer, not the compliance mechanism — repos can disappear.
-  - Re-sign instructions (see Signing posture above)
-- [ ] Full `LICENSE-pdf-anonymize.txt` (AGPL-3.0 text) shipped in installer
-- [ ] `pdf-anonymize` binary signed with RAJ Financial Developer ID; signature does not prevent end-user substitution; bundled-hash verification is advisory, not enforced
-- [ ] If `pdf-anonymize` is modified for the bundle (e.g., custom build flags), modifications are pushed back upstream OR a public fork is maintained. Plan: ship vanilla upstream builds, no modifications.
-- [ ] AGPL §13 (network-use clause) confirmed not-applicable by counsel — `pdf-anonymize` runs locally on the user's machine, is not exposed over network. Counsel review (§4.2) confirms this narrow point.
-
-**Distribution scoping:** The bundled `pdf-anonymize` binary is "distributed" by RAJ Financial under AGPL terms. The Avalonia client is "merely aggregated" alongside it, not derived from it. Two independent license obligations live in the same installer manifest. **This argument is the load-bearing claim of §6.5 and gates §13 #13 — must be confirmed by counsel before plan goes executable.**
-
-**Why not commercial PyMuPDF (Artifex license):** Considered. Artifex commercial license eliminates AGPL on the script itself, which would let `pdf-anonymize` ship under any license. Cost: ~few hundred to low thousands per year. Decision: stick with AGPL + subprocess isolation. The compliance burden is one `NOTICES` file + pinned source archive. Re-evaluate if subprocess invocation becomes a UX bottleneck, if counsel rejects the aggregation argument, or if Artifex pricing is trivial relative to support burden.
-
-**Why not port to C#:** Considered (using Artifex's MuPDF .NET SDK commercially licensed, or iText 7 Commercial). Decision: defer. The Python script is already production-quality, OCR-capable, and supports DOCX/XLSX (which a C# port would need to redo). Port becomes attractive only if the subprocess boundary impedes feature work — not the case in Phase 1.
+The Avalonia client consumes the **`Anonymize.Engine.*` NuGet family** (Apache-2.0, [jamesconsultingllc/anonymize](https://github.com/jamesconsultingllc/anonymize)) via standard `<PackageReference>` entries. License metadata, sidecar binaries, RID-specific signing, and Tesseract bundling are all handled upstream by the NuGet packages — there is **no client-side packaging work**. Integration mechanics, failure modes, and the Phase 4b consuming surface are documented in §1.5; stderr sanitization rules for the sidecar are in §8.10. The legacy AGPL/PyInstaller/subprocess-isolation analysis that lived here in v0–v8 is removed — engine relicensing to Apache-2.0 (2026-05-13) made it moot.
 
 ### 6.6 Rollback strategy
 
 If Avalonia GA fails (>0.5% crash rate, parity gaps surfaced, user complaints):
 
-- React SPA stays running at `app.rajfinancial.com` indefinitely.
+- React SPA stays running at `app.rajfinancial.com` through the parallel-run window below — not "indefinitely". Retirement criteria are explicit; the SPA is not a permanent fallback.
 - Native client is opt-in via download — no forced migration.
 - **Parallel-run window: minimum 6 months from native GA.** SPA is not retired until: (a) >X% of MAU are on native AND (b) crash-free sessions >99.5% for 8 consecutive weeks. _TODO_: set X.
 - Dual-deploy cost (hosting both clients, dual build pipelines): _TODO estimate_.
@@ -685,32 +595,17 @@ What is NOT in v1:
 - D-Bus single-instance polish → basic implementation in §6.3, but corner cases (no D-Bus session bus, sandboxed Flatpak) left as known issues
 - Custom URI scheme `xdg-mime` auto-registration → first-run attempt with **in-app toast + Settings → Security warning card fallback** (matches the Linux deep-link registration fallback in §6.3 — never stderr-only); not bulletproofed across all DEs
 
-**First-class follow-up plan (activated when demand signal materializes):**
+**First-class follow-up plan: out of scope for Plan A v1.**
 
-The threshold for activation is intentionally not set here — it's a business decision (Linux MAU %, enterprise customer ask, regulatory pull, etc.). When activated, the follow-up is a ~3-4 week scoped initiative:
+The work required to make Linux first-class (libsecret-backed `ILocalSecretStore`, per-distro QA matrix, Orca per-slice gate, `.deb`/`.rpm`/Snap/Flatpak packaging, AppImage signing + AppImageUpdate, D-Bus single-instance hardening, Wayland quirks, Linux install/troubleshooting docs, and the permanent ~10% per-slice Linux tax going forward) is **explicitly not in Plan A v1**. Per owner directive ("don't have things we aren't going to do or done elsewhere"), that ~3-4 week scoped catalogue is removed from this plan and will be written up as a separate branch plan **only if and when** an activation trigger fires.
 
-| Item | Effort | Notes |
-|---|---|---|
-| `libsecret`-backed `ILocalSecretStore` Linux implementation | 3-4 days | Wrap `Gnome.Keyring` or `libsecret-1` via P/Invoke; fall back to file-encrypted store if not available |
-| Per-distro QA matrix (Ubuntu, Fedora, Arch, Debian) | 1 week | At minimum: smoke on each. Pick one as supported, others best-effort. |
-| Orca screen-reader testing per slice | 1 week | Catch-up pass for all shipped slices; integrate into per-slice gate going forward |
-| AppImage signature + AppImageUpdate integration | 2-3 days | GPG-sign AppImages; embed zsync delta-update info |
-| `.deb` package | 2-3 days | Debian/Ubuntu official distribution path; needs maintainer or via JFrog/Cloudsmith |
-| `.rpm` package | 2-3 days | Fedora/RHEL; similar to .deb |
-| Flatpak (Flathub) | 1 week | Sandboxed runtime; portal-based file access; full manifest review |
-| Snap (Snapcraft) | 3-5 days | Ubuntu's preferred path; confinement model needs review for keychain access |
-| D-Bus single-instance edge-case hardening | 2-3 days | Headless servers, sandboxed Flatpak (different D-Bus session), abstract-socket fallback |
-| Wayland-specific input/clipboard quirks | 2-3 days | Avalonia 11/12 Wayland support varies; verify clipboard, IME, drag-drop |
-| Documentation: Linux install + troubleshooting guide | 2-3 days | Distro-specific install commands, common error → fix mapping |
-| Permanent ~10% tax on per-feature work going forward | ongoing | Once Linux is first-class, every slice gets a Linux QA pass — cost is not one-time |
-
-**Activation trigger options (pick one when the time comes):**
+**Activation triggers (any one):**
 - Linux MAU > 5% of total client MAU for 3 consecutive months
 - Enterprise customer signs contract contingent on first-class Linux support
-- Regulatory requirement (rare, but possible in some jurisdictions)
-- Strategic decision (e.g., open-source positioning, dev-tool ICP shift)
+- Regulatory requirement in a target jurisdiction
+- Strategic decision (open-source positioning, dev-tool ICP shift)
 
-**Why catalogue the work now if we're not doing it:** the v3 review explicitly asked to plan as if Linux were required, with on-demand as the actual v1 deliverable. Two reasons: (1) the on-demand AppImage cannot regress into "Linux required" by accident — keeping the gap explicit prevents scope creep mid-Phase-7; (2) when activation happens, the upgrade plan is ready to lift into a follow-up branch plan without re-deriving scope.
+When any trigger fires, file the follow-up plan and route through the same Phase 0 → Phase 7 cadence as Plan A. Until then, on-demand AppImage publishing is the entire Linux story.
 
 ---
 
@@ -824,13 +719,13 @@ Native client released as opt-in download. SPA continues. **Minimum 6-month para
   - All log message templates use `{UserId}` (opaque ID) not `{UserEmail}` / `{UserName}` / `{DisplayName}`.
   - Path-bearing values (`{InputPath}`, `{OutputPath}`, `{ToolPath}`) logged as `<path>` placeholder OR as their final path segment only.
   - Numeric runs ≥4 digits in any free-form string are redacted to `<num>` before logging.
-  - **`{ProfileName}` (pdf-anonymize) is PII-class** — replaced with `{ProfileHash}` (SHA-256, first 12 hex). Same rule applies to any user-named domain object whose name may encode PII.
+  - **User-supplied free-form names** (e.g., an anonymize-engine profile name or any user-named domain object) are PII-class — log as `{NameHash}` (SHA-256, first 12 hex), never as the raw string.
 
   **Crash reporting (Sentry or equivalent):**
   - `Sentry.SentryOptions.BeforeSend` hook scrubs known PII fields (allowlist + denylist in `ClientObservabilityDomains.PiiDenylist`). Default policy: drop event if any field matches denylist; never auto-include exception `Message` containing DTO property values.
   - **`BeforeBreadcrumb` hook** mandatory — breadcrumbs (navigation events, HTTP calls, user actions) are a high-PII vector. Strip query strings from URLs, redact path segments matching ID patterns, drop breadcrumbs from `Microsoft.AspNetCore.*` categories that include request bodies.
   - **Trace-tag policy:** `ActivitySource` tags are subject to the same PII rules as logs. Tag keys allowlist lives in `ClientObservabilityDomains.AllowedTraceTags`. Any tag set outside the allowlist is dropped by a `ActivityListener` filter before export. Trace tag values are scrubbed with the same redaction pipeline as logs.
-  - **Stderr from subprocesses** (esp. `pdf-anonymize`) is sanitized before logging — see §6.5 sanitization rules. Never log raw stderr.
+  - **Stderr from the `Anonymize.Engine` sidecar** (and any other spawned subprocess) is sanitized before logging — apply the same `{NameHash}`, `<path>`, `<num>` redaction pipeline used elsewhere in §8.10. Never log raw stderr.
   - Crash reporting opt-in: first-run dialog asks user consent before Sentry is initialized. Consent stored in `LocalApplicationData/RajFinancial/consent.json`. `appSettings.json` key: `Telemetry:CrashReportingEnabled` (default `false`).
   - **Test-only override for the Phase 1a crash-hook gate:** environment variable `RAJ_CLIENT_CRASH_REPORT_FORCED=1` bypasses the consent dialog and initializes the crash sink with an in-memory mock transport. Used ONLY by the Phase 1a Reqnroll scenario verifying "crash hook fires and reports on test exception." Production code paths refuse to honor the env var in `Release` builds (compile-time `#if DEBUG` guard or check assembly attribute).
 
@@ -851,7 +746,7 @@ Native client released as opt-in download. SPA continues. **Minimum 6-month para
 
   **Telemetry data residency:** Sentry retention per Sentry project config (target: 30 days, default Sentry minimum). File logs purged after 7 days. Document the retention policy in user-facing privacy notice; refresh annually.
 
-  **Cross-references:** AGENTS.md Logging section (structured field PII rules), §6.5 (subprocess stderr sanitization), §11 risk matrix (PII leak via crash report).
+  **Cross-references:** AGENTS.md Logging section (structured field PII rules), §8.10 stderr-sanitization rules above (subprocess stderr including the `Anonymize.Engine` sidecar), §11 risk matrix (PII leak via crash report).
 
 ---
 
@@ -883,7 +778,7 @@ Plan A adds these capabilities on top of the existing API pipeline:
 - Velopack publish step (delta updates) → Azure Blob Storage feed
 - Apple credentials in ADO secure files (App Store Connect API key)
 - Trusted Signing identity in ADO service connections
-- **`pdf-anonymize` bundle fetched as pipeline artifact** from upstream repo's published release; integrity verified against pinned hash (§6.5)
+- **`Anonymize.Engine.*` NuGets** restored from nuget.org during `dotnet restore`; integrity enforced by **(a)** `packages.lock.json` committed + `--locked-mode` restore in CI (no floating versions); **(b)** NuGet package-signature verification configured via `nuget trusted-signers` with the upstream signing identity pinned; **(c)** restore fails the pipeline on any signature or hash mismatch. No per-pipeline artifact-fetch step — see §1.5.
 - **Secret rotation:** Apple notarization API key rotated annually; signing cert per cert expiry; ADO PATs rotated quarterly. Procedure documented in `docs/runbooks/desktop-pipeline-secret-rotation.md` (TODO — write before Phase 7).
 
 **Not on the table:** GitHub Actions migration. The cost delta (~10x for macOS) and the operational split with the existing API track make ADO the obvious choice.
@@ -892,15 +787,11 @@ Plan A adds these capabilities on top of the existing API pipeline:
 
 ## 11. Risk Matrix
 
-> **v9 note (2026-05-13):** Rows below that reference `pdf-anonymize` / AGPL / PyInstaller bundle integrity / Artifex commercial PyMuPDF fallback / sibling-binary signing concerns are **superseded** by the §1.5 NuGet integration path. Anonymizer distribution is `Anonymize.Engine.*` NuGets on nuget.org; sidecar binaries are pre-signed upstream and carried inside the RID-specific NuGet's `runtimes/<rid>/native/` payload. Specifically: **rows "AGPL §13 / mere-aggregation challenge", "`pdf-anonymize` PyInstaller bundle fails on a target platform", and "Supply-chain: `pdf-anonymize` bundle tampered between upstream build and our installer" are dissolved or replaced by the §11 "`Anonymize.Engine.*` NuGets not yet released" row.** The Apple-notarization row's "embedded-binary rejection" concern still applies but is now handled by the NuGet upstream pre-signing the sidecar binaries, not by the Avalonia client's own signing pipeline. Retained below verbatim for revision history.
-
 | Risk | Likelihood | Impact | Mitigation |
 |---|---|---|---|
 | SPA retirement timeline slip (Phase-5+) — replacement decided (§1.3) but SPA-retirement schedule is unbounded | Med | Low | Out of Plan A scope; tracked separately once Phase 4 GA lands. ≥6-month parallel-run window (§6.6) is the safety net. Plan A is unaffected. |
-| AGPL §13 / mere-aggregation challenge for bundled `pdf-anonymize` | Low | Med | Scope narrowed: client is proprietary; AGPL exposure is sibling-binary only (§6.5). Counsel review focused only on (a) subprocess isolation = mere aggregation, (b) §13 inapplicable to local CLI, (c) NOTICES sufficient. Fallback: license commercial PyMuPDF from Artifex (~low-$k/yr) and re-license `pdf-anonymize` permissively. **SUPERSEDED by §1.5 NuGet path; engine is Apache-2.0; this row is dissolved.** |
-| `pdf-anonymize` PyInstaller bundle fails on a target platform (macOS notarization, Linux glibc drift) | Med | Med | Build the bundle in CI on all 4 target RIDs in Phase 0; verify each runs in a clean VM. Fallback: ship `pdf-anonymize` as separate optional download for the affected platform. **SUPERSEDED — Anonymize.Engine.Runtime.{rid} NuGets carry pre-built sidecars; upstream owns RID validation.** |
 | Code-signing cert procurement delays GA | High | High | Start procurement Phase 0 (4-8 week lead times). Unsigned beta channel for dogfooding. |
-| Apple notarization rejection on first attempt | Med | Med | Run notarization end-to-end on a Phase-1 build. **v4 mitigates embedded-binary rejections by signing all embedded binaries** (including `pdf-anonymize` and `log-purge` — see §6.5 Signing posture and §8.10 log purge); remaining risk is hardened-runtime entitlement mistakes, code-signing identity expiry, or Xcode toolchain drift between local builds and CI. Likelihood downgraded from High → Med. |
+| Apple notarization rejection on first attempt | Med | Med | Run notarization end-to-end on a Phase-1 build over the assembled `.app` bundle including the nested `Anonymize.Engine` sidecar binaries — pre-signed upstream signatures must remain valid after our re-codesign of the outer `.app` (signature inheritance, not re-signing of inner binaries). Embedded-binary rejections are otherwise mitigated by signing every embedded binary the Avalonia client ships (`log-purge` helper + any local tooling we own). Remaining risk is hardened-runtime entitlement mistakes, code-signing identity expiry, Xcode toolchain drift between local builds and CI, or sidecar-signature invalidation by re-codesign. Likelihood downgraded from High → Med. |
 | CIAM authority URL changed since GA | Med | Med | Phase 0 spike confirms current pattern. |
 | macOS WAM broker absent (no app SSO) | Med | Low | System browser fallback documented; users sign in per-app session. |
 | Visual identity gap (Tailwind → Avalonia) | High | Med | "Consistent brand identity" goal, not pixel parity. No screenshot gates. |
@@ -919,7 +810,6 @@ Plan A adds these capabilities on top of the existing API pipeline:
 | **API dependency slip** — `GET /api/version` (AB#671) or Assets CRUD (AB#672) ETA misses Phase 4 window (§1.4) | Med | High | Tracked under parent Feature **AB#670** with child Tasks AB#671/672/673 (filed 2026-05-12); track in API track standup; **Phase 4 cannot start without AB#672 ETA confirmed**. Fallback: ship Phase 4 assets UI against stubbed local data, then swap to real API in a follow-up. AB#673 (`GET /api/ai/tools`) is BYOK-parked and not on Plan A's critical path. |
 | **`Anonymize.Engine.*` NuGets not yet released** (§1.5) — `Anonymize.Engine.Client` + 4 `Anonymize.Engine.Runtime.{rid}` packages need engine `v1.0.0` tag and `nuget-runtime-publish.yml` run. **Gates Phase 4b only (statement-upload UX); Phase 4a (asset CRUD without upload) unblocked.** | Med | Med | License + architecture + API + consuming-phase all locked (Apache-2.0, `net8.0;net10.0`, NDJSON sidecar, nuget.org, Phase 4b). Gate Phase 4b on "5 NuGets on nuget.org at `1.0.0`+"; split Phase 4 into 4a (no-upload asset CRUD) + 4b (statement upload) so Phase 4 can start independently of the engine release. Fallback if engine slips past Phase 4a completion: ship Phase 4 without upload UX and add 4b as a point release. The §8.10 log-field/scrub-helper redaction (text-only) is unaffected by this risk. Risk Med/Med because only engine release ETA remains unknown. |
 | **Deep-link injection / protocol-handler hijack** — adversary registers `rajfinancial://` on victim machine or crafts malicious URI to trigger unsafe nav | Low | High | Route restricted to `ClientUrls.KnownRoutes` (no ID-bearing routes in v1 — see §6.3); structural URI hygiene enforced (scheme match, no embedded credentials); payload never deserialized as user input; security telemetry event on rejection. Server-side authz is authoritative for any API call the landed view makes — client deep-link gate is UX, not security. |
-| **Supply-chain: `pdf-anonymize` bundle tampered between upstream build and our installer** | Low | High | CI pins upstream release version + SHA-256 of the binary; pipeline rejects fetch on hash mismatch. Client runtime computes bundle hash on first invocation per session and emits telemetry mismatch event (warn, not block — required for AGPL substitution). Documented in §6.5. **SUPERSEDED — NuGet supply-chain (Anonymize.Engine.* on nuget.org) is the new attack surface; standard NuGet package-signature + `<PackageReference>` version pinning + `packages.lock.json` apply; AGPL substitution carve-out no longer required.** |
 | **E2E coverage gap** — Phase 0 E2E tool decision punted or chosen tool can't drive real OS integration (URI scheme, MSAL broker, keychain) | High | Med | E2E tool is a Phase 0 EXIT gate, not a Phase 1 task (§4.4, §9). **Avalonia.Headless is explicitly disqualified for E2E** — too in-process to exercise the integration surfaces Phase 7 needs. If no real-OS driver works on macOS, that is itself a Phase 0 escalation; the plan cannot proceed to executable status with no E2E path. |
 
 ---
@@ -940,7 +830,6 @@ Plan A adds these capabilities on top of the existing API pipeline:
 - [ ] DTO version handshake working; wire-version negotiation tested
 - [ ] React SPA continues running; rollback plan tested; 6-month parallel-run window honored
 - [ ] First-run data-reset behavior documented in release notes
-- [ ] ~~`pdf-anonymize` AGPL compliance items in §6.5 all checked: NOTICES, LICENSE, pinned source archive at stable URL, re-sign instructions, signed binary, advisory hash check~~ **SUPERSEDED by §1.5**: `Anonymize.Engine.*` NuGet license metadata (Apache-2.0) auto-surfaces via NuGet ecosystem; sidecar signing handled upstream; no per-RID re-sign or source-archive bundling required on consumer side
 - [ ] Counsel sign-off on §13 #13 (license posture) recorded in ADR 0004
 
 ---
@@ -951,7 +840,7 @@ All require sign-off before plan A leaves DRAFT SKELETON status:
 
 1. **Strategic premise** (§1.3) — RESOLVED 2026-05-13: replacement decided by owner. SPA-retirement timeline = Phase-5+.
 2. **Named owner** — currently `_TBD`
-3. **Linux OS support** — RESOLVED. **On-demand v1** (§6.7): AppImage published per release, no a11y/QA gate, no SLA. Full first-class Linux work catalogued as a follow-up plan in §6.7 for activation when demand signal materializes.
+3. **Linux OS support** — RESOLVED. **On-demand v1** (§6.7): AppImage published per release, no a11y/QA gate, no SLA. Full first-class Linux work deferred to a separate follow-up plan if §6.7 activation triggers fire.
 4. **Locale enumeration** — RESOLVED via §4.4 audit. `en` only. No open question.
 5. **SPA routes — deep-link requirement per route** — RESOLVED. 12 entries → 7 deep-linkable destinations (§4.4 audit + §6.3 table). No open question.
 6. **Avalonia version baseline** — v11 or v12? Phase 0 spike (§4.3)
@@ -961,12 +850,12 @@ All require sign-off before plan A leaves DRAFT SKELETON status:
 10. **First-run UX** — fresh sign-in (recommended) vs. bridge migration?
 11. **Parallel-run cost approval** — minimum 6 months dual hosting; estimate from macOS CI audit §4.4
 12. **Code-signing cert path** — Windows EV cert ($300-500/yr) vs. Azure Trusted Signing ($10/mo+); Apple $99/yr — owner + payment
-13. **License** — partially resolved. Working assumption: Avalonia client ships proprietary/closed-source. The previous AGPL-bundling concern for the anonymizer is **dissolved** (the engine relicenses to Apache-2.0 per §1.5; subprocess-isolation-as-aggregation legal cover is no longer required). Open counsel question: (a) Avalonia binary's overall licensing posture against bundled dependencies (Avalonia framework MIT, CommunityToolkit MIT, Tesseract Apache-2.0 — all permissive). (b) End-user EULA template. (c) Privacy policy alignment for the client-side OCR + optional local-AI surfaces. Likely uncomplicated given all bundled deps are now permissive, but counsel still owns the sign-off. (Was: AGPL `pdf-anonymize` subprocess isolation analysis.)
+13. **License** — partially resolved. Working assumption: Avalonia client ships proprietary/closed-source. All bundled dependencies are permissive (Avalonia MIT, CommunityToolkit MIT, `Anonymize.Engine.*` Apache-2.0 per §1.5, MSAL.NET MIT, Tesseract Apache-2.0 — bundled inside `Anonymize.Engine.Runtime.{rid}`). Open counsel question now narrow: (a) Avalonia binary's overall licensing posture against the permissive-deps stack + NOTICES sufficiency; (b) end-user EULA template; (c) privacy-policy alignment for the client-side OCR + optional local-AI surfaces. Likely uncomplicated, but counsel still owns the sign-off recorded in ADR 0004.
 14. **EventId range allocation** — `30000-39999` + `40000-49999` proposed; confirm against current API allocations
 15. **macOS CI runner cost** — RESOLVED. Per §4.4 audit: ADO macOS-hosted agents priced flat (~$40/parallel-job/mo, unlimited minutes, any OS). Tier-1 pipeline ~$80/mo for 2 parallel jobs. Existing API track is on ADO; no migration needed. (§10)
 16. **Icon library** — Lucide SVGs imported directly vs. FontAwesome via `Projektanker.Icons.Avalonia`; decision unblocks Phase 1a Assets scaffold
 17. **`GET /api/version` ADO Task** — RESOLVED. Filed as **AB#671** under parent Feature **AB#670** on 2026-05-12 (§1.4).
-18. **`Anonymize.Engine.*` NuGet readiness** (§1.5) — owner-authored. **License, target frameworks, public API shape, NuGet feed, AND consuming phase all RESOLVED** per the `~/repos/anonymize` plan dated 2026-05-13 + owner decision 2026-05-13: Apache-2.0 (relicensed from AGPL-3.0), multi-targets `net8.0;net10.0`, NDJSON protocol with typed C# `IAnonymizeEngine` interface, published to nuget.org as `Anonymize.Engine.Client` + 4 `Anonymize.Engine.Runtime.{rid}` packages, consumed by **Phase 4b statement-upload flow on Assets screens** (Phase 4 splits into 4a no-upload CRUD + 4b upload-with-redaction). **Remaining stakeholder gates:** (a) ETA for engine `v1.0.0` release tag + `nuget-runtime-publish.yml` run (gates Phase 4b only); (b) protocol-version negotiation strategy (mirror §8.9 DTO-version-handshake — min/max protocol version pinned per Avalonia client release); (c) Ollama optional-AI surface deconfliction with Plan A's AI Ask feature (Phase 4b can punt to deterministic-rules-only and revisit when AI Ask unparks); (d) installer-size budget impact in §6.7 / §10 (~50 MB per shipped RID for sidecar + bundled Tesseract); (e) server-side `Statement-Redacted: true` metadata / acceptance contract — file as a child Task of AB#670 (API track) once Phase 4b is scheduled. Parent Feature **AB#TBD** (consumer-side) to be filed once engine release ETA exists.
+18. **`Anonymize.Engine.*` NuGet readiness** (§1.5) — owner-authored. **License, target frameworks, public API shape, NuGet feed, AND consuming phase all RESOLVED** per the `~/repos/anonymize` plan dated 2026-05-13 + owner decision 2026-05-13: Apache-2.0 (relicensed from AGPL-3.0), multi-targets `net8.0;net10.0`, NDJSON protocol with typed C# `IAnonymizeEngine` interface, published to nuget.org as `Anonymize.Engine.Client` + 4 `Anonymize.Engine.Runtime.{rid}` packages, consumed by **Phase 4b statement-upload flow on Assets screens** (Phase 4 splits into 4a no-upload CRUD + 4b upload-with-redaction). **Remaining stakeholder gates:** (a) ETA for engine `v1.0.0` release tag + `nuget-runtime-publish.yml` run (gates Phase 4b only); (b) protocol-version negotiation strategy (mirror §8.9 DTO-version-handshake — min/max protocol version pinned per Avalonia client release); (c) Ollama optional-AI surface deconfliction with Plan A's AI Ask feature (Phase 4b can punt to deterministic-rules-only and revisit when AI Ask unparks); (d) installer-size budget impact (~50 MB per shipped RID for sidecar + bundled Tesseract — Phase-0 deliverable to set the hard budget); (e) server-side `Statement-Redacted: true` metadata / acceptance contract — file as a child Task of AB#670 (API track) once Phase 4b is scheduled. Parent Feature **AB#TBD** (consumer-side) to be filed once engine release ETA exists.
 
 
 **Note:** AI Keys tab Phase 1 question is resolved — tab ships as placeholder in Phase 1b with no key-storage code (§7 Phase 1b). Removed from open questions.
