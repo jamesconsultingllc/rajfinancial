@@ -21,6 +21,7 @@ on:
       - 'tests/Api.Tests/**'
       - 'tests/IntegrationTests/**'
       - '.github/workflows/azure-functions.yml'
+      - '.github/actions/functions-warmup/**'
   pull_request:
     branches:
       - main
@@ -31,6 +32,7 @@ on:
       - 'tests/Api.Tests/**'
       - 'tests/IntegrationTests/**'
       - '.github/workflows/azure-functions.yml'
+      - '.github/actions/functions-warmup/**'
 
 permissions:
   id-token: write
@@ -135,6 +137,16 @@ jobs:
     if: ${{ always() && (github.ref == 'refs/heads/develop' || (github.event_name == 'workflow_dispatch' && github.event.inputs.environment == 'dev')) && needs.build.result == 'success' && (needs.migrate-dev.result == 'success' || needs.migrate-dev.result == 'skipped') }}
     environment: development
     steps:
+      # Required so the local composite action at .github/actions/functions-warmup
+      # is on disk. Sparse-checkout limits this to just the actions tree — the
+      # rest of the workspace is populated by the artifact download below.
+      - name: Checkout (composite actions only)
+        uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
+        with:
+          sparse-checkout: |
+            .github/actions
+          sparse-checkout-cone-mode: false
+
       - name: Download artifact
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
@@ -156,38 +168,9 @@ jobs:
           respect-funcignore: true
 
       - name: Health check and warmup
-        run: |
-          BASE_URL="https://func-rajfinancial-dev.azurewebsites.net"
-          echo "Waiting for deployment to stabilize..."
-          for i in 1 2 3 4 5 6; do
-            echo "Health check attempt $i/6..."
-            STATUS=$(curl -s -o /dev/null -w "%{http_code}" --max-time 10 "$BASE_URL/api/health")
-            if [ "$STATUS" != "000" ]; then
-              echo "App is responding (HTTP $STATUS)"
-              if [ "$STATUS" = "503" ]; then
-                echo "Warning: DB connectivity degraded, but app is running"
-              fi
-              # Warm up auth middleware by hitting a protected endpoint
-              # Accept any non-503 response (401 = middleware loaded)
-              echo "Warming up auth middleware..."
-              for j in 1 2 3 4 5 6; do
-                echo "Warmup attempt $j/6..."
-                MW_STATUS=$(curl -s -o /dev/null -w "%{http_code}" --max-time 10 "$BASE_URL/api/profile")
-                if [ "$MW_STATUS" != "503" ] && [ "$MW_STATUS" != "000" ]; then
-                  echo "Auth middleware ready (HTTP $MW_STATUS)"
-                  exit 0
-                fi
-                echo "Auth middleware not ready (HTTP $MW_STATUS), retrying in 10s..."
-                sleep 10
-              done
-              echo "Auth middleware warmup failed after 6 attempts"
-              exit 1
-            fi
-            echo "No response from app (HTTP $STATUS), retrying in 10s..."
-            sleep 10
-          done
-          echo "Health check failed after 6 attempts — app not responding"
-          exit 1
+        uses: ./.github/actions/functions-warmup
+        with:
+          base-url: https://func-rajfinancial-dev.azurewebsites.net
 
   # Integration tests run against deployed dev environment; LivingDoc HTML is always uploaded
   # so the report is viewable even when scenarios fail. Requires secrets configured at the
@@ -305,6 +288,15 @@ jobs:
     if: ${{ always() && (github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && github.event.inputs.environment == 'prod')) && needs.build.result == 'success' && (needs.migrate-prod.result == 'success' || needs.migrate-prod.result == 'skipped') }}
     environment: production
     steps:
+      # Required so the local composite action at .github/actions/functions-warmup
+      # is on disk. Sparse-checkout limits this to just the actions tree.
+      - name: Checkout (composite actions only)
+        uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
+        with:
+          sparse-checkout: |
+            .github/actions
+          sparse-checkout-cone-mode: false
+
       - name: Download artifact
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
@@ -326,38 +318,9 @@ jobs:
           respect-funcignore: true
 
       - name: Health check and warmup
-        run: |
-          BASE_URL="https://func-rajfinancial-prod.azurewebsites.net"
-          echo "Waiting for deployment to stabilize..."
-          for i in 1 2 3 4 5 6; do
-            echo "Health check attempt $i/6..."
-            STATUS=$(curl -s -o /dev/null -w "%{http_code}" --max-time 10 "$BASE_URL/api/health")
-            if [ "$STATUS" != "000" ]; then
-              echo "App is responding (HTTP $STATUS)"
-              if [ "$STATUS" = "503" ]; then
-                echo "Warning: DB connectivity degraded, but app is running"
-              fi
-              # Warm up auth middleware by hitting a protected endpoint
-              # Accept any non-503 response (401 = middleware loaded)
-              echo "Warming up auth middleware..."
-              for j in 1 2 3 4 5 6; do
-                echo "Warmup attempt $j/6..."
-                MW_STATUS=$(curl -s -o /dev/null -w "%{http_code}" --max-time 10 "$BASE_URL/api/profile")
-                if [ "$MW_STATUS" != "503" ] && [ "$MW_STATUS" != "000" ]; then
-                  echo "Auth middleware ready (HTTP $MW_STATUS)"
-                  exit 0
-                fi
-                echo "Auth middleware not ready (HTTP $MW_STATUS), retrying in 10s..."
-                sleep 10
-              done
-              echo "Auth middleware warmup failed after 6 attempts"
-              exit 1
-            fi
-            echo "No response from app (HTTP $STATUS), retrying in 10s..."
-            sleep 10
-          done
-          echo "Health check failed after 6 attempts — app not responding"
-          exit 1
+        uses: ./.github/actions/functions-warmup
+        with:
+          base-url: https://func-rajfinancial-prod.azurewebsites.net
 
   # TODO: Re-enable once CIAM tenant secrets and test user credentials are stable
   # integration-test-prod:
