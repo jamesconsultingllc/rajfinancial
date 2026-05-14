@@ -56,7 +56,7 @@ param appRoleAdministrator string
 @description('Advisor App Role GUID')
 param appRoleAdvisor string
 
-@description('Secret used by Ai:Telemetry:MerchantHashSecret to hash merchant strings before they enter telemetry. Must be at least 32 characters of high-entropy random material. Required outside Development.')
+@description('Secret used by Ai:Telemetry:MerchantHashSecret to hash merchant strings before they enter telemetry. Must be at least 32 characters of high-entropy random material AND must NOT equal the committed dev placeholder "rajfin-telemetry-dev-only-do-not-use-in-prod" (defined in src/Api/Services/Ai/Telemetry/AiTelemetryRedactorOptions.cs as DevPlaceholderSecret). The placeholder is rejected by scripts/infra/deploy-environment.ps1 (preflight) and by AiTelemetryRedactorOptionsValidator (runtime, last line of defense). Bicep itself can only enforce length here without enabling the experimental "Assertions" feature; the two enforcement layers above cover the value check.')
 @secure()
 @minLength(32)
 param aiTelemetryMerchantHashSecret string

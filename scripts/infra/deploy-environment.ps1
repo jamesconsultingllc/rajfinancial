@@ -133,19 +133,29 @@ if (-not $SkipInfra) {
     # actionable error (typically @minLength on a @secure() parameter).
     $secretEnvVar = "AI_MERCHANT_HASH_SECRET_$($Environment.ToUpperInvariant())"
     $secretValue = [System.Environment]::GetEnvironmentVariable($secretEnvVar)
+    # Mirrors AiTelemetryRedactorOptions.DevPlaceholderSecret; rejecting the
+    # known committed default here prevents an operator from passing it through
+    # and watching the Function App crash at startup with the runtime
+    # validator's "must be explicitly configured" failure.
+    $devPlaceholder = "rajfin-telemetry-dev-only-do-not-use-in-prod"
     if ([string]::IsNullOrWhiteSpace($secretValue)) {
         Write-Error ("Required environment variable '$secretEnvVar' is not set. " +
             "It supplies Ai:Telemetry:MerchantHashSecret to the Function App " +
-            "(must be 32+ characters of high-entropy random material). " +
-            "Set it before re-running, e.g. (PowerShell):`n" +
-            "  `$env:$secretEnvVar = ([Convert]::ToBase64String((1..48 | ForEach-Object { Get-Random -Maximum 256 }))).Substring(0,48)")
+            "(must be 32+ characters of high-entropy random material, and must NOT " +
+            "equal the committed dev placeholder '$devPlaceholder'). " +
+            "Generate one with a cryptographic RNG, e.g. (PowerShell):`n" +
+            "  `$env:$secretEnvVar = [Convert]::ToBase64String([System.Security.Cryptography.RandomNumberGenerator]::GetBytes(48))")
         exit 1
     }
     if ($secretValue.Length -lt 32) {
         Write-Error "$secretEnvVar is set but only $($secretValue.Length) characters; minimum is 32 (Bicep @minLength gate)."
         exit 1
     }
-    Write-Host "  ✓ Required secret '$secretEnvVar' present ($($secretValue.Length) chars)" -ForegroundColor Green
+    if ($secretValue -eq $devPlaceholder) {
+        Write-Error "$secretEnvVar is set to the committed dev placeholder '$devPlaceholder'. The runtime validator (AiTelemetryRedactorOptionsValidator) rejects this in non-Development environments and the Function App will crash at startup. Generate a fresh secret with a cryptographic RNG."
+        exit 1
+    }
+    Write-Host "  ✓ Required secret '$secretEnvVar' present ($($secretValue.Length) chars, not the dev placeholder)" -ForegroundColor Green
 
     Write-Host "  Template: $templateFile" -ForegroundColor Gray
     Write-Host "  Parameters: $paramFile" -ForegroundColor Gray

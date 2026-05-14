@@ -70,7 +70,7 @@ param sqlLocation string = ''
 @description('Override location for Function App (some regions have quota issues)')
 param functionAppLocation string = ''
 
-@description('Secret used by Ai:Telemetry:MerchantHashSecret to hash merchant strings before they enter telemetry. Must be at least 32 characters of high-entropy random material. Required outside Development. Source from a GitHub Actions secret / env var via .bicepparam.')
+@description('Secret used by Ai:Telemetry:MerchantHashSecret to hash merchant strings before they enter telemetry. Must be at least 32 characters of high-entropy random material AND must NOT equal the committed dev placeholder "rajfin-telemetry-dev-only-do-not-use-in-prod" (the runtime validator rejects it; the scripted infra path scripts/infra/deploy-environment.ps1 also rejects it before deployment). Source from a GitHub Actions secret / env var via .bicepparam; Bicep can only enforce length here without enabling the experimental "Assertions" feature.')
 @secure()
 @minLength(32)
 param aiTelemetryMerchantHashSecret string
