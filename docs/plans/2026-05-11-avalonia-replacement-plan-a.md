@@ -147,7 +147,7 @@ This desktop client **replaces** the React SPA (decided 2026-05-13 — see §1.3
 - Browser / WASM target (deferred indefinitely)
 - Mobile (iOS/Android — deferred)
 - Offline / local-first sync
-- **API changes driven by this client** — the client adapts to existing contracts. (Note: three new API endpoints are required as unblocking dependencies; see §1.4.)
+- **API changes driven by this client** — the client adapts to existing contracts. (Note: four server-side additions are required as unblocking dependencies — three new endpoints plus one request-header / metadata contract; see §1.4.)
 - Plugin platform (deferred to future plan B)
 - BYOK agent (parked)
 - Local AI processing surface beyond what the React SPA already does (deferred to future plan)
@@ -300,7 +300,7 @@ Each phase ships **one full vertical** end-to-end. Phase 1 is **NOT "build all i
 
 **This section reconciles with AGENTS.md's existing pre-commit gate; it does not override it.** AGENTS.md mandates unit + architecture + live-integration tier (Functions host via `func start` + `tests/IntegrationTests`) for every commit/merge touching API code. Plan A introduces desktop-only test projects — `tests/Client.Core.Tests`, `tests/Client.App.Tests`, `tests/Architecture.Tests` (client-side), `tests/Client.Tests.Bdd` — that don't need `func start` to run. The gate is **split by diff scope, not replaced wholesale.**
 
-**Path A — desktop-only diff** (touches only `src/Client.App/**`, `src/Client.Core/**`, `tests/Client.*.Tests/**`, and not `src/Api/**`, `src/Shared/**`, or `tests/IntegrationTests/**`):
+**Path A — desktop-only diff** (touches only `src/Client.App/**`, `src/Client.Core/**`, `tests/Client.Core.Tests/**`, `tests/Client.App.Tests/**`, `tests/Client.Tests.Bdd/**`, `tests/Architecture.Tests/**`, and not `src/Api/**`, `src/Shared/**`, or `tests/IntegrationTests/**`):
 
 ```bash
 # ~5-10 min on a developer machine
