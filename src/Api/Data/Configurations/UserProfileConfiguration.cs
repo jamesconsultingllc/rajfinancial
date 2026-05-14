@@ -25,6 +25,11 @@ public class UserProfileConfiguration : IEntityTypeConfiguration<UserProfile>
         builder.Property(e => e.LastName).HasMaxLength(100);
         builder.Property(e => e.PhoneNumber).HasMaxLength(20);
         builder.Property(e => e.Role).HasConversion<string>().HasMaxLength(50);
+        builder.Property(e => e.SubscriptionTier)
+            .HasConversion<string>()
+            .HasMaxLength(16)
+            .HasDefaultValue(SubscriptionTier.Premium)
+            .IsRequired();
         builder.Property(e => e.PreferencesJson).HasColumnType("nvarchar(max)");
     }
 }

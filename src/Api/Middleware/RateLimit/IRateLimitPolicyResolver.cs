@@ -8,8 +8,11 @@ public interface IRateLimitPolicyResolver
 {
     /// <summary>
     ///     Resolves the policy for the function defined in <paramref name="context" />.
-    ///     Returns <see cref="RateLimitPolicy.None" /> for functions without a
-    ///     <see cref="RateLimitPolicyAttribute" />.
+    ///     Returns <see cref="RateLimitResolution.None" /> for functions without a
+    ///     <see cref="RateLimitPolicyAttribute" />. The returned
+    ///     <see cref="RateLimitResolution.Tier" /> reflects the
+    ///     <see cref="RajFinancial.Shared.Entities.Users.SubscriptionTier" /> the policy
+    ///     was selected for and is suitable for use as a telemetry tag.
     /// </summary>
-    RateLimitPolicy Resolve(FunctionContext context);
+    RateLimitResolution Resolve(FunctionContext context);
 }

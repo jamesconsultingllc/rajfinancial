@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.Options;
+using RajFinancial.Shared.Entities.Users;
 
 namespace RajFinancial.Api.Services.RateLimit;
 
@@ -18,7 +19,7 @@ internal sealed partial class RateLimitOptionsValidator : IValidateOptions<RateL
 
         // Disabled is a valid configuration; skip remaining checks so a clean
         // "RateLimit:Enabled=false" toggles off all enforcement without forcing
-        // operators to also supply valid AiPolicy values.
+        // operators to also supply valid AiTierPolicies values.
         if (!options.Enabled)
         {
             return ValidateOptionsResult.Success;
@@ -27,7 +28,7 @@ internal sealed partial class RateLimitOptionsValidator : IValidateOptions<RateL
         var failures = new List<string>();
         ValidateConnection(options, failures);
         ValidateRetryAndCleanup(options, failures);
-        ValidateAiPolicy(options, failures);
+        ValidateAiTierPolicies(options, failures);
 
         return failures.Count == 0
             ? ValidateOptionsResult.Success
@@ -65,19 +66,48 @@ internal sealed partial class RateLimitOptionsValidator : IValidateOptions<RateL
             failures.Add($"{RateLimitOptions.SectionName}:CleanupRetention must be > 0.");
     }
 
-    private static void ValidateAiPolicy(RateLimitOptions options, List<string> failures)
+    private static void ValidateAiTierPolicies(RateLimitOptions options, List<string> failures)
     {
-        if (options.AiPolicy is null)
+        if (options.AiTierPolicies is null || options.AiTierPolicies.Count == 0)
         {
-            failures.Add($"{RateLimitOptions.SectionName}:AiPolicy is required when Enabled=true.");
+            failures.Add($"{RateLimitOptions.SectionName}:AiTierPolicies is required when Enabled=true.");
             return;
         }
 
-        if (options.AiPolicy.RequestsPerMinute <= 0)
-            failures.Add($"{RateLimitOptions.SectionName}:AiPolicy:RequestsPerMinute must be > 0.");
-        if (options.AiPolicy.RequestsPerHour <= 0)
-            failures.Add($"{RateLimitOptions.SectionName}:AiPolicy:RequestsPerHour must be > 0.");
-        if (options.AiPolicy.RequestsPerHour < options.AiPolicy.RequestsPerMinute)
-            failures.Add($"{RateLimitOptions.SectionName}:AiPolicy:RequestsPerHour must be >= RequestsPerMinute.");
+        // Premium MUST be present — it's the most-permissive fallback when a caller's
+        // SubscriptionTier is missing/unknown and the configured key is absent.
+        if (!options.AiTierPolicies.TryGetValue(SubscriptionTier.Premium, out _))
+        {
+            failures.Add(
+                $"{RateLimitOptions.SectionName}:AiTierPolicies must contain a '{SubscriptionTier.Premium}' entry " +
+                "(required as the most-permissive fallback).");
+        }
+
+        foreach (var (tier, policy) in options.AiTierPolicies)
+        {
+            // Reject undefined enum keys ((SubscriptionTier)99 etc.) so config can't
+            // smuggle in tiers that bypass the closed taxonomy.
+            if (!Enum.IsDefined(tier))
+            {
+                failures.Add(
+                    $"{RateLimitOptions.SectionName}:AiTierPolicies contains undefined SubscriptionTier value '{(int)tier}'. " +
+                    "Only declared enum values are allowed.");
+                continue;
+            }
+
+            if (policy is null)
+            {
+                failures.Add($"{RateLimitOptions.SectionName}:AiTierPolicies:{tier} entry must not be null.");
+                continue;
+            }
+
+            if (policy.RequestsPerMinute <= 0)
+                failures.Add($"{RateLimitOptions.SectionName}:AiTierPolicies:{tier}:RequestsPerMinute must be > 0.");
+            if (policy.RequestsPerHour <= 0)
+                failures.Add($"{RateLimitOptions.SectionName}:AiTierPolicies:{tier}:RequestsPerHour must be > 0.");
+            if (policy.RequestsPerHour < policy.RequestsPerMinute)
+                failures.Add(
+                    $"{RateLimitOptions.SectionName}:AiTierPolicies:{tier}:RequestsPerHour must be >= RequestsPerMinute.");
+        }
     }
 }

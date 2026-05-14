@@ -62,13 +62,22 @@ public partial class UserProfileProvisioningMiddleware(
 
                     try
                     {
-                        await profileService.EnsureProfileExistsAsync(
+                        var profile = await profileService.EnsureProfileExistsAsync(
                             userIdGuid.Value,
                             email,
                             displayName,
                             roles,
                             tenantId: context.GetTenantId(),
                             cancellationToken: context.CancellationToken);
+
+                        // Surface the caller's SubscriptionTier into FunctionContext.Items
+                        // so DefaultRateLimitPolicyResolver can pick the per-tier rate-limit
+                        // policy without an extra DB round-trip. Provisioning runs before
+                        // RateLimit in the pipeline (see Program.cs middleware order).
+                        if (profile is not null)
+                        {
+                            context.Items[FunctionContextKeys.SubscriptionTier] = profile.SubscriptionTier;
+                        }
 
                         // Auto-provision the user's Personal entity.
                         // Always called (not just for "new" profiles) so the system self-heals

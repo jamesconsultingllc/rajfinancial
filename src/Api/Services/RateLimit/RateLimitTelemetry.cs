@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
 using RajFinancial.Api.Configuration;
+using RajFinancial.Shared.Entities.Users;
 
 namespace RajFinancial.Api.Services.RateLimit;
 
@@ -33,11 +34,17 @@ internal static class RateLimitTelemetry
     internal const string CodeFunctionTag = "code.function";
     internal const string CleanupOlderThanTag = "ratelimit.cleanup.older_than";
     internal const string CleanupRowsDeletedTag = "ratelimit.cleanup.rows_deleted";
+    internal const string SubscriptionTierTag = "subscription.tier";
 
     // Outcome tag values.
     internal const string OutcomeAllowed = "allowed";
     internal const string OutcomeRejected = "rejected";
     internal const string OutcomeStoreError = "store_error";
+
+    // Subscription-tier tag values (closed taxonomy — enforced by RateLimitInvariantsTests).
+    internal const string TierFree = "free";
+    internal const string TierPremium = "premium";
+    internal const string TierUnknown = "unknown";
 
     // Instrument names (dotted lowercase per AGENTS.md).
     private const string RequestsAllowedInstrument = "ratelimit.requests.allowed.count";
@@ -59,17 +66,29 @@ internal static class RateLimitTelemetry
 
     internal static Activity? StartActivity(string name) => ActivitySource.StartActivity(name);
 
-    internal static void RecordAllowed(RateLimitPolicyKind kind, bool storeUnavailable)
+    /// <summary>
+    ///     Maps a <see cref="SubscriptionTier" /> to its closed-taxonomy telemetry-tag value.
+    ///     Unknown enum values (e.g. via cast) degrade to <see cref="TierUnknown" />.
+    /// </summary>
+    internal static string TierTagValue(SubscriptionTier tier) => tier switch
+    {
+        SubscriptionTier.Free => TierFree,
+        SubscriptionTier.Premium => TierPremium,
+        _ => TierUnknown,
+    };
+
+    internal static void RecordAllowed(RateLimitPolicyKind kind, bool storeUnavailable, SubscriptionTier tier)
     {
         var tags = new TagList
         {
             { PolicyKindTag, kind.ToString() },
             { OutcomeTag, storeUnavailable ? OutcomeStoreError : OutcomeAllowed },
+            { SubscriptionTierTag, TierTagValue(tier) },
         };
         RequestsAllowed.Add(1, tags);
     }
 
-    internal static void RecordRejected(RateLimitPolicyKind kind, RateLimitWindow window, RateLimitFailureMode failureMode, bool storeUnavailable)
+    internal static void RecordRejected(RateLimitPolicyKind kind, RateLimitWindow window, RateLimitFailureMode failureMode, bool storeUnavailable, SubscriptionTier tier)
     {
         var tags = new TagList
         {
@@ -77,6 +96,7 @@ internal static class RateLimitTelemetry
             { OutcomeTag, storeUnavailable ? OutcomeStoreError : OutcomeRejected },
             { WindowTag, window.ToString() },
             { FailureModeTag, failureMode.ToString() },
+            { SubscriptionTierTag, TierTagValue(tier) },
         };
         RequestsRejected.Add(1, tags);
     }
