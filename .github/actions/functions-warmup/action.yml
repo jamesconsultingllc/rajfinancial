@@ -53,7 +53,10 @@ runs:
             echo "   Likely cause: $failure_hint"
           fi
           echo "   Last response body:"
-          echo "$last_body" | sed 's/^/     /'
+          # printf '%s\n' instead of `echo` so a body starting with -n/-e or
+          # containing backslash escapes is printed verbatim regardless of
+          # which echo implementation the runner uses.
+          printf '%s\n' "$last_body" | sed 's/^/     /'
           return 1
         }
 
@@ -80,7 +83,7 @@ runs:
               echo "   This indicates auth middleware is missing, misconfigured, or the route is unintentionally anonymous."
               echo "   Failing fast — retrying will not change this."
               echo "   Response body:"
-              echo "$last_body" | sed 's/^/     /'
+              printf '%s\n' "$last_body" | sed 's/^/     /'
               return 2
             fi
             echo "  $label HTTP $last_status (expected $expected); retrying in 10s..."
@@ -91,7 +94,7 @@ runs:
             echo "   Likely cause: $failure_hint"
           fi
           echo "   Last response body:"
-          echo "$last_body" | sed 's/^/     /'
+          printf '%s\n' "$last_body" | sed 's/^/     /'
           return 1
         }
 
