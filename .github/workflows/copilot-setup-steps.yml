@@ -11,6 +11,11 @@ on:
     paths:
       - .github/workflows/copilot-setup-steps.yml
 
+# Cancel stale setup-steps validation runs when a new commit is pushed.
+concurrency:
+  group: copilot-setup-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   # The job MUST be called `copilot-setup-steps` for the cloud agent to pick it up.
   copilot-setup-steps:

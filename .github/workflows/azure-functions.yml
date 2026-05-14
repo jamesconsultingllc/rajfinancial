@@ -38,6 +38,13 @@ permissions:
   id-token: write
   contents: read
 
+# Cancel any in-progress run on the same ref when a new commit is pushed.
+# Saves CI minutes on iterative PR pushes — only the latest commit gets a full build.
+# Push events on protected branches (develop, main) are never cancelled.
+concurrency:
+  group: azure-functions-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   DOTNET_VERSION: '10.0.x'
   API_PROJECT_PATH: 'src/Api/RajFinancial.Api.csproj'
@@ -58,6 +65,14 @@ jobs:
         uses: actions/setup-dotnet@2016bd2012dba4e32de620c46fe006a3ac9f0602 # v5.0.1
         with:
           dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj', '**/Directory.Build.props', '**/Directory.Packages.props', '**/packages.lock.json', '**/NuGet.config', 'global.json') }}
+          restore-keys: |
+            nuget-${{ runner.os }}-
 
       - name: Restore dependencies
         run: dotnet restore ${{ env.API_PROJECT_PATH }}
@@ -188,6 +203,14 @@ jobs:
         uses: actions/setup-dotnet@2016bd2012dba4e32de620c46fe006a3ac9f0602 # v5.0.1
         with:
           dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj', '**/Directory.Build.props', '**/Directory.Packages.props', '**/packages.lock.json', '**/NuGet.config', 'global.json') }}
+          restore-keys: |
+            nuget-${{ runner.os }}-
 
       - name: Mask sensitive environment variables
         run: |

@@ -17,6 +17,11 @@ permissions:
   contents: read
   pull-requests: read
 
+# Cancel stale InspectCode runs when a new commit is pushed to the same PR.
+concurrency:
+  group: code-inspection-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 env:
   DOTNET_VERSION: '10.0.x'
   SOLUTION: 'src/RajFinancial.sln'
@@ -37,6 +42,14 @@ jobs:
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj', '**/Directory.Build.props', '**/Directory.Packages.props', '**/packages.lock.json', '**/NuGet.config', 'global.json') }}
+          restore-keys: |
+            nuget-${{ runner.os }}-
 
       - name: Restore solution
         run: dotnet restore ${{ env.SOLUTION }}
