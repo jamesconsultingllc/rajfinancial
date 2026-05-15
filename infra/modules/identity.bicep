@@ -24,12 +24,14 @@ var storageBlobDataContributorRoleId = 'ba92f5b4-2d11-453d-a403-e96b0029c9fe'
 // Storage Queue Data Contributor - read/write queues (for Azure Functions triggers)
 var storageQueueDataContributorRoleId = '974c5e8b-45b9-4653-ba55-5f855dd0fb88'
 
-// Cognitive Services User - read inference endpoints (chat, completions) on
-// Azure OpenAI accounts without managing keys or deployments. Strictly less
-// than Cognitive Services OpenAI Contributor (a64f4f43-...) which can also
-// create deployments and rotate keys.
-// Ref: https://learn.microsoft.com/azure/role-based-access-control/built-in-roles/ai-machine-learning#cognitive-services-user
-var cognitiveServicesUserRoleId = 'a97b65f3-24c7-4388-baec-2e87135dc908'
+// Cognitive Services OpenAI User - data-plane access to call inference
+// endpoints (chat, completions, embeddings) on Azure OpenAI / Foundry
+// accounts via DefaultAzureCredential. This is the correct least-privilege
+// role for callers — the generic "Cognitive Services User" role is
+// management-plane (list keys) and does NOT grant data-plane inference,
+// so with disableLocalAuth=true the Function App would be denied.
+// Ref: https://learn.microsoft.com/azure/ai-services/openai/how-to/role-based-access-control
+var cognitiveServicesOpenAIUserRoleId = '5e0bd9bd-7b93-4f28-af87-19fc36ad61bd'
 
 // ============================================================================
 // Existing Resources
@@ -73,17 +75,18 @@ resource storageQueueContributorAssignment 'Microsoft.Authorization/roleAssignme
 // ============================================================================
 // Azure AI Foundry Role Assignment (AB#683)
 // ============================================================================
-// Function App MI → Cognitive Services User on the Foundry account, enabling
-// keyless DefaultAzureCredential auth from FoundryChatClientProvider. The
-// Foundry account itself sets disableLocalAuth=true so this is the ONLY way
-// the Function App can reach the inference endpoints in cloud.
+// Function App MI → Cognitive Services OpenAI User on the Foundry account,
+// enabling keyless DefaultAzureCredential auth from FoundryChatClientProvider
+// to invoke chat/completion endpoints. The Foundry account itself sets
+// disableLocalAuth=true so this is the ONLY way the Function App can reach
+// the inference endpoints in cloud.
 
 resource foundryCognitiveServicesUserAssignment 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
-  name: guid(foundry.id, functionAppPrincipalId, cognitiveServicesUserRoleId)
+  name: guid(foundry.id, functionAppPrincipalId, cognitiveServicesOpenAIUserRoleId)
   scope: foundry
   properties: {
     principalId: functionAppPrincipalId
-    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', cognitiveServicesUserRoleId)
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', cognitiveServicesOpenAIUserRoleId)
     principalType: 'ServicePrincipal'
   }
 }

@@ -6,7 +6,7 @@ local `func start` against the API will try to reach an Ollama daemon at
 it means contributors can exercise `/api/ai/*` end-to-end without provisioning
 an Azure OpenAI account or holding an Anthropic key.
 
-Cloud environments (Dev / Staging / Prod) use Foundry — see
+Cloud environments (Dev / Prod) use Foundry — see
 `appsettings.json`, `infra/modules/foundry.bicep`, and AB#683.
 
 ---
@@ -52,9 +52,11 @@ ollama pull llama3.1:8b
 
 ## Verify
 
-The Ollama daemon exposes an OpenAI-compatible endpoint at
-`http://localhost:11434`. The API's `OllamaChatClientProvider` constructs an
-`IChatClient` against that base URL — no API key, no auth.
+The Ollama daemon exposes its native REST API at `http://localhost:11434`
+(endpoints like `/api/tags`, `/api/chat`, `/api/generate`). The API's
+`OllamaChatClientProvider` constructs an `IChatClient` against that base URL
+using the native Ollama protocol — not the `/v1` OpenAI-compatibility shim.
+No API key, no auth.
 
 ```bash
 # Daemon is up:
@@ -67,7 +69,7 @@ cd src/Api && func start --useHttps
 curl -k -X POST https://localhost:7071/api/ai/ask \
   -H "Content-Type: application/json" \
   -H "Authorization: Bearer <dev-token>" \
-  -d '{"prompt":"What is 2+2?"}'
+  -d '{"question":"What is 2+2?"}'
 ```
 
 ---
@@ -80,10 +82,35 @@ curl -k -X POST https://localhost:7071/api/ai/ask \
 | NVIDIA GPU with ≥ 8 GB VRAM (CUDA) | 50–100 tok/s | ✅ Fastest |
 | Intel/AMD CPU only | 2–5 tok/s | ⚠️ Painful — switch to a smaller model (`llama3.2:3b`) or run against cloud Foundry instead |
 
-If you must run CPU-only, override the model in `appsettings.Development.json`
-to a 3B-class model and `ollama pull llama3.2:3b` to match. The integration
-test suite does not assume any specific model — it only requires the daemon to
-respond on `http://localhost:11434`.
+If you must run CPU-only, switch to a 3B-class model. Two coupled changes are
+required — the API validates the configured model against an exact capability
+row at startup, so missing the second step makes the API fail fast before
+ever calling the daemon:
+
+1. Pull the model: `ollama pull llama3.2:3b`
+2. Update **both** keys in `appsettings.Development.json`:
+
+   ```jsonc
+   "Ai": {
+     "Providers": {
+       "Ollama": {
+         "Model": "llama3.2:3b",          // ← change to the new model
+         "BaseUrl": "http://localhost:11434"
+       }
+     },
+     "ProviderCapabilities": {
+       "Ollama": [
+         {
+           "Model": "llama3.2:3b",        // ← MUST match the Model above
+           "StructuredOutputMode": "JsonModeWithValidationRetry"
+         }
+       ]
+     }
+   }
+   ```
+
+The integration test suite does not assume any specific model — it only
+requires the daemon to respond on `http://localhost:11434`.
 
 ---
 
@@ -97,9 +124,10 @@ export Ai__DefaultProvider=Foundry
 export Ai__Providers__Foundry__BaseUrl="https://cog-rajfinancial-dev.openai.azure.com/"
 export Ai__Providers__Foundry__Model="gpt-4o-mini"
 # DefaultAzureCredential resolves via `az login` for your developer principal.
-# Your principal must have Cognitive Services User on cog-rajfinancial-dev
-# (granted via infra/modules/identity.bicep for the Function App MI, plus
-# whichever developers you've added by hand in the portal).
+# Your principal must have **Cognitive Services OpenAI User** (data-plane role
+# for inference) on cog-rajfinancial-dev. The Function App MI grant lives in
+# infra/modules/identity.bicep; you'll need to grant your own dev principal
+# the same role by hand in the portal or via `az role assignment create`.
 ```
 
 This routes local API calls to the real Dev Foundry account using your AAD

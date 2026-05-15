@@ -5,13 +5,22 @@ name: Infra Release Deploy
 #   - Dev infra is mutated infrequently and is safe to apply manually with
 #     scripts/infra/deploy-environment.ps1 -Environment dev
 #   - Prod infra must follow the GitFlow release window: release/* → main
-#   - what-if runs on every PR that touches infra/** so reviewers can see
-#     the diff before approving the merge
+#   - what-if runs on demand via workflow_dispatch (see "Why no PR trigger?")
 #
 # Triggers:
-#   - PR into main from a release/* branch with infra/** changes → what-if only
 #   - Push to main with infra/** changes → apply to prod
-#   - Manual workflow_dispatch → choose dev or prod and apply
+#   - Manual workflow_dispatch → choose environment + action (whatif|apply)
+#
+# Why no pull_request trigger?
+#   A pull_request workflow that uses OIDC and pulls federated cloud
+#   credentials can be abused by any contributor (incl. forks) who modifies
+#   the workflow on their branch — they'd get a token with prod-scoped
+#   permissions before merge. Even when the trigger is restricted to the
+#   base branch, GitHub does not filter the head ref by default, so the
+#   PR content (workflow YAML included) is what actually runs. Safer to
+#   require an explicit workflow_dispatch by a maintainer to see what-if
+#   output for an open PR, and to keep the on-merge apply behind the main
+#   branch's protection rules.
 on:
   workflow_dispatch:
     inputs:
@@ -23,13 +32,15 @@ on:
         options:
           - dev
           - prod
+      action:
+        description: 'whatif (preview) or apply (deploy)'
+        required: true
+        default: 'whatif'
+        type: choice
+        options:
+          - whatif
+          - apply
   push:
-    branches:
-      - main
-    paths:
-      - 'infra/**'
-      - '.github/workflows/infra-release.yml'
-  pull_request:
     branches:
       - main
     paths:
@@ -39,7 +50,6 @@ on:
 permissions:
   id-token: write
   contents: read
-  pull-requests: read
 
 concurrency:
   # Serialize deploys per environment so two release-branch merges can't
@@ -59,10 +69,7 @@ jobs:
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             echo "environment=${{ github.event.inputs.environment }}" >> "$GITHUB_OUTPUT"
-            echo "action=apply" >> "$GITHUB_OUTPUT"
-          elif [ "${{ github.event_name }}" = "pull_request" ]; then
-            echo "environment=prod" >> "$GITHUB_OUTPUT"
-            echo "action=whatif" >> "$GITHUB_OUTPUT"
+            echo "action=${{ github.event.inputs.action }}" >> "$GITHUB_OUTPUT"
           else
             # push to main
             echo "environment=prod" >> "$GITHUB_OUTPUT"
@@ -73,6 +80,12 @@ jobs:
     name: ${{ needs.resolve-target.outputs.action == 'whatif' && 'What-if' || 'Apply' }} (${{ needs.resolve-target.outputs.environment }})
     needs: resolve-target
     runs-on: ubuntu-latest
+    # Per-environment gate. The GitHub Environment ("development"/"production")
+    # holds its OWN copy of AI_MERCHANT_HASH_SECRET — the workflow only reads
+    # `secrets.AI_MERCHANT_HASH_SECRET`, and GitHub resolves it from whichever
+    # environment is selected. This is the env-scoping the previous version
+    # of this workflow was missing: prod runs never see the dev secret, and
+    # vice versa.
     environment: ${{ needs.resolve-target.outputs.environment == 'prod' && 'production' || 'development' }}
     env:
       AZ_LOCATION: southcentralus
@@ -89,25 +102,22 @@ jobs:
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
-      - name: Export AI merchant hash secret to env var matching ${ENV_NAME^^}
+      - name: Validate AI merchant hash secret is present
         env:
-          AI_MERCHANT_HASH_SECRET_DEV: ${{ secrets.AI_MERCHANT_HASH_SECRET_DEV }}
-          AI_MERCHANT_HASH_SECRET_PROD: ${{ secrets.AI_MERCHANT_HASH_SECRET_PROD }}
+          AI_MERCHANT_HASH_SECRET: ${{ secrets.AI_MERCHANT_HASH_SECRET }}
         run: |
-          # bicepparam files call readEnvironmentVariable('AI_MERCHANT_HASH_SECRET_<ENV>').
-          # Both variables are exported above; the unused one is just unread.
-          if [ -z "$AI_MERCHANT_HASH_SECRET_DEV" ] && [ "$ENV_NAME" = "dev" ]; then
-            echo "::error::AI_MERCHANT_HASH_SECRET_DEV repo secret is empty"; exit 1
-          fi
-          if [ -z "$AI_MERCHANT_HASH_SECRET_PROD" ] && [ "$ENV_NAME" = "prod" ]; then
-            echo "::error::AI_MERCHANT_HASH_SECRET_PROD repo secret is empty"; exit 1
+          if [ -z "$AI_MERCHANT_HASH_SECRET" ]; then
+            echo "::error::AI_MERCHANT_HASH_SECRET is not configured on the '${ENV_NAME}' GitHub Environment"
+            exit 1
           fi
 
       - name: Bicep what-if
         if: env.ACTION == 'whatif'
         env:
-          AI_MERCHANT_HASH_SECRET_DEV: ${{ secrets.AI_MERCHANT_HASH_SECRET_DEV }}
-          AI_MERCHANT_HASH_SECRET_PROD: ${{ secrets.AI_MERCHANT_HASH_SECRET_PROD }}
+          # bicepparam reads readEnvironmentVariable('AI_MERCHANT_HASH_SECRET_<ENV>').
+          # Map the single env-scoped secret to the variable name the file expects.
+          AI_MERCHANT_HASH_SECRET_DEV: ${{ env.ENV_NAME == 'dev' && secrets.AI_MERCHANT_HASH_SECRET || '' }}
+          AI_MERCHANT_HASH_SECRET_PROD: ${{ env.ENV_NAME == 'prod' && secrets.AI_MERCHANT_HASH_SECRET || '' }}
         run: |
           az deployment sub what-if \
             --location "$AZ_LOCATION" \
@@ -117,8 +127,8 @@ jobs:
       - name: Bicep apply
         if: env.ACTION == 'apply'
         env:
-          AI_MERCHANT_HASH_SECRET_DEV: ${{ secrets.AI_MERCHANT_HASH_SECRET_DEV }}
-          AI_MERCHANT_HASH_SECRET_PROD: ${{ secrets.AI_MERCHANT_HASH_SECRET_PROD }}
+          AI_MERCHANT_HASH_SECRET_DEV: ${{ env.ENV_NAME == 'dev' && secrets.AI_MERCHANT_HASH_SECRET || '' }}
+          AI_MERCHANT_HASH_SECRET_PROD: ${{ env.ENV_NAME == 'prod' && secrets.AI_MERCHANT_HASH_SECRET || '' }}
         run: |
           az deployment sub create \
             --name "rajfinancial-${ENV_NAME}-$(date +%Y%m%d-%H%M%S)" \
