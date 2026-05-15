@@ -37,6 +37,10 @@ on:
 permissions:
   id-token: write
   contents: read
+  # dorny/paths-filter calls GET /repos/{owner}/{repo}/pulls/{pr}/files on PR
+  # events. After the public→private repo flip, the default GITHUB_TOKEN no
+  # longer grants pull-requests:read implicitly, so this must be declared.
+  pull-requests: read
 
 # Cancel any in-progress run on the same ref when a new commit is pushed.
 # Saves CI minutes on iterative PR pushes — only the latest commit gets a full build.
