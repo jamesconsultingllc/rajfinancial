@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <RootNamespace>RajFinancial.Client.Core</RootNamespace>
+    <AssemblyName>RajFinancial.Client.Core</AssemblyName>
+    <!--
+      Architecture rule (enforced by tests/Architecture.Tests/ClientLayeringTests.cs):
+      Client.Core MUST NOT reference Avalonia.*. Any new PackageReference added here
+      must keep that invariant intact. Avalonia deps belong in Client.App.
+    -->
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.0" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="10.0.0" />
+    <PackageReference Include="Microsoft.Extensions.Options" Version="10.0.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Shared\RajFinancial.Shared.csproj" />
+  </ItemGroup>
+
+</Project>
