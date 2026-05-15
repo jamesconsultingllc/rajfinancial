@@ -2,6 +2,7 @@ using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Microsoft.Extensions.Logging;
+using RajFinancial.Client.Core.Services.Api;
 using RajFinancial.Client.Core.Services.Auth;
 
 namespace RajFinancial.Client.App.ViewModels;
@@ -25,6 +26,7 @@ namespace RajFinancial.Client.App.ViewModels;
 public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 {
     private readonly IEntraAuthService authService;
+    private readonly IApiClient apiClient;
     private readonly ILogger<MainWindowViewModel> logger;
     private bool disposed;
 
@@ -40,10 +42,34 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     private bool isBusy;
 
+    /// <summary>BCP-47 locale (e.g. <c>en-US</c>) from the user profile.</summary>
+    [ObservableProperty]
+    private string locale = string.Empty;
+
+    /// <summary>IANA timezone (e.g. <c>America/New_York</c>) from the user profile.</summary>
+    [ObservableProperty]
+    private string timezone = string.Empty;
+
+    /// <summary>ISO-4217 currency code (e.g. <c>USD</c>) from the user profile.</summary>
+    [ObservableProperty]
+    private string currency = string.Empty;
+
+    /// <summary>UTC timestamp at which the user profile was created.</summary>
+    [ObservableProperty]
+    private DateTime? memberSince;
+
+    /// <summary>True once <c>/api/auth/me</c> has been loaded for the current session.</summary>
+    [ObservableProperty]
+    private bool isProfileLoaded;
+
     /// <summary>Creates the view-model and subscribes to auth state changes.</summary>
-    public MainWindowViewModel(IEntraAuthService authService, ILogger<MainWindowViewModel> logger)
+    public MainWindowViewModel(
+        IEntraAuthService authService,
+        IApiClient apiClient,
+        ILogger<MainWindowViewModel> logger)
     {
         this.authService = authService;
+        this.apiClient = apiClient;
         this.logger = logger;
         authService.AuthStateChanged += OnAuthStateChanged;
         ApplyState(authService.Current);
@@ -52,6 +78,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     /// <summary>
     /// Performs the initial silent token restore. Called from <c>MainWindow</c> after
     /// it's been shown, so the UI doesn't block on a (potentially slow) keychain unlock.
+    /// If the restore yields an authenticated session, the user profile is then loaded
+    /// over MemoryPack so the window populates without a manual sign-in click.
     /// </summary>
     public async Task InitializeAsync(CancellationToken cancellationToken = default)
     {
@@ -59,10 +87,40 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         try
         {
             await authService.TryRestoreAsync(cancellationToken).ConfigureAwait(true);
+            if (authService.Current.IsAuthenticated)
+            {
+                await LoadProfileAsync(cancellationToken).ConfigureAwait(true);
+            }
         }
         finally
         {
             IsBusy = false;
+        }
+    }
+
+    private async Task LoadProfileAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            var profile = await apiClient.GetMeAsync(cancellationToken).ConfigureAwait(true);
+            Locale = profile.Locale;
+            Timezone = profile.Timezone;
+            Currency = profile.Currency;
+            MemberSince = profile.CreatedAt;
+            IsProfileLoaded = true;
+            LogProfileLoaded(profile.UserId);
+        }
+        catch (ApiClientException ex)
+        {
+            LogProfileLoadFailed(ex);
+            StatusMessage = ex.StatusCode == System.Net.HttpStatusCode.Unauthorized
+                ? "Session expired — please sign in again"
+                : "Could not load profile — see logs";
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            LogProfileLoadFailed(ex);
+            StatusMessage = "Could not load profile — see logs";
         }
     }
 
@@ -75,6 +133,10 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         try
         {
             await authService.SignInAsync(cancellationToken).ConfigureAwait(true);
+            if (authService.Current.IsAuthenticated)
+            {
+                await LoadProfileAsync(cancellationToken).ConfigureAwait(true);
+            }
         }
         catch (OperationCanceledException)
         {
@@ -154,6 +216,16 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         StatusMessage = state.IsAuthenticated
             ? $"Hello, {state.DisplayName}"
             : "Not signed in";
+        if (!state.IsAuthenticated)
+        {
+            // Drop cached profile data on sign-out so the next sign-in doesn't
+            // briefly display the previous user's settings.
+            Locale = string.Empty;
+            Timezone = string.Empty;
+            Currency = string.Empty;
+            MemberSince = null;
+            IsProfileLoaded = false;
+        }
     }
 
     /// <inheritdoc />
@@ -171,4 +243,12 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     [LoggerMessage(EventId = 40101, Level = LogLevel.Error,
         Message = "Sign-out command failed in MainWindowViewModel")]
     private partial void LogSignOutFailedFromVm(Exception ex);
+
+    [LoggerMessage(EventId = 40102, Level = LogLevel.Information,
+        Message = "Loaded user profile for {UserId}")]
+    private partial void LogProfileLoaded(string userId);
+
+    [LoggerMessage(EventId = 40103, Level = LogLevel.Warning,
+        Message = "Failed to load user profile from /api/auth/me")]
+    private partial void LogProfileLoadFailed(Exception ex);
 }

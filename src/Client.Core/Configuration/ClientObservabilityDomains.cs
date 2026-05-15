@@ -43,9 +43,12 @@ public static class ClientObservabilityDomains
     /// </remarks>
     public const string Http = "RajFinancial.Client.Http";
 
+    /// <summary>Tracing + metrics for process-wide concerns (crash hooks, lifetime).</summary>
+    public const string Process = "RajFinancial.Client.Process";
+
     /// <summary>
     /// Every domain in this assembly, in registration order. Use this in OTel setup:
     /// <c>.WithTracing(b =&gt; b.AddSource(ClientObservabilityDomains.All.ToArray()))</c>.
     /// </summary>
-    public static readonly IReadOnlyList<string> All = [Bootstrap, Auth, Http];
+    public static readonly IReadOnlyList<string> All = [Bootstrap, Auth, Http, Process];
 }

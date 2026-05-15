@@ -145,6 +145,48 @@ internal sealed partial class MsalEntraAuthService : IEntraAuthService, IAsyncDi
     }
 
     /// <inheritdoc />
+    public async Task<string> GetAccessTokenAsync(string scope, bool allowInteraction = false, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(scope);
+
+        await EnsureCacheAttachedAsync(cancellationToken).ConfigureAwait(false);
+        var accounts = await pca.GetAccountsAsync().ConfigureAwait(false);
+        var account = accounts.FirstOrDefault()
+            ?? throw new InvalidOperationException(
+                "No signed-in Entra account; call SignInAsync before requesting an access token.");
+
+        string[] scopes = [scope];
+        try
+        {
+            var result = await pca
+                .AcquireTokenSilent(scopes, account)
+                .ExecuteAsync(cancellationToken)
+                .ConfigureAwait(false);
+            LogAccessTokenSilentOk(scope);
+            return result.AccessToken;
+        }
+        catch (MsalUiRequiredException uiEx)
+        {
+            LogAccessTokenUiRequired(scope);
+            if (!allowInteraction)
+            {
+                // Surface a typed re-auth signal so background callers (e.g. the
+                // startup profile load) can prompt the user explicitly instead of
+                // having a sign-in window pop while no foreground UI is ready.
+                throw new InteractionRequiredException(scope, uiEx);
+            }
+            var result = await pca
+                .AcquireTokenInteractive(scopes)
+                .WithAccount(account)
+                .WithUseEmbeddedWebView(false)
+                .ExecuteAsync(cancellationToken)
+                .ConfigureAwait(false);
+            LogAccessTokenInteractiveOk(scope);
+            return result.AccessToken;
+        }
+    }
+
+    /// <inheritdoc />
     public async ValueTask DisposeAsync()
     {
         if (cacheHelper is not null)

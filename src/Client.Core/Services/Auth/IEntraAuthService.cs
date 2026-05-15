@@ -33,4 +33,29 @@ public interface IEntraAuthService
     /// to <see cref="AuthState.SignedOut"/>.
     /// </summary>
     Task SignOutAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Acquire an access token for the requested scope.
+    /// </summary>
+    /// <param name="scope">
+    /// Single Entra scope, e.g. <c>api://rajfinancial-api-dev/user_impersonation</c>.
+    /// </param>
+    /// <param name="allowInteraction">
+    /// When <c>true</c>, falls back to a single interactive sign-in if the silent
+    /// path reports that user interaction is required. When <c>false</c> (default),
+    /// surfaces that condition as <see cref="InteractionRequiredException"/> so the
+    /// caller can decide whether to prompt — desktop background calls (e.g. the
+    /// startup profile load) should leave this <c>false</c> to avoid popping a
+    /// system-browser sign-in window unexpectedly.
+    /// </param>
+    /// <param name="cancellationToken">Cancellation for both silent and interactive paths.</param>
+    /// <returns>The bearer access token (raw JWT, no <c>Bearer</c> prefix).</returns>
+    /// <exception cref="InvalidOperationException">
+    /// Thrown when no account is signed in.
+    /// </exception>
+    /// <exception cref="InteractionRequiredException">
+    /// Thrown when <paramref name="allowInteraction"/> is <c>false</c> and silent
+    /// acquisition cannot complete (e.g. expired refresh token, consent required).
+    /// </exception>
+    Task<string> GetAccessTokenAsync(string scope, bool allowInteraction = false, CancellationToken cancellationToken = default);
 }

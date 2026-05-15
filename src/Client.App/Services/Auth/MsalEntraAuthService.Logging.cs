@@ -49,4 +49,16 @@ internal sealed partial class MsalEntraAuthService
     [LoggerMessage(EventId = 40009, Level = LogLevel.Warning,
         Message = "MSAL token cache attachment failed at {CacheDir}; continuing without persistent cache")]
     private partial void LogCacheAttachFailed(Exception ex, string cacheDir);
+
+    [LoggerMessage(EventId = 40010, Level = LogLevel.Debug,
+        Message = "Access token acquired silently for scope {Scope}")]
+    private partial void LogAccessTokenSilentOk(string scope);
+
+    [LoggerMessage(EventId = 40011, Level = LogLevel.Information,
+        Message = "Access token for scope {Scope} requires interaction; prompting user")]
+    private partial void LogAccessTokenUiRequired(string scope);
+
+    [LoggerMessage(EventId = 40012, Level = LogLevel.Information,
+        Message = "Access token acquired interactively for scope {Scope}")]
+    private partial void LogAccessTokenInteractiveOk(string scope);
 }

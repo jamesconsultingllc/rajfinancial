@@ -48,6 +48,40 @@
                          Width="240"
                          Margin="0,8,0,0"
                          HorizontalAlignment="Center" />
+            <Border IsVisible="{Binding IsProfileLoaded}"
+                    BorderThickness="1"
+                    BorderBrush="#33000000"
+                    CornerRadius="6"
+                    Padding="16"
+                    Margin="0,16,0,0"
+                    MinWidth="320"
+                    HorizontalAlignment="Center">
+                <StackPanel Spacing="6">
+                    <TextBlock Text="Profile"
+                               FontSize="16"
+                               FontWeight="SemiBold" />
+                    <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto,Auto,Auto"
+                          HorizontalAlignment="Stretch">
+                        <TextBlock Grid.Row="0" Grid.Column="0" Text="Locale: "
+                                   Opacity="0.7" Margin="0,2,8,2" />
+                        <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding Locale}"
+                                   AutomationProperties.Name="Locale" Margin="0,2,0,2" />
+                        <TextBlock Grid.Row="1" Grid.Column="0" Text="Timezone: "
+                                   Opacity="0.7" Margin="0,2,8,2" />
+                        <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding Timezone}"
+                                   AutomationProperties.Name="Timezone" Margin="0,2,0,2" />
+                        <TextBlock Grid.Row="2" Grid.Column="0" Text="Currency: "
+                                   Opacity="0.7" Margin="0,2,8,2" />
+                        <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding Currency}"
+                                   AutomationProperties.Name="Currency" Margin="0,2,0,2" />
+                        <TextBlock Grid.Row="3" Grid.Column="0" Text="Member since: "
+                                   Opacity="0.7" Margin="0,2,8,2" />
+                        <TextBlock Grid.Row="3" Grid.Column="1"
+                                   Text="{Binding MemberSince, StringFormat={}{0:yyyy-MM-dd}}"
+                                   AutomationProperties.Name="Member since" Margin="0,2,0,2" />
+                    </Grid>
+                </StackPanel>
+            </Border>
         </StackPanel>
     </Grid>
 </Window>
