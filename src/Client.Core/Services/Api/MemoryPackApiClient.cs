@@ -1,4 +1,5 @@
 using System.Net.Http.Headers;
+using System.Text.Json;
 using MemoryPack;
 using Microsoft.Extensions.Logging;
 using RajFinancial.Client.Core.Configuration;
@@ -52,20 +53,9 @@ public sealed partial class MemoryPackApiClient : IApiClient
             throw new ApiClientException("API call attempted while no user is signed in.");
         }
 
-        string token;
-        try
-        {
-            token = await authService.GetAccessTokenAsync(EntraConstants.ApiScope, cancellationToken).ConfigureAwait(false);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            LogTokenAcquisitionFailed(ex, EntraConstants.ApiScope);
-            throw new ApiClientException("Failed to acquire access token for API call.", inner: ex);
-        }
+        string token = await AcquireTokenAsync(cancellationToken).ConfigureAwait(false);
 
-        using var request = new HttpRequestMessage(method, relativeUri);
-        request.Headers.Authorization = new AuthenticationHeaderValue(ApiMediaTypes.BearerScheme, token);
-        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue(ApiMediaTypes.MemoryPack));
+        using var request = BuildRequest(method, relativeUri, token);
 
         HttpResponseMessage response;
         try
@@ -81,43 +71,116 @@ public sealed partial class MemoryPackApiClient : IApiClient
 
         try
         {
-            if (!response.IsSuccessStatusCode)
-            {
-                string bodyExcerpt = await ReadBodyExcerptAsync(response.Content, cancellationToken).ConfigureAwait(false);
-                LogNonSuccessStatus((int)response.StatusCode, relativeUri);
-                throw new ApiClientException(
-                    $"API call to {relativeUri} failed with status {(int)response.StatusCode}.",
-                    statusCode: response.StatusCode,
-                    bodyExcerpt: bodyExcerpt);
-            }
-
-            byte[] bytes = await response.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
-            try
-            {
-                var result = MemoryPackSerializer.Deserialize<T>(bytes);
-                if (result is null)
-                {
-                    throw new ApiClientException(
-                        $"API call to {relativeUri} returned a MemoryPack null payload.",
-                        statusCode: response.StatusCode);
-                }
-                LogRequestOk(relativeUri, bytes.Length);
-                return result;
-            }
-            catch (MemoryPackSerializationException ex)
-            {
-                LogDeserializationFailed(ex, relativeUri);
-                throw new ApiClientException(
-                    $"Failed to deserialize MemoryPack response from {relativeUri}.",
-                    statusCode: response.StatusCode,
-                    inner: ex);
-            }
+            await ThrowIfNonSuccessAsync(response, relativeUri, cancellationToken).ConfigureAwait(false);
+            return await ReadAndDeserializeAsync<T>(response, relativeUri, cancellationToken).ConfigureAwait(false);
         }
         finally
         {
             response.Dispose();
         }
     }
+
+    private async Task<string> AcquireTokenAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await authService.GetAccessTokenAsync(EntraConstants.ApiScope, allowInteraction: false, cancellationToken).ConfigureAwait(false);
+        }
+        catch (InteractionRequiredException ex)
+        {
+            LogTokenAcquisitionFailed(ex, EntraConstants.ApiScope);
+            // Surface as 401-equivalent so VM logic can display a re-auth message
+            // without leaking the MSAL-specific exception type into the UI layer.
+            throw new ApiClientException(
+                "Silent token acquisition failed; user must sign in again.",
+                statusCode: System.Net.HttpStatusCode.Unauthorized,
+                inner: ex);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            LogTokenAcquisitionFailed(ex, EntraConstants.ApiScope);
+            throw new ApiClientException("Failed to acquire access token for API call.", inner: ex);
+        }
+    }
+
+    private static HttpRequestMessage BuildRequest(HttpMethod method, string relativeUri, string token)
+    {
+        var request = new HttpRequestMessage(method, relativeUri);
+        request.Headers.Authorization = new AuthenticationHeaderValue(ApiMediaTypes.BearerScheme, token);
+        // Both Accept media types in preference order. The server's content
+        // negotiator may force JSON in Development (SerializationFactory.cs
+        // returns JsonContentType when AZURE_FUNCTIONS_ENVIRONMENT == "Development")
+        // — we honor the actual Content-Type on the response below rather than
+        // assuming MemoryPack.
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue(ApiMediaTypes.MemoryPack, 1.0));
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue(ApiMediaTypes.Json, 0.8));
+        return request;
+    }
+
+    private async Task ThrowIfNonSuccessAsync(HttpResponseMessage response, string relativeUri, CancellationToken cancellationToken)
+    {
+        if (response.IsSuccessStatusCode) return;
+        string bodyExcerpt = await ReadBodyExcerptAsync(response.Content, cancellationToken).ConfigureAwait(false);
+        LogNonSuccessStatus((int)response.StatusCode, relativeUri);
+        throw new ApiClientException(
+            $"API call to {relativeUri} failed with status {(int)response.StatusCode}.",
+            statusCode: response.StatusCode,
+            bodyExcerpt: bodyExcerpt);
+    }
+
+    private async Task<T> ReadAndDeserializeAsync<T>(HttpResponseMessage response, string relativeUri, CancellationToken cancellationToken)
+    {
+        byte[] bytes = await response.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
+        string? contentType = response.Content.Headers.ContentType?.MediaType;
+        try
+        {
+            T? result = DeserializeByContentType<T>(bytes, contentType);
+            if (result is null)
+            {
+                throw new ApiClientException(
+                    $"API call to {relativeUri} returned a null payload.",
+                    statusCode: response.StatusCode);
+            }
+            LogRequestOk(relativeUri, bytes.Length);
+            return result;
+        }
+        catch (MemoryPackSerializationException ex)
+        {
+            LogDeserializationFailed(ex, relativeUri);
+            throw new ApiClientException(
+                $"Failed to deserialize MemoryPack response from {relativeUri}.",
+                statusCode: response.StatusCode,
+                inner: ex);
+        }
+        catch (JsonException ex)
+        {
+            LogDeserializationFailed(ex, relativeUri);
+            throw new ApiClientException(
+                $"Failed to deserialize JSON response from {relativeUri}.",
+                statusCode: response.StatusCode,
+                inner: ex);
+        }
+    }
+
+    private static T? DeserializeByContentType<T>(byte[] bytes, string? contentType)
+    {
+        // Honor the server's actual Content-Type rather than the Accept we sent.
+        // The Functions host (SerializationFactory) forces JSON in Development
+        // regardless of Accept, so we must support both wire formats to make
+        // GetMeAsync work in both local-dev and production.
+        if (string.Equals(contentType, ApiMediaTypes.Json, StringComparison.OrdinalIgnoreCase))
+        {
+            return JsonSerializer.Deserialize<T>(bytes, JsonOptions);
+        }
+        // Default to MemoryPack when the server returns application/x-memorypack
+        // or when no Content-Type was advertised (treat as the negotiated default).
+        return MemoryPackSerializer.Deserialize<T>(bytes);
+    }
+
+    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
+    {
+        PropertyNameCaseInsensitive = true
+    };
 
     private static async Task<string> ReadBodyExcerptAsync(HttpContent content, CancellationToken cancellationToken)
     {

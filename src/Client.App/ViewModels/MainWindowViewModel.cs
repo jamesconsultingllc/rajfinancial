@@ -113,7 +113,9 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         catch (ApiClientException ex)
         {
             LogProfileLoadFailed(ex);
-            StatusMessage = "Could not load profile — see logs";
+            StatusMessage = ex.StatusCode == System.Net.HttpStatusCode.Unauthorized
+                ? "Session expired — please sign in again"
+                : "Could not load profile — see logs";
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

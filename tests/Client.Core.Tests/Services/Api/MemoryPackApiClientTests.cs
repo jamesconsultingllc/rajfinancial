@@ -126,6 +126,42 @@ public sealed class MemoryPackApiClientTests
         handler.LastRequest.Should().BeNull("the client must not send a request when the token call fails");
     }
 
+    [Fact]
+    public async Task GetMeAsync_Falls_Back_To_Json_When_Server_Returns_Application_Json()
+    {
+        // The Functions host (SerializationFactory) forces JSON in Development
+        // regardless of Accept — the client must honor the actual Content-Type.
+        var profile = NewProfile() with { Locale = "de-DE", Currency = "EUR" };
+        var handler = new RecordingHandler(_ => JsonResponse(HttpStatusCode.OK, profile));
+        using var httpClient = new HttpClient(handler) { BaseAddress = new Uri("https://localhost:7071/") };
+        var sut = new MemoryPackApiClient(httpClient, AuthenticatedFakeWithToken("tok"), NullLogger<MemoryPackApiClient>.Instance);
+
+        var result = await sut.GetMeAsync();
+
+        result.Locale.Should().Be("de-DE");
+        result.Currency.Should().Be("EUR");
+    }
+
+    [Fact]
+    public async Task GetMeAsync_Translates_InteractionRequired_To_Unauthorized_ApiClientException()
+    {
+        var handler = new RecordingHandler();
+        using var httpClient = new HttpClient(handler) { BaseAddress = new Uri("https://localhost:7071/") };
+        var auth = new FakeEntraAuthService
+        {
+            CurrentState = SignedInState,
+            TokenFactory = scope => throw new InteractionRequiredException(scope)
+        };
+        var sut = new MemoryPackApiClient(httpClient, auth, NullLogger<MemoryPackApiClient>.Instance);
+
+        var act = () => sut.GetMeAsync();
+
+        var ex = await act.Should().ThrowAsync<ApiClientException>();
+        ex.Which.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        ex.Which.InnerException.Should().BeOfType<InteractionRequiredException>();
+        handler.LastRequest.Should().BeNull("the client must not send a request when silent token acquisition fails");
+    }
+
     // ------------------------------------------------------------------
     // Helpers
     // ------------------------------------------------------------------
@@ -157,6 +193,14 @@ public sealed class MemoryPackApiClientTests
         return new HttpResponseMessage(status) { Content = content };
     }
 
+    private static HttpResponseMessage JsonResponse<T>(HttpStatusCode status, T payload)
+    {
+        var bytes = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(payload, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
+        var content = new ByteArrayContent(bytes);
+        content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue(ApiMediaTypes.Json);
+        return new HttpResponseMessage(status) { Content = content };
+    }
+
     private sealed class FakeEntraAuthService : IEntraAuthService
     {
         public required AuthState CurrentState { get; set; }
@@ -172,7 +216,7 @@ public sealed class MemoryPackApiClientTests
         public Task<AuthState> SignInAsync(CancellationToken cancellationToken = default) => Task.FromResult(CurrentState);
         public Task SignOutAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
 
-        public Task<string> GetAccessTokenAsync(string scope, CancellationToken cancellationToken = default)
+        public Task<string> GetAccessTokenAsync(string scope, bool allowInteraction = false, CancellationToken cancellationToken = default)
         {
             cancellationToken.ThrowIfCancellationRequested();
             return TokenFactory is null ? Task.FromResult("default-token") : TokenFactory(scope);

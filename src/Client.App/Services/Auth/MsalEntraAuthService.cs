@@ -145,7 +145,7 @@ internal sealed partial class MsalEntraAuthService : IEntraAuthService, IAsyncDi
     }
 
     /// <inheritdoc />
-    public async Task<string> GetAccessTokenAsync(string scope, CancellationToken cancellationToken = default)
+    public async Task<string> GetAccessTokenAsync(string scope, bool allowInteraction = false, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(scope);
 
@@ -165,13 +165,16 @@ internal sealed partial class MsalEntraAuthService : IEntraAuthService, IAsyncDi
             LogAccessTokenSilentOk(scope);
             return result.AccessToken;
         }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch (MsalUiRequiredException)
+        catch (MsalUiRequiredException uiEx)
         {
             LogAccessTokenUiRequired(scope);
+            if (!allowInteraction)
+            {
+                // Surface a typed re-auth signal so background callers (e.g. the
+                // startup profile load) can prompt the user explicitly instead of
+                // having a sign-in window pop while no foreground UI is ready.
+                throw new InteractionRequiredException(scope, uiEx);
+            }
             var result = await pca
                 .AcquireTokenInteractive(scopes)
                 .WithAccount(account)
