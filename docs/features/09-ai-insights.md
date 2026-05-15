@@ -14,7 +14,9 @@
 > and will be rewritten under AB#683 (Foundry provider) and AB#684 (Anthropic
 > removal). Treat any guidance here that references `hasByokKey`,
 > `AIKeysTab`, `sk-ant-...` placeholder, or `BYOK envelope encryption` as
-> superseded.
+> superseded. Treat any later config example referencing the dated model ID
+> `claude-sonnet-4-5-20250929` as historical — the current `src/Api/appsettings.json`
+> uses `claude-sonnet-4-5` (no date suffix).
 
 > Provider-agnostic AI integration architecture (via `Microsoft.Extensions.AI`), financial statement parsing, AI-powered spending analysis, document upload & processing, and rate limiting per subscription tier.
 
