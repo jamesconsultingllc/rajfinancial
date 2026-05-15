@@ -37,26 +37,35 @@ internal static class Program
         var builder = Host.CreateApplicationBuilder(args);
         ConfigureServices(builder.Services);
         AppHost = builder.Build();
-        AppHost.Start();
         try
         {
+            // Start inside the try so a failing IHostedService doesn't leak the
+            // host without a Stop/Dispose. Also wrap StopAsync in try/finally so
+            // disposal still runs if StopAsync itself throws.
+            AppHost.Start();
             return BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
         }
         finally
         {
-            AppHost.StopAsync().GetAwaiter().GetResult();
-            // Async dispose so services implementing IAsyncDisposable
-            // (e.g., MsalEntraAuthService) get their async cleanup path.
-            // IHost itself is IDisposable; cast to IAsyncDisposable when available.
-            if (AppHost is IAsyncDisposable asyncDisposable)
+            try
             {
-                asyncDisposable.DisposeAsync().AsTask().GetAwaiter().GetResult();
+                AppHost.StopAsync().GetAwaiter().GetResult();
             }
-            else
+            finally
             {
-                AppHost.Dispose();
+                // Async dispose so services implementing IAsyncDisposable
+                // (e.g., MsalEntraAuthService) get their async cleanup path.
+                // IHost itself is IDisposable; cast to IAsyncDisposable when available.
+                if (AppHost is IAsyncDisposable asyncDisposable)
+                {
+                    asyncDisposable.DisposeAsync().AsTask().GetAwaiter().GetResult();
+                }
+                else
+                {
+                    AppHost.Dispose();
+                }
+                AppHost = null;
             }
-            AppHost = null;
         }
     }
 

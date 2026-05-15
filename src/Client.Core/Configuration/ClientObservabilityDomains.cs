@@ -11,9 +11,10 @@ namespace RajFinancial.Client.Core.Configuration;
 /// <c>.AddSource(All.ToArray())</c> / <c>.AddMeter(All.ToArray())</c>.
 /// </para>
 /// <para>
-/// <strong>EventId range:</strong> 30000-39999 is reserved for <c>Client.Core</c>; 40000-49999 is
-/// reserved for <c>Client.App</c> (see <c>ClientAppObservabilityDomains</c>). Source-generated
-/// <c>[LoggerMessage]</c> methods anywhere in this assembly MUST use an EventId in 30000-39999.
+/// <strong>EventId ranges:</strong> 30000-39999 is reserved for source-generated
+/// <c>[LoggerMessage]</c> methods in the <c>Client.Core</c> assembly; 40000-49999
+/// is reserved for the <c>Client.App</c> assembly. Both assemblies share this single
+/// observability-domain registry — the EventId split is by assembly only.
 /// Plan reference: <c>docs/plans/2026-05-11-avalonia-replacement-plan-a.md</c> §3.4.
 /// </para>
 /// <para>
