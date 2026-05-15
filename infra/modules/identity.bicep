@@ -26,8 +26,10 @@ var storageQueueDataContributorRoleId = '974c5e8b-45b9-4653-ba55-5f855dd0fb88'
 
 // Cognitive Services User - read inference endpoints (chat, completions) on
 // Azure OpenAI accounts without managing keys or deployments. Strictly less
-// than Cognitive Services OpenAI Contributor.
-var cognitiveServicesUserRoleId = 'a64f4f43-9dbe-48f5-b3f7-7e22a5e34d50'
+// than Cognitive Services OpenAI Contributor (a64f4f43-...) which can also
+// create deployments and rotate keys.
+// Ref: https://learn.microsoft.com/azure/role-based-access-control/built-in-roles/ai-machine-learning#cognitive-services-user
+var cognitiveServicesUserRoleId = 'a97b65f3-24c7-4388-baec-2e87135dc908'
 
 // ============================================================================
 // Existing Resources

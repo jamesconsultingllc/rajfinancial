@@ -24,11 +24,11 @@ param foundryAccountName string
 @description('The chat model deployment name (also used as Ai:Providers:Foundry:Model). Default gpt-4o-mini — cheap, fast, supports tool calling + JSON mode + vision.')
 param chatModelDeploymentName string = 'gpt-4o-mini'
 
-@description('The underlying chat model name (Microsoft.CognitiveServices/accounts/deployments.properties.model.name).')
-param chatModelName string = 'gpt-4o-mini'
+@description('The underlying chat model name. gpt-4.1-mini is the durable successor to gpt-4o-mini (2024-07-18 retired 2026-03-31 for new deployments). Deployment name stays "gpt-4o-mini" so appsettings.json capability rows do not need to change.')
+param chatModelName string = 'gpt-4.1-mini'
 
 @description('The chat model version. Pin to a specific snapshot to avoid silent rollouts; use "0" with VersionUpgradeOption=OnceCurrentVersionExpired for auto-upgrade.')
-param chatModelVersion string = '2024-07-18'
+param chatModelVersion string = '2025-04-14'
 
 @description('TPM (tokens-per-minute) capacity in thousands for the chat deployment. Standard tier baseline is 10 (10K TPM). Increase if rate-limit telemetry shows 429s on chat path.')
 @minValue(1)
@@ -38,11 +38,11 @@ param chatModelCapacity int = 10
 @description('The vision/PDF model deployment name. Default gpt-4o — higher quality for image/document parsing; only invoked when an attachment is in the request.')
 param visionModelDeploymentName string = 'gpt-4o'
 
-@description('The underlying vision model name.')
-param visionModelName string = 'gpt-4o'
+@description('The underlying vision model name. gpt-4.1 is multimodal and shares the 2026-10-14 deprecation horizon with gpt-4.1-mini, keeping both deployments on the same upgrade cadence.')
+param visionModelName string = 'gpt-4.1'
 
 @description('The vision model version snapshot.')
-param visionModelVersion string = '2024-11-20'
+param visionModelVersion string = '2025-04-14'
 
 @description('TPM (tokens-per-minute) capacity in thousands for the vision deployment. Standard tier baseline is 10 (10K TPM). Vision requests cost more tokens; size up if statement-parsing volume grows.')
 @minValue(1)

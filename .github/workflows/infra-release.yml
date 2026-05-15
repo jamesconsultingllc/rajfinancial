@@ -1,0 +1,127 @@
+name: Infra Release Deploy
+
+# Bicep deploys are NOT part of the per-commit CI loop. They run only on
+# release branches and on main, because:
+#   - Dev infra is mutated infrequently and is safe to apply manually with
+#     scripts/infra/deploy-environment.ps1 -Environment dev
+#   - Prod infra must follow the GitFlow release window: release/* → main
+#   - what-if runs on every PR that touches infra/** so reviewers can see
+#     the diff before approving the merge
+#
+# Triggers:
+#   - PR into main from a release/* branch with infra/** changes → what-if only
+#   - Push to main with infra/** changes → apply to prod
+#   - Manual workflow_dispatch → choose dev or prod and apply
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Target environment'
+        required: true
+        default: 'dev'
+        type: choice
+        options:
+          - dev
+          - prod
+  push:
+    branches:
+      - main
+    paths:
+      - 'infra/**'
+      - '.github/workflows/infra-release.yml'
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'infra/**'
+      - '.github/workflows/infra-release.yml'
+
+permissions:
+  id-token: write
+  contents: read
+  pull-requests: read
+
+concurrency:
+  # Serialize deploys per environment so two release-branch merges can't
+  # race and leave the resource group in a half-applied state.
+  group: infra-release-${{ github.event.inputs.environment || (github.ref == 'refs/heads/main' && 'prod') || 'preview' }}
+  cancel-in-progress: false
+
+jobs:
+  resolve-target:
+    name: Resolve target environment
+    runs-on: ubuntu-latest
+    outputs:
+      environment: ${{ steps.resolve.outputs.environment }}
+      action: ${{ steps.resolve.outputs.action }}
+    steps:
+      - id: resolve
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "environment=${{ github.event.inputs.environment }}" >> "$GITHUB_OUTPUT"
+            echo "action=apply" >> "$GITHUB_OUTPUT"
+          elif [ "${{ github.event_name }}" = "pull_request" ]; then
+            echo "environment=prod" >> "$GITHUB_OUTPUT"
+            echo "action=whatif" >> "$GITHUB_OUTPUT"
+          else
+            # push to main
+            echo "environment=prod" >> "$GITHUB_OUTPUT"
+            echo "action=apply" >> "$GITHUB_OUTPUT"
+          fi
+
+  deploy:
+    name: ${{ needs.resolve-target.outputs.action == 'whatif' && 'What-if' || 'Apply' }} (${{ needs.resolve-target.outputs.environment }})
+    needs: resolve-target
+    runs-on: ubuntu-latest
+    environment: ${{ needs.resolve-target.outputs.environment == 'prod' && 'production' || 'development' }}
+    env:
+      AZ_LOCATION: southcentralus
+      ENV_NAME: ${{ needs.resolve-target.outputs.environment }}
+      ACTION: ${{ needs.resolve-target.outputs.action }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
+
+      - name: Azure Login with OIDC
+        uses: azure/login@532459ea530d8321f2fb9bb10d1e0bcf23869a43 # v3
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Export AI merchant hash secret to env var matching ${ENV_NAME^^}
+        env:
+          AI_MERCHANT_HASH_SECRET_DEV: ${{ secrets.AI_MERCHANT_HASH_SECRET_DEV }}
+          AI_MERCHANT_HASH_SECRET_PROD: ${{ secrets.AI_MERCHANT_HASH_SECRET_PROD }}
+        run: |
+          # bicepparam files call readEnvironmentVariable('AI_MERCHANT_HASH_SECRET_<ENV>').
+          # Both variables are exported above; the unused one is just unread.
+          if [ -z "$AI_MERCHANT_HASH_SECRET_DEV" ] && [ "$ENV_NAME" = "dev" ]; then
+            echo "::error::AI_MERCHANT_HASH_SECRET_DEV repo secret is empty"; exit 1
+          fi
+          if [ -z "$AI_MERCHANT_HASH_SECRET_PROD" ] && [ "$ENV_NAME" = "prod" ]; then
+            echo "::error::AI_MERCHANT_HASH_SECRET_PROD repo secret is empty"; exit 1
+          fi
+
+      - name: Bicep what-if
+        if: env.ACTION == 'whatif'
+        env:
+          AI_MERCHANT_HASH_SECRET_DEV: ${{ secrets.AI_MERCHANT_HASH_SECRET_DEV }}
+          AI_MERCHANT_HASH_SECRET_PROD: ${{ secrets.AI_MERCHANT_HASH_SECRET_PROD }}
+        run: |
+          az deployment sub what-if \
+            --location "$AZ_LOCATION" \
+            --template-file infra/main.bicep \
+            --parameters "infra/parameters/${ENV_NAME}.bicepparam"
+
+      - name: Bicep apply
+        if: env.ACTION == 'apply'
+        env:
+          AI_MERCHANT_HASH_SECRET_DEV: ${{ secrets.AI_MERCHANT_HASH_SECRET_DEV }}
+          AI_MERCHANT_HASH_SECRET_PROD: ${{ secrets.AI_MERCHANT_HASH_SECRET_PROD }}
+        run: |
+          az deployment sub create \
+            --name "rajfinancial-${ENV_NAME}-$(date +%Y%m%d-%H%M%S)" \
+            --location "$AZ_LOCATION" \
+            --template-file infra/main.bicep \
+            --parameters "infra/parameters/${ENV_NAME}.bicepparam"
