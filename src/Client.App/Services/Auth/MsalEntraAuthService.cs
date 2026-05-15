@@ -23,9 +23,11 @@ namespace RajFinancial.Client.App.Services.Auth;
 ///   </item>
 ///   <item>
 ///     <description>
-///       Token cache backing: DPAPI on Windows, Keychain on macOS, libsecret on Linux
-///       (with a documented unencrypted-file fallback when libsecret is unavailable).
+///       Token cache backing: DPAPI on Windows, Keychain on macOS, libsecret on Linux.
 ///       Cache lives at <c>%LocalAppData%/RajFinancial/msal_token_cache.bin</c>.
+///       On Linux hosts without libsecret, cache attachment will fail and is logged;
+///       sign-in still works for the duration of the process but tokens are not
+///       persisted across runs (no plaintext-on-disk fallback by design).
 ///     </description>
 ///   </item>
 ///   <item>
@@ -83,6 +85,11 @@ internal sealed partial class MsalEntraAuthService : IEntraAuthService, IAsyncDi
 
             LogSilentRestoreOk(result.Account.Username);
             return UpdateState(ToAuthState(result));
+        }
+        catch (OperationCanceledException)
+        {
+            // Honor caller cancellation explicitly — never swallow it via the generic catch.
+            throw;
         }
         catch (MsalUiRequiredException)
         {

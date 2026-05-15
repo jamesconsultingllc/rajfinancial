@@ -70,10 +70,11 @@ internal static class Program
     }
 
     /// <summary>
-    /// Registers desktop-client services with the DI container. Kept package-private
-    /// (<c>internal</c>) so future test projects can spin up an equivalent service graph.
+    /// Registers desktop-client services with the DI container. Made <c>public</c>
+    /// so future test projects can compose an equivalent service graph without
+    /// needing <c>InternalsVisibleTo</c>.
     /// </summary>
-    internal static void ConfigureServices(IServiceCollection services)
+    public static void ConfigureServices(IServiceCollection services)
     {
         services.AddSingleton<IEntraAuthService, MsalEntraAuthService>();
         services.AddTransient<MainWindowViewModel>();

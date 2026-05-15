@@ -104,6 +104,15 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             // status string. Setting "Signed out" here would be immediately
             // overwritten by ApplyState's "Not signed in" and flicker.
         }
+        catch (OperationCanceledException)
+        {
+            StatusMessage = "Sign-out cancelled";
+        }
+        catch (Exception ex)
+        {
+            LogSignOutFailedFromVm(ex);
+            StatusMessage = "Sign-out failed — see logs";
+        }
         finally
         {
             IsBusy = false;
@@ -158,4 +167,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     [LoggerMessage(EventId = 40100, Level = LogLevel.Error,
         Message = "Sign-in command failed in MainWindowViewModel")]
     private partial void LogSignInFailedFromVm(Exception ex);
+
+    [LoggerMessage(EventId = 40101, Level = LogLevel.Error,
+        Message = "Sign-out command failed in MainWindowViewModel")]
+    private partial void LogSignOutFailedFromVm(Exception ex);
 }
