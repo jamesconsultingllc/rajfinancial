@@ -31,9 +31,10 @@ internal static class ApplicationServicesRegistration
             IEntityService,
             EntityService>();
 
-        // AI platform foundation (Tasks #397/#398/#545).
+        // AI platform foundation (Tasks #397/#398/#545) + Ollama dev provider (#681).
         services.AddRajFinancialAi(configuration);
         services.AddSingleton<IChatClientProvider, AnthropicChatClientProvider>();
+        services.AddSingleton<IChatClientProvider, OllamaChatClientProvider>();
 
         // B2 PR-A3.5: AI ask endpoint slice (closes AB#654, AB#661).
         services.AddScoped<IAiAskService, AiAskService>();

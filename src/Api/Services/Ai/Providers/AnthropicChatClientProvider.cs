@@ -47,12 +47,13 @@ internal sealed partial class AnthropicChatClientProvider(
                 "Ai:Providers:Anthropic:Model must be a non-empty model id (e.g., 'claude-sonnet-4-5').");
         }
 
-        var apiKey = Environment.GetEnvironmentVariable(options.ApiKeyEnvVar);
+        var apiKeyEnvVar = options.ApiKeyEnvVar!;
+        var apiKey = Environment.GetEnvironmentVariable(apiKeyEnvVar);
         if (string.IsNullOrWhiteSpace(apiKey))
         {
-            LogApiKeyMissing(options.ApiKeyEnvVar);
+            LogApiKeyMissing(apiKeyEnvVar);
             throw new InvalidOperationException(
-                $"Anthropic API key not found. Set the '{options.ApiKeyEnvVar}' environment " +
+                $"Anthropic API key not found. Set the '{apiKeyEnvVar}' environment " +
                 "variable to a valid Anthropic API key before requesting an AI chat client.");
         }
 

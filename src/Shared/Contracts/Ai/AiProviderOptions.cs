@@ -27,15 +27,25 @@ public sealed class AiProviderOptions
 
     /// <summary>
     /// Name of the environment variable that holds this provider's API key. The factory
-    /// (#397) resolves this to the actual secret at client construction time.
+    /// resolves this to the actual secret at client construction time.
     /// </summary>
     /// <remarks>
-    /// This is a deliberate <b>foundation-PR temporary</b>. Real BYOK / Key Vault / Azure App
-    /// Configuration integration lives in Feature #551 (BYOK key management). Tracked under that
-    /// Feature in ADO; this property exists so the foundation factory has <i>some</i> key path
-    /// to bind to without blocking on #551.
+    /// <para>
+    /// <b>Nullable on purpose.</b> Only providers that authenticate with a static API key
+    /// (e.g., Anthropic with <c>ANTHROPIC_API_KEY</c>) need this. Providers that authenticate
+    /// differently leave this <c>null</c>:
+    /// </para>
+    /// <list type="bullet">
+    ///   <item><description>Ollama — local daemon, no auth.</description></item>
+    ///   <item><description>Azure AI Foundry — Managed Identity / <c>TokenCredential</c>, no env var.</description></item>
+    /// </list>
+    /// <para>
+    /// The startup validator (<c>AiOptionsValidator</c>) only requires this property for providers
+    /// in its <c>ProvidersRequiringApiKey</c> set, so adding a keyless provider does not require a
+    /// shape change here.
+    /// </para>
     /// </remarks>
-    public string ApiKeyEnvVar { get; set; } = string.Empty;
+    public string? ApiKeyEnvVar { get; set; }
 
     /// <summary>
     /// Optional override for the provider's base URL. <c>null</c> uses the SDK default

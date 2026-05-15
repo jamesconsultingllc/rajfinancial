@@ -19,7 +19,10 @@ namespace RajFinancial.Api.Services.Ai;
 ///   <item><description><see cref="AiOptions.DefaultProvider"/> is a key in
 ///   <see cref="AiOptions.Providers"/>.</description></item>
 ///   <item><description>Each configured provider has a non-empty
-///   <see cref="AiProviderOptions.Model"/> and <see cref="AiProviderOptions.ApiKeyEnvVar"/>.</description></item>
+///   <see cref="AiProviderOptions.Model"/>.</description></item>
+///   <item><description>Providers in <see cref="ProvidersRequiringApiKey"/> have a non-empty
+///   <see cref="AiProviderOptions.ApiKeyEnvVar"/>. Keyless providers (Ollama local daemon,
+///   Foundry Managed Identity) leave it null.</description></item>
 /// </list>
 /// <para>
 /// Provider-implementation availability (i.e., is an <c>IChatClientProvider</c> registered
@@ -35,6 +38,21 @@ namespace RajFinancial.Api.Services.Ai;
 internal sealed partial class AiOptionsValidator(IHostEnvironment env) : IValidateOptions<AiOptions>
 {
     private readonly IHostEnvironment _env = env;
+
+    /// <summary>
+    /// Providers that authenticate via a static API key read from an environment variable
+    /// and therefore require <see cref="AiProviderOptions.ApiKeyEnvVar"/> to be set. Keyless
+    /// providers (local Ollama, Azure AI Foundry Managed Identity) are intentionally absent.
+    /// </summary>
+    /// <remarks>
+    /// Single source of truth for the "needs an API key env var" rule. Add a provider id
+    /// here when it authenticates via env-var-resolved static key; leave it out when it
+    /// authenticates via local daemon / Managed Identity / OIDC.
+    /// </remarks>
+    private static readonly HashSet<AiProviderId> ProvidersRequiringApiKey =
+    [
+        AiProviderId.Anthropic,
+    ];
 
     [GeneratedRegex(@"^[A-Za-z][A-Za-z0-9]{2,62}$")]
     private static partial Regex AzureTableNameRegex();
@@ -78,9 +96,11 @@ internal sealed partial class AiOptionsValidator(IHostEnvironment env) : IValida
                 failures.Add($"{AiOptions.SectionName}:Providers:{id}:Model is required.");
             }
 
-            if (string.IsNullOrWhiteSpace(provider.ApiKeyEnvVar))
+            if (ProvidersRequiringApiKey.Contains(id) && string.IsNullOrWhiteSpace(provider.ApiKeyEnvVar))
             {
-                failures.Add($"{AiOptions.SectionName}:Providers:{id}:ApiKeyEnvVar is required.");
+                failures.Add(
+                    $"{AiOptions.SectionName}:Providers:{id}:ApiKeyEnvVar is required " +
+                    $"(provider '{id}' authenticates via a static API key).");
             }
 
             ValidateCapabilityRow(id, provider, options.ProviderCapabilities, failures);
