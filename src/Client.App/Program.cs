@@ -1,8 +1,11 @@
 using Avalonia;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using RajFinancial.Client.App.Diagnostics;
 using RajFinancial.Client.App.Services.Auth;
 using RajFinancial.Client.App.ViewModels;
+using RajFinancial.Client.Core.Configuration;
+using RajFinancial.Client.Core.Services.Api;
 using RajFinancial.Client.Core.Services.Auth;
 
 namespace RajFinancial.Client.App;
@@ -37,6 +40,11 @@ public static class Program
         var builder = Host.CreateApplicationBuilder(args);
         ConfigureServices(builder.Services);
         AppHost = builder.Build();
+        // Attach process-wide crash hooks immediately after Build (so the logging
+        // pipeline is available) and BEFORE host.Start / Avalonia lifetime, so any
+        // hosted-service startup failure or first-render crash leaves a breadcrumb.
+        var crashHandler = AppHost.Services.GetRequiredService<UnhandledExceptionHandler>();
+        crashHandler.Attach(AppDomain.CurrentDomain);
         try
         {
             // Start inside the try so a failing IHostedService doesn't leak the
@@ -47,6 +55,7 @@ public static class Program
         }
         finally
         {
+            crashHandler.Detach(AppDomain.CurrentDomain);
             try
             {
                 AppHost.StopAsync().GetAwaiter().GetResult();
@@ -88,6 +97,23 @@ public static class Program
     public static void ConfigureServices(IServiceCollection services)
     {
         services.AddSingleton<IEntraAuthService, MsalEntraAuthService>();
+        services.AddSingleton<UnhandledExceptionHandler>();
+
+        // Bind ApiClientOptions from the "ApiClient" configuration section when
+        // present; otherwise the type's defaults (local Functions host base URL)
+        // apply for the walking-skeleton scenario.
+        services.AddOptions<ApiClientOptions>()
+            .BindConfiguration(ApiClientOptions.SectionName);
+
+        // Register a typed HttpClient for IApiClient. The factory governs
+        // HttpClient/HttpMessageHandler lifetimes per Microsoft.Extensions.Http
+        // guidance; BaseAddress is resolved from options at construction time.
+        services.AddHttpClient<IApiClient, MemoryPackApiClient>((sp, client) =>
+        {
+            var opts = sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<ApiClientOptions>>().Value;
+            client.BaseAddress = new Uri(opts.BaseUrl);
+        });
+
         services.AddTransient<MainWindowViewModel>();
         services.AddTransient<MainWindow>();
     }

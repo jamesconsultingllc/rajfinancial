@@ -33,4 +33,19 @@ public interface IEntraAuthService
     /// to <see cref="AuthState.SignedOut"/>.
     /// </summary>
     Task SignOutAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Acquire an access token for the requested scope. Tries the silent path first
+    /// (from the persisted token cache) and falls back to a single interactive sign-in
+    /// when MSAL reports that interaction is required.
+    /// </summary>
+    /// <param name="scope">
+    /// Single Entra scope, e.g. <c>api://rajfinancial-api-dev/user_impersonation</c>.
+    /// </param>
+    /// <param name="cancellationToken">Cancellation for both silent and interactive paths.</param>
+    /// <returns>The bearer access token (raw JWT, no <c>Bearer</c> prefix).</returns>
+    /// <exception cref="InvalidOperationException">
+    /// Thrown when no account is signed in and interaction is not permitted by the caller.
+    /// </exception>
+    Task<string> GetAccessTokenAsync(string scope, CancellationToken cancellationToken = default);
 }

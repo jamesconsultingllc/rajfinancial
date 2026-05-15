@@ -145,6 +145,45 @@ internal sealed partial class MsalEntraAuthService : IEntraAuthService, IAsyncDi
     }
 
     /// <inheritdoc />
+    public async Task<string> GetAccessTokenAsync(string scope, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(scope);
+
+        await EnsureCacheAttachedAsync(cancellationToken).ConfigureAwait(false);
+        var accounts = await pca.GetAccountsAsync().ConfigureAwait(false);
+        var account = accounts.FirstOrDefault()
+            ?? throw new InvalidOperationException(
+                "No signed-in Entra account; call SignInAsync before requesting an access token.");
+
+        string[] scopes = [scope];
+        try
+        {
+            var result = await pca
+                .AcquireTokenSilent(scopes, account)
+                .ExecuteAsync(cancellationToken)
+                .ConfigureAwait(false);
+            LogAccessTokenSilentOk(scope);
+            return result.AccessToken;
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (MsalUiRequiredException)
+        {
+            LogAccessTokenUiRequired(scope);
+            var result = await pca
+                .AcquireTokenInteractive(scopes)
+                .WithAccount(account)
+                .WithUseEmbeddedWebView(false)
+                .ExecuteAsync(cancellationToken)
+                .ConfigureAwait(false);
+            LogAccessTokenInteractiveOk(scope);
+            return result.AccessToken;
+        }
+    }
+
+    /// <inheritdoc />
     public async ValueTask DisposeAsync()
     {
         if (cacheHelper is not null)
