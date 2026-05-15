@@ -1,15 +1,24 @@
 name: Infra Release Deploy
 
 # Bicep deploys are NOT part of the per-commit CI loop. They run only on
-# release branches and on main, because:
+# pushes to main, because:
 #   - Dev infra is mutated infrequently and is safe to apply manually with
-#     scripts/infra/deploy-environment.ps1 -Environment dev
-#   - Prod infra must follow the GitFlow release window: release/* → main
-#   - what-if runs on demand via workflow_dispatch (see "Why no PR trigger?")
+#     scripts/infra/deploy-environment.ps1 -Environment dev (or via
+#     workflow_dispatch below)
+#   - Prod infra must follow the GitFlow release window: release/* merges
+#     into main, and the push-to-main event below applies prod
+#   - PRs no longer run infra what-if automatically; reviewers who need a
+#     plan can run workflow_dispatch with action=whatif (see below)
 #
 # Triggers:
-#   - Push to main with infra/** changes → apply to prod
+#   - Push to main with infra/** changes → apply to prod (only path to prod)
 #   - Manual workflow_dispatch → choose environment + action (whatif|apply)
+#       - whatif: allowed from any ref
+#       - apply to dev: allowed from any ref
+#       - apply to prod: REQUIRES ref == refs/heads/main (enforced in
+#         the apply step's `if:` guard). Picking prod+apply from a feature
+#         branch in the Actions UI would otherwise deploy that branch's
+#         Bicep to production and bypass main-branch protection.
 #
 # Why no pull_request trigger?
 #   A pull_request workflow that uses OIDC and pulls federated cloud
@@ -102,12 +111,30 @@ jobs:
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
-      - name: Validate AI merchant hash secret is present
+      - name: Validate AI merchant hash secret
         env:
           AI_MERCHANT_HASH_SECRET: ${{ secrets.AI_MERCHANT_HASH_SECRET }}
         run: |
-          if [ -z "$AI_MERCHANT_HASH_SECRET" ]; then
-            echo "::error::AI_MERCHANT_HASH_SECRET is not configured on the '${ENV_NAME}' GitHub Environment"
+          # Mirror scripts/infra/deploy-environment.ps1:138-160 so that
+          # CI and the local PS path enforce the same contract:
+          #   - present and non-whitespace
+          #   - ≥ 32 chars after trim (Bicep @minLength(32) gate)
+          #   - NOT equal to the committed dev placeholder (would deploy
+          #     fine but crash the Function App on startup once
+          #     AiTelemetryRedactorOptionsValidator rejects it outside
+          #     IHostEnvironment.IsDevelopment()).
+          DEV_PLACEHOLDER='rajfin-telemetry-dev-only-do-not-use-in-prod'
+          trimmed=$(printf '%s' "$AI_MERCHANT_HASH_SECRET" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
+          if [ -z "$trimmed" ]; then
+            echo "::error::AI_MERCHANT_HASH_SECRET is not configured on the '${ENV_NAME}' GitHub Environment (or is whitespace-only). Generate 48 bytes of base64 randomness and add it as an Environment secret."
+            exit 1
+          fi
+          if [ "${#trimmed}" -lt 32 ]; then
+            echo "::error::AI_MERCHANT_HASH_SECRET is only ${#trimmed} chars after trim; minimum is 32 (Bicep @minLength gate)."
+            exit 1
+          fi
+          if [ "$trimmed" = "$DEV_PLACEHOLDER" ]; then
+            echo "::error::AI_MERCHANT_HASH_SECRET equals the committed dev placeholder. The runtime validator (AiTelemetryRedactorOptionsValidator) rejects this in non-Development environments and the Function App will crash at startup. Generate a fresh secret with a cryptographic RNG."
             exit 1
           fi
 
@@ -125,7 +152,13 @@ jobs:
             --parameters "infra/parameters/${ENV_NAME}.bicepparam"
 
       - name: Bicep apply
-        if: env.ACTION == 'apply'
+        # Prod-apply guard: even though `environment: production` already
+        # gates secret access, github.event.workflow_run runs on whatever
+        # ref the operator picked in the UI. Without this check, picking
+        # prod+apply from a feature branch would deploy unmerged Bicep
+        # to production. The push-to-main path is unaffected — github.ref
+        # == 'refs/heads/main' is true there too.
+        if: env.ACTION == 'apply' && (env.ENV_NAME != 'prod' || github.ref == 'refs/heads/main')
         env:
           AI_MERCHANT_HASH_SECRET_DEV: ${{ env.ENV_NAME == 'dev' && secrets.AI_MERCHANT_HASH_SECRET || '' }}
           AI_MERCHANT_HASH_SECRET_PROD: ${{ env.ENV_NAME == 'prod' && secrets.AI_MERCHANT_HASH_SECRET || '' }}

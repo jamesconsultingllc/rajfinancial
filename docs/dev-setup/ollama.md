@@ -109,8 +109,11 @@ ever calling the daemon:
    }
    ```
 
-The integration test suite does not assume any specific model — it only
-requires the daemon to respond on `http://localhost:11434`.
+The integration test suite (`tests/IntegrationTests`) does not exercise
+`/api/ai/*` endpoints and does not require Ollama to run. Ollama is only
+needed when smoke-testing the AI endpoints by hand (e.g., the `curl`
+commands in the "Verify" section above). If you're running CPU-only and
+not touching AI, skip the install entirely.
 
 ---
 
