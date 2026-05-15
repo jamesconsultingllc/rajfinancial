@@ -51,7 +51,14 @@ internal static class Program
             {
                 AppHost.StopAsync().GetAwaiter().GetResult();
             }
-            finally
+            catch (Exception ex)
+            {
+                // Don't let a shutdown failure mask the original exception (if
+                // any) from the try block — log via Console.Error since
+                // ILogger providers may already be shutting down.
+                Console.Error.WriteLine($"Host StopAsync failed during shutdown: {ex}");
+            }
+            try
             {
                 // Async dispose so services implementing IAsyncDisposable
                 // (e.g., MsalEntraAuthService) get their async cleanup path.
@@ -64,8 +71,12 @@ internal static class Program
                 {
                     AppHost.Dispose();
                 }
-                AppHost = null;
             }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine($"Host Dispose failed during shutdown: {ex}");
+            }
+            AppHost = null;
         }
     }
 

@@ -45,4 +45,8 @@ internal sealed partial class MsalEntraAuthService
     [LoggerMessage(EventId = 40008, Level = LogLevel.Information,
         Message = "Signed out; removed {AccountCount} cached account(s)")]
     private partial void LogSignedOut(int accountCount);
+
+    [LoggerMessage(EventId = 40009, Level = LogLevel.Warning,
+        Message = "MSAL token cache attachment failed at {CacheDir}; continuing without persistent cache")]
+    private partial void LogCacheAttachFailed(Exception ex, string cacheDir);
 }

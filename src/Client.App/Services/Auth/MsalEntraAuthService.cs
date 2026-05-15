@@ -207,9 +207,22 @@ internal sealed partial class MsalEntraAuthService : IEntraAuthService, IAsyncDi
                     attribute2: new KeyValuePair<string, string>("Product", "RajFinancial"))
                 .Build();
 
-            cacheHelper = await MsalCacheHelper.CreateAsync(props).ConfigureAwait(false);
-            cacheHelper.RegisterCache(pca.UserTokenCache);
-            LogCacheAttached(cacheDir);
+            try
+            {
+                cacheHelper = await MsalCacheHelper.CreateAsync(props).ConfigureAwait(false);
+                cacheHelper.RegisterCache(pca.UserTokenCache);
+                LogCacheAttached(cacheDir);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // Honor the documented "soft-fail" contract from the class
+                // remarks: on Linux without libsecret (or any other secure-store
+                // failure) we log and continue with an in-memory-only cache.
+                // Sign-in still works for the lifetime of the process; tokens
+                // simply aren't persisted across runs.
+                LogCacheAttachFailed(ex, cacheDir);
+                cacheHelper = null;
+            }
         }
         finally
         {
