@@ -27,4 +27,12 @@ public enum AiProviderId
 {
     /// <summary>Anthropic Claude — default and only provider in the foundation PR (Task #545).</summary>
     Anthropic = 1,
+
+    /// <summary>
+    /// Local Ollama daemon — keyless (no API key required), used for zero-cost
+    /// development and CI scenarios. Configure via <c>Ai:Providers:Ollama:BaseUrl</c>
+    /// (default <c>http://localhost:11434</c>) and <c>Ai:Providers:Ollama:Model</c>
+    /// (e.g., <c>llama3.1:8b</c>). Task #681 (AI backend pivot, Feature #679).
+    /// </summary>
+    Ollama = 2,
 }
