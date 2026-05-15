@@ -5,10 +5,12 @@ namespace RajFinancial.Shared.Contracts.Ai;
 /// </summary>
 /// <remarks>
 /// <para>
-/// V1 of the AI platform supports a single provider (<see cref="Anthropic"/>). Additional members
-/// are added as providers are wired through the factory. The enum is the authoritative dispatch
-/// key for <c>IChatClientFactory</c> implementations; bringing a new provider online is a
-/// three-step change: add the enum value, add a provider package, add a factory branch.
+/// The enum is the authoritative dispatch key for <c>IChatClientFactory</c> implementations.
+/// Today it supports two providers: <see cref="Anthropic"/> (cloud, API-key authenticated;
+/// default in non-Development environments) and <see cref="Ollama"/> (local daemon, keyless;
+/// default in Development). Bringing a new provider online is a four-step change: add the
+/// enum value, add a provider package, register an <c>IChatClientProvider</c> via DI, and
+/// add a capability row to <c>Ai:ProviderCapabilities</c>.
 /// </para>
 /// <para>
 /// Configuration binds string values (e.g. <c>"Anthropic"</c>) to this enum via the standard
@@ -16,15 +18,14 @@ namespace RajFinancial.Shared.Contracts.Ai;
 /// <see cref="AiOptions"/> and <see cref="AiProviderOptions"/>.
 /// </para>
 /// <para>
-/// Additional user-configured or platform-managed providers can be added in the future
-/// (e.g., Azure AI Foundry under AB#683). For v1, enum is the simpler default —
-/// compile-time switch completeness, IDE autocomplete, no magic strings in factory
-/// dispatch.
+/// Additional platform-managed providers (e.g., Azure AI Foundry under AB#683) will be
+/// added the same way. The enum is the simpler default — compile-time switch completeness,
+/// IDE autocomplete, no magic strings in factory dispatch.
 /// </para>
 /// </remarks>
 public enum AiProviderId
 {
-    /// <summary>Anthropic Claude — default and only provider in the foundation PR (Task #545).</summary>
+    /// <summary>Anthropic Claude — first cloud provider; default in non-Development environments today (Task #545).</summary>
     Anthropic = 1,
 
     /// <summary>

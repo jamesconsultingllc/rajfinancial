@@ -1,5 +1,13 @@
 # 01 — Platform Infrastructure
 
+> [!WARNING]
+> **BYOK references are deprecated as of AB#682 (May 2026).** Any row in the
+> tier matrix below that mentions "BYOK" (Free-tier AI / Statement parsing /
+> Bring Your Own Key) is superseded. The platform is moving to single-tier,
+> platform-managed AI; see [`09-ai-insights.md`](09-ai-insights.md) for the
+> current banner and AB#683 (Foundry) / AB#684 (Anthropic removal) for the
+> rewrite tracking.
+
 > Tech stack, Azure resources, project structure, middleware, error handling, CI/CD, environments.
 
 **ADO Tracking:** [Epic #265 — 01 - Platform Infrastructure](https://dev.azure.com/jamesconsulting/c21b4869-5c21-461b-9a0b-ab984e08a088/_workitems/edit/265)

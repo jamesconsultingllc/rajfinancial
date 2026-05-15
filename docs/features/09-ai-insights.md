@@ -1,20 +1,20 @@
 # 09 — AI Insights & Document Processing
 
 > [!WARNING]
-> **BYOK is deprecated as of AB#682 (PR #129 follow-on, May 2026).**
-> The platform has pivoted to single-tier, platform-managed AI: Azure AI
-> Foundry (`gpt-4o-mini` / `gpt-4o`) in Staging/Prod and Ollama
-> (`llama3.1:8b`) in local dev. No per-user API keys. The
-> `AiProviderOptions.ApiKeyEnvVar` field is now nullable and only consulted
-> for providers in `AiOptionsValidator.ProvidersRequiringApiKey` (currently
-> just `Anthropic`, which is retained as a fallback but no longer the
-> default in any environment). The sections below describing BYOK envelope
-> encryption, Anthropic API key UI, Key Vault user-scoped secrets, and the
-> Free/Premium tier split for "use platform key vs your own key" are
-> retained for historical reference and will be rewritten under AB#683
-> (Foundry provider) and AB#684 (Anthropic removal). Treat any guidance
-> here that references `hasByokKey`, `AIKeysTab`, `sk-ant-...` placeholder,
-> or `BYOK envelope encryption` as superseded.
+> **BYOK is deprecated as of AB#682 (May 2026).** The platform is moving to
+> single-tier, platform-managed AI. Current defaults: Anthropic Claude
+> (`claude-sonnet-4-5`) in Staging/Prod and Ollama (`llama3.1:8b`) in local
+> dev. Azure AI Foundry (`gpt-4o-mini` / `gpt-4o`) is the planned Staging/Prod
+> default under **AB#683** and is not yet wired. The `AiProviderOptions.ApiKeyEnvVar`
+> field is now nullable and only consulted for providers in
+> `AiOptionsValidator.ProvidersRequiringApiKey` (currently just `Anthropic`).
+> The sections below describing BYOK envelope encryption, Anthropic API key
+> UI, Key Vault user-scoped secrets, and the Free/Premium tier split for
+> "use platform key vs your own key" are retained for historical reference
+> and will be rewritten under AB#683 (Foundry provider) and AB#684 (Anthropic
+> removal). Treat any guidance here that references `hasByokKey`,
+> `AIKeysTab`, `sk-ant-...` placeholder, or `BYOK envelope encryption` as
+> superseded.
 
 > Provider-agnostic AI integration architecture (via `Microsoft.Extensions.AI`), financial statement parsing, AI-powered spending analysis, document upload & processing, and rate limiting per subscription tier.
 

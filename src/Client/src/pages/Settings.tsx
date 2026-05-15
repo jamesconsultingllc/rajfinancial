@@ -1,4 +1,5 @@
 import { useNavigate, useParams } from "react-router-dom";
+import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { DashboardLayout } from "@/components/dashboard/DashboardLayout";
 import { Helmet } from "react-helmet-async";
@@ -50,7 +51,19 @@ export default function Settings() {
   const { tab } = useParams<{ tab?: string }>();
   const navigate = useNavigate();
   const { t } = useTranslation("settings");
-  const activeTab: TabId = (tabs.find(t => t.id === tab)?.id ?? "profile");
+  const matched = tabs.find(td => td.id === tab);
+  const activeTab: TabId = matched?.id ?? "profile";
+
+  // Redirect legacy / unknown tab slugs (e.g. /settings/ai-keys after AB#682
+  // removed the BYOK tab) to /settings/profile so the URL and rendered tab
+  // stay in sync. Only fires when the URL had an explicit tab segment that
+  // doesn't match any known TAB_IDS — bare /settings/ is left alone (it
+  // already resolves to profile via the activeTab fallback above).
+  useEffect(() => {
+    if (tab && !matched) {
+      navigate("/settings/profile", { replace: true });
+    }
+  }, [tab, matched, navigate]);
 
   const ActiveComponent = tabComponents[activeTab] ?? tabComponents.profile;
 
