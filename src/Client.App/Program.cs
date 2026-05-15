@@ -114,6 +114,9 @@ public static class Program
             client.BaseAddress = new Uri(opts.BaseUrl);
         });
 
+        services.AddTransient<DashboardViewModel>();
+        services.AddTransient<ProfileViewModel>();
+        services.AddTransient<SettingsViewModel>();
         services.AddTransient<MainWindowViewModel>();
         services.AddTransient<MainWindow>();
     }

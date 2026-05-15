@@ -1,7 +1,20 @@
 <Application xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:RajFinancial.Client.App.ViewModels"
+             xmlns:views="using:RajFinancial.Client.App.Views"
              x:Class="RajFinancial.Client.App.App"
              RequestedThemeVariant="Default">
+    <Application.DataTemplates>
+        <DataTemplate DataType="vm:DashboardViewModel">
+            <views:DashboardView />
+        </DataTemplate>
+        <DataTemplate DataType="vm:ProfileViewModel">
+            <views:ProfileView />
+        </DataTemplate>
+        <DataTemplate DataType="vm:SettingsViewModel">
+            <views:SettingsView />
+        </DataTemplate>
+    </Application.DataTemplates>
     <Application.Styles>
         <FluentTheme />
     </Application.Styles>

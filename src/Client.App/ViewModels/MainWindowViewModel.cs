@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -8,19 +9,21 @@ using RajFinancial.Client.Core.Services.Auth;
 namespace RajFinancial.Client.App.ViewModels;
 
 /// <summary>
-/// View-model for <c>MainWindow</c>. Phase 1a: surfaces sign-in / sign-out and binds
-/// the signed-in user's display name from <see cref="IEntraAuthService"/>.
+/// Shell view-model. Phase 1b: hosts the left-rail navigation, owns sign-in /
+/// sign-out commands, and pushes the <c>/api/auth/me</c> response into the
+/// route VMs (<see cref="DashboardViewModel"/>, <see cref="ProfileViewModel"/>).
 /// </summary>
 /// <remarks>
 /// <para>
-/// Uses <c>CommunityToolkit.Mvvm</c> source generators (<c>ObservableProperty</c>,
-/// <c>RelayCommand</c>) — view-model lives in <c>Client.App</c> because it touches
-/// view concerns; the headless auth abstraction (<see cref="IEntraAuthService"/>)
-/// keeps <c>Client.Core</c> UI-free.
+/// The shell is the single owner of authentication and API I/O — route VMs
+/// only display state. This keeps the surface small for tests and avoids
+/// duplicate <c>/auth/me</c> calls when the user tabs between routes.
 /// </para>
 /// <para>
-/// Phase 1b will introduce a navigation shell and dedicated route VMs; this class
-/// becomes the shell host, not the home content.
+/// The navigation rail is a flat <see cref="ObservableCollection{T}"/> of
+/// <see cref="NavigationItem"/>; the SplitView content is bound to
+/// <c>SelectedItem.ViewModel</c> and resolved to a view at render time by
+/// the DataTemplate-based view locator declared in <c>App.axaml</c>.
 /// </para>
 /// </remarks>
 public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
@@ -42,35 +45,48 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     private bool isBusy;
 
-    /// <summary>BCP-47 locale (e.g. <c>en-US</c>) from the user profile.</summary>
-    [ObservableProperty]
-    private string locale = string.Empty;
+    /// <summary>Top-to-bottom navigation rail entries.</summary>
+    public ObservableCollection<NavigationItem> NavigationItems { get; }
 
-    /// <summary>IANA timezone (e.g. <c>America/New_York</c>) from the user profile.</summary>
-    [ObservableProperty]
-    private string timezone = string.Empty;
+    /// <summary>
+    /// Dashboard route VM. Held as a typed field so the shell can push
+    /// auth state down without searching the navigation collection.
+    /// </summary>
+    public DashboardViewModel Dashboard { get; }
 
-    /// <summary>ISO-4217 currency code (e.g. <c>USD</c>) from the user profile.</summary>
-    [ObservableProperty]
-    private string currency = string.Empty;
+    /// <summary>Profile route VM. Receives <c>/auth/me</c> state.</summary>
+    public ProfileViewModel Profile { get; }
 
-    /// <summary>UTC timestamp at which the user profile was created.</summary>
-    [ObservableProperty]
-    private DateTime? memberSince;
+    /// <summary>Settings route VM. Placeholder in Phase 1b.</summary>
+    public SettingsViewModel Settings { get; }
 
-    /// <summary>True once <c>/api/auth/me</c> has been loaded for the current session.</summary>
     [ObservableProperty]
-    private bool isProfileLoaded;
+    private NavigationItem? selectedItem;
 
-    /// <summary>Creates the view-model and subscribes to auth state changes.</summary>
+    /// <summary>Creates the shell view-model and subscribes to auth state changes.</summary>
     public MainWindowViewModel(
         IEntraAuthService authService,
         IApiClient apiClient,
+        DashboardViewModel dashboard,
+        ProfileViewModel profile,
+        SettingsViewModel settings,
         ILogger<MainWindowViewModel> logger)
     {
         this.authService = authService;
         this.apiClient = apiClient;
         this.logger = logger;
+        Dashboard = dashboard;
+        Profile = profile;
+        Settings = settings;
+
+        NavigationItems =
+        [
+            new NavigationItem("Dashboard", Dashboard),
+            new NavigationItem("Profile", Profile),
+            new NavigationItem("Settings", Settings),
+        ];
+        SelectedItem = NavigationItems[0];
+
         authService.AuthStateChanged += OnAuthStateChanged;
         ApplyState(authService.Current);
     }
@@ -103,11 +119,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         try
         {
             var profile = await apiClient.GetMeAsync(cancellationToken).ConfigureAwait(true);
-            Locale = profile.Locale;
-            Timezone = profile.Timezone;
-            Currency = profile.Currency;
-            MemberSince = profile.CreatedAt;
-            IsProfileLoaded = true;
+            Profile.Locale = profile.Locale;
+            Profile.Timezone = profile.Timezone;
+            Profile.Currency = profile.Currency;
+            Profile.MemberSince = profile.CreatedAt;
+            Profile.IsLoaded = true;
             LogProfileLoaded(profile.UserId);
         }
         catch (ApiClientException ex)
@@ -213,6 +229,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     {
         IsAuthenticated = state.IsAuthenticated;
         DisplayName = state.DisplayName;
+        Dashboard.DisplayName = state.DisplayName;
         StatusMessage = state.IsAuthenticated
             ? $"Hello, {state.DisplayName}"
             : "Not signed in";
@@ -220,11 +237,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         {
             // Drop cached profile data on sign-out so the next sign-in doesn't
             // briefly display the previous user's settings.
-            Locale = string.Empty;
-            Timezone = string.Empty;
-            Currency = string.Empty;
-            MemberSince = null;
-            IsProfileLoaded = false;
+            Profile.Clear();
         }
     }
 
