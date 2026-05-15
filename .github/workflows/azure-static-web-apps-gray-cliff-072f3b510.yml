@@ -23,6 +23,16 @@ permissions:
   id-token: write
   contents: read
 
+# This workflow only fires on workflow_dispatch, pushes to protected branches
+# (main/develop/release/**), and pull_request closed events — there is no
+# "open/synchronize" PR trigger here, so there's nothing stale to cancel.
+# Group runs by event + ref/PR number for observability and pin
+# cancel-in-progress=false so deploys always run to completion (keeps Azure
+# state consistent).
+concurrency:
+  group: swa-${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: false
+
 jobs:
   detect_changes:
     if: github.event_name != 'pull_request'
