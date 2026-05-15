@@ -16,7 +16,7 @@ namespace RajFinancial.Client.App;
 /// classic desktop lifetime. The host is exposed as <see cref="AppHost"/> so
 /// <see cref="App"/> can resolve services in <c>OnFrameworkInitializationCompleted</c>.
 /// </remarks>
-internal static class Program
+public static class Program
 {
     /// <summary>The generic host that owns the DI container, configuration, and logging.</summary>
     public static IHost? AppHost { get; private set; }
