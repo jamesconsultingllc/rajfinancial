@@ -2,12 +2,13 @@
 
 > [!WARNING]
 > **BYOK / AI-key management sections are deprecated as of AB#682 (May 2026).**
-> The `AIKeysTab`, `hasByokKey` flag, `/api/settings/ai-key*` endpoints, and
-> "AI key management" responsibility listed below are superseded. The
-> platform is moving to single-tier, platform-managed AI (no per-user keys);
-> the residual server-side BYOK code paths and these doc sections will be
-> rewritten under AB#683 (Foundry provider) and AB#684 (Anthropic removal).
-> See [`09-ai-insights.md`](09-ai-insights.md) for the canonical banner.
+> The `AIKeysTab`, `hasByokKey` flag, and "AI key management" responsibility
+> listed below were planned/documented features only — no server-side BYOK
+> endpoints or code paths ever shipped. AB#682 removed the client-side tab
+> and flag; this doc is being rewritten under AB#683 (Foundry provider) and
+> AB#684 (Anthropic removal). The platform is moving to single-tier,
+> platform-managed AI (no per-user keys). See [`09-ai-insights.md`](09-ai-insights.md)
+> for the canonical banner.
 
 > User profile management, subscription tier control, ~~BYOK API key settings~~ (deprecated, AB#682), data sharing administration, notification preferences, data export (GDPR), and account deletion.
 
