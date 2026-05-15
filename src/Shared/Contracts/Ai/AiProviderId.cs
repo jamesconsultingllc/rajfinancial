@@ -6,11 +6,13 @@ namespace RajFinancial.Shared.Contracts.Ai;
 /// <remarks>
 /// <para>
 /// The enum is the authoritative dispatch key for <c>IChatClientFactory</c> implementations.
-/// Today it supports two providers: <see cref="Anthropic"/> (cloud, API-key authenticated;
-/// default in non-Development environments) and <see cref="Ollama"/> (local daemon, keyless;
-/// default in Development). Bringing a new provider online is a four-step change: add the
-/// enum value, add a provider package, register an <c>IChatClientProvider</c> via DI, and
-/// add a capability row to <c>Ai:ProviderCapabilities</c>.
+/// Today it supports three providers: <see cref="Anthropic"/> (cloud, API-key authenticated;
+/// default in non-Development environments today), <see cref="Ollama"/> (local daemon, keyless;
+/// default in Development), and <see cref="Foundry"/> (Azure AI Foundry / Azure OpenAI;
+/// keyless via Managed Identity; planned Staging/Prod default under AB#683). Bringing a new
+/// provider online is a four-step change: add the enum value, add a provider package, register
+/// an <c>IChatClientProvider</c> via DI, and add a capability row to
+/// <c>Ai:ProviderCapabilities</c>.
 /// </para>
 /// <para>
 /// Configuration binds string values (e.g. <c>"Anthropic"</c>) to this enum via the standard
@@ -18,9 +20,8 @@ namespace RajFinancial.Shared.Contracts.Ai;
 /// <see cref="AiOptions"/> and <see cref="AiProviderOptions"/>.
 /// </para>
 /// <para>
-/// Additional platform-managed providers (e.g., Azure AI Foundry under AB#683) will be
-/// added the same way. The enum is the simpler default — compile-time switch completeness,
-/// IDE autocomplete, no magic strings in factory dispatch.
+/// The enum is the simpler default — compile-time switch completeness, IDE autocomplete,
+/// no magic strings in factory dispatch.
 /// </para>
 /// </remarks>
 public enum AiProviderId
@@ -35,4 +36,14 @@ public enum AiProviderId
     /// (e.g., <c>llama3.1:8b</c>). Task #681 (AI backend pivot, Feature #679).
     /// </summary>
     Ollama = 2,
+
+    /// <summary>
+    /// Azure AI Foundry (Azure OpenAI deployment) — keyless. Authenticates via
+    /// <c>DefaultAzureCredential</c> (Managed Identity in Staging/Prod,
+    /// <c>az login</c> in Development). Configure via <c>Ai:Providers:Foundry:BaseUrl</c>
+    /// (Azure OpenAI endpoint, e.g. <c>https://&lt;resource&gt;.openai.azure.com/</c>) and
+    /// <c>Ai:Providers:Foundry:Model</c> (the Azure deployment name, e.g. <c>gpt-4o-mini</c>).
+    /// Task #683 (AI backend pivot, Feature #679).
+    /// </summary>
+    Foundry = 3,
 }
