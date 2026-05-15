@@ -63,7 +63,7 @@ internal sealed partial class FoundryChatClientProvider(
             endpoint.Scheme != Uri.UriSchemeHttps)
         {
             throw new InvalidOperationException(
-                $"Ai:Providers:Foundry:BaseUrl must be an absolute https URI. Received: '{options.BaseUrl}'.");
+                $"Ai:Providers:Foundry:BaseUrl must be an absolute https URI. Received: '{RedactBaseUrlForLog(options.BaseUrl)}'.");
         }
 
         var credential = CredentialFactory();
@@ -85,12 +85,12 @@ internal sealed partial class FoundryChatClientProvider(
         static () => new DefaultAzureCredential();
 
     /// <summary>
-    /// Constructs the underlying <see cref="AzureOpenAIClient"/>. Exposed as <c>internal</c>
-    /// and <c>virtual</c>-style (instance, not static) so test doubles can intercept without
-    /// hitting the real Azure endpoint at SDK-construction time. The SDK itself does not
-    /// make any network calls during construction, so a real client constructed against a
-    /// fake URL is still safe in tests — but isolating the construction point keeps the
-    /// dependency graph explicit.
+    /// Constructs the underlying <see cref="AzureOpenAIClient"/>. Exposed as
+    /// <c>internal static</c> so tests in the same assembly can substitute via
+    /// <c>InternalsVisibleTo</c> if needed. The SDK itself does not make any
+    /// network calls during construction, so a real client constructed against
+    /// a fake URL is safe in tests; the seam exists primarily to document the
+    /// single point where the SDK type is constructed.
     /// </summary>
     internal static AzureOpenAIClient CreateAzureClient(Uri endpoint, TokenCredential credential) =>
         new(endpoint, credential);
