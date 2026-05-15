@@ -61,6 +61,14 @@ param appRoleAdvisor string
 @minLength(32)
 param aiTelemetryMerchantHashSecret string
 
+@description('Azure AI Foundry endpoint URL (https://<account>.openai.azure.com/). Emitted as Ai__Providers__Foundry__BaseUrl. AB#683.')
+@minLength(1)
+param foundryEndpoint string
+
+@description('Azure AI Foundry chat model deployment name (default gpt-4o-mini). Emitted as Ai__Providers__Foundry__Model.')
+@minLength(1)
+param foundryChatModelDeploymentName string
+
 @description('Tags to apply to resources')
 param tags object
 
@@ -182,6 +190,21 @@ resource functionApp 'Microsoft.Web/sites@2023-12-01' = {
         {
           name: 'Ai__Telemetry__MerchantHashSecret'
           value: aiTelemetryMerchantHashSecret
+        }
+        // ====================================================================
+        // AI Provider — Azure AI Foundry (AB#683)
+        // BaseUrl + Model wire FoundryChatClientProvider to the
+        // Foundry account provisioned in modules/foundry.bicep. Auth is
+        // DefaultAzureCredential → system MI (granted Cognitive Services User
+        // by modules/identity.bicep); no API key flows through here.
+        // ====================================================================
+        {
+          name: 'Ai__Providers__Foundry__BaseUrl'
+          value: foundryEndpoint
+        }
+        {
+          name: 'Ai__Providers__Foundry__Model'
+          value: foundryChatModelDeploymentName
         }
         // ====================================================================
         // Rate-limit — point storage at the full connection string above.

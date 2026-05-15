@@ -44,6 +44,10 @@ param sqlLocation = 'centralus'
 // Function App location override (no Dynamic VM quota in South Central US)
 param functionAppLocation = 'centralus'
 
+// Foundry/Azure OpenAI region — AB#683 picks East US 2 for the strongest
+// quota on gpt-4o-mini + gpt-4o standard deployments. Override per env.
+param foundryLocation = 'eastus2'
+
 // AI telemetry merchant-hash secret. Sourced from a GitHub Actions secret
 // (AI_MERCHANT_HASH_SECRET_PROD) at infra-deploy time.
 param aiTelemetryMerchantHashSecret = readEnvironmentVariable('AI_MERCHANT_HASH_SECRET_PROD', '')
