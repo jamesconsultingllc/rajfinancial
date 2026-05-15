@@ -31,7 +31,12 @@ public partial class MainWindow : Window
         {
             try
             {
-                await viewModel.InitializeAsync().ConfigureAwait(false);
+                // Intentionally do NOT use ConfigureAwait(false) here — both the
+                // try/catch continuation and the `viewModel.StatusMessage` set in
+                // the catch block touch Avalonia bindable properties and must run
+                // on the UI thread. The Opened event already fires on UIThread, so
+                // omitting ConfigureAwait keeps the SynchronizationContext.
+                await viewModel.InitializeAsync();
             }
             catch (Exception ex)
             {
