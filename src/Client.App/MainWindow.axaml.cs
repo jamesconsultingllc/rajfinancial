@@ -1,4 +1,5 @@
 using Avalonia.Controls;
+using RajFinancial.Client.App.ViewModels;
 
 namespace RajFinancial.Client.App;
 
@@ -12,5 +13,16 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+    }
+
+    /// <summary>
+    /// Convenience constructor used by the DI container so the view-model is
+    /// resolved alongside the window.
+    /// </summary>
+    public MainWindow(MainWindowViewModel viewModel) : this()
+    {
+        DataContext = viewModel;
+        Opened += async (_, _) => await viewModel.InitializeAsync().ConfigureAwait(false);
+        Closed += (_, _) => viewModel.Dispose();
     }
 }

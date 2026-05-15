@@ -1,5 +1,9 @@
 using Avalonia;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using RajFinancial.Client.App.Services.Auth;
+using RajFinancial.Client.App.ViewModels;
+using RajFinancial.Client.Core.Services.Auth;
 
 namespace RajFinancial.Client.App;
 
@@ -30,7 +34,9 @@ internal static class Program
     [STAThread]
     public static int Main(string[] args)
     {
-        AppHost = Host.CreateApplicationBuilder(args).Build();
+        var builder = Host.CreateApplicationBuilder(args);
+        ConfigureServices(builder.Services);
+        AppHost = builder.Build();
         AppHost.Start();
         try
         {
@@ -42,6 +48,17 @@ internal static class Program
             AppHost.Dispose();
             AppHost = null;
         }
+    }
+
+    /// <summary>
+    /// Registers desktop-client services with the DI container. Kept package-private
+    /// (<c>internal</c>) so future test projects can spin up an equivalent service graph.
+    /// </summary>
+    internal static void ConfigureServices(IServiceCollection services)
+    {
+        services.AddSingleton<IEntraAuthService, MsalEntraAuthService>();
+        services.AddTransient<MainWindowViewModel>();
+        services.AddTransient<MainWindow>();
     }
 
     /// <summary>
