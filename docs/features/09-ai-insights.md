@@ -1,6 +1,24 @@
 # 09 — AI Insights & Document Processing
 
-> Provider-agnostic AI integration architecture (via `Microsoft.Extensions.AI`), BYOK key model, financial statement parsing, AI-powered spending analysis, document upload & processing, and rate limiting per subscription tier.
+> [!WARNING]
+> **BYOK is deprecated as of AB#682 (May 2026).** The platform is moving to
+> single-tier, platform-managed AI. Current defaults: Anthropic Claude
+> (`claude-sonnet-4-5`) in Staging/Prod and Ollama (`llama3.1:8b`) in local
+> dev. Azure AI Foundry (`gpt-4o-mini` / `gpt-4o`) is the planned Staging/Prod
+> default under **AB#683** and is not yet wired. The `AiProviderOptions.ApiKeyEnvVar`
+> field is now nullable and only consulted for providers in
+> `AiOptionsValidator.ProvidersRequiringApiKey` (currently just `Anthropic`).
+> The sections below describing BYOK envelope encryption, Anthropic API key
+> UI, Key Vault user-scoped secrets, and the Free/Premium tier split for
+> "use platform key vs your own key" are retained for historical reference
+> and will be rewritten under AB#683 (Foundry provider) and AB#684 (Anthropic
+> removal). Treat any guidance here that references `hasByokKey`,
+> `AIKeysTab`, `sk-ant-...` placeholder, or `BYOK envelope encryption` as
+> superseded. Treat any later config example referencing the dated model ID
+> `claude-sonnet-4-5-20250929` as historical — the current `src/Api/appsettings.json`
+> uses `claude-sonnet-4-5` (no date suffix).
+
+> Provider-agnostic AI integration architecture (via `Microsoft.Extensions.AI`), financial statement parsing, AI-powered spending analysis, document upload & processing, and rate limiting per subscription tier.
 
 **ADO Tracking:** [Epic #393 — 09 - AI Insights & Document Processing](https://dev.azure.com/jamesconsulting/c21b4869-5c21-461b-9a0b-ab984e08a088/_workitems/edit/393)
 

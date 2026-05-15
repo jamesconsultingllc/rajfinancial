@@ -16,7 +16,6 @@ export interface UserProfileDto {
   currencyCode: string;
   tier: SubscriptionTier;
   subscriptionEndDate?: string;
-  hasByokKey: boolean;
   emailDigestEnabled: boolean;
   alertSyncIssues: boolean;
   alertCoverageGaps: boolean;
@@ -27,13 +26,12 @@ export interface UserProfileDto {
 }
 
 /**
- * Account-level settings used by non-profile tabs (BYOK, deletion, etc.).
+ * Account-level settings used by non-profile tabs (deletion, etc.).
  * These fields will each get their own API endpoints.
  */
 export interface AccountSettingsDto {
   email: string;
   tier: SubscriptionTier;
-  hasByokKey: boolean;
   theme: ThemePreference;
   deletionRequestedAt?: string;
 }

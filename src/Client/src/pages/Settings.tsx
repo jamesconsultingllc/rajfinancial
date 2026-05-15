@@ -1,23 +1,23 @@
 import { useNavigate, useParams } from "react-router-dom";
+import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { DashboardLayout } from "@/components/dashboard/DashboardLayout";
 import { Helmet } from "react-helmet-async";
 import { cn } from "@/lib/utils";
 import { ScrollArea, ScrollBar } from "@/components/ui/scroll-area";
 import {
-  User, CreditCard, Key, Share2, Bell, Palette, Download, Trash2,
+  User, CreditCard, Share2, Bell, Palette, Download, Trash2,
 } from "lucide-react";
 
 import { ProfileTab } from "@/components/settings/ProfileTab";
 import { SubscriptionTab } from "@/components/settings/SubscriptionTab";
-import { AIKeysTab } from "@/components/settings/AIKeysTab";
 import { SharingTab } from "@/components/settings/SharingTab";
 import { NotificationsTab } from "@/components/settings/NotificationsTab";
 import { AppearanceTab } from "@/components/settings/AppearanceTab";
 import { ExportTab } from "@/components/settings/ExportTab";
 import { DeleteAccountTab } from "@/components/settings/DeleteAccountTab";
 
-const TAB_IDS = ["profile", "subscription", "ai-keys", "sharing", "notifications", "appearance", "export", "delete"] as const;
+const TAB_IDS = ["profile", "subscription", "sharing", "notifications", "appearance", "export", "delete"] as const;
 type TabId = typeof TAB_IDS[number];
 
 interface TabDef {
@@ -30,7 +30,6 @@ interface TabDef {
 const tabs: TabDef[] = [
   { id: "profile", label: "Profile", icon: User },
   { id: "subscription", label: "Subscription", icon: CreditCard },
-  { id: "ai-keys", label: "AI Keys", icon: Key },
   { id: "sharing", label: "Sharing", icon: Share2 },
   { id: "notifications", label: "Notifications", icon: Bell },
   { id: "appearance", label: "Appearance", icon: Palette },
@@ -41,7 +40,6 @@ const tabs: TabDef[] = [
 const tabComponents: Record<TabId, React.FC> = {
   profile: ProfileTab,
   subscription: SubscriptionTab,
-  "ai-keys": AIKeysTab,
   sharing: SharingTab,
   notifications: NotificationsTab,
   appearance: AppearanceTab,
@@ -53,7 +51,19 @@ export default function Settings() {
   const { tab } = useParams<{ tab?: string }>();
   const navigate = useNavigate();
   const { t } = useTranslation("settings");
-  const activeTab: TabId = (tabs.find(t => t.id === tab)?.id ?? "profile");
+  const matched = tabs.find(td => td.id === tab);
+  const activeTab: TabId = matched?.id ?? "profile";
+
+  // Redirect legacy / unknown tab slugs (e.g. /settings/ai-keys after AB#682
+  // removed the BYOK tab) to /settings/profile so the URL and rendered tab
+  // stay in sync. Only fires when the URL had an explicit tab segment that
+  // doesn't match any known TAB_IDS — bare /settings/ is left alone (it
+  // already resolves to profile via the activeTab fallback above).
+  useEffect(() => {
+    if (tab && !matched) {
+      navigate("/settings/profile", { replace: true });
+    }
+  }, [tab, matched, navigate]);
 
   const ActiveComponent = tabComponents[activeTab] ?? tabComponents.profile;
 

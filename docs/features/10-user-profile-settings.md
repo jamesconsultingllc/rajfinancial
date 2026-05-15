@@ -1,6 +1,16 @@
 # 10 — User Profile & Settings
 
-> User profile management, subscription tier control, BYOK API key settings, data sharing administration, notification preferences, data export (GDPR), and account deletion.
+> [!WARNING]
+> **BYOK / AI-key management sections are deprecated as of AB#682 (May 2026).**
+> The `AIKeysTab`, `hasByokKey` flag, and "AI key management" responsibility
+> listed below were planned/documented features only — no server-side BYOK
+> endpoints or code paths ever shipped. AB#682 removed the client-side tab
+> and flag; this doc is being rewritten under AB#683 (Foundry provider) and
+> AB#684 (Anthropic removal). The platform is moving to single-tier,
+> platform-managed AI (no per-user keys). See [`09-ai-insights.md`](09-ai-insights.md)
+> for the canonical banner.
+
+> User profile management, subscription tier control, ~~BYOK API key settings~~ (deprecated, AB#682), data sharing administration, notification preferences, data export (GDPR), and account deletion.
 
 **ADO Tracking:** [Epic #451 — 10 - User Profile & Settings](https://dev.azure.com/jamesconsulting/c21b4869-5c21-461b-9a0b-ab984e08a088/_workitems/edit/451)
 
