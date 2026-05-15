@@ -16,10 +16,9 @@ namespace RajFinancial.Shared.Contracts.Ai;
 /// <see cref="AiOptions"/> and <see cref="AiProviderOptions"/>.
 /// </para>
 /// <para>
-/// BYOK (Feature #551) may layer a string-keyed registry on top of this enum to support
-/// user-configured providers; the enum does not preclude that. If/when the BYOK Feature shows
-/// the enum has become a bottleneck, it can be deprecated then. For v1, enum is the simpler
-/// default — compile-time switch completeness, IDE autocomplete, no magic strings in factory
+/// Additional user-configured or platform-managed providers can be added in the future
+/// (e.g., Azure AI Foundry under AB#683). For v1, enum is the simpler default —
+/// compile-time switch completeness, IDE autocomplete, no magic strings in factory
 /// dispatch.
 /// </para>
 /// </remarks>

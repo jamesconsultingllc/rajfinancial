@@ -20,7 +20,6 @@ export const mockProfile: UserProfileDto = {
   currencyCode: "USD",
   tier: "Premium",
   subscriptionEndDate: "2026-12-31",
-  hasByokKey: true,
   emailDigestEnabled: true,
   alertSyncIssues: true,
   alertCoverageGaps: true,

@@ -10,8 +10,9 @@ insights via Anthropic Claude; and links real-world accounts via Plaid (premium)
   + TanStack Query v5 + MSAL React
 - **API:** .NET 10 Azure Functions (isolated worker)
 - **Data:** Azure SQL + EF Core 10, Azure Redis, Key Vault, Blob Storage
-- **AI:** Claude (Anthropic SDK), `claude-sonnet-4-5-20250929` (BYOK on free
-  tier)
+- **AI:** Azure AI Foundry (`gpt-4o-mini` default chat, `gpt-4o` for
+  document parsing) in Staging/Prod; Ollama (`llama3.1:8b`) for local dev.
+  No per-user API keys.
 - **Account linking:** Plaid (premium tier only)
 - **Infra:** Bicep → Azure Static Web Apps + Functions Consumption
 - **Tests:** xUnit (Api.Tests, Architecture.Tests) + Reqnroll BDD

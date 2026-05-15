@@ -7,8 +7,8 @@ namespace RajFinancial.Shared.Contracts.Ai;
 /// <para>
 /// This type is configuration data only — no runtime behavior, no key resolution. The factory
 /// (<c>IChatClientFactory</c>, Task #397) is responsible for translating <see cref="ApiKeyEnvVar"/>
-/// (or, in BYOK Feature #551, a user-scoped key reference) into the actual secret at the moment
-/// a client is requested. Storing the resolved secret here would (a) keep it in memory for the
+/// into the actual secret at the moment a client is requested for providers that require one.
+/// Storing the resolved secret here would (a) keep it in memory for the
 /// lifetime of the options snapshot, (b) make rotation harder, and (c) conflate config with
 /// secrets management.
 /// </para>
