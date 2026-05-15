@@ -70,6 +70,9 @@ param sqlLocation string = ''
 @description('Override location for Function App (some regions have quota issues)')
 param functionAppLocation string = ''
 
+@description('Override location for the Azure AI Foundry account. East US 2 has the strongest gpt-4o + gpt-4o-mini quota and is the AB#683 default; falls back to the global location param if unset.')
+param foundryLocation string = ''
+
 @description('Secret used by Ai:Telemetry:MerchantHashSecret to hash merchant strings before they enter telemetry. Must be at least 32 characters of high-entropy random material AND must NOT equal the committed dev placeholder "rajfin-telemetry-dev-only-do-not-use-in-prod" (the runtime validator rejects it; the scripted infra path scripts/infra/deploy-environment.ps1 also rejects it before deployment). Source from a GitHub Actions secret / env var via .bicepparam; Bicep can only enforce length here without enabling the experimental "Assertions" feature.')
 @secure()
 @minLength(32)
@@ -92,6 +95,7 @@ var sqlServerName = environment == 'prod' ? baseName : '${baseName}-${environmen
 var sqlDatabaseName = baseName
 var functionAppName = 'func-${baseName}-${environment}'
 var storageAccountName = 'st${baseName}${environment}'
+var foundryAccountName = 'cog-${baseName}-${environment}'
 // var redisName = 'redis-${baseName}-${environment}'  // Redis disabled
 var appInsightsName = 'appi-${baseName}-${environment}'
 var logAnalyticsName = 'log-${baseName}-${environment}'
@@ -170,6 +174,24 @@ module sql 'modules/sql.bicep' = {
 // }
 
 // ============================================================================
+// Azure AI Foundry (Azure OpenAI) — AB#683
+// ============================================================================
+// Provisions the inference account + gpt-4o-mini (chat) + gpt-4o (vision)
+// deployments. Must deploy BEFORE the Functions module so the endpoint can
+// be wired into app settings; role assignment is handled later by the
+// identity module (after functions module exposes its MI principalId).
+
+module foundry 'modules/foundry.bicep' = {
+  name: 'foundry-deployment'
+  scope: rg
+  params: {
+    location: foundryLocation != '' ? foundryLocation : location
+    foundryAccountName: foundryAccountName
+    tags: tags
+  }
+}
+
+// ============================================================================
 // Azure Functions
 // ============================================================================
 
@@ -193,6 +215,8 @@ module functions 'modules/functions.bicep' = {
     appRoleAdministrator: appRoleAdministrator
     appRoleAdvisor: appRoleAdvisor
     aiTelemetryMerchantHashSecret: aiTelemetryMerchantHashSecret
+    foundryEndpoint: foundry.outputs.foundryEndpoint
+    foundryChatModelDeploymentName: foundry.outputs.chatModelDeploymentName
     tags: tags
   }
 }
@@ -240,6 +264,7 @@ module identity 'modules/identity.bicep' = {
   params: {
     functionAppPrincipalId: functions.outputs.functionAppPrincipalId
     storageAccountName: storage.outputs.storageAccountName
+    foundryAccountName: foundry.outputs.foundryAccountName
   }
 }
 
@@ -253,4 +278,6 @@ output sqlServerFqdn string = sql.outputs.sqlServerFqdn
 // output redisHostName string = redis.outputs.redisHostName  // Redis disabled
 output storageAccountName string = storage.outputs.storageAccountName
 output appInsightsConnectionString string = monitoring.outputs.appInsightsConnectionString
+output foundryEndpoint string = foundry.outputs.foundryEndpoint
+output foundryAccountName string = foundry.outputs.foundryAccountName
 
