@@ -45,7 +45,17 @@ internal static class Program
         finally
         {
             AppHost.StopAsync().GetAwaiter().GetResult();
-            AppHost.Dispose();
+            // Async dispose so services implementing IAsyncDisposable
+            // (e.g., MsalEntraAuthService) get their async cleanup path.
+            // IHost itself is IDisposable; cast to IAsyncDisposable when available.
+            if (AppHost is IAsyncDisposable asyncDisposable)
+            {
+                asyncDisposable.DisposeAsync().AsTask().GetAwaiter().GetResult();
+            }
+            else
+            {
+                AppHost.Dispose();
+            }
             AppHost = null;
         }
     }

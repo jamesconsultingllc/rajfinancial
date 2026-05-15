@@ -1,4 +1,5 @@
 using Avalonia.Controls;
+using Microsoft.Extensions.Logging;
 using RajFinancial.Client.App.ViewModels;
 
 namespace RajFinancial.Client.App;
@@ -19,10 +20,25 @@ public partial class MainWindow : Window
     /// Convenience constructor used by the DI container so the view-model is
     /// resolved alongside the window.
     /// </summary>
-    public MainWindow(MainWindowViewModel viewModel) : this()
+    public MainWindow(MainWindowViewModel viewModel, ILogger<MainWindow> logger) : this()
     {
         DataContext = viewModel;
-        Opened += async (_, _) => await viewModel.InitializeAsync().ConfigureAwait(false);
+        // `async void` event handlers swallow exceptions into the synchronization
+        // context and can take down the process. Wrap the awaited initialization
+        // in a try/catch so any failure is logged and surfaced via StatusMessage
+        // rather than crashing the app on startup.
+        Opened += async (_, _) =>
+        {
+            try
+            {
+                await viewModel.InitializeAsync().ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                LogInitializationFailed(logger, ex);
+                viewModel.StatusMessage = "Startup failed — see logs";
+            }
+        };
         Closed += (_, _) => viewModel.Dispose();
     }
 }

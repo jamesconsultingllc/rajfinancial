@@ -1,3 +1,4 @@
+using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Microsoft.Extensions.Logging;
@@ -118,7 +119,21 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         SignOutCommand.NotifyCanExecuteChanged();
     }
 
-    private void OnAuthStateChanged(object? sender, AuthState state) => ApplyState(state);
+    private void OnAuthStateChanged(object? sender, AuthState state)
+    {
+        // The auth service raises this event from whatever thread completed the
+        // MSAL operation (typically a thread-pool thread because internal awaits
+        // use ConfigureAwait(false)). Marshal back to the Avalonia UI thread
+        // before touching bindable properties to avoid cross-thread exceptions.
+        if (Dispatcher.UIThread.CheckAccess())
+        {
+            ApplyState(state);
+        }
+        else
+        {
+            Dispatcher.UIThread.Post(() => ApplyState(state));
+        }
+    }
 
     private void ApplyState(AuthState state)
     {
