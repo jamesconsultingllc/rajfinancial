@@ -65,7 +65,7 @@ internal sealed partial class MsalEntraAuthService : IEntraAuthService, IAsyncDi
     /// <inheritdoc />
     public async Task<AuthState> TryRestoreAsync(CancellationToken cancellationToken = default)
     {
-        await EnsureCacheAttachedAsync().ConfigureAwait(false);
+        await EnsureCacheAttachedAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             var accounts = await pca.GetAccountsAsync().ConfigureAwait(false);
@@ -99,7 +99,7 @@ internal sealed partial class MsalEntraAuthService : IEntraAuthService, IAsyncDi
     /// <inheritdoc />
     public async Task<AuthState> SignInAsync(CancellationToken cancellationToken = default)
     {
-        await EnsureCacheAttachedAsync().ConfigureAwait(false);
+        await EnsureCacheAttachedAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             var result = await pca
@@ -126,7 +126,7 @@ internal sealed partial class MsalEntraAuthService : IEntraAuthService, IAsyncDi
     /// <inheritdoc />
     public async Task SignOutAsync(CancellationToken cancellationToken = default)
     {
-        await EnsureCacheAttachedAsync().ConfigureAwait(false);
+        await EnsureCacheAttachedAsync(cancellationToken).ConfigureAwait(false);
         var accounts = (await pca.GetAccountsAsync().ConfigureAwait(false)).ToList();
         foreach (var account in accounts)
         {
@@ -173,11 +173,11 @@ internal sealed partial class MsalEntraAuthService : IEntraAuthService, IAsyncDi
         return next;
     }
 
-    private async Task EnsureCacheAttachedAsync()
+    private async Task EnsureCacheAttachedAsync(CancellationToken cancellationToken = default)
     {
         if (cacheHelper is not null) return;
 
-        await cacheInitGate.WaitAsync().ConfigureAwait(false);
+        await cacheInitGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             if (cacheHelper is not null) return;

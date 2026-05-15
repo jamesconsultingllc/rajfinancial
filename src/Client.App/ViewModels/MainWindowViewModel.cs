@@ -99,7 +99,10 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         try
         {
             await authService.SignOutAsync(cancellationToken).ConfigureAwait(true);
-            StatusMessage = "Signed out";
+            // StatusMessage is intentionally NOT set here — ApplyState() (invoked
+            // via the AuthStateChanged event) is the single authority for the
+            // status string. Setting "Signed out" here would be immediately
+            // overwritten by ApplyState's "Not signed in" and flicker.
         }
         finally
         {
