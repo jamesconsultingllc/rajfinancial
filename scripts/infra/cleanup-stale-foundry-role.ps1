@@ -79,14 +79,29 @@
     switch only when intentionally cleaning a decommissioned environment.
 
 .EXAMPLE
+    # Safe default for dev:
     pwsh scripts/infra/cleanup-stale-foundry-role.ps1 -Environment dev `
         -SubscriptionId 00000000-0000-0000-0000-000000000000
 
 .EXAMPLE
+    # Safe default for PROD — same shape as dev. The script's built-in
+    # precheck refuses to delete the stale assignment unless the
+    # replacement 'Cognitive Services OpenAI User' role is already
+    # present, so this CANNOT leave prod without Foundry access:
+    pwsh scripts/infra/cleanup-stale-foundry-role.ps1 -Environment prod `
+        -SubscriptionId 00000000-0000-0000-0000-000000000000
+
+.EXAMPLE
+    # DECOMMISSIONING ONLY — bypasses the replacement-role precheck.
+    # Use this only when the Function App is being torn down (the
+    # missing-replacement-role guard becomes irrelevant because nothing
+    # needs Foundry access anymore). Do NOT copy this for routine prod
+    # cleanup — the safe default above (no -Force) is correct for that.
     pwsh scripts/infra/cleanup-stale-foundry-role.ps1 -Environment prod `
         -SubscriptionId 00000000-0000-0000-0000-000000000000 -Force
 
 .EXAMPLE
+    # Clean a fully decommissioned environment (resources already deleted):
     pwsh scripts/infra/cleanup-stale-foundry-role.ps1 -Environment dev `
         -SubscriptionId 00000000-0000-0000-0000-000000000000 -AllowMissing
 #>

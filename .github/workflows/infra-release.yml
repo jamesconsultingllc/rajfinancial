@@ -20,9 +20,11 @@ name: Infra Release Deploy
 #         a feature branch in the Actions UI would otherwise let that
 #         branch's YAML run with prod-scoped OIDC credentials before any
 #         apply-time check could fire. To preview prod changes for a
-#         pending release/* branch, merge it to main first (or to a
-#         protected release/* branch — see "Defense-in-depth model" below)
-#         and dispatch from there.
+#         pending release/* branch, merge it to main first and dispatch
+#         from main. (Earlier wording suggested release/* could dispatch
+#         directly via a protected release/* branch in the Environment;
+#         that is NOT how this workflow is configured — the in-YAML guard
+#         below rejects everything except refs/heads/main for prod.)
 #
 # Defense-in-depth model for prod credential acquisition
 #   The in-YAML branch guard below is necessary but NOT sufficient: a
@@ -224,9 +226,19 @@ jobs:
           #     AiTelemetryRedactorOptionsValidator rejects it outside
           #     IHostEnvironment.IsDevelopment()).
           DEV_PLACEHOLDER='rajfin-telemetry-dev-only-do-not-use-in-prod'
+          # The GitHub Environment selected on the job (line ~172) is
+          # 'development' or 'production' — NOT the short 'dev'/'prod'
+          # env name. Compute the real name for the error message so
+          # operators are pointed at the correct Environment settings
+          # page, not a non-existent 'dev'/'prod' Environment.
+          if [ "$ENV_NAME" = "prod" ]; then
+            GH_ENVIRONMENT_NAME="production"
+          else
+            GH_ENVIRONMENT_NAME="development"
+          fi
           trimmed=$(printf '%s' "$AI_MERCHANT_HASH_SECRET" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
           if [ -z "$trimmed" ]; then
-            echo "::error::AI_MERCHANT_HASH_SECRET is not configured on the '${ENV_NAME}' GitHub Environment (or is whitespace-only). Generate 48 bytes of base64 randomness and add it as an Environment secret."
+            echo "::error::AI_MERCHANT_HASH_SECRET is not configured on the '${GH_ENVIRONMENT_NAME}' GitHub Environment (or is whitespace-only). Generate 48 bytes of base64 randomness and add it as an Environment secret at Repo Settings → Environments → ${GH_ENVIRONMENT_NAME}."
             exit 1
           fi
           if [ "${#trimmed}" -lt 32 ]; then
