@@ -142,11 +142,22 @@ jobs:
   deploy:
     name: ${{ needs.resolve-target.outputs.action == 'whatif' && 'What-if' || 'Apply' }} (${{ needs.resolve-target.outputs.environment }})
     needs: [resolve-target, prod-ref-guard]
-    # `needs:` semantics: deploy waits for prod-ref-guard to either
-    # succeed or be skipped (when its `if:` is false, GitHub treats
-    # skipped as upstream-passed for downstream `needs:`). If
-    # prod-ref-guard runs and fails (prod+non-main), deploy is
-    # blocked. If it's skipped (dev OR prod+main), deploy proceeds.
+    # `needs:` + `if:` semantics:
+    # GitHub Actions skips a downstream job by default whenever ANY needed
+    # upstream job is skipped, unless the downstream uses `always()` (or a
+    # similar status check) to opt in. Without the `if:` below this deploy
+    # job would only ever run in the invalid prod+non-main case (where the
+    # guard runs and fails) — i.e., never, since the guard fails that case.
+    # The `if:` opts deploy in for the supported flows:
+    #   * dev branches            → guard skipped → deploy runs.
+    #   * prod from refs/heads/main → guard skipped → deploy runs.
+    #   * prod from any other ref  → guard runs and FAILS → deploy stays
+    #     blocked because needs.prod-ref-guard.result == 'failure'.
+    # resolve-target.result must be 'success' for any flow to proceed.
+    if: |
+      always() &&
+      needs.resolve-target.result == 'success' &&
+      needs.prod-ref-guard.result != 'failure'
     runs-on: ubuntu-latest
     # Per-environment gate. The GitHub Environment ("development"/"production")
     # holds its OWN copy of AI_MERCHANT_HASH_SECRET — the workflow only reads

@@ -130,15 +130,28 @@ export Ai__Providers__Foundry__Model="gpt-4o-mini"
 # Your principal must have **Cognitive Services OpenAI User** (data-plane
 # role for inference) on cog-rajfinancial-dev. The Function App MI grant
 # lives in infra/modules/identity.bicep; grant your own dev principal the
-# same role (idempotent — re-runs are no-ops):
+# same role. `az role assignment create` is NOT a no-op on duplicates — it
+# fails with `RoleAssignmentExists` if the assignment is already there —
+# so guard with a list query first (same pattern as
+# scripts/infra/configure-github-sp.ps1):
 #
 #   SUBSCRIPTION_ID=$(az account show --query id -o tsv)
 #   PRINCIPAL_ID=$(az ad signed-in-user show --query id -o tsv)
-#   az role assignment create \
+#   SCOPE="/subscriptions/$SUBSCRIPTION_ID/resourceGroups/raj-financial-dev-rg/providers/Microsoft.CognitiveServices/accounts/cog-rajfinancial-dev"
+#   EXISTING=$(az role assignment list \
+#     --assignee "$PRINCIPAL_ID" \
 #     --role "Cognitive Services OpenAI User" \
-#     --assignee-object-id "$PRINCIPAL_ID" \
-#     --assignee-principal-type User \
-#     --scope "/subscriptions/$SUBSCRIPTION_ID/resourceGroups/raj-financial-dev-rg/providers/Microsoft.CognitiveServices/accounts/cog-rajfinancial-dev"
+#     --scope "$SCOPE" \
+#     --query "[].id" -o tsv)
+#   if [ -z "$EXISTING" ]; then
+#     az role assignment create \
+#       --role "Cognitive Services OpenAI User" \
+#       --assignee-object-id "$PRINCIPAL_ID" \
+#       --assignee-principal-type User \
+#       --scope "$SCOPE"
+#   else
+#     echo "Role assignment already present — skipping."
+#   fi
 #
 # Per AGENTS.md "Script everything" — do not grant this through the portal.
 ```

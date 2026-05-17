@@ -17,19 +17,25 @@
     returns RoleDefinitionDoesNotExist for a64f4f43-… on at least some
     tenants/subscriptions, which is the original symptom that PR #136 fixes.
 
-    Whether the GUID resolved to a real (but mis-labeled) role on the
-    deployed tenant or to nothing at all, the role-ASSIGNMENT resource was
-    still created with that role-definition-ID. PR #136 switches to
+    If the GUID resolved to a real (but mis-labeled) role on the deployed
+    tenant, the role-ASSIGNMENT resource was created and is now an
+    over-privileged or wrongly-named grant that needs cleanup. If the GUID
+    resolved to nothing (ARM returns RoleDefinitionDoesNotExist), no
+    assignment was created in the first place — in that case the deployment
+    failed loudly and this script will simply find nothing to delete (which
+    is the correct, idempotent behavior). Either way, PR #136 switches to
     "Cognitive Services OpenAI User" (5e0bd9bd-…); because deployments run
     in Incremental mode and the role-assignment NAME is
-    guid(foundry.id, principalId, roleId), the new name differs from the
+    guid(foundry.id, principalId, roleId), the new name differs from any
     old one and Incremental cannot prune the old assignment automatically.
 
     This script deletes any assignment on the Foundry account whose
-    roleDefinitionId is the stale GUID a64f4f43-…, scoped to the Function
-    App MI. It does NOT rely on the role NAME (which is unreliable for a
-    GUID that may not resolve). Idempotent — succeeds with no action on
-    environments that never had the stale assignment.
+    roleDefinitionId ends in the stale GUID a64f4f43-…, scoped to the
+    Function App MI. It does NOT rely on the role NAME (which is
+    unreliable for a GUID that may not resolve). Idempotent — succeeds
+    with no action on environments that never had the stale assignment
+    (whether because the role-ID was always unresolvable there, or because
+    the environment was provisioned after PR #136 merged).
 
     SAFETY: by default, the script REFUSES to delete the stale assignment
     unless the replacement 'Cognitive Services OpenAI User' (5e0bd9bd-…)
