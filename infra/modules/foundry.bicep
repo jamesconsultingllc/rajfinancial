@@ -15,7 +15,8 @@
 // Foundry-account quota MUST check the gpt-4.1 family, NOT gpt-4o.
 //
 // AB#683 — AI backend pivot from per-user-API-key Anthropic to platform-
-// managed Foundry as the Staging/Prod default.
+// managed Foundry as the default for all supported environments (dev and
+// prod; see infra/main.bicep's @allowed list).
 //
 // References:
 //   - Azure OpenAI quickstart (RBAC + MI):

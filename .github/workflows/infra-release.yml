@@ -152,12 +152,16 @@ jobs:
     #   * dev branches            → guard skipped → deploy runs.
     #   * prod from refs/heads/main → guard skipped → deploy runs.
     #   * prod from any other ref  → guard runs and FAILS → deploy stays
-    #     blocked because needs.prod-ref-guard.result == 'failure'.
-    # resolve-target.result must be 'success' for any flow to proceed.
+    #     blocked because needs.prod-ref-guard.result != 'success'/'skipped'.
+    # We explicitly enumerate 'success' and 'skipped' instead of using
+    # `!= 'failure'` so that a CANCELLED guard (operator cancellation, or
+    # a runner crash that aborts the guard mid-run) ALSO blocks deploy.
+    # Treating 'cancelled' as pass would let a tampered prod dispatch reach
+    # the production environment by cancelling the guard before it failed.
     if: |
       always() &&
       needs.resolve-target.result == 'success' &&
-      needs.prod-ref-guard.result != 'failure'
+      (needs.prod-ref-guard.result == 'success' || needs.prod-ref-guard.result == 'skipped')
     runs-on: ubuntu-latest
     # Per-environment gate. The GitHub Environment ("development"/"production")
     # holds its OWN copy of AI_MERCHANT_HASH_SECRET — the workflow only reads
