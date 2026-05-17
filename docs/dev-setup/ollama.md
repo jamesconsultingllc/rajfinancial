@@ -133,9 +133,20 @@ export Ai__Providers__Foundry__Model="gpt-4o-mini"
 # same role. `az role assignment create` is NOT a no-op on duplicates — it
 # fails with `RoleAssignmentExists` if the assignment is already there —
 # so guard with a list query first (same pattern as
-# scripts/infra/configure-github-sp.ps1):
+# scripts/infra/configure-github-sp.ps1).
 #
-#   SUBSCRIPTION_ID=$(az account show --query id -o tsv)
+# IMPORTANT: explicitly switch to the dev subscription BEFORE deriving the
+# scope — otherwise these commands target whichever subscription is currently
+# active in your CLI session and the grant lands in the wrong place while the
+# Dev Foundry BaseUrl in local.settings.json still points at cog-rajfinancial-
+# dev (so the local smoke test continues to 403 with no obvious clue why).
+# Get the dev subscription ID from a teammate or the dev environment owner.
+#
+#   DEV_SUBSCRIPTION_ID=<dev-subscription-guid>
+#   az account set --subscription "$DEV_SUBSCRIPTION_ID"
+#   ACTIVE=$(az account show --query name -o tsv)
+#   echo "Active subscription: $ACTIVE  (verify this is the DEV subscription)"
+#   SUBSCRIPTION_ID="$DEV_SUBSCRIPTION_ID"
 #   PRINCIPAL_ID=$(az ad signed-in-user show --query id -o tsv)
 #   SCOPE="/subscriptions/$SUBSCRIPTION_ID/resourceGroups/raj-financial-dev-rg/providers/Microsoft.CognitiveServices/accounts/cog-rajfinancial-dev"
 #   EXISTING=$(az role assignment list \

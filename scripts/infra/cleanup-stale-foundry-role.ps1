@@ -69,6 +69,15 @@
     deployment has applied will leave the Function App without keyless
     Foundry inference access.
 
+.PARAMETER AllowMissing
+    Treat a missing Function App or missing Foundry account as a clean
+    "nothing to do" exit (return 0) instead of a terminating error. By
+    default the script fails LOUDLY when expected resources are absent,
+    because the most likely cause is a wrong-subscription / wrong-tenant
+    operator mistake — silently exit-0'ing on those would leave the stale
+    role assignment lingering in the intended environment. Use this
+    switch only when intentionally cleaning a decommissioned environment.
+
 .EXAMPLE
     pwsh scripts/infra/cleanup-stale-foundry-role.ps1 -Environment dev `
         -SubscriptionId 00000000-0000-0000-0000-000000000000
@@ -76,6 +85,10 @@
 .EXAMPLE
     pwsh scripts/infra/cleanup-stale-foundry-role.ps1 -Environment prod `
         -SubscriptionId 00000000-0000-0000-0000-000000000000 -Force
+
+.EXAMPLE
+    pwsh scripts/infra/cleanup-stale-foundry-role.ps1 -Environment dev `
+        -SubscriptionId 00000000-0000-0000-0000-000000000000 -AllowMissing
 #>
 
 [CmdletBinding()]
@@ -88,7 +101,9 @@ param(
     [ValidatePattern('^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$')]
     [string]$SubscriptionId,
 
-    [switch]$Force
+    [switch]$Force,
+
+    [switch]$AllowMissing
 )
 
 $ErrorActionPreference = 'Stop'
@@ -172,8 +187,20 @@ $principalId = Invoke-AzShow `
     -ErrorContext "Failed to query Function App identity"
 
 if (-not $principalId) {
-    Write-Warning "Function App '$functionAppName' not found in '$resourceGroup' or has no managed identity — nothing to clean up."
-    exit 0
+    $msg = "Function App '$functionAppName' not found in '$resourceGroup' (subscription '$subName') or has no managed identity."
+    if ($AllowMissing) {
+        Write-Warning "$msg -AllowMissing was specified — exiting clean."
+        exit 0
+    }
+    throw @"
+$msg
+
+This is most likely a wrong-subscription / wrong-tenant mistake — the
+script defaults to FAILING here to prevent a false-success 'nothing to
+clean up' result while the stale assignment lingers in the intended
+environment. If you are intentionally cleaning a decommissioned
+environment, re-run with -AllowMissing.
+"@
 }
 
 Write-Host "Resolving Foundry account scope..."
@@ -186,8 +213,20 @@ $foundryScope = Invoke-AzShow `
     -ErrorContext "Failed to query Foundry account"
 
 if (-not $foundryScope) {
-    Write-Warning "Foundry account '$foundryAccount' not found in '$resourceGroup' — nothing to clean up."
-    exit 0
+    $msg = "Foundry account '$foundryAccount' not found in '$resourceGroup' (subscription '$subName')."
+    if ($AllowMissing) {
+        Write-Warning "$msg -AllowMissing was specified — exiting clean."
+        exit 0
+    }
+    throw @"
+$msg
+
+This is most likely a wrong-subscription / wrong-tenant mistake — the
+script defaults to FAILING here to prevent a false-success 'nothing to
+clean up' result while the stale assignment lingers in the intended
+environment. If you are intentionally cleaning a decommissioned
+environment, re-run with -AllowMissing.
+"@
 }
 
 # Precheck for the replacement role assignment. If absent (and -Force was
