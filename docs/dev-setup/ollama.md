@@ -138,7 +138,7 @@ export Ai__Providers__Foundry__Model="gpt-4o-mini"
 #     --role "Cognitive Services OpenAI User" \
 #     --assignee-object-id "$PRINCIPAL_ID" \
 #     --assignee-principal-type User \
-#     --scope "/subscriptions/$SUBSCRIPTION_ID/resourceGroups/rg-rajfinancial-dev/providers/Microsoft.CognitiveServices/accounts/cog-rajfinancial-dev"
+#     --scope "/subscriptions/$SUBSCRIPTION_ID/resourceGroups/raj-financial-dev-rg/providers/Microsoft.CognitiveServices/accounts/cog-rajfinancial-dev"
 #
 # Per AGENTS.md "Script everything" — do not grant this through the portal.
 ```

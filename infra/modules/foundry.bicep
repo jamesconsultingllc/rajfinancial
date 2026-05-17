@@ -24,7 +24,7 @@
 //     5e0bd9bd-7b93-4f28-af87-19fc36ad61bd
 // ============================================================================
 
-@description('The Azure region for the Foundry account. Default East US 2 — confirmed quota for gpt-4.1-mini + gpt-4.1 on standard tier (the models actually deployed below; deployment names are gpt-4o-mini/gpt-4o for appsettings compat).')
+@description('The Azure region for the Foundry account. Required — no module-level default. Callers (main.bicep) supply East US 2 via foundryLocation in infra/parameters/<env>.bicepparam because that region has confirmed quota for the gpt-4.1 family (gpt-4.1-mini + gpt-4.1) on standard tier; deployment names are kept as gpt-4o-mini/gpt-4o for appsettings compat. Operators validating quota MUST check the gpt-4.1 family, NOT gpt-4o.')
 param location string
 
 @description('The name of the Azure OpenAI / Cognitive Services account.')

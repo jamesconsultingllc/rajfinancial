@@ -31,23 +31,88 @@
     GUID that may not resolve). Idempotent — succeeds with no action on
     environments that never had the stale assignment.
 
+    SAFETY: by default, the script REFUSES to delete the stale assignment
+    unless the replacement 'Cognitive Services OpenAI User' (5e0bd9bd-…)
+    assignment is already present on the same principal/scope. This
+    prevents an operator from running this script before the new Bicep
+    deployment has applied/propagated, which would leave the Function App
+    with no working Foundry access. Pass -Force to override this safety
+    check (only do so after verifying the new role assignment exists, or
+    when removing the stale grant from an environment being decommissioned).
+
+    All `az` CLI calls fail-fast on a non-zero exit code; auth/RBAC/query
+    failures surface as terminating errors instead of being silently
+    swallowed as 'resource not found'.
+
 .PARAMETER Environment
     Target environment: 'dev' or 'prod'. Resource group is resolved as
     raj-financial-<Environment>-rg to match infra/parameters/<env>.bicepparam
     and scripts/infra/deploy-environment.ps1.
 
+.PARAMETER Force
+    Bypass the precheck that requires the replacement
+    'Cognitive Services OpenAI User' role assignment to be present before
+    deletion. Use with caution — running -Force before the new Bicep
+    deployment has applied will leave the Function App without keyless
+    Foundry inference access.
+
 .EXAMPLE
     pwsh scripts/infra/cleanup-stale-foundry-role.ps1 -Environment dev
+
+.EXAMPLE
+    pwsh scripts/infra/cleanup-stale-foundry-role.ps1 -Environment prod -Force
 #>
 
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)]
     [ValidateSet('dev', 'prod')]
-    [string]$Environment
+    [string]$Environment,
+
+    [switch]$Force
 )
 
 $ErrorActionPreference = 'Stop'
+
+# Helper: invoke `az` and fail the script on a non-zero exit. Native
+# binaries do not trigger $ErrorActionPreference='Stop'; we must check
+# $LASTEXITCODE explicitly. Stderr is propagated to the host so callers
+# see real CLI errors instead of silent no-ops.
+function Invoke-Az {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)] [string[]]$Args,
+        [string]$ErrorContext = 'az command failed'
+    )
+    $output = & az @Args 2>&1
+    if ($LASTEXITCODE -ne 0) {
+        throw "$ErrorContext (az exit $LASTEXITCODE): $output"
+    }
+    return $output
+}
+
+# Helper: like Invoke-Az but tolerant of a "resource not found" 3-exit
+# from `az ... show`. Returns $null on 3 and rethrows on any other
+# non-zero exit. Use ONLY for `show` commands; never for `list`/`delete`.
+function Invoke-AzShow {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)] [string[]]$Args,
+        [string]$ErrorContext = 'az show failed'
+    )
+    $stderrFile = [System.IO.Path]::GetTempFileName()
+    try {
+        $output = & az @Args 2>$stderrFile
+        $code = $LASTEXITCODE
+        $stderr = Get-Content -Raw -LiteralPath $stderrFile
+        if ($code -eq 0) { return $output }
+        # az exit-code 3 = ResourceNotFound for `show` operations.
+        if ($code -eq 3) { return $null }
+        throw "$ErrorContext (az exit $code): $stderr"
+    } finally {
+        Remove-Item -LiteralPath $stderrFile -ErrorAction SilentlyContinue
+    }
+}
 
 # Resource-group naming convention is raj-financial-<env>-rg
 # (see infra/parameters/<env>.bicepparam:9 and
@@ -57,44 +122,79 @@ $resourceGroup     = "raj-financial-$Environment-rg"
 $foundryAccount    = "cog-rajfinancial-$Environment"
 $functionAppName   = "func-rajfinancial-$Environment"
 # The stale role-DEFINITION-ID from the pre-PR-#136 identity.bicep.
-# Delete by GUID rather than name — the GUID is the only stable identifier
-# and the role NAME on this GUID is unreliable (see .DESCRIPTION).
 $staleRoleId       = 'a64f4f43-9dbe-48f5-b3f7-7e22a5e34d50'
+# The replacement role-DEFINITION-ID introduced by PR #136.
+$newRoleId         = '5e0bd9bd-7b93-4f28-af87-19fc36ad61bd'
 
 Write-Host "Resolving Function App principal for '$functionAppName' in '$resourceGroup'..."
-$principalId = az functionapp identity show `
-    --name $functionAppName `
-    --resource-group $resourceGroup `
-    --query principalId `
-    --output tsv 2>$null
+$principalId = Invoke-AzShow `
+    -Args @('functionapp', 'identity', 'show',
+            '--name', $functionAppName,
+            '--resource-group', $resourceGroup,
+            '--query', 'principalId',
+            '--output', 'tsv') `
+    -ErrorContext "Failed to query Function App identity"
 
 if (-not $principalId) {
-    Write-Warning "Function App '$functionAppName' not found or has no managed identity — nothing to clean up."
+    Write-Warning "Function App '$functionAppName' not found in '$resourceGroup' or has no managed identity — nothing to clean up."
     exit 0
 }
 
-$foundryScope = az cognitiveservices account show `
-    --name $foundryAccount `
-    --resource-group $resourceGroup `
-    --query id `
-    --output tsv 2>$null
+Write-Host "Resolving Foundry account scope..."
+$foundryScope = Invoke-AzShow `
+    -Args @('cognitiveservices', 'account', 'show',
+            '--name', $foundryAccount,
+            '--resource-group', $resourceGroup,
+            '--query', 'id',
+            '--output', 'tsv') `
+    -ErrorContext "Failed to query Foundry account"
 
 if (-not $foundryScope) {
     Write-Warning "Foundry account '$foundryAccount' not found in '$resourceGroup' — nothing to clean up."
     exit 0
 }
 
+# Precheck for the replacement role assignment. If absent (and -Force was
+# not specified), refuse to proceed — deleting the stale assignment first
+# would leave the Function App without any Foundry access path.
+if (-not $Force) {
+    Write-Host "Verifying replacement 'Cognitive Services OpenAI User' assignment (5e0bd9bd-…) is present..."
+    $newJson = Invoke-Az `
+        -Args @('role', 'assignment', 'list',
+                '--assignee', $principalId,
+                '--scope', $foundryScope,
+                '--query', "[?ends_with(roleDefinitionId, '/$newRoleId')]",
+                '--output', 'json') `
+        -ErrorContext "Failed to query replacement role assignment"
+    $newAssignments = if ($newJson) { $newJson | ConvertFrom-Json } else { @() }
+    if (-not $newAssignments -or $newAssignments.Count -eq 0) {
+        throw @"
+Replacement role assignment (Cognitive Services OpenAI User, $newRoleId) is NOT
+present on principal $principalId at scope $foundryScope.
+
+Refusing to delete the stale role assignment because doing so would leave the
+Function App without any Foundry access path. Run the PR #136 Bicep
+deployment first so the new role assignment is created, then retry.
+
+If you really want to proceed anyway (e.g., decommissioning the environment),
+re-run with -Force.
+"@
+    }
+    Write-Host "  ✓ Replacement assignment present."
+}
+
 Write-Host "Checking for stale role assignment (roleDefinitionId ends with $staleRoleId)..."
-# `az role assignment list --role <guid>` resolves the GUID to a role
-# definition first and then filters; if the GUID is invalid we'd get an
-# empty result regardless. Filter client-side on the returned
-# roleDefinitionId to avoid that ambiguity.
-$assignments = az role assignment list `
-    --assignee $principalId `
-    --scope $foundryScope `
-    --query "[?ends_with(roleDefinitionId, '/$staleRoleId')].{id:id, name:name}" `
-    --output json 2>$null `
-    | ConvertFrom-Json
+# Use ends_with on roleDefinitionId because the GUID may not resolve to a
+# real role name on this tenant — filtering by name would silently no-op.
+$staleJson = Invoke-Az `
+    -Args @('role', 'assignment', 'list',
+            '--assignee', $principalId,
+            '--scope', $foundryScope,
+            '--query', "[?ends_with(roleDefinitionId, '/$staleRoleId')].{id:id, name:name}",
+            '--output', 'json') `
+    -ErrorContext "Failed to query stale role assignment"
+
+$assignments = if ($staleJson) { $staleJson | ConvertFrom-Json } else { @() }
 
 if (-not $assignments -or $assignments.Count -eq 0) {
     Write-Host "✅ No stale assignment for role-ID $staleRoleId present — nothing to do."
@@ -103,8 +203,11 @@ if (-not $assignments -or $assignments.Count -eq 0) {
 
 foreach ($a in $assignments) {
     Write-Host "Removing stale role assignment $($a.id)..."
-    az role assignment delete --ids $a.id
+    Invoke-Az `
+        -Args @('role', 'assignment', 'delete', '--ids', $a.id) `
+        -ErrorContext "Failed to delete stale role assignment $($a.id)" | Out-Null
 }
 
-Write-Host "✅ Cleanup complete. Only 'Cognitive Services OpenAI User' (5e0bd9bd-…) should remain."
+Write-Host "✅ Cleanup complete. Only 'Cognitive Services OpenAI User' ($newRoleId) should remain."
+
 
