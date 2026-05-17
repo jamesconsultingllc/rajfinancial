@@ -70,7 +70,7 @@ param sqlLocation string = ''
 @description('Override location for Function App (some regions have quota issues)')
 param functionAppLocation string = ''
 
-@description('Override location for the Azure AI Foundry account. East US 2 has the strongest gpt-4o + gpt-4o-mini quota and is the AB#683 default; falls back to the global location param if unset.')
+@description('Override location for the Azure AI Foundry account. East US 2 has the strongest gpt-4.1 + gpt-4.1-mini quota (the underlying models actually deployed; deployment names are kept as gpt-4o/gpt-4o-mini for appsettings compat) and is the AB#683 default; falls back to the global location param if unset.')
 param foundryLocation string = ''
 
 @description('Secret used by Ai:Telemetry:MerchantHashSecret to hash merchant strings before they enter telemetry. Must be at least 32 characters of high-entropy random material AND must NOT equal the committed dev placeholder "rajfin-telemetry-dev-only-do-not-use-in-prod" (the runtime validator rejects it; the scripted infra path scripts/infra/deploy-environment.ps1 also rejects it before deployment). Source from a GitHub Actions secret / env var via .bicepparam; Bicep can only enforce length here without enabling the experimental "Assertions" feature.')
@@ -176,8 +176,11 @@ module sql 'modules/sql.bicep' = {
 // ============================================================================
 // Azure AI Foundry (Azure OpenAI) — AB#683
 // ============================================================================
-// Provisions the inference account + gpt-4o-mini (chat) + gpt-4o (vision)
-// deployments. Must deploy BEFORE the Functions module so the endpoint can
+// Provisions the inference account + chat + vision/PDF deployments.
+// Underlying models: gpt-4.1-mini (chat) and gpt-4.1 (vision). Deployment
+// names remain 'gpt-4o-mini'/'gpt-4o' for appsettings.json compatibility —
+// quota validation must target the gpt-4.1 family on the Foundry account.
+// Must deploy BEFORE the Functions module so the endpoint can
 // be wired into app settings; role assignment is handled later by the
 // identity module (after functions module exposes its MI principalId).
 

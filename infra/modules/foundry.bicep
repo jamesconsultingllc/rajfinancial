@@ -1,9 +1,15 @@
 // ============================================================================
 // RAJ Financial - Azure AI Foundry (Azure OpenAI) Module
 // ============================================================================
-// Provisions an Azure OpenAI account, two model deployments (gpt-4o-mini for
-// chat, gpt-4o for vision/PDF), and a Cognitive Services User role assignment
-// granting the Function App's system-assigned managed identity keyless access.
+// Provisions an Azure OpenAI account, two model deployments (chat + vision/PDF),
+// and a Cognitive Services OpenAI User role assignment granting the Function
+// App's system-assigned managed identity keyless access.
+//
+// Underlying models are gpt-4.1-mini (chat) and gpt-4.1 (vision). The
+// DEPLOYMENT names are kept as 'gpt-4o-mini' and 'gpt-4o' so existing
+// appsettings.json capability rows (which reference deployment names, not
+// underlying model names) do not have to change. Operators validating
+// Foundry-account quota MUST check the gpt-4.1 family, NOT gpt-4o.
 //
 // AB#683 — AI backend pivot from per-user-API-key Anthropic to platform-
 // managed Foundry as the Staging/Prod default.
@@ -11,17 +17,17 @@
 // References:
 //   - Azure OpenAI quickstart (RBAC + MI):
 //     https://learn.microsoft.com/azure/ai-services/openai/how-to/managed-identity
-//   - Cognitive Services User built-in role:
-//     a64f4f43-9dbe-48f5-b3f7-7e22a5e34d50
+//   - Cognitive Services OpenAI User built-in role (data-plane inference):
+//     5e0bd9bd-7b93-4f28-af87-19fc36ad61bd
 // ============================================================================
 
-@description('The Azure region for the Foundry account. Default East US 2 — confirmed quota for gpt-4o-mini + gpt-4o on standard tier.')
+@description('The Azure region for the Foundry account. Default East US 2 — confirmed quota for gpt-4.1-mini + gpt-4.1 on standard tier (the models actually deployed below; deployment names are gpt-4o-mini/gpt-4o for appsettings compat).')
 param location string
 
 @description('The name of the Azure OpenAI / Cognitive Services account.')
 param foundryAccountName string
 
-@description('The chat model deployment name (also used as Ai:Providers:Foundry:Model). Default gpt-4o-mini — cheap, fast, supports tool calling + JSON mode + vision.')
+@description('The chat model DEPLOYMENT name (also used as Ai:Providers:Foundry:Model). Kept as gpt-4o-mini for appsettings.json capability-row compatibility; the underlying model is gpt-4.1-mini (see chatModelName).')
 param chatModelDeploymentName string = 'gpt-4o-mini'
 
 @description('The underlying chat model name. gpt-4.1-mini is the durable successor to gpt-4o-mini (2024-07-18 retired 2026-03-31 for new deployments). Deployment name stays "gpt-4o-mini" so appsettings.json capability rows do not need to change.')
@@ -35,7 +41,7 @@ param chatModelVersion string = '2025-04-14'
 @maxValue(2000)
 param chatModelCapacity int = 10
 
-@description('The vision/PDF model deployment name. Default gpt-4o — higher quality for image/document parsing; only invoked when an attachment is in the request.')
+@description('The vision/PDF model DEPLOYMENT name. Kept as gpt-4o for appsettings.json capability-row compatibility; the underlying model is gpt-4.1 (see visionModelName) — multimodal, higher quality for image/document parsing, only invoked when an attachment is in the request.')
 param visionModelDeploymentName string = 'gpt-4o'
 
 @description('The underlying vision model name. gpt-4.1 is multimodal and shares the 2026-10-14 deprecation horizon with gpt-4.1-mini, keeping both deployments on the same upgrade cadence.')

@@ -54,7 +54,10 @@ on:
       - main
     paths:
       - 'infra/**'
-      - '.github/workflows/infra-release.yml'
+      # Note: '.github/workflows/infra-release.yml' is deliberately NOT in
+      # this list. Editing the workflow file itself should not trigger a
+      # production apply — that produces unexpected deploys on workflow-only
+      # PRs. Use `workflow_dispatch` to test workflow changes against dev.
 
 permissions:
   id-token: write
@@ -104,6 +107,22 @@ jobs:
       - name: Checkout
         uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
 
+      # Prod-apply branch guard runs BEFORE Azure OIDC login so that a manual
+      # workflow_dispatch picking prod+apply from a non-main ref cannot
+      # acquire production-scoped federated credentials before the deploy
+      # step would have skipped. Even though `environment: production` already
+      # gates secret access, the OIDC token exchange happens during the login
+      # step and would mint a prod-scoped token regardless of whether the
+      # later apply step runs. Fail the job here instead.
+      # The push-to-main path is unaffected — github.ref == 'refs/heads/main'
+      # is true there too. Whatif against any environment from any ref is
+      # still allowed; only prod+apply from non-main is blocked.
+      - name: Guard — prod apply requires main ref
+        if: env.ACTION == 'apply' && env.ENV_NAME == 'prod' && github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::prod+apply requires github.ref == 'refs/heads/main' (got '${{ github.ref }}'). This guard runs BEFORE Azure OIDC login so non-main branches cannot acquire production-scoped credentials. Use a release/* → main merge to deploy to prod, or use action=whatif to preview from a feature branch."
+          exit 1
+
       - name: Azure Login with OIDC
         uses: azure/login@532459ea530d8321f2fb9bb10d1e0bcf23869a43 # v3
         with:
@@ -137,14 +156,24 @@ jobs:
             echo "::error::AI_MERCHANT_HASH_SECRET equals the committed dev placeholder. The runtime validator (AiTelemetryRedactorOptionsValidator) rejects this in non-Development environments and the Function App will crash at startup. Generate a fresh secret with a cryptographic RNG."
             exit 1
           fi
+          # Export the TRIMMED value so the Bicep steps below deploy the same
+          # key we just validated. Mirrors scripts/infra/deploy-environment.ps1
+          # which re-exports the trimmed value before deployment. Without this,
+          # a secret pasted with leading/trailing whitespace passes the gate
+          # but the Bicep steps would send the un-trimmed (longer) string —
+          # i.e., a different HMAC key from the one validated. `add-mask`
+          # ensures the trimmed value remains masked in logs.
+          echo "::add-mask::$trimmed"
+          echo "AI_MERCHANT_HASH_SECRET_TRIMMED=$trimmed" >> "$GITHUB_ENV"
 
       - name: Bicep what-if
         if: env.ACTION == 'whatif'
         env:
           # bicepparam reads readEnvironmentVariable('AI_MERCHANT_HASH_SECRET_<ENV>').
-          # Map the single env-scoped secret to the variable name the file expects.
-          AI_MERCHANT_HASH_SECRET_DEV: ${{ env.ENV_NAME == 'dev' && secrets.AI_MERCHANT_HASH_SECRET || '' }}
-          AI_MERCHANT_HASH_SECRET_PROD: ${{ env.ENV_NAME == 'prod' && secrets.AI_MERCHANT_HASH_SECRET || '' }}
+          # Use the TRIMMED value exported above so the parameter value matches
+          # exactly what the validator approved.
+          AI_MERCHANT_HASH_SECRET_DEV: ${{ env.ENV_NAME == 'dev' && env.AI_MERCHANT_HASH_SECRET_TRIMMED || '' }}
+          AI_MERCHANT_HASH_SECRET_PROD: ${{ env.ENV_NAME == 'prod' && env.AI_MERCHANT_HASH_SECRET_TRIMMED || '' }}
         run: |
           az deployment sub what-if \
             --location "$AZ_LOCATION" \
@@ -152,16 +181,17 @@ jobs:
             --parameters "infra/parameters/${ENV_NAME}.bicepparam"
 
       - name: Bicep apply
-        # Prod-apply guard: even though `environment: production` already
-        # gates secret access, github.event.workflow_run runs on whatever
-        # ref the operator picked in the UI. Without this check, picking
-        # prod+apply from a feature branch would deploy unmerged Bicep
-        # to production. The push-to-main path is unaffected — github.ref
-        # == 'refs/heads/main' is true there too.
+        # The non-main prod-apply path is already blocked by the early
+        # "Guard — prod apply requires main ref" step above; this `if:`
+        # remains as a belt-and-braces check so the apply step itself
+        # cannot fire without the same condition. (workflow_dispatch runs
+        # on whatever ref the operator picked in the UI — the early guard
+        # is what prevents prod-scoped OIDC token acquisition from a
+        # non-main feature branch in the first place.)
         if: env.ACTION == 'apply' && (env.ENV_NAME != 'prod' || github.ref == 'refs/heads/main')
         env:
-          AI_MERCHANT_HASH_SECRET_DEV: ${{ env.ENV_NAME == 'dev' && secrets.AI_MERCHANT_HASH_SECRET || '' }}
-          AI_MERCHANT_HASH_SECRET_PROD: ${{ env.ENV_NAME == 'prod' && secrets.AI_MERCHANT_HASH_SECRET || '' }}
+          AI_MERCHANT_HASH_SECRET_DEV: ${{ env.ENV_NAME == 'dev' && env.AI_MERCHANT_HASH_SECRET_TRIMMED || '' }}
+          AI_MERCHANT_HASH_SECRET_PROD: ${{ env.ENV_NAME == 'prod' && env.AI_MERCHANT_HASH_SECRET_TRIMMED || '' }}
         run: |
           az deployment sub create \
             --name "rajfinancial-${ENV_NAME}-$(date +%Y%m%d-%H%M%S)" \

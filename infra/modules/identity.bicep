@@ -11,7 +11,7 @@ param functionAppPrincipalId string
 @description('The name of the Storage Account')
 param storageAccountName string
 
-@description('The name of the Azure AI Foundry (Cognitive Services) account. The Function App MI is granted Cognitive Services User on this account so it can call OpenAI inference endpoints without an API key (AB#683).')
+@description('The name of the Azure AI Foundry (Cognitive Services) account. The Function App MI is granted Cognitive Services OpenAI User (data-plane inference role) on this account so it can call OpenAI inference endpoints without an API key (AB#683).')
 param foundryAccountName string
 
 // ============================================================================
@@ -80,6 +80,25 @@ resource storageQueueContributorAssignment 'Microsoft.Authorization/roleAssignme
 // to invoke chat/completion endpoints. The Foundry account itself sets
 // disableLocalAuth=true so this is the ONLY way the Function App can reach
 // the inference endpoints in cloud.
+//
+// MIGRATION NOTE (PR #136 / AB#683 fix): an earlier revision of this module
+// assigned the broader "Cognitive Services User" role
+// (a64f4f43-9dbe-48f5-b3f7-7e22a5e34d50) instead of the least-privilege
+// "Cognitive Services OpenAI User" role used here. Because deployments
+// run in Incremental mode, the role-assignment NAME for the old assignment
+// is `guid(foundry.id, principalId, 'a64f4f43-…')` — different from the
+// new name below — so re-running this template does NOT remove the old
+// assignment. Environments deployed against the prior revision retain the
+// over-broad grant alongside the new one until cleaned up.
+//
+// To clean up an environment that received the old role, run:
+//
+//   pwsh scripts/infra/cleanup-stale-foundry-role.ps1 -Environment dev
+//
+// (which calls `az role assignment delete --role "Cognitive Services User"
+//  --assignee <functionAppPrincipalId> --scope <foundryResourceId>`).
+// The script is idempotent — safe to run on environments that never had
+// the old assignment.
 
 resource foundryCognitiveServicesUserAssignment 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
   name: guid(foundry.id, functionAppPrincipalId, cognitiveServicesOpenAIUserRoleId)

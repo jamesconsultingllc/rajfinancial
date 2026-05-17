@@ -127,10 +127,20 @@ export Ai__DefaultProvider=Foundry
 export Ai__Providers__Foundry__BaseUrl="https://cog-rajfinancial-dev.openai.azure.com/"
 export Ai__Providers__Foundry__Model="gpt-4o-mini"
 # DefaultAzureCredential resolves via `az login` for your developer principal.
-# Your principal must have **Cognitive Services OpenAI User** (data-plane role
-# for inference) on cog-rajfinancial-dev. The Function App MI grant lives in
-# infra/modules/identity.bicep; you'll need to grant your own dev principal
-# the same role by hand in the portal or via `az role assignment create`.
+# Your principal must have **Cognitive Services OpenAI User** (data-plane
+# role for inference) on cog-rajfinancial-dev. The Function App MI grant
+# lives in infra/modules/identity.bicep; grant your own dev principal the
+# same role (idempotent — re-runs are no-ops):
+#
+#   SUBSCRIPTION_ID=$(az account show --query id -o tsv)
+#   PRINCIPAL_ID=$(az ad signed-in-user show --query id -o tsv)
+#   az role assignment create \
+#     --role "Cognitive Services OpenAI User" \
+#     --assignee-object-id "$PRINCIPAL_ID" \
+#     --assignee-principal-type User \
+#     --scope "/subscriptions/$SUBSCRIPTION_ID/resourceGroups/rg-rajfinancial-dev/providers/Microsoft.CognitiveServices/accounts/cog-rajfinancial-dev"
+#
+# Per AGENTS.md "Script everything" — do not grant this through the portal.
 ```
 
 This routes local API calls to the real Dev Foundry account using your AAD

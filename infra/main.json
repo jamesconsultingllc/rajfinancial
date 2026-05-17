@@ -5,7 +5,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.43.8.12551",
-      "templateHash": "1747599752072803286"
+      "templateHash": "15270436401816489330"
     }
   },
   "parameters": {
@@ -133,7 +133,7 @@
       "type": "string",
       "defaultValue": "",
       "metadata": {
-        "description": "Override location for the Azure AI Foundry account. East US 2 has the strongest gpt-4o + gpt-4o-mini quota and is the AB#683 default; falls back to the global location param if unset."
+        "description": "Override location for the Azure AI Foundry account. East US 2 has the strongest gpt-4.1 + gpt-4.1-mini quota (the underlying models actually deployed; deployment names are kept as gpt-4o/gpt-4o-mini for appsettings compat) and is the AB#683 default; falls back to the global location param if unset."
       }
     },
     "aiTelemetryMerchantHashSecret": {
@@ -680,14 +680,14 @@
             "_generator": {
               "name": "bicep",
               "version": "0.43.8.12551",
-              "templateHash": "8412893154515677080"
+              "templateHash": "9162128522297172103"
             }
           },
           "parameters": {
             "location": {
               "type": "string",
               "metadata": {
-                "description": "The Azure region for the Foundry account. Default East US 2 — confirmed quota for gpt-4o-mini + gpt-4o on standard tier."
+                "description": "The Azure region for the Foundry account. Default East US 2 — confirmed quota for gpt-4.1-mini + gpt-4.1 on standard tier (the models actually deployed below; deployment names are gpt-4o-mini/gpt-4o for appsettings compat)."
               }
             },
             "foundryAccountName": {
@@ -700,7 +700,7 @@
               "type": "string",
               "defaultValue": "gpt-4o-mini",
               "metadata": {
-                "description": "The chat model deployment name (also used as Ai:Providers:Foundry:Model). Default gpt-4o-mini — cheap, fast, supports tool calling + JSON mode + vision."
+                "description": "The chat model DEPLOYMENT name (also used as Ai:Providers:Foundry:Model). Kept as gpt-4o-mini for appsettings.json capability-row compatibility; the underlying model is gpt-4.1-mini (see chatModelName)."
               }
             },
             "chatModelName": {
@@ -730,7 +730,7 @@
               "type": "string",
               "defaultValue": "gpt-4o",
               "metadata": {
-                "description": "The vision/PDF model deployment name. Default gpt-4o — higher quality for image/document parsing; only invoked when an attachment is in the request."
+                "description": "The vision/PDF model DEPLOYMENT name. Kept as gpt-4o for appsettings.json capability-row compatibility; the underlying model is gpt-4.1 (see visionModelName) — multimodal, higher quality for image/document parsing, only invoked when an attachment is in the request."
               }
             },
             "visionModelName": {
@@ -1177,7 +1177,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.43.8.12551",
-              "templateHash": "11208961542775989528"
+              "templateHash": "4295387044618769772"
             }
           },
           "parameters": {
@@ -1196,7 +1196,7 @@
             "foundryAccountName": {
               "type": "string",
               "metadata": {
-                "description": "The name of the Azure AI Foundry (Cognitive Services) account. The Function App MI is granted Cognitive Services User on this account so it can call OpenAI inference endpoints without an API key (AB#683)."
+                "description": "The name of the Azure AI Foundry (Cognitive Services) account. The Function App MI is granted Cognitive Services OpenAI User (data-plane inference role) on this account so it can call OpenAI inference endpoints without an API key (AB#683)."
               }
             }
           },
