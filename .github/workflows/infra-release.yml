@@ -113,9 +113,40 @@ jobs:
             echo "action=apply" >> "$GITHUB_OUTPUT"
           fi
 
+  prod-ref-guard:
+    # Job-level guard runs BEFORE the deploy job's environment selection,
+    # so a prod dispatch from a non-main ref does NOT unlock the
+    # 'production' GitHub Environment (no `environment:` key on this
+    # job). This job exists solely to fail visibly with a clear error
+    # message when prod is requested from the wrong ref; if the
+    # condition is false the job is skipped and `deploy` proceeds.
+    #
+    # Defense-in-depth posture (see header "Defense-in-depth model"):
+    #   - Primary control #1: GitHub Environment 'production' deployment-
+    #     branch protection (pinned to main). Even this guard job
+    #     should never be the only thing standing between a non-main
+    #     ref and prod secrets.
+    #   - Primary control #2: Entra federated-credential subject claim
+    #     constrained to the production environment / main ref.
+    # AB#690 tracks verifying both external controls.
+    name: Guard — prod requires main ref
+    needs: resolve-target
+    if: needs.resolve-target.outputs.environment == 'prod' && github.ref != 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fail prod dispatch from non-main ref
+        run: |
+          echo "::error::ENV_NAME=prod requires github.ref == 'refs/heads/main' (got '${{ github.ref }}'); ACTION='${{ needs.resolve-target.outputs.action }}'. This guard runs at JOB level so the 'production' GitHub Environment is not selected from a non-main ref. To preview prod changes for an unmerged release, merge to main first and dispatch from main."
+          exit 1
+
   deploy:
     name: ${{ needs.resolve-target.outputs.action == 'whatif' && 'What-if' || 'Apply' }} (${{ needs.resolve-target.outputs.environment }})
-    needs: resolve-target
+    needs: [resolve-target, prod-ref-guard]
+    # `needs:` semantics: deploy waits for prod-ref-guard to either
+    # succeed or be skipped (when its `if:` is false, GitHub treats
+    # skipped as upstream-passed for downstream `needs:`). If
+    # prod-ref-guard runs and fails (prod+non-main), deploy is
+    # blocked. If it's skipped (dev OR prod+main), deploy proceeds.
     runs-on: ubuntu-latest
     # Per-environment gate. The GitHub Environment ("development"/"production")
     # holds its OWN copy of AI_MERCHANT_HASH_SECRET — the workflow only reads
@@ -132,36 +163,13 @@ jobs:
       - name: Checkout
         uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
 
-      # Prod-ref branch guard — DEFENSE IN DEPTH.
-      #
-      # IMPORTANT: this in-YAML guard is NOT the primary control preventing
-      # prod credential acquisition from non-main refs. A
-      # workflow_dispatch run executes the YAML from whatever ref the
-      # operator selected, so a non-main branch could remove or weaken
-      # this guard before `azure/login` runs. The primary controls
-      # are OUTSIDE this workflow file (see header comment "Defense-in-depth
-      # model for prod credential acquisition" for the full rationale):
-      #
-      #   1. GitHub Environment 'production' → "Deployment branches"
-      #      protection rule, pinned to 'main' only. Jobs that
-      #      reference `environment: production` cannot start at all
-      #      from a non-main ref, so secrets stay locked.
-      #   2. Entra federated-credential subject claim on the prod app
-      #      registration, constrained to
-      #      `repo:jamesconsultingllc/rajfinancial:environment:production`
-      #      (or `:ref:refs/heads/main`). Even if a token request makes
-      #      it past control #1, Azure rejects the OIDC exchange when
-      #      the subject claim does not match.
-      #
-      # The block below catches operator mistakes when the GitHub
-      # Environment is mis-configured or absent; controls #1 and #2 are
-      # what make the workflow safe against malicious branch YAML.
-      # AB#690 tracks verifying both external controls on the live tenant.
-      - name: Guard — prod requires main ref (defense-in-depth)
-        if: env.ENV_NAME == 'prod' && github.ref != 'refs/heads/main'
-        run: |
-          echo "::error::ENV_NAME=prod requires github.ref == 'refs/heads/main' (got '${{ github.ref }}'); ACTION='${{ env.ACTION }}'. This in-YAML guard is defense-in-depth — the primary controls are the 'production' GitHub Environment's deployment-branch protection and the Entra federated-credential subject claim. To preview prod changes for an unmerged release, merge to main first and dispatch from main."
-          exit 1
+      # NOTE: the prod-ref guard runs as a separate JOB (see prod-ref-guard
+      # above) that this job `needs:`. By the time we reach this step,
+      # either env != 'prod' or github.ref == 'refs/heads/main' — the
+      # 'production' GitHub Environment is therefore safe to select.
+      # Defense-in-depth controls #1 and #2 (Environment deployment-branch
+      # rule + Entra federated-credential subject claim) remain the
+      # primary defenses against malicious branch YAML.
 
       - name: Azure Login with OIDC
         uses: azure/login@532459ea530d8321f2fb9bb10d1e0bcf23869a43 # v3

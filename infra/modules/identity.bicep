@@ -100,11 +100,15 @@ resource storageQueueContributorAssignment 'Microsoft.Authorization/roleAssignme
 //
 // To clean up an environment that received the old role, run:
 //
-//   pwsh scripts/infra/cleanup-stale-foundry-role.ps1 -Environment dev
+//   pwsh scripts/infra/cleanup-stale-foundry-role.ps1 \
+//        -Environment dev -SubscriptionId <id>
 //
-// The script deletes by role-DEFINITION-ID (a64f4f43-…), not by role
-// name, because the name on that GUID is unreliable. Idempotent — safe
-// to run on environments that never had the old assignment.
+// The script requires an explicit -SubscriptionId, switches to it before
+// any lookup (so a wrong-subscription mistake fails loudly instead of
+// silently no-op'ing), and refuses to delete the stale assignment unless
+// the replacement 'Cognitive Services OpenAI User' (5e0bd9bd-…)
+// assignment is already present (-Force overrides). Idempotent — safe to
+// re-run on environments that never had the old assignment.
 
 resource foundryCognitiveServicesUserAssignment 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
   name: guid(foundry.id, functionAppPrincipalId, cognitiveServicesOpenAIUserRoleId)

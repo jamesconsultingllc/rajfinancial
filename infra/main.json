@@ -5,7 +5,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.43.8.12551",
-      "templateHash": "15270436401816489330"
+      "templateHash": "14205343455464821916"
     }
   },
   "parameters": {
@@ -680,14 +680,14 @@
             "_generator": {
               "name": "bicep",
               "version": "0.43.8.12551",
-              "templateHash": "9162128522297172103"
+              "templateHash": "11945703147906264597"
             }
           },
           "parameters": {
             "location": {
               "type": "string",
               "metadata": {
-                "description": "The Azure region for the Foundry account. Default East US 2 — confirmed quota for gpt-4.1-mini + gpt-4.1 on standard tier (the models actually deployed below; deployment names are gpt-4o-mini/gpt-4o for appsettings compat)."
+                "description": "The Azure region for the Foundry account. Required — no module-level default. Callers (main.bicep) supply East US 2 via foundryLocation in infra/parameters/<env>.bicepparam because that region has confirmed quota for the gpt-4.1 family (gpt-4.1-mini + gpt-4.1) on standard tier; deployment names are kept as gpt-4o-mini/gpt-4o for appsettings compat. Operators validating quota MUST check the gpt-4.1 family, NOT gpt-4o."
               }
             },
             "foundryAccountName": {

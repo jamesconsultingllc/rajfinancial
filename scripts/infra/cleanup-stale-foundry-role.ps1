@@ -49,6 +49,13 @@
     raj-financial-<Environment>-rg to match infra/parameters/<env>.bicepparam
     and scripts/infra/deploy-environment.ps1.
 
+.PARAMETER SubscriptionId
+    Azure subscription ID containing the target environment. REQUIRED.
+    The script calls `az account set --subscription <id>` before any
+    lookups so that an operator who happens to be logged in to the wrong
+    subscription cannot get a false-success "nothing to clean up" result
+    while the stale role assignment lingers in the intended environment.
+
 .PARAMETER Force
     Bypass the precheck that requires the replacement
     'Cognitive Services OpenAI User' role assignment to be present before
@@ -57,10 +64,12 @@
     Foundry inference access.
 
 .EXAMPLE
-    pwsh scripts/infra/cleanup-stale-foundry-role.ps1 -Environment dev
+    pwsh scripts/infra/cleanup-stale-foundry-role.ps1 -Environment dev `
+        -SubscriptionId 00000000-0000-0000-0000-000000000000
 
 .EXAMPLE
-    pwsh scripts/infra/cleanup-stale-foundry-role.ps1 -Environment prod -Force
+    pwsh scripts/infra/cleanup-stale-foundry-role.ps1 -Environment prod `
+        -SubscriptionId 00000000-0000-0000-0000-000000000000 -Force
 #>
 
 [CmdletBinding()]
@@ -69,10 +78,31 @@ param(
     [ValidateSet('dev', 'prod')]
     [string]$Environment,
 
+    [Parameter(Mandatory = $true)]
+    [ValidatePattern('^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$')]
+    [string]$SubscriptionId,
+
     [switch]$Force
 )
 
 $ErrorActionPreference = 'Stop'
+
+# Switch to the requested subscription FIRST, before any resource lookup.
+# A wrong-subscription mistake would otherwise make every `az ... show`
+# return ResourceNotFound (exit 3) and the script would exit 0 reporting
+# "nothing to clean up" while the stale assignment lingered in the real
+# environment. Setting the subscription explicitly + showing the resolved
+# subscription name gives the operator a chance to abort visually too.
+Write-Host "Switching active subscription to $SubscriptionId..."
+& az account set --subscription $SubscriptionId 2>&1 | Out-Null
+if ($LASTEXITCODE -ne 0) {
+    throw "Failed to set subscription $SubscriptionId (az exit $LASTEXITCODE). Verify the ID and that you have access (az login + az account list)."
+}
+$subName = & az account show --query name --output tsv 2>$null
+if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($subName)) {
+    throw "Failed to read current subscription after 'az account set'. Re-run 'az login' and retry."
+}
+Write-Host "  Active subscription: $subName ($SubscriptionId)"
 
 # Helper: invoke `az` and fail the script on a non-zero exit. Native
 # binaries do not trigger $ErrorActionPreference='Stop'; we must check
