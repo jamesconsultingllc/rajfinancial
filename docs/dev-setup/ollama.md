@@ -59,8 +59,10 @@ using the native Ollama protocol — not the `/v1` OpenAI-compatibility shim.
 No API key, no auth.
 
 ```bash
-# Daemon is up:
-curl -s http://localhost:11434/api/tags | jq '.models[].name'
+# Daemon is up — pretty-print model list if you have jq, otherwise just
+# look at the raw JSON for the "name" field of each model entry:
+curl -s http://localhost:11434/api/tags | jq '.models[].name' 2>/dev/null \
+  || curl -s http://localhost:11434/api/tags
 #   "llama3.1:8b"
 
 # End-to-end smoke from API:

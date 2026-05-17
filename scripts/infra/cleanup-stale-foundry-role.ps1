@@ -229,9 +229,30 @@ environment, re-run with -AllowMissing.
 "@
 }
 
-# Precheck for the replacement role assignment. If absent (and -Force was
-# not specified), refuse to proceed — deleting the stale assignment first
-# would leave the Function App without any Foundry access path.
+Write-Host "Checking for stale role assignment (roleDefinitionId ends with $staleRoleId)..."
+# Use ends_with on roleDefinitionId because the GUID may not resolve to a
+# real role name on this tenant — filtering by name would silently no-op.
+$staleJson = Invoke-Az `
+    -Args @('role', 'assignment', 'list',
+            '--assignee', $principalId,
+            '--scope', $foundryScope,
+            '--query', "[?ends_with(roleDefinitionId, '/$staleRoleId')].{id:id, name:name}",
+            '--output', 'json') `
+    -ErrorContext "Failed to query stale role assignment"
+
+$assignments = if ($staleJson) { $staleJson | ConvertFrom-Json } else { @() }
+
+if (-not $assignments -or $assignments.Count -eq 0) {
+    Write-Host "✅ No stale assignment for role-ID $staleRoleId present — nothing to do."
+    exit 0
+}
+
+# Only NOW do we check for the replacement role, because we know we're about
+# to delete something. Running this precheck before the stale-assignment
+# query would (correctly) fail in environments where the old assignment was
+# never created AND the new Bicep hasn't been applied yet — but there'd be
+# nothing to delete in that case, so the failure would be a spurious
+# blocker on the documented idempotent no-op path.
 if (-not $Force) {
     Write-Host "Verifying replacement 'Cognitive Services OpenAI User' assignment (5e0bd9bd-…) is present..."
     $newJson = Invoke-Az `
@@ -256,24 +277,6 @@ re-run with -Force.
 "@
     }
     Write-Host "  ✓ Replacement assignment present."
-}
-
-Write-Host "Checking for stale role assignment (roleDefinitionId ends with $staleRoleId)..."
-# Use ends_with on roleDefinitionId because the GUID may not resolve to a
-# real role name on this tenant — filtering by name would silently no-op.
-$staleJson = Invoke-Az `
-    -Args @('role', 'assignment', 'list',
-            '--assignee', $principalId,
-            '--scope', $foundryScope,
-            '--query', "[?ends_with(roleDefinitionId, '/$staleRoleId')].{id:id, name:name}",
-            '--output', 'json') `
-    -ErrorContext "Failed to query stale role assignment"
-
-$assignments = if ($staleJson) { $staleJson | ConvertFrom-Json } else { @() }
-
-if (-not $assignments -or $assignments.Count -eq 0) {
-    Write-Host "✅ No stale assignment for role-ID $staleRoleId present — nothing to do."
-    exit 0
 }
 
 foreach ($a in $assignments) {

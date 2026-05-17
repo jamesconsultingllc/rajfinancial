@@ -85,7 +85,13 @@ on:
       # PRs. Use `workflow_dispatch` to test workflow changes against dev.
 
 permissions:
-  id-token: write
+  # Minimum permissions at workflow scope: every job inherits this. We
+  # explicitly DO NOT grant id-token: write here — that's only granted on
+  # the deploy job (which is the only job that needs to mint a GitHub
+  # OIDC token for Azure federated credentials). Keeping it off the
+  # resolve-target and prod-ref-guard jobs means a malicious workflow
+  # edit cannot reach Azure from those pre-guard jobs even if it adds
+  # `az login --federated-token ...` steps.
   contents: read
 
 concurrency:
@@ -170,6 +176,18 @@ jobs:
     # of this workflow was missing: prod runs never see the dev secret, and
     # vice versa.
     environment: ${{ needs.resolve-target.outputs.environment == 'prod' && 'production' || 'development' }}
+    # OIDC token minting is scoped to ONLY this job (deploy). The
+    # workflow-level permissions block intentionally does not grant
+    # id-token: write so that the resolve-target / prod-ref-guard
+    # pre-jobs cannot mint a GitHub OIDC token and therefore cannot
+    # exchange one for Azure credentials, regardless of any future
+    # edits to those jobs. The deploy job acquires the token AFTER
+    # the prod-ref guard has already passed and AFTER GitHub has
+    # selected the protected `production` GitHub Environment (which
+    # carries the deployment-branch policy).
+    permissions:
+      id-token: write
+      contents: read
     env:
       AZ_LOCATION: southcentralus
       ENV_NAME: ${{ needs.resolve-target.outputs.environment }}
