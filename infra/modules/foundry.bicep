@@ -1,9 +1,12 @@
 // ============================================================================
 // RAJ Financial - Azure AI Foundry (Azure OpenAI) Module
 // ============================================================================
-// Provisions an Azure OpenAI account, two model deployments (chat + vision/PDF),
-// and a Cognitive Services OpenAI User role assignment granting the Function
-// App's system-assigned managed identity keyless access.
+// Provisions an Azure OpenAI account and two model deployments (chat + vision/PDF).
+//
+// The Function App MI's data-plane role assignment on this account
+// (Cognitive Services OpenAI User) is declared in infra/modules/identity.bicep
+// — NOT here — so RBAC concerns live in one place. This module owns only
+// the account + deployments.
 //
 // Underlying models are gpt-4.1-mini (chat) and gpt-4.1 (vision). The
 // DEPLOYMENT names are kept as 'gpt-4o-mini' and 'gpt-4o' so existing

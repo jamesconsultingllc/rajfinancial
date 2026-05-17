@@ -107,20 +107,25 @@ jobs:
       - name: Checkout
         uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
 
-      # Prod-apply branch guard runs BEFORE Azure OIDC login so that a manual
-      # workflow_dispatch picking prod+apply from a non-main ref cannot
-      # acquire production-scoped federated credentials before the deploy
-      # step would have skipped. Even though `environment: production` already
-      # gates secret access, the OIDC token exchange happens during the login
-      # step and would mint a prod-scoped token regardless of whether the
-      # later apply step runs. Fail the job here instead.
+      # Prod-ref branch guard runs BEFORE Azure OIDC login so that a manual
+      # workflow_dispatch picking ENV_NAME=prod from a non-main ref cannot
+      # acquire production-scoped federated credentials at all — regardless
+      # of whether ACTION is 'apply' or 'whatif'. Even though
+      # `environment: production` already gates secret access, the OIDC
+      # token exchange happens during the login step and would mint a
+      # prod-scoped token usable by any subsequent step on whatever YAML
+      # the dispatching branch contains. A non-main branch can modify
+      # this workflow file and run arbitrary commands under prod OIDC
+      # before the apply-time check ever fires; blocking prod credential
+      # acquisition entirely on non-main refs is the only sound posture.
       # The push-to-main path is unaffected — github.ref == 'refs/heads/main'
-      # is true there too. Whatif against any environment from any ref is
-      # still allowed; only prod+apply from non-main is blocked.
-      - name: Guard — prod apply requires main ref
-        if: env.ACTION == 'apply' && env.ENV_NAME == 'prod' && github.ref != 'refs/heads/main'
+      # is true there too. Whatif against prod is still available from main
+      # (e.g., dispatch on main with action=whatif before merging a
+      # release/* branch); whatif against dev is available from any ref.
+      - name: Guard — prod requires main ref
+        if: env.ENV_NAME == 'prod' && github.ref != 'refs/heads/main'
         run: |
-          echo "::error::prod+apply requires github.ref == 'refs/heads/main' (got '${{ github.ref }}'). This guard runs BEFORE Azure OIDC login so non-main branches cannot acquire production-scoped credentials. Use a release/* → main merge to deploy to prod, or use action=whatif to preview from a feature branch."
+          echo "::error::ENV_NAME=prod requires github.ref == 'refs/heads/main' (got '${{ github.ref }}'); ACTION='${{ env.ACTION }}'. This guard runs BEFORE Azure OIDC login so non-main branches cannot acquire production-scoped credentials, even for what-if. Run prod what-if from main, or what-if against dev from your feature branch."
           exit 1
 
       - name: Azure Login with OIDC

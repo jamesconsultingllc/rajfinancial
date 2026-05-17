@@ -1,25 +1,40 @@
 #requires -Version 7.0
 <#
 .SYNOPSIS
-    Remove the stale broad "Cognitive Services User" role assignment on the
-    Foundry account, if present, leaving only the least-privilege
+    Remove the stale Foundry-account role assignment created by the pre-PR-#136
+    revision of infra/modules/identity.bicep, leaving only the least-privilege
     "Cognitive Services OpenAI User" data-plane grant.
 
 .DESCRIPTION
-    Earlier revisions of infra/modules/identity.bicep assigned the broader
-    "Cognitive Services User" role (a64f4f43-9dbe-48f5-b3f7-7e22a5e34d50)
-    instead of the data-plane "Cognitive Services OpenAI User" role
-    (5e0bd9bd-7b93-4f28-af87-19fc36ad61bd). Because Azure deployments run in
-    Incremental mode, the stale assignment is not removed by re-running the
-    template. This script deletes it explicitly.
+    The pre-PR-#136 identity.bicep declared:
 
-    Idempotent — succeeds with no action on environments that never had the
-    old assignment.
+        var cognitiveServicesUserRoleId = 'a64f4f43-9dbe-48f5-b3f7-7e22a5e34d50'
+
+    and assigned that role-ID to the Function App MI on the Foundry account.
+    The GUID was labeled "Cognitive Services User" in the source but does NOT
+    match the real "Cognitive Services User" role
+    (a97b65f3-24c7-4388-baec-2e87135dc908) — the actual Azure REST API
+    returns RoleDefinitionDoesNotExist for a64f4f43-… on at least some
+    tenants/subscriptions, which is the original symptom that PR #136 fixes.
+
+    Whether the GUID resolved to a real (but mis-labeled) role on the
+    deployed tenant or to nothing at all, the role-ASSIGNMENT resource was
+    still created with that role-definition-ID. PR #136 switches to
+    "Cognitive Services OpenAI User" (5e0bd9bd-…); because deployments run
+    in Incremental mode and the role-assignment NAME is
+    guid(foundry.id, principalId, roleId), the new name differs from the
+    old one and Incremental cannot prune the old assignment automatically.
+
+    This script deletes any assignment on the Foundry account whose
+    roleDefinitionId is the stale GUID a64f4f43-…, scoped to the Function
+    App MI. It does NOT rely on the role NAME (which is unreliable for a
+    GUID that may not resolve). Idempotent — succeeds with no action on
+    environments that never had the stale assignment.
 
 .PARAMETER Environment
-    Target environment: 'dev' or 'prod'. Used to resolve the resource group
-    and Function App principal via the same convention as
-    deploy-environment.ps1.
+    Target environment: 'dev' or 'prod'. Resource group is resolved as
+    raj-financial-<Environment>-rg to match infra/parameters/<env>.bicepparam
+    and scripts/infra/deploy-environment.ps1.
 
 .EXAMPLE
     pwsh scripts/infra/cleanup-stale-foundry-role.ps1 -Environment dev
@@ -34,10 +49,17 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
-$resourceGroup     = "rg-rajfinancial-$Environment"
+# Resource-group naming convention is raj-financial-<env>-rg
+# (see infra/parameters/<env>.bicepparam:9 and
+# scripts/infra/deploy-environment.ps1:50-61). Foundry account and
+# Function App names follow the cog-/func- prefix convention.
+$resourceGroup     = "raj-financial-$Environment-rg"
 $foundryAccount    = "cog-rajfinancial-$Environment"
 $functionAppName   = "func-rajfinancial-$Environment"
-$staleRoleName     = 'Cognitive Services User'  # a64f4f43-9dbe-48f5-b3f7-7e22a5e34d50
+# The stale role-DEFINITION-ID from the pre-PR-#136 identity.bicep.
+# Delete by GUID rather than name — the GUID is the only stable identifier
+# and the role NAME on this GUID is unreliable (see .DESCRIPTION).
+$staleRoleId       = 'a64f4f43-9dbe-48f5-b3f7-7e22a5e34d50'
 
 Write-Host "Resolving Function App principal for '$functionAppName' in '$resourceGroup'..."
 $principalId = az functionapp identity show `
@@ -58,27 +80,31 @@ $foundryScope = az cognitiveservices account show `
     --output tsv 2>$null
 
 if (-not $foundryScope) {
-    Write-Warning "Foundry account '$foundryAccount' not found — nothing to clean up."
+    Write-Warning "Foundry account '$foundryAccount' not found in '$resourceGroup' — nothing to clean up."
     exit 0
 }
 
-Write-Host "Checking for stale '$staleRoleName' role assignment..."
-$existing = az role assignment list `
+Write-Host "Checking for stale role assignment (roleDefinitionId ends with $staleRoleId)..."
+# `az role assignment list --role <guid>` resolves the GUID to a role
+# definition first and then filters; if the GUID is invalid we'd get an
+# empty result regardless. Filter client-side on the returned
+# roleDefinitionId to avoid that ambiguity.
+$assignments = az role assignment list `
     --assignee $principalId `
-    --role $staleRoleName `
     --scope $foundryScope `
-    --query '[].id' `
-    --output tsv 2>$null
+    --query "[?ends_with(roleDefinitionId, '/$staleRoleId')].{id:id, name:name}" `
+    --output json 2>$null `
+    | ConvertFrom-Json
 
-if (-not $existing) {
-    Write-Host "✅ No stale '$staleRoleName' assignment present — nothing to do."
+if (-not $assignments -or $assignments.Count -eq 0) {
+    Write-Host "✅ No stale assignment for role-ID $staleRoleId present — nothing to do."
     exit 0
 }
 
-Write-Host "Removing stale '$staleRoleName' assignment ($existing)..."
-az role assignment delete `
-    --assignee $principalId `
-    --role $staleRoleName `
-    --scope $foundryScope
+foreach ($a in $assignments) {
+    Write-Host "Removing stale role assignment $($a.id)..."
+    az role assignment delete --ids $a.id
+}
 
-Write-Host "✅ Stale role assignment removed. Only 'Cognitive Services OpenAI User' should remain."
+Write-Host "✅ Cleanup complete. Only 'Cognitive Services OpenAI User' (5e0bd9bd-…) should remain."
+

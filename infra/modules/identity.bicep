@@ -82,23 +82,29 @@ resource storageQueueContributorAssignment 'Microsoft.Authorization/roleAssignme
 // the inference endpoints in cloud.
 //
 // MIGRATION NOTE (PR #136 / AB#683 fix): an earlier revision of this module
-// assigned the broader "Cognitive Services User" role
-// (a64f4f43-9dbe-48f5-b3f7-7e22a5e34d50) instead of the least-privilege
-// "Cognitive Services OpenAI User" role used here. Because deployments
-// run in Incremental mode, the role-assignment NAME for the old assignment
-// is `guid(foundry.id, principalId, 'a64f4f43-…')` — different from the
-// new name below — so re-running this template does NOT remove the old
-// assignment. Environments deployed against the prior revision retain the
-// over-broad grant alongside the new one until cleaned up.
+// declared a role-ID of a64f4f43-9dbe-48f5-b3f7-7e22a5e34d50 (labelled
+// "Cognitive Services User" in the source — though that label does NOT
+// match the real "Cognitive Services User" role, whose GUID is
+// a97b65f3-24c7-4388-baec-2e87135dc908; the a64f4f43-… GUID itself
+// does not reliably resolve to any built-in role, which is the original
+// symptom this PR fixes) and assigned it to the Function App MI on the
+// Foundry account.
+//
+// PR #136 switches to "Cognitive Services OpenAI User"
+// (5e0bd9bd-7b93-4f28-af87-19fc36ad61bd). Because deployments run in
+// Incremental mode and the role-assignment NAME is
+// guid(foundry.id, principalId, roleId), the new name differs from the
+// old one — re-running this template does NOT remove the old assignment.
+// Environments deployed against the prior revision retain both grants
+// until cleaned up explicitly.
 //
 // To clean up an environment that received the old role, run:
 //
 //   pwsh scripts/infra/cleanup-stale-foundry-role.ps1 -Environment dev
 //
-// (which calls `az role assignment delete --role "Cognitive Services User"
-//  --assignee <functionAppPrincipalId> --scope <foundryResourceId>`).
-// The script is idempotent — safe to run on environments that never had
-// the old assignment.
+// The script deletes by role-DEFINITION-ID (a64f4f43-…), not by role
+// name, because the name on that GUID is unreliable. Idempotent — safe
+// to run on environments that never had the old assignment.
 
 resource foundryCognitiveServicesUserAssignment 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
   name: guid(foundry.id, functionAppPrincipalId, cognitiveServicesOpenAIUserRoleId)
