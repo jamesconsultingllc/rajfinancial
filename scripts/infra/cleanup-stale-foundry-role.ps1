@@ -301,6 +301,10 @@ foreach ($a in $assignments) {
         -ErrorContext "Failed to delete stale role assignment $($a.id)" | Out-Null
 }
 
-Write-Host "✅ Cleanup complete. Only 'Cognitive Services OpenAI User' ($newRoleId) should remain."
+if ($Force) {
+    Write-Host "✅ Cleanup complete. Stale role assignment(s) removed (replacement role NOT verified because -Force was specified)."
+} else {
+    Write-Host "✅ Cleanup complete. Only 'Cognitive Services OpenAI User' ($newRoleId) should remain (verified present above)."
+}
 
 

@@ -241,7 +241,8 @@ jobs:
           #     AiTelemetryRedactorOptionsValidator rejects it outside
           #     IHostEnvironment.IsDevelopment()).
           DEV_PLACEHOLDER='rajfin-telemetry-dev-only-do-not-use-in-prod'
-          # The GitHub Environment selected on the job (line ~172) is
+          # The GitHub Environment selected on the deploy job (see the
+          # `environment:` key on the `deploy` job above) is
           # 'development' or 'production' — NOT the short 'dev'/'prod'
           # env name. Compute the real name for the error message so
           # operators are pointed at the correct Environment settings
