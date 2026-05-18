@@ -45,7 +45,11 @@ param sqlLocation = 'centralus'
 param functionAppLocation = 'centralus'
 
 // Foundry/Azure OpenAI region — AB#683 picks East US 2 for the strongest
-// quota on gpt-4o-mini + gpt-4o standard deployments. Override per env.
+// quota on the gpt-4.1 family (gpt-4.1-mini + gpt-4.1) standard
+// deployments. Deployment NAMES are kept as gpt-4o-mini/gpt-4o for
+// appsettings compat, but the underlying models that need quota are
+// gpt-4.1-mini and gpt-4.1 — validate THOSE when planning region
+// changes, NOT gpt-4o. Override per env.
 param foundryLocation = 'eastus2'
 
 // AI telemetry merchant-hash secret. Sourced from a GitHub Actions secret

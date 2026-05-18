@@ -110,3 +110,7 @@ inspect-results.xml
 threads.json
 tags.json
 
+
+# Rider HTTP client personal dev config (per-developer URLs/tenant IDs)
+src/Api/api.http
+src/Api/http-client.env.json
