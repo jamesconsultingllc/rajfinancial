@@ -11,15 +11,20 @@ name: Infra Release Deploy
 #     plan can run workflow_dispatch with action=whatif (see below)
 #
 # Triggers:
-#   - Push to main with infra/** changes → apply to prod (only path to prod)
+#   - Push to main with infra/** changes → automatic apply to prod
+#     (this is the ONLY automatic path to prod — there is no scheduled,
+#     PR, or release/* trigger that reaches prod on its own).
 #   - Manual workflow_dispatch → choose environment + action (whatif|apply)
 #       - dev (any action): allowed from any ref
 #       - prod (any action, including whatif): REQUIRES ref == refs/heads/main
-#         (enforced by the early "Guard — prod requires main ref" step
-#         which runs BEFORE Azure OIDC login). Picking ENV_NAME=prod from
-#         a feature branch in the Actions UI would otherwise let that
-#         branch's YAML run with prod-scoped OIDC credentials before any
-#         apply-time check could fire. To preview prod changes for a
+#         (enforced by the prod-ref-guard job below, which runs BEFORE the
+#         deploy job selects the production GitHub Environment). Picking
+#         ENV_NAME=prod from a feature branch in the Actions UI would
+#         otherwise let that branch's YAML run with prod-scoped OIDC
+#         credentials before any apply-time check could fire. Manual prod
+#         dispatch FROM MAIN is supported (whatif preview before merge,
+#         re-apply after a partial failure); manual prod dispatch from
+#         any other ref is rejected. To preview prod changes for a
 #         pending release/* branch, merge it to main first and dispatch
 #         from main. (Earlier wording suggested release/* could dispatch
 #         directly via a protected release/* branch in the Environment;
