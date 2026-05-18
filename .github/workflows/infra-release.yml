@@ -22,14 +22,14 @@ name: Infra Release Deploy
 #         ENV_NAME=prod from a feature branch in the Actions UI would
 #         otherwise let that branch's YAML run with prod-scoped OIDC
 #         credentials before any apply-time check could fire. Manual prod
-#         dispatch FROM MAIN is supported (whatif preview before merge,
-#         re-apply after a partial failure); manual prod dispatch from
-#         any other ref is rejected. To preview prod changes for a
-#         pending release/* branch, merge it to main first and dispatch
-#         from main. (Earlier wording suggested release/* could dispatch
-#         directly via a protected release/* branch in the Environment;
-#         that is NOT how this workflow is configured — the in-YAML guard
-#         below rejects everything except refs/heads/main for prod.)
+#         dispatch FROM MAIN is supported, primarily for two operator
+#         workflows: (a) running a 'whatif' against the current state of
+#         main to preview drift before kicking apply, and (b) re-applying
+#         after a partial failure of the automatic push-to-main path.
+#         (whatif here previews main's HEAD — NOT unmerged release
+#         changes — so to preview unmerged changes, merge them to main
+#         first and then dispatch whatif from main.) Manual prod
+#         dispatch from any other ref is rejected.
 #
 # Defense-in-depth model for prod credential acquisition
 #   The in-YAML branch guard below is necessary but NOT sufficient: a
@@ -95,10 +95,19 @@ permissions:
   # Minimum permissions at workflow scope: every job inherits this. We
   # explicitly DO NOT grant id-token: write here — that's only granted on
   # the deploy job (which is the only job that needs to mint a GitHub
-  # OIDC token for Azure federated credentials). Keeping it off the
-  # resolve-target and prod-ref-guard jobs means a malicious workflow
-  # edit cannot reach Azure from those pre-guard jobs even if it adds
-  # `az login --federated-token ...` steps.
+  # OIDC token for Azure federated credentials). This is a CONVENIENCE
+  # boundary, not a security boundary: a workflow-YAML edit dispatched
+  # from a non-main branch can trivially add `permissions: id-token:
+  # write` to the pre-guard jobs along with an `az login --federated-
+  # token` step, so this scoping does not by itself prevent OIDC
+  # minting from those jobs. The real protections against unauthorized
+  # prod credential acquisition are (a) the 'production' GitHub
+  # Environment's deployment-branch rule pinned to main (so the OIDC
+  # token's `environment` claim from a non-main ref never matches the
+  # constrained federated credential), and (b) the Entra federated-
+  # credential subject claim constrained to
+  # `repo:jamesconsultingllc/rajfinancial:environment:production` or
+  # `:ref:refs/heads/main`. See "Defense-in-depth model" in the header.
   contents: read
 
 concurrency:
@@ -183,15 +192,16 @@ jobs:
     # of this workflow was missing: prod runs never see the dev secret, and
     # vice versa.
     environment: ${{ needs.resolve-target.outputs.environment == 'prod' && 'production' || 'development' }}
-    # OIDC token minting is scoped to ONLY this job (deploy). The
-    # workflow-level permissions block intentionally does not grant
-    # id-token: write so that the resolve-target / prod-ref-guard
-    # pre-jobs cannot mint a GitHub OIDC token and therefore cannot
-    # exchange one for Azure credentials, regardless of any future
-    # edits to those jobs. The deploy job acquires the token AFTER
-    # the prod-ref guard has already passed and AFTER GitHub has
-    # selected the protected `production` GitHub Environment (which
-    # carries the deployment-branch policy).
+    # OIDC token minting is scoped to ONLY this deploy job, matching
+    # least-privilege. As noted in the workflow-level permissions block,
+    # job-level scoping is a convenience boundary, NOT a security
+    # boundary against branch-YAML tampering (an edit to a non-main
+    # branch could add `permissions: id-token: write` and an Azure
+    # login step to a pre-guard job). The actual protections against
+    # unauthorized prod credential acquisition are the production
+    # GitHub Environment's deployment-branch rule and the constrained
+    # Entra federated-credential subject claim — see "Defense-in-depth
+    # model" in the header.
     permissions:
       id-token: write
       contents: read
