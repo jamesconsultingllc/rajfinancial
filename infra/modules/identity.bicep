@@ -98,17 +98,28 @@ resource storageQueueContributorAssignment 'Microsoft.Authorization/roleAssignme
 // Environments deployed against the prior revision retain both grants
 // until cleaned up explicitly.
 //
-// To clean up an environment that received the old role, run:
+// To clean up an environment that received the old role, run (PowerShell
+// — backtick is the PS line-continuation character; do not use a bash
+// backslash here):
 //
-//   pwsh scripts/infra/cleanup-stale-foundry-role.ps1 \
-//        -Environment dev -SubscriptionId <id>
+//   pwsh scripts/infra/cleanup-stale-foundry-role.ps1 `
+//        -Environment dev `
+//        -SubscriptionId <id>
 //
-// The script requires an explicit -SubscriptionId, switches to it before
-// any lookup (so a wrong-subscription mistake fails loudly instead of
-// silently no-op'ing), and refuses to delete the stale assignment unless
-// the replacement 'Cognitive Services OpenAI User' (5e0bd9bd-…)
-// assignment is already present (-Force overrides). Idempotent — safe to
-// re-run on environments that never had the old assignment.
+// (Single-line equivalent — either works:)
+//   pwsh scripts/infra/cleanup-stale-foundry-role.ps1 -Environment dev -SubscriptionId <id>
+//
+// Note: as of PR #136, the infra-release.yml apply job runs this same
+// cleanup automatically after every successful Bicep apply (dev or
+// prod-from-main), so manual invocation is only needed for environments
+// that have not gone through a pipeline-driven apply since the role
+// rename. The script requires an explicit -SubscriptionId, switches to
+// it before any lookup (so a wrong-subscription mistake fails loudly
+// instead of silently no-op'ing), and refuses to delete the stale
+// assignment unless the replacement 'Cognitive Services OpenAI User'
+// (5e0bd9bd-…) assignment is already present (-Force overrides).
+// Idempotent — safe to re-run on environments that never had the old
+// assignment.
 
 resource foundryCognitiveServicesUserAssignment 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
   name: guid(foundry.id, functionAppPrincipalId, cognitiveServicesOpenAIUserRoleId)

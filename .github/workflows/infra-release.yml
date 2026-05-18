@@ -296,3 +296,27 @@ jobs:
             --location "$AZ_LOCATION" \
             --template-file infra/main.bicep \
             --parameters "infra/parameters/${ENV_NAME}.bicepparam"
+
+      # AB#683 cleanup: Incremental-mode Bicep cannot prune the previous
+      # 'a64f4f43-…' role assignment because the assignment NAME is
+      # guid(scope, principalId, roleId) — the new (5e0bd9bd-…) name is
+      # different from the old one. After every successful apply, run
+      # the cleanup script so any environment that received the old
+      # assignment is brought back to least-privilege automatically,
+      # without waiting for someone to remember to run it by hand. The
+      # script is idempotent (exit 0 with no action when nothing to
+      # delete) and has a built-in precheck refusing to delete the
+      # stale grant unless the replacement is already present, so it is
+      # safe to run on every apply, including the first prod apply
+      # where nothing stale ever existed.
+      - name: Cleanup stale Foundry role assignment (AB#683)
+        if: env.ACTION == 'apply' && (env.ENV_NAME != 'prod' || github.ref == 'refs/heads/main')
+        shell: pwsh
+        run: |
+          $sub = az account show --query id --output tsv
+          if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($sub)) {
+            throw "Could not resolve current Azure subscription via 'az account show'."
+          }
+          ./scripts/infra/cleanup-stale-foundry-role.ps1 `
+            -Environment "$env:ENV_NAME" `
+            -SubscriptionId "$sub"

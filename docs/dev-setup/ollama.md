@@ -140,9 +140,10 @@ export Ai__Providers__Foundry__Model="gpt-4o-mini"
 # IMPORTANT: explicitly switch to the dev subscription BEFORE deriving the
 # scope — otherwise these commands target whichever subscription is currently
 # active in your CLI session and the grant lands in the wrong place while the
-# Dev Foundry BaseUrl in local.settings.json still points at cog-rajfinancial-
-# dev (so the local smoke test continues to 403 with no obvious clue why).
-# Get the dev subscription ID from a teammate or the dev environment owner.
+# Foundry BaseUrl exported above (Ai__Providers__Foundry__BaseUrl) still
+# points at cog-rajfinancial-dev (so the local smoke test continues to 403
+# with no obvious clue why). Get the dev subscription ID from a teammate
+# or the dev environment owner.
 #
 #   DEV_SUBSCRIPTION_ID=<dev-subscription-guid>
 #   az account set --subscription "$DEV_SUBSCRIPTION_ID"
