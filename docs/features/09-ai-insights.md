@@ -4,7 +4,7 @@
 > **BYOK is deprecated as of AB#682 (May 2026).** The platform is moving to
 > single-tier, platform-managed AI. Current defaults: Anthropic Claude
 > (`claude-sonnet-4-5`) in Staging/Prod and Ollama (`llama3.1:8b`) in local
-> dev. Azure AI Foundry (`gpt-4o-mini` / `gpt-4o`) is the planned Staging/Prod
+> dev. Azure AI Foundry (`gpt-5-mini` / `gpt-5`) is the planned Staging/Prod
 > default under **AB#683** and is not yet wired. The `AiProviderOptions.ApiKeyEnvVar`
 > field is now nullable and only consulted for providers in
 > `AiOptionsValidator.ProvidersRequiringApiKey` (currently just `Anthropic`).

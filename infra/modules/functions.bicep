@@ -65,7 +65,7 @@ param aiTelemetryMerchantHashSecret string
 @minLength(1)
 param foundryEndpoint string
 
-@description('Azure AI Foundry chat model deployment name (default gpt-4o-mini). Emitted as Ai__Providers__Foundry__Model.')
+@description('Azure AI Foundry chat model deployment name (default gpt-5-mini post-AB#687). Emitted as Ai__Providers__Foundry__Model.')
 @minLength(1)
 param foundryChatModelDeploymentName string
 

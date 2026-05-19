@@ -5,7 +5,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.43.8.12551",
-      "templateHash": "14205343455464821916"
+      "templateHash": "499546868612710631"
     }
   },
   "parameters": {
@@ -133,7 +133,7 @@
       "type": "string",
       "defaultValue": "",
       "metadata": {
-        "description": "Override location for the Azure AI Foundry account. East US 2 has the strongest gpt-4.1 + gpt-4.1-mini quota (the underlying models actually deployed; deployment names are kept as gpt-4o/gpt-4o-mini for appsettings compat) and is the AB#683 default; falls back to the global location param if unset."
+        "description": "Override location for the Azure AI Foundry account. East US 2 has confirmed quota for the gpt-5 family (gpt-5-mini chat + gpt-5 vision; the underlying models deployed post-AB#687) on standard tier; falls back to the global location param if unset."
       }
     },
     "aiTelemetryMerchantHashSecret": {
@@ -680,14 +680,14 @@
             "_generator": {
               "name": "bicep",
               "version": "0.43.8.12551",
-              "templateHash": "11945703147906264597"
+              "templateHash": "14836334596583216557"
             }
           },
           "parameters": {
             "location": {
               "type": "string",
               "metadata": {
-                "description": "The Azure region for the Foundry account. Required — no module-level default. Callers (main.bicep) supply East US 2 via foundryLocation in infra/parameters/<env>.bicepparam because that region has confirmed quota for the gpt-4.1 family (gpt-4.1-mini + gpt-4.1) on standard tier; deployment names are kept as gpt-4o-mini/gpt-4o for appsettings compat. Operators validating quota MUST check the gpt-4.1 family, NOT gpt-4o."
+                "description": "The Azure region for the Foundry account. Required — no module-level default. Callers (main.bicep) supply East US 2 via foundryLocation in infra/parameters/<env>.bicepparam because that region has confirmed quota for the gpt-5 family (gpt-5-mini + gpt-5) on standard tier (verified 2026-05 via the Azure Retail Prices API; the AB#687 upgrade kept this region for continuity with the prior gpt-4.1 deployment)."
               }
             },
             "foundryAccountName": {
@@ -698,21 +698,21 @@
             },
             "chatModelDeploymentName": {
               "type": "string",
-              "defaultValue": "gpt-4o-mini",
+              "defaultValue": "gpt-5-mini",
               "metadata": {
-                "description": "The chat model DEPLOYMENT name (also used as Ai:Providers:Foundry:Model). Kept as gpt-4o-mini for appsettings.json capability-row compatibility; the underlying model is gpt-4.1-mini (see chatModelName)."
+                "description": "The chat model DEPLOYMENT name (also used as Ai:Providers:Foundry:Model). Matches the underlying model name post-AB#687 — no more gpt-4o-named indirection."
               }
             },
             "chatModelName": {
               "type": "string",
-              "defaultValue": "gpt-4.1-mini",
+              "defaultValue": "gpt-5-mini",
               "metadata": {
-                "description": "The underlying chat model name. gpt-4.1-mini is the durable successor to gpt-4o-mini (2024-07-18 retired 2026-03-31 for new deployments). Deployment name stays \"gpt-4o-mini\" so appsettings.json capability rows do not need to change."
+                "description": "The underlying chat model name. gpt-5-mini is the AB#687 successor to gpt-4.1-mini: reasoning support, 400K context, 128K max output, multimodal input. Snapshot 2025-08-07 is GA in East US 2."
               }
             },
             "chatModelVersion": {
               "type": "string",
-              "defaultValue": "2025-04-14",
+              "defaultValue": "2025-08-07",
               "metadata": {
                 "description": "The chat model version. Pin to a specific snapshot to avoid silent rollouts; use \"0\" with VersionUpgradeOption=OnceCurrentVersionExpired for auto-upgrade."
               }
@@ -728,21 +728,21 @@
             },
             "visionModelDeploymentName": {
               "type": "string",
-              "defaultValue": "gpt-4o",
+              "defaultValue": "gpt-5",
               "metadata": {
-                "description": "The vision/PDF model DEPLOYMENT name. Kept as gpt-4o for appsettings.json capability-row compatibility; the underlying model is gpt-4.1 (see visionModelName) — multimodal, higher quality for image/document parsing, only invoked when an attachment is in the request."
+                "description": "The vision/PDF model DEPLOYMENT name. Matches the underlying model name post-AB#687. gpt-5 is multimodal so this deployment serves the image/PDF attachment path; the routing layer selects this deployment only when an attachment is present."
               }
             },
             "visionModelName": {
               "type": "string",
-              "defaultValue": "gpt-4.1",
+              "defaultValue": "gpt-5",
               "metadata": {
-                "description": "The underlying vision model name. gpt-4.1 is multimodal and shares the 2026-10-14 deprecation horizon with gpt-4.1-mini, keeping both deployments on the same upgrade cadence."
+                "description": "The underlying vision model name. gpt-5 is the AB#687 successor to gpt-4.1: reasoning support, 400K context, 128K max output, multimodal input. Same 2025-08-07 GA snapshot as gpt-5-mini, keeping both deployments on the same upgrade cadence."
               }
             },
             "visionModelVersion": {
               "type": "string",
-              "defaultValue": "2025-04-14",
+              "defaultValue": "2025-08-07",
               "metadata": {
                 "description": "The vision model version snapshot."
               }
@@ -928,7 +928,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.43.8.12551",
-              "templateHash": "12773169726621902411"
+              "templateHash": "17088554785772863132"
             }
           },
           "parameters": {
@@ -1042,7 +1042,7 @@
               "type": "string",
               "minLength": 1,
               "metadata": {
-                "description": "Azure AI Foundry chat model deployment name (default gpt-4o-mini). Emitted as Ai__Providers__Foundry__Model."
+                "description": "Azure AI Foundry chat model deployment name (default gpt-5-mini post-AB#687). Emitted as Ai__Providers__Foundry__Model."
               }
             },
             "tags": {

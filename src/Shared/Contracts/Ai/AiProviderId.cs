@@ -42,7 +42,7 @@ public enum AiProviderId
     /// <c>DefaultAzureCredential</c> (Managed Identity in Staging/Prod,
     /// <c>az login</c> in Development). Configure via <c>Ai:Providers:Foundry:BaseUrl</c>
     /// (Azure OpenAI endpoint, e.g. <c>https://&lt;resource&gt;.openai.azure.com/</c>) and
-    /// <c>Ai:Providers:Foundry:Model</c> (the Azure deployment name, e.g. <c>gpt-4o-mini</c>).
+    /// <c>Ai:Providers:Foundry:Model</c> (the Azure deployment name, e.g. <c>gpt-5-mini</c>).
     /// Task #683 (AI backend pivot, Feature #679).
     /// </summary>
     Foundry = 3,

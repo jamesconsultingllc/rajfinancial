@@ -26,7 +26,7 @@ namespace RajFinancial.Api.Services.Ai.Providers;
 /// Unlike Anthropic and Ollama, there is no SDK default endpoint — every Azure OpenAI
 /// resource has a unique hostname. <see cref="AiProviderOptions.Model"/> is the Azure
 /// deployment name, not the underlying model id (e.g., the deployment name
-/// <c>gpt-4o-mini-prod</c> serving the <c>gpt-4o-mini</c> model).
+/// <c>gpt-5-mini-prod</c> serving the <c>gpt-5-mini</c> model).
 /// </para>
 /// <para>
 /// The returned <see cref="IChatClient"/> wraps <see cref="AzureOpenAIClient"/>'s chat
@@ -49,7 +49,7 @@ internal sealed partial class FoundryChatClientProvider(
         {
             throw new InvalidOperationException(
                 "Ai:Providers:Foundry:Model must be a non-empty Azure OpenAI deployment name " +
-                "(e.g., 'gpt-4o-mini'). Set it to the deployment name, not the underlying model id.");
+                "(e.g., 'gpt-5-mini'). Set it to the deployment name, not the underlying model id.");
         }
 
         if (string.IsNullOrWhiteSpace(options.BaseUrl))

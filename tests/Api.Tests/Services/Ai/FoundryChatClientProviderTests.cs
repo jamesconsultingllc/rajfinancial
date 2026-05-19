@@ -33,7 +33,7 @@ public class FoundryChatClientProviderTests
 
     private static AiProviderOptions ValidOptions(string? baseUrl = ValidEndpoint) => new()
     {
-        Model = "gpt-4o-mini",
+        Model = "gpt-5-mini",
         ApiKeyEnvVar = null,
         BaseUrl = baseUrl,
     };

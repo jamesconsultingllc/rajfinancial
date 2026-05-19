@@ -97,19 +97,19 @@ npm test -- --tags '@ai-live'         # nightly
 
 ---
 
-## 4. The default model for live tests is `gpt-4o-mini` (or provider-equivalent cheapest)
+## 4. The default model for live tests is `gpt-5-mini` (or provider-equivalent cheapest)
 
 Even live tests should default to the cheapest competent model unless the test is *specifically* validating frontier-model capability. The capability-matrix architecture (PR-A2) makes this trivial:
 
 ```csharp
 // Default for AiLive tests — overridden only when the test asserts behavior
-// that requires GPT-4o / Sonnet 4.5 / Opus.
+// that requires gpt-5 / Sonnet 4.6 / Opus 4.7.
 [Trait("Category", "AiLive")]
-[Trait("Model", "gpt-4o-mini")]
+[Trait("Model", "gpt-5-mini")]
 public async Task ...
 ```
 
-Why mini-by-default: mini is ~95% cheaper than 4o on input, ~94% on output, with no behavioral difference for tool-call routing, JSON-schema responses, or function selection — the *primary* AI capabilities under test.
+Why mini-by-default: gpt-5-mini is ~80% cheaper than gpt-5 on input, ~80% cheaper on output, with no behavioral difference for tool-call routing, JSON-schema responses, or function selection — the *primary* AI capabilities under test.
 
 Use the frontier model only for tests asserting reasoning quality (e.g., capability-matrix validation, structured-output schema fidelity on long contexts).
 
