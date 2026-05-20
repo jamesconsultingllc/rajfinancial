@@ -5,7 +5,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.43.8.12551",
-      "templateHash": "6948689558615234435"
+      "templateHash": "4485597460032073034"
     }
   },
   "parameters": {
@@ -133,7 +133,7 @@
       "type": "string",
       "defaultValue": "",
       "metadata": {
-        "description": "Override location for the Azure AI Foundry account. East US 2 has confirmed quota for the gpt-5 family (gpt-5-mini chat + gpt-5 vision; the underlying models deployed post-AB#687) on standard tier; falls back to the global location param if unset."
+        "description": "Override location for the Azure AI Foundry account. The gpt-5 family (gpt-5-mini chat + gpt-5 vision; the underlying models deployed post-AB#687) is listed as available in East US 2 in the Microsoft Foundry models region-availability docs; subscription quota on standard tier for those models is NOT validated by anything in this repo — operators must check Quotas on the Foundry account (Azure portal → Foundry → Quotas, or `az cognitiveservices usage list`) before applying. Falls back to the global location param if unset."
       }
     },
     "aiTelemetryMerchantHashSecret": {

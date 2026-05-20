@@ -70,7 +70,7 @@ param sqlLocation string = ''
 @description('Override location for Function App (some regions have quota issues)')
 param functionAppLocation string = ''
 
-@description('Override location for the Azure AI Foundry account. East US 2 has confirmed quota for the gpt-5 family (gpt-5-mini chat + gpt-5 vision; the underlying models deployed post-AB#687) on standard tier; falls back to the global location param if unset.')
+@description('Override location for the Azure AI Foundry account. The gpt-5 family (gpt-5-mini chat + gpt-5 vision; the underlying models deployed post-AB#687) is listed as available in East US 2 in the Microsoft Foundry models region-availability docs; subscription quota on standard tier for those models is NOT validated by anything in this repo — operators must check Quotas on the Foundry account (Azure portal → Foundry → Quotas, or `az cognitiveservices usage list`) before applying. Falls back to the global location param if unset.')
 param foundryLocation string = ''
 
 @description('Secret used by Ai:Telemetry:MerchantHashSecret to hash merchant strings before they enter telemetry. Must be at least 32 characters of high-entropy random material AND must NOT equal the committed dev placeholder "rajfin-telemetry-dev-only-do-not-use-in-prod" (the runtime validator rejects it; the scripted infra path scripts/infra/deploy-environment.ps1 also rejects it before deployment). Source from a GitHub Actions secret / env var via .bicepparam; Bicep can only enforce length here without enabling the experimental "Assertions" feature.')
