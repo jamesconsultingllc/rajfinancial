@@ -26,6 +26,28 @@ public sealed class AiProviderOptions
     public string Model { get; set; } = string.Empty;
 
     /// <summary>
+    /// Optional model identifier used when a caller requests
+    /// <see cref="AiCapabilityProfile.Vision"/>. When <c>null</c>, the provider does not
+    /// expose a separate vision deployment and any
+    /// <c>IChatClientFactory.GetClient(AiProviderId, AiCapabilityProfile.Vision)</c>
+    /// call against this provider throws <see cref="System.InvalidOperationException"/>.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>Foundry usage (AB#686):</b> set this to the Azure OpenAI deployment name that
+    /// serves a multimodal model (e.g., <c>"gpt-5"</c>) while
+    /// <see cref="Model"/> stays on a cheaper text-only deployment (e.g.,
+    /// <c>"gpt-5-mini"</c>). The startup validator requires a matching capability-matrix
+    /// row when <see cref="VisionModel"/> is set.
+    /// </para>
+    /// <para>
+    /// Provider-agnostic by design — any future provider that exposes a separate vision
+    /// deployment / model id can opt in without further surface changes.
+    /// </para>
+    /// </remarks>
+    public string? VisionModel { get; set; }
+
+    /// <summary>
     /// Name of the environment variable that holds this provider's API key. The factory
     /// resolves this to the actual secret at client construction time.
     /// </summary>

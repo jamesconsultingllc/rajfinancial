@@ -44,7 +44,7 @@ internal sealed partial class ChatClientFactory : IChatClientFactory, IDisposabl
     private readonly IAiProviderCapabilities _capabilities;
     private readonly IAiRequestContextAccessor _requestContextAccessor;
     private readonly ILoggerFactory _loggerFactory;
-    private readonly ConcurrentDictionary<AiProviderId, Lazy<IChatClient>> _clients = new();
+    private readonly ConcurrentDictionary<(AiProviderId, AiCapabilityProfile), Lazy<IChatClient>> _clients = new();
     private readonly object _gate = new();
     private readonly ILogger<ChatClientFactory> _logger;
     private int _disposedFlag;
@@ -97,9 +97,11 @@ internal sealed partial class ChatClientFactory : IChatClientFactory, IDisposabl
         _providers = byId;
     }
 
-    public IChatClient GetClient() => GetClient(_options.DefaultProvider);
+    public IChatClient GetClient() => GetClient(_options.DefaultProvider, AiCapabilityProfile.Chat);
 
-    public IChatClient GetClient(AiProviderId providerId)
+    public IChatClient GetClient(AiProviderId providerId) => GetClient(providerId, AiCapabilityProfile.Chat);
+
+    public IChatClient GetClient(AiProviderId providerId, AiCapabilityProfile profile)
     {
         ObjectDisposedException.ThrowIf(IsDisposed, this);
 
@@ -127,24 +129,30 @@ internal sealed partial class ChatClientFactory : IChatClientFactory, IDisposabl
                 "Ensure the provider's adapter package is wired in DI.");
         }
 
+        // Resolve effective options (chat -> Model; vision -> VisionModel) BEFORE the
+        // cache lookup so a missing VisionModel surfaces immediately rather than after
+        // a cache miss.
+        var effectiveOptions = AiProviderOptionsResolver.Resolve(providerId, providerOptions, profile);
+        var cacheKey = (providerId, profile);
+
         // Fast path: client already created and published, no synchronization needed.
-        if (_clients.TryGetValue(providerId, out var existing) && existing.IsValueCreated)
+        if (_clients.TryGetValue(cacheKey, out var existing) && existing.IsValueCreated)
         {
             return existing.Value;
         }
 
         // Slow path: creation is serialized against Dispose so a client can never be
         // published into _clients after Dispose has drained. Lazy<T>(ExecutionAndPublication)
-        // additionally guarantees CreateClient is invoked at most once per provider id —
+        // additionally guarantees CreateClient is invoked at most once per cache key —
         // matching the contract on IChatClientProvider.CreateClient.
         lock (_gate)
         {
             ObjectDisposedException.ThrowIf(IsDisposed, this);
 
             var lazy = _clients.GetOrAdd(
-                providerId,
-                id => new Lazy<IChatClient>(
-                    () => BuildPipeline(id, provider, providerOptions),
+                cacheKey,
+                key => new Lazy<IChatClient>(
+                    () => BuildPipeline(key.Item1, provider, effectiveOptions),
                     LazyThreadSafetyMode.ExecutionAndPublication));
 
             return lazy.Value;
@@ -222,8 +230,11 @@ internal sealed partial class ChatClientFactory : IChatClientFactory, IDisposabl
         }
 
         var built = builder.Build();
+        // Outermost decorator: tag the per-request activity with the deployment name.
+        // Layered after Build so it sees the same Activity.Current the consumer creates.
+        var tagged = new DeploymentTaggingChatClient(built, providerOptions.Model);
         LogProviderClientCreated(id, providerOptions.Model);
-        return built;
+        return tagged;
     }
 
     public void Dispose()
@@ -251,7 +262,7 @@ internal sealed partial class ChatClientFactory : IChatClientFactory, IDisposabl
                 }
                 catch (Exception ex)
                 {
-                    LogProviderClientDisposeFailed(ex, kvp.Key);
+                    LogProviderClientDisposeFailed(ex, kvp.Key.Item1);
                 }
             }
 

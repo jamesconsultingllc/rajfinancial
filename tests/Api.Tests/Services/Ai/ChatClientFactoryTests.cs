@@ -70,8 +70,9 @@ public class ChatClientFactoryTests
 
         var result = factory.GetClient();
 
-        // PR-A2: client is now wrapped unconditionally with CapabilityEnforcingChatClient.
-        result.Should().BeOfType<CapabilityEnforcingChatClient>();
+        // PR-A2 + AB#686: client is wrapped with CapabilityEnforcingChatClient (PR-A2)
+        // and then with DeploymentTaggingChatClient (AB#686, outermost).
+        result.Should().BeOfType<DeploymentTaggingChatClient>();
         provider.CreateCallCount.Should().Be(1);
         provider.ReceivedOptions.Should().HaveCount(1);
     }
@@ -85,8 +86,8 @@ public class ChatClientFactoryTests
 
         var result = factory.GetClient(AiProviderId.Anthropic);
 
-        // PR-A2: wrapped unconditionally with CapabilityEnforcingChatClient.
-        result.Should().BeOfType<CapabilityEnforcingChatClient>();
+        // PR-A2 + AB#686: wrapped with CapabilityEnforcingChatClient then DeploymentTaggingChatClient (outermost).
+        result.Should().BeOfType<DeploymentTaggingChatClient>();
         provider.CreateCallCount.Should().Be(1);
     }
 

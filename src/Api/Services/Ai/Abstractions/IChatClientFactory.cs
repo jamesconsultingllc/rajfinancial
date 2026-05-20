@@ -63,4 +63,34 @@ public interface IChatClientFactory
     /// The named provider is not configured, or its configuration is incomplete.
     /// </exception>
     IChatClient GetClient(AiProviderId providerId);
+
+    /// <summary>
+    /// Returns a chat client for the given provider and capability profile.
+    /// </summary>
+    /// <param name="providerId">The provider to resolve.</param>
+    /// <param name="profile">
+    /// The capability profile. <see cref="AiCapabilityProfile.Chat"/> resolves to the
+    /// provider's <see cref="AiProviderOptions.Model"/>; <see cref="AiCapabilityProfile.Vision"/>
+    /// resolves to <see cref="AiProviderOptions.VisionModel"/> (and throws if that is unset).
+    /// </param>
+    /// <remarks>
+    /// <para>
+    /// Clients are cached separately per <c>(providerId, profile)</c> pair so the chat and
+    /// vision pipelines do not share an <see cref="IChatClient"/> instance — each pipeline
+    /// is built once against its own deployment.
+    /// </para>
+    /// <para>
+    /// <b>AB#686 (narrow):</b> the factory does not parse the request shape — the caller
+    /// chooses the profile. Callers in the multimodal Ask flow (AB#688) are expected to
+    /// inspect attachments and pass <see cref="AiCapabilityProfile.Vision"/> when any
+    /// image/PDF part is present.
+    /// </para>
+    /// </remarks>
+    /// <returns>A configured <see cref="IChatClient"/> ready for use.</returns>
+    /// <exception cref="InvalidOperationException">
+    /// The named provider is not configured; the configuration is incomplete; or
+    /// <paramref name="profile"/> is <see cref="AiCapabilityProfile.Vision"/> and the
+    /// provider has no <see cref="AiProviderOptions.VisionModel"/> configured.
+    /// </exception>
+    IChatClient GetClient(AiProviderId providerId, AiCapabilityProfile profile);
 }

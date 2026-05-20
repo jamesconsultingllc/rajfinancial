@@ -357,4 +357,75 @@ public class AiOptionsValidatorTests
         result.Failures.Should().Contain(f =>
             f.Contains("Storage:TableName") && f.Contains("Azure table naming rules"));
     }
+
+    [Fact]
+    public void Validate_passes_when_VisionModel_set_with_matching_capability_row()
+    {
+        var options = ValidOptions();
+        options.Providers[AiProviderId.Anthropic].VisionModel = "claude-sonnet-4-5-vision";
+        options.ProviderCapabilities[AiProviderId.Anthropic].Add(new AiProviderCapabilityRow
+        {
+            Model = "claude-sonnet-4-5-vision",
+            StructuredOutputMode = AiStructuredOutputMode.SchemaBoundStructuredOutput,
+        });
+
+        var result = _validator.Validate(name: null, options);
+
+        result.Succeeded.Should().BeTrue();
+    }
+
+    [Fact]
+    public void Validate_fails_when_VisionModel_set_without_matching_capability_row()
+    {
+        var options = ValidOptions();
+        options.Providers[AiProviderId.Anthropic].VisionModel = "claude-sonnet-4-5-vision";
+
+        var result = _validator.Validate(name: null, options);
+
+        result.Failed.Should().BeTrue();
+        result.Failures.Should().Contain(f =>
+            f.Contains("VisionModel='claude-sonnet-4-5-vision'")
+            && f.Contains("no matching row")
+            && f.Contains("ProviderCapabilities:Anthropic"));
+    }
+
+    [Fact]
+    public void Validate_passes_when_VisionModel_set_with_wildcard_capability_row()
+    {
+        var options = new AiOptions
+        {
+            DefaultProvider = AiProviderId.Anthropic,
+            Providers = new Dictionary<AiProviderId, AiProviderOptions>
+            {
+                [AiProviderId.Anthropic] = new()
+                {
+                    Model = "claude-sonnet-4-5",
+                    VisionModel = "claude-sonnet-4-5-vision",
+                    ApiKeyEnvVar = "ANTHROPIC_API_KEY",
+                },
+            },
+            ProviderCapabilities = new Dictionary<AiProviderId, List<AiProviderCapabilityRow>>
+            {
+                [AiProviderId.Anthropic] =
+                [
+                    new AiProviderCapabilityRow
+                    {
+                        Model = "*",
+                        StructuredOutputMode = AiStructuredOutputMode.SchemaBoundStructuredOutput,
+                    },
+                ],
+            },
+            Safety =
+            {
+                Confirm =
+                {
+                    Storage = { Type = AiConfirmTokenStorageType.InMemory },
+                },
+            },
+        };
+
+        var result = _validator.Validate(name: null, options);
+
+        result.Succeeded.Should().BeTrue();
+    }
 }
