@@ -2,8 +2,9 @@
 
 Personal financial planning platform for high-net-worth households.
 Tracks assets, accounts, transactions, and beneficiaries; generates AI-powered
-insights (Anthropic Claude today; pivoting to Azure AI Foundry per AB#683);
-and links real-world accounts via Plaid (premium).
+insights via Azure AI Foundry (default in Staging/Prod; Ollama for local
+dev; Anthropic remains as a fallback); and links real-world accounts via
+Plaid (premium).
 
 ## Stack at a glance
 
