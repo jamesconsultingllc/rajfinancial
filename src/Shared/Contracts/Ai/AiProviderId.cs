@@ -6,13 +6,13 @@ namespace RajFinancial.Shared.Contracts.Ai;
 /// <remarks>
 /// <para>
 /// The enum is the authoritative dispatch key for <c>IChatClientFactory</c> implementations.
-/// Today it supports three providers: <see cref="Anthropic"/> (cloud, API-key authenticated;
-/// default in non-Development environments today), <see cref="Ollama"/> (local daemon, keyless;
-/// default in Development), and <see cref="Foundry"/> (Azure AI Foundry / Azure OpenAI;
-/// keyless via Managed Identity; planned Staging/Prod default under AB#683). Bringing a new
-/// provider online is a four-step change: add the enum value, add a provider package, register
-/// an <c>IChatClientProvider</c> via DI, and add a capability row to
-/// <c>Ai:ProviderCapabilities</c>.
+/// Today it supports three providers: <see cref="Foundry"/> (Azure AI Foundry / Azure OpenAI;
+/// keyless via Managed Identity; default in non-Development environments under AB#683/AB#687),
+/// <see cref="Ollama"/> (local daemon, keyless; default in Development), and
+/// <see cref="Anthropic"/> (cloud, API-key authenticated; available as a fallback only — no
+/// longer the platform default). Bringing a new provider online is a four-step change: add the
+/// enum value, add a provider package, register an <c>IChatClientProvider</c> via DI, and add a
+/// capability row to <c>Ai:ProviderCapabilities</c>.
 /// </para>
 /// <para>
 /// Configuration binds string values (e.g. <c>"Anthropic"</c>) to this enum via the standard
@@ -26,7 +26,7 @@ namespace RajFinancial.Shared.Contracts.Ai;
 /// </remarks>
 public enum AiProviderId
 {
-    /// <summary>Anthropic Claude — first cloud provider; default in non-Development environments today (Task #545).</summary>
+    /// <summary>Anthropic Claude — cloud provider available as a fallback option; no longer the platform default (superseded by <see cref="Foundry"/> in non-Development environments per AB#683/AB#687).</summary>
     Anthropic = 1,
 
     /// <summary>
