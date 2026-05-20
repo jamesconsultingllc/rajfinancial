@@ -45,11 +45,14 @@ param sqlLocation = 'centralus'
 param functionAppLocation = 'centralus'
 
 // Foundry/Azure OpenAI region — AB#687 upgrade kept East US 2 for continuity
-// with the prior gpt-4.1 deployment. Quota validation now targets the
-// gpt-5 family (gpt-5-mini chat + gpt-5 vision/PDF), confirmed available
-// on standard tier in East US 2 via the Azure Retail Prices API. Deployment
-// names match the underlying model names — no more gpt-4o-named indirection
-// (see infra/modules/foundry.bicep header).
+// with the prior gpt-4.1 deployment. The gpt-5 family is listed as available
+// in East US 2 in the Microsoft Foundry models region-availability docs; the
+// underlying models that the bicep deploys are gpt-5-mini (chat) and gpt-5
+// (vision/PDF). Subscription quota on standard tier for those models is NOT
+// validated by anything in this repo — check Quotas on the Foundry account
+// (Azure portal → Foundry → Quotas, or `az cognitiveservices usage list`)
+// before applying. Deployment names match the underlying model names — no
+// more gpt-4o-named indirection (see infra/modules/foundry.bicep header).
 param foundryLocation = 'eastus2'
 
 // AI telemetry merchant-hash secret. Sourced from a GitHub Actions secret

@@ -25,8 +25,11 @@ namespace RajFinancial.Api.Services.Ai.Providers;
 /// pointing at the Azure OpenAI resource (e.g. <c>https://&lt;resource&gt;.openai.azure.com/</c>).
 /// Unlike Anthropic and Ollama, there is no SDK default endpoint — every Azure OpenAI
 /// resource has a unique hostname. <see cref="AiProviderOptions.Model"/> is the Azure
-/// deployment name, not the underlying model id (e.g., the deployment name
-/// <c>gpt-5-mini-prod</c> serving the <c>gpt-5-mini</c> model).
+/// deployment name, not the underlying model id. In this repo the deployment
+/// name matches the underlying model name post-AB#687 (e.g., a deployment
+/// named <c>gpt-5-mini</c> serving the <c>gpt-5-mini</c> model). Other
+/// environments may suffix deployment names (e.g., <c>gpt-5-mini-prod</c>)
+/// — both shapes are supported; the value here is always the deployment name.
 /// </para>
 /// <para>
 /// The returned <see cref="IChatClient"/> wraps <see cref="AzureOpenAIClient"/>'s chat

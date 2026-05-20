@@ -30,7 +30,7 @@
 //     5e0bd9bd-7b93-4f28-af87-19fc36ad61bd
 // ============================================================================
 
-@description('The Azure region for the Foundry account. Required — no module-level default. Callers (main.bicep) supply East US 2 via foundryLocation in infra/parameters/<env>.bicepparam because that region has confirmed quota for the gpt-5 family (gpt-5-mini + gpt-5) on standard tier (verified 2026-05 via the Azure Retail Prices API; the AB#687 upgrade kept this region for continuity with the prior gpt-4.1 deployment).')
+@description('The Azure region for the Foundry account. Required — no module-level default. Callers (main.bicep) supply East US 2 via foundryLocation in infra/parameters/<env>.bicepparam. The AB#687 upgrade kept this region for continuity with the prior gpt-4.1 deployment; the gpt-5 family is listed as available in East US 2 in the Microsoft Foundry models region-availability docs (https://learn.microsoft.com/azure/ai-foundry/foundry-models/concepts/models-sold-directly-by-azure-region-availability). Subscription quota for the gpt-5 family on standard tier is NOT verified by anything in this repo — operators must check quota on the Foundry account before applying (Azure portal → Foundry account → Quotas, or `az cognitiveservices usage list`).')
 param location string
 
 @description('The name of the Azure OpenAI / Cognitive Services account.')

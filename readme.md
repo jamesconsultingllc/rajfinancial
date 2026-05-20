@@ -11,10 +11,13 @@ and links real-world accounts via Plaid (premium).
   + TanStack Query v5 + MSAL React
 - **API:** .NET 10 Azure Functions (isolated worker)
 - **Data:** Azure SQL + EF Core 10, Azure Redis, Key Vault, Blob Storage
-- **AI:** Anthropic Claude (`claude-sonnet-4-5`) is the default in non-Development
-  environments today; Ollama (`llama3.1:8b`) is the local-dev default. Azure AI
-  Foundry (`gpt-5-mini` / `gpt-5`) is planned as the new Staging/Prod default
-  under AB#683. No per-user API keys.
+- **AI:** Azure AI Foundry (`gpt-5-mini` chat / `gpt-5` vision) is the
+  default in non-Development environments (`Ai:DefaultProvider=Foundry`
+  in `appsettings.json`, BaseUrl/Model wired into Function App settings
+  by `infra/modules/foundry.bicep` per AB#683 + AB#687). Ollama
+  (`llama3.1:8b`) is the local-dev default. The Anthropic provider
+  remains available as a fallback option but is no longer the platform
+  default. No per-user API keys.
 - **Account linking:** Plaid (premium tier only)
 - **Infra:** Bicep → Azure Static Web Apps + Functions Consumption
 - **Tests:** xUnit (Api.Tests, Architecture.Tests) + Reqnroll BDD

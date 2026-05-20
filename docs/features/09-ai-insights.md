@@ -2,17 +2,23 @@
 
 > [!WARNING]
 > **BYOK is deprecated as of AB#682 (May 2026).** The platform is moving to
-> single-tier, platform-managed AI. Current defaults: Anthropic Claude
-> (`claude-sonnet-4-5`) in Staging/Prod and Ollama (`llama3.1:8b`) in local
-> dev. Azure AI Foundry (`gpt-5-mini` / `gpt-5`) is the planned Staging/Prod
-> default under **AB#683** and is not yet wired. The `AiProviderOptions.ApiKeyEnvVar`
-> field is now nullable and only consulted for providers in
-> `AiOptionsValidator.ProvidersRequiringApiKey` (currently just `Anthropic`).
+> single-tier, platform-managed AI. Current defaults: Azure AI Foundry
+> (`gpt-5-mini` chat / `gpt-5` vision, post-AB#687) in Staging/Prod —
+> wired today via `Ai:DefaultProvider=Foundry` in `appsettings.json`,
+> BaseUrl/Model in Function App settings — and Ollama (`llama3.1:8b`)
+> in local dev. The `AiProviderOptions.ApiKeyEnvVar` field is now
+> nullable and only consulted for providers in
+> `AiOptionsValidator.ProvidersRequiringApiKey` (currently just `Anthropic`,
+> which remains available as a fallback but is no longer a default).
 > The sections below describing BYOK envelope encryption, Anthropic API key
 > UI, Key Vault user-scoped secrets, and the Free/Premium tier split for
 > "use platform key vs your own key" are retained for historical reference
 > and will be rewritten under AB#683 (Foundry provider) and AB#684 (Anthropic
-> removal). Treat any guidance here that references `hasByokKey`,
+> removal). **Code examples in this file that reference `gpt-4o`,
+> `claude-sonnet-4-5-20250929`, or `Ai:DefaultProvider: "Anthropic"` are
+> historical** — see `src/Api/appsettings.json` and
+> `infra/modules/foundry.bicep` for the current configuration. Treat any
+> guidance here that references `hasByokKey`,
 > `AIKeysTab`, `sk-ant-...` placeholder, or `BYOK envelope encryption` as
 > superseded. Treat any later config example referencing the dated model ID
 > `claude-sonnet-4-5-20250929` as historical — the current `src/Api/appsettings.json`

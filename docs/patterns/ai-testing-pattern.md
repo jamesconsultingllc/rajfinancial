@@ -103,13 +103,14 @@ Even live tests should default to the cheapest competent model unless the test i
 
 ```csharp
 // Default for AiLive tests — overridden only when the test asserts behavior
-// that requires gpt-5 / Sonnet 4.6 / Opus 4.7.
+// that requires a frontier model (e.g., capability-matrix validation,
+// structured-output schema fidelity on long contexts).
 [Trait("Category", "AiLive")]
 [Trait("Model", "gpt-5-mini")]
 public async Task ...
 ```
 
-Why mini-by-default: gpt-5-mini is ~80% cheaper than gpt-5 on input, ~80% cheaper on output, with no behavioral difference for tool-call routing, JSON-schema responses, or function selection — the *primary* AI capabilities under test.
+Why mini-by-default: the "mini" tier of any provider's current frontier family is roughly an order of magnitude cheaper than the full-size sibling on both input and output, with no behavioral difference for tool-call routing, JSON-schema responses, or function selection — the *primary* AI capabilities under test.
 
 Use the frontier model only for tests asserting reasoning quality (e.g., capability-matrix validation, structured-output schema fidelity on long contexts).
 
