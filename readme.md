@@ -1,10 +1,10 @@
 # RAJ Financial
 
-Personal financial planning platform for high-net-worth households.
-Tracks assets, accounts, transactions, and beneficiaries; generates AI-powered
-insights via Azure AI Foundry (default in Staging/Prod; Ollama for local
-dev; Anthropic remains as a fallback); and links real-world accounts via
-Plaid (premium).
+Personal financial planning platform for high-net-worth households. The
+platform tracks assets, accounts, transactions, and beneficiaries; generates
+AI-powered insights via Azure AI Foundry (default in Staging/Prod; Ollama
+for local dev; Anthropic remains as a fallback); and links real-world
+accounts via Plaid (premium).
 
 ## Stack at a glance
 
