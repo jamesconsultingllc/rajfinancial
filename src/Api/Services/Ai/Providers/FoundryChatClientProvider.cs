@@ -25,8 +25,20 @@ namespace RajFinancial.Api.Services.Ai.Providers;
 /// pointing at the Azure OpenAI resource (e.g. <c>https://&lt;resource&gt;.openai.azure.com/</c>).
 /// Unlike Anthropic and Ollama, there is no SDK default endpoint — every Azure OpenAI
 /// resource has a unique hostname. <see cref="AiProviderOptions.Model"/> is the Azure
-/// deployment name, not the underlying model id (e.g., the deployment name
-/// <c>gpt-4o-mini-prod</c> serving the <c>gpt-4o-mini</c> model).
+/// deployment name, not the underlying model id. In this repo the deployment
+/// name matches the underlying model name post-AB#687 (e.g., a deployment
+/// named <c>gpt-5-mini</c> serving the <c>gpt-5-mini</c> model). Other
+/// environments may suffix deployment names (e.g., <c>gpt-5-mini-prod</c>)
+/// — both shapes are supported; the value here is always the deployment name.
+/// </para>
+/// <para>
+/// <b>Capability matrix coupling:</b> whatever string is set as
+/// <c>Ai:Providers:Foundry:Model</c> must also have a matching row in
+/// <c>Ai:ProviderCapabilities:Foundry</c> (an exact-key entry OR a wildcard
+/// <c>"*"</c> row); <c>AiOptionsValidator</c> fails closed at startup otherwise.
+/// Suffixing the deployment name (e.g., <c>gpt-5-mini-prod</c>) without also
+/// adding the matching capability key — or a <c>"*"</c> fallback — will block
+/// the host from starting. See <c>src/Api/Services/Ai/AiOptionsValidator.cs</c>.
 /// </para>
 /// <para>
 /// The returned <see cref="IChatClient"/> wraps <see cref="AzureOpenAIClient"/>'s chat
@@ -49,7 +61,7 @@ internal sealed partial class FoundryChatClientProvider(
         {
             throw new InvalidOperationException(
                 "Ai:Providers:Foundry:Model must be a non-empty Azure OpenAI deployment name " +
-                "(e.g., 'gpt-4o-mini'). Set it to the deployment name, not the underlying model id.");
+                "(e.g., 'gpt-5-mini'). Set it to the deployment name, not the underlying model id.");
         }
 
         if (string.IsNullOrWhiteSpace(options.BaseUrl))

@@ -68,6 +68,16 @@
     <PackageReference Include="Microsoft.Extensions.AI.OpenAI" Version="10.5.0" />
     <PackageReference Include="Microsoft.Extensions.Diagnostics.HealthChecks" Version="10.0.6" />
     <PackageReference Include="Microsoft.Graph" Version="5.101.0" />
+    <!--
+      Microsoft.Graph.Core pinned to 3.2.6 to override the transitive 3.2.5
+      pulled by Microsoft.Graph 5.101.0, which depends on the vulnerable
+      Microsoft.Kiota.Abstractions 1.21.1 (GHSA-7j59-v9qr-6fq9 — Kiota
+      redirect handler leaks Cookie / Proxy-Authorization / custom headers
+      across host or scheme on 3xx). Fixed in Kiota 1.22.0; Graph.Core 3.2.6
+      pulls Kiota 1.22.1. Track removal alongside any future bump of
+      Microsoft.Graph to a version whose default Graph.Core is >= 3.2.6.
+    -->
+    <PackageReference Include="Microsoft.Graph.Core" Version="3.2.6" />
     <PackageReference Include="Microsoft.IdentityModel.Protocols.OpenIdConnect" Version="8.16.0" />
     <PackageReference Include="System.IdentityModel.Tokens.Jwt" Version="8.16.0" />
     <PackageReference Include="Azure.Identity" Version="1.17.1" />

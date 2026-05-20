@@ -8,15 +8,20 @@
 // — NOT here — so RBAC concerns live in one place. This module owns only
 // the account + deployments.
 //
-// Underlying models are gpt-4.1-mini (chat) and gpt-4.1 (vision). The
-// DEPLOYMENT names are kept as 'gpt-4o-mini' and 'gpt-4o' so existing
-// appsettings.json capability rows (which reference deployment names, not
-// underlying model names) do not have to change. Operators validating
-// Foundry-account quota MUST check the gpt-4.1 family, NOT gpt-4o.
+// AB#687 — upgraded from gpt-4.1 family to gpt-5 family. Chat is gpt-5-mini,
+// vision is gpt-5 (gpt-5 is multimodal so it also serves the image/PDF path).
+// Deployment names match the underlying model names — no more gpt-4o-named-
+// deployment-pointing-at-something-else indirection. Operators validating
+// Foundry-account quota check the gpt-5 family (gpt-5 + gpt-5-mini), NOT
+// gpt-4o or gpt-4.1.
 //
-// AB#683 — AI backend pivot from per-user-API-key Anthropic to platform-
-// managed Foundry as the default for all supported environments (dev and
-// prod; see infra/main.bicep's @allowed list).
+// Snapshot 2025-08-07 is the GA snapshot for the gpt-5 family with 400K
+// context window, 128K max output, reasoning support, structured outputs,
+// tools/parallel calling, and text+image input.
+//
+// AB#683 — original AI backend pivot from per-user-API-key Anthropic to
+// platform-managed Foundry as the default for all supported environments
+// (dev and prod; see infra/main.bicep's @allowed list).
 //
 // References:
 //   - Azure OpenAI quickstart (RBAC + MI):
@@ -25,34 +30,34 @@
 //     5e0bd9bd-7b93-4f28-af87-19fc36ad61bd
 // ============================================================================
 
-@description('The Azure region for the Foundry account. Required — no module-level default. Callers (main.bicep) supply East US 2 via foundryLocation in infra/parameters/<env>.bicepparam because that region has confirmed quota for the gpt-4.1 family (gpt-4.1-mini + gpt-4.1) on standard tier; deployment names are kept as gpt-4o-mini/gpt-4o for appsettings compat. Operators validating quota MUST check the gpt-4.1 family, NOT gpt-4o.')
+@description('The Azure region for the Foundry account. Required — no module-level default. Callers (main.bicep) supply East US 2 via foundryLocation in infra/parameters/<env>.bicepparam. The AB#687 upgrade kept this region for continuity with the prior gpt-4.1 deployment; the gpt-5 family is listed as available in East US 2 in the Microsoft Foundry models region-availability docs (https://learn.microsoft.com/azure/ai-foundry/foundry-models/concepts/models-sold-directly-by-azure-region-availability). Subscription quota for the gpt-5 family on standard tier is NOT verified by anything in this repo — operators must check quota on the Foundry account before applying (Azure portal → Foundry account → Quotas, or `az cognitiveservices usage list`).')
 param location string
 
 @description('The name of the Azure OpenAI / Cognitive Services account.')
 param foundryAccountName string
 
-@description('The chat model DEPLOYMENT name (also used as Ai:Providers:Foundry:Model). Kept as gpt-4o-mini for appsettings.json capability-row compatibility; the underlying model is gpt-4.1-mini (see chatModelName).')
-param chatModelDeploymentName string = 'gpt-4o-mini'
+@description('The chat model DEPLOYMENT name (also used as Ai:Providers:Foundry:Model). Matches the underlying model name post-AB#687 — no more gpt-4o-named indirection.')
+param chatModelDeploymentName string = 'gpt-5-mini'
 
-@description('The underlying chat model name. gpt-4.1-mini is the durable successor to gpt-4o-mini (2024-07-18 retired 2026-03-31 for new deployments). Deployment name stays "gpt-4o-mini" so appsettings.json capability rows do not need to change.')
-param chatModelName string = 'gpt-4.1-mini'
+@description('The underlying chat model name. gpt-5-mini is the AB#687 successor to gpt-4.1-mini: reasoning support, 400K context, 128K max output, multimodal input. Snapshot 2025-08-07 is GA in East US 2.')
+param chatModelName string = 'gpt-5-mini'
 
 @description('The chat model version. Pin to a specific snapshot to avoid silent rollouts; use "0" with VersionUpgradeOption=OnceCurrentVersionExpired for auto-upgrade.')
-param chatModelVersion string = '2025-04-14'
+param chatModelVersion string = '2025-08-07'
 
 @description('TPM (tokens-per-minute) capacity in thousands for the chat deployment. Standard tier baseline is 10 (10K TPM). Increase if rate-limit telemetry shows 429s on chat path.')
 @minValue(1)
 @maxValue(2000)
 param chatModelCapacity int = 10
 
-@description('The vision/PDF model DEPLOYMENT name. Kept as gpt-4o for appsettings.json capability-row compatibility; the underlying model is gpt-4.1 (see visionModelName) — multimodal, higher quality for image/document parsing, only invoked when an attachment is in the request.')
-param visionModelDeploymentName string = 'gpt-4o'
+@description('The vision/PDF model DEPLOYMENT name. Matches the underlying model name post-AB#687. gpt-5 is multimodal so this deployment serves the image/PDF attachment path; the routing layer selects this deployment only when an attachment is present.')
+param visionModelDeploymentName string = 'gpt-5'
 
-@description('The underlying vision model name. gpt-4.1 is multimodal and shares the 2026-10-14 deprecation horizon with gpt-4.1-mini, keeping both deployments on the same upgrade cadence.')
-param visionModelName string = 'gpt-4.1'
+@description('The underlying vision model name. gpt-5 is the AB#687 successor to gpt-4.1: reasoning support, 400K context, 128K max output, multimodal input. Same 2025-08-07 GA snapshot as gpt-5-mini, keeping both deployments on the same upgrade cadence.')
+param visionModelName string = 'gpt-5'
 
 @description('The vision model version snapshot.')
-param visionModelVersion string = '2025-04-14'
+param visionModelVersion string = '2025-08-07'
 
 @description('TPM (tokens-per-minute) capacity in thousands for the vision deployment. Standard tier baseline is 10 (10K TPM). Vision requests cost more tokens; size up if statement-parsing volume grows.')
 @minValue(1)

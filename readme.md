@@ -1,9 +1,10 @@
 # RAJ Financial
 
-Personal financial planning platform for high-net-worth households.
-Tracks assets, accounts, transactions, and beneficiaries; generates AI-powered
-insights (Anthropic Claude today; pivoting to Azure AI Foundry per AB#683);
-and links real-world accounts via Plaid (premium).
+Personal financial planning platform for high-net-worth households. The
+platform tracks assets, accounts, transactions, and beneficiaries; generates
+AI-powered insights via Azure AI Foundry (default in Staging/Prod; Ollama
+for local dev; Anthropic remains as a fallback); and links real-world
+accounts via Plaid (premium).
 
 ## Stack at a glance
 
@@ -11,10 +12,16 @@ and links real-world accounts via Plaid (premium).
   + TanStack Query v5 + MSAL React
 - **API:** .NET 10 Azure Functions (isolated worker)
 - **Data:** Azure SQL + EF Core 10, Azure Redis, Key Vault, Blob Storage
-- **AI:** Anthropic Claude (`claude-sonnet-4-5`) is the default in non-Development
-  environments today; Ollama (`llama3.1:8b`) is the local-dev default. Azure AI
-  Foundry (`gpt-4o-mini` / `gpt-4o`) is planned as the new Staging/Prod default
-  under AB#683. No per-user API keys.
+- **AI:** Azure AI Foundry (`gpt-5-mini` chat / `gpt-5` vision) is the
+  default in non-Development environments (`Ai:DefaultProvider=Foundry`
+  in `appsettings.json`; the Foundry account and model deployments are
+  provisioned by `infra/modules/foundry.bicep` and their endpoint +
+  deployment name flow through `infra/main.bicep` outputs into the
+  `Ai__Providers__Foundry__BaseUrl` / `Ai__Providers__Foundry__Model`
+  Function App settings emitted by `infra/modules/functions.bicep`, per
+  AB#683 + AB#687). Ollama (`llama3.1:8b`) is the local-dev default.
+  The Anthropic provider remains available as a fallback option but is
+  no longer the platform default. No per-user API keys.
 - **Account linking:** Plaid (premium tier only)
 - **Infra:** Bicep → Azure Static Web Apps + Functions Consumption
 - **Tests:** xUnit (Api.Tests, Architecture.Tests) + Reqnroll BDD

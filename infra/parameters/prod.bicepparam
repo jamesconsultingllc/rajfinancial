@@ -44,12 +44,15 @@ param sqlLocation = 'centralus'
 // Function App location override (no Dynamic VM quota in South Central US)
 param functionAppLocation = 'centralus'
 
-// Foundry/Azure OpenAI region — AB#683 picks East US 2 for the strongest
-// quota on the gpt-4.1 family (gpt-4.1-mini + gpt-4.1) standard
-// deployments. Deployment NAMES are kept as gpt-4o-mini/gpt-4o for
-// appsettings compat, but the underlying models that need quota are
-// gpt-4.1-mini and gpt-4.1 — validate THOSE when planning region
-// changes, NOT gpt-4o. Override per env.
+// Foundry/Azure OpenAI region — AB#687 upgrade kept East US 2 for continuity
+// with the prior gpt-4.1 deployment. The gpt-5 family is listed as available
+// in East US 2 in the Microsoft Foundry models region-availability docs; the
+// underlying models that the bicep deploys are gpt-5-mini (chat) and gpt-5
+// (vision/PDF). Subscription quota on standard tier for those models is NOT
+// validated by anything in this repo — check Quotas on the Foundry account
+// (Azure portal → Foundry → Quotas, or `az cognitiveservices usage list`)
+// before applying. Deployment names match the underlying model names — no
+// more gpt-4o-named indirection (see infra/modules/foundry.bicep header).
 param foundryLocation = 'eastus2'
 
 // AI telemetry merchant-hash secret. Sourced from a GitHub Actions secret

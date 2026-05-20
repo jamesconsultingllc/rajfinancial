@@ -127,7 +127,7 @@ provider for a single `func start` invocation by exporting:
 ```bash
 export Ai__DefaultProvider=Foundry
 export Ai__Providers__Foundry__BaseUrl="https://cog-rajfinancial-dev.openai.azure.com/"
-export Ai__Providers__Foundry__Model="gpt-4o-mini"
+export Ai__Providers__Foundry__Model="gpt-5-mini"
 # DefaultAzureCredential resolves via `az login` for your developer principal.
 # Your principal must have **Cognitive Services OpenAI User** (data-plane
 # role for inference) on cog-rajfinancial-dev. The Function App MI grant

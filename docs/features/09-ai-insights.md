@@ -1,22 +1,34 @@
 # 09 — AI Insights & Document Processing
 
 > [!WARNING]
-> **BYOK is deprecated as of AB#682 (May 2026).** The platform is moving to
-> single-tier, platform-managed AI. Current defaults: Anthropic Claude
-> (`claude-sonnet-4-5`) in Staging/Prod and Ollama (`llama3.1:8b`) in local
-> dev. Azure AI Foundry (`gpt-4o-mini` / `gpt-4o`) is the planned Staging/Prod
-> default under **AB#683** and is not yet wired. The `AiProviderOptions.ApiKeyEnvVar`
-> field is now nullable and only consulted for providers in
-> `AiOptionsValidator.ProvidersRequiringApiKey` (currently just `Anthropic`).
-> The sections below describing BYOK envelope encryption, Anthropic API key
-> UI, Key Vault user-scoped secrets, and the Free/Premium tier split for
-> "use platform key vs your own key" are retained for historical reference
-> and will be rewritten under AB#683 (Foundry provider) and AB#684 (Anthropic
-> removal). Treat any guidance here that references `hasByokKey`,
-> `AIKeysTab`, `sk-ant-...` placeholder, or `BYOK envelope encryption` as
-> superseded. Treat any later config example referencing the dated model ID
-> `claude-sonnet-4-5-20250929` as historical — the current `src/Api/appsettings.json`
-> uses `claude-sonnet-4-5` (no date suffix).
+> **HISTORICAL DOCUMENT — sections below "Overview" are pre-AB#682 / pre-AB#687
+> design and are retained for reference only.** The platform has moved to
+> single-tier, platform-managed AI; BYOK was deprecated in May 2026.
+>
+> **Current configuration (authoritative):**
+> - **Staging/Prod default:** Azure AI Foundry — `gpt-5-mini` chat / `gpt-5`
+>   vision (snapshot `2025-08-07`, post-AB#687), wired via
+>   `Ai:DefaultProvider=Foundry` in `appsettings.json` plus the
+>   `Ai__Providers__Foundry__BaseUrl` / `Ai__Providers__Foundry__Model`
+>   Function App settings emitted by `infra/modules/functions.bicep`.
+> - **Local dev default:** Ollama (`llama3.1:8b`).
+> - **Anthropic:** remains available as a configured provider (fallback only);
+>   `AiProviderOptions.ApiKeyEnvVar` is nullable and only consulted for
+>   providers in `AiOptionsValidator.ProvidersRequiringApiKey` (currently just
+>   `Anthropic`). It is **not** the default in any environment.
+>
+> **Treat as historical / superseded** anywhere they appear below: the
+> "Supported Providers" table presenting Anthropic as default, the "Model
+> Configuration" / "BYOK Key Management" / "Key Management Flow" sections,
+> the per-tier "use platform key vs your own key" split, the `AIKeysTab` UI,
+> `hasByokKey` flag, `sk-ant-...` placeholders, "BYOK envelope encryption"
+> guidance, and any code/config example referencing `gpt-4o`,
+> `claude-sonnet-4-5-20250929`, or `Ai:DefaultProvider: "Anthropic"`. The
+> current source of truth for runtime configuration is
+> `src/Api/appsettings.json`; for infra it is `infra/modules/foundry.bicep`
+> + `infra/modules/functions.bicep` (fed by `infra/main.bicep` outputs).
+> A full rewrite is tracked under AB#683 (Foundry provider) and AB#684
+> (Anthropic removal).
 
 > Provider-agnostic AI integration architecture (via `Microsoft.Extensions.AI`), financial statement parsing, AI-powered spending analysis, document upload & processing, and rate limiting per subscription tier.
 
