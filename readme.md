@@ -13,11 +13,14 @@ and links real-world accounts via Plaid (premium).
 - **Data:** Azure SQL + EF Core 10, Azure Redis, Key Vault, Blob Storage
 - **AI:** Azure AI Foundry (`gpt-5-mini` chat / `gpt-5` vision) is the
   default in non-Development environments (`Ai:DefaultProvider=Foundry`
-  in `appsettings.json`, BaseUrl/Model wired into Function App settings
-  by `infra/modules/foundry.bicep` per AB#683 + AB#687). Ollama
-  (`llama3.1:8b`) is the local-dev default. The Anthropic provider
-  remains available as a fallback option but is no longer the platform
-  default. No per-user API keys.
+  in `appsettings.json`; the Foundry account and model deployments are
+  provisioned by `infra/modules/foundry.bicep` and their endpoint +
+  deployment name flow through `infra/main.bicep` outputs into the
+  `Ai__Providers__Foundry__BaseUrl` / `Ai__Providers__Foundry__Model`
+  Function App settings emitted by `infra/modules/functions.bicep`, per
+  AB#683 + AB#687). Ollama (`llama3.1:8b`) is the local-dev default.
+  The Anthropic provider remains available as a fallback option but is
+  no longer the platform default. No per-user API keys.
 - **Account linking:** Plaid (premium tier only)
 - **Infra:** Bicep → Azure Static Web Apps + Functions Consumption
 - **Tests:** xUnit (Api.Tests, Architecture.Tests) + Reqnroll BDD
