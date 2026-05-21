@@ -78,11 +78,15 @@ internal sealed partial class AiMultimodalAskService(
             new(ChatRole.User, userContents),
         };
 
+        var profileTag = profile.ToString();
+        var attachmentCount = request.Attachments.Count;
+        var kinds = ClassifyKinds(request.Attachments);
+
         using var activity = AiAskMultimodalTelemetry.ActivitySource.StartActivity(
             AiAskMultimodalTelemetry.SpanName, ActivityKind.Internal);
-        activity?.SetTag(AiAskMultimodalTelemetry.TagCapabilityProfile, profile.ToString());
-        activity?.SetTag(AiAskMultimodalTelemetry.TagAttachmentCount, request.Attachments.Count);
-        activity?.SetTag(AiAskMultimodalTelemetry.TagAttachmentKinds, ClassifyKinds(request.Attachments));
+        activity?.SetTag(AiAskMultimodalTelemetry.TagCapabilityProfile, profileTag);
+        activity?.SetTag(AiAskMultimodalTelemetry.TagAttachmentCount, attachmentCount);
+        activity?.SetTag(AiAskMultimodalTelemetry.TagAttachmentKinds, kinds);
 
         var response = await client.GetResponseAsync(messages, new ChatOptions(), cancellationToken)
             .ConfigureAwait(false);
@@ -106,11 +110,11 @@ internal sealed partial class AiMultimodalAskService(
             new KeyValuePair<string, object?>(
                 AiAskMultimodalTelemetry.TagOutcome, AiAskMultimodalTelemetry.OutcomeSuccess),
             new KeyValuePair<string, object?>(
-                AiAskMultimodalTelemetry.TagCapabilityProfile, profile.ToString()),
+                AiAskMultimodalTelemetry.TagCapabilityProfile, profileTag),
             new KeyValuePair<string, object?>(
-                AiAskMultimodalTelemetry.TagAttachmentCount, request.Attachments.Count),
+                AiAskMultimodalTelemetry.TagAttachmentCount, attachmentCount),
             new KeyValuePair<string, object?>(
-                AiAskMultimodalTelemetry.TagAttachmentKinds, ClassifyKinds(request.Attachments)));
+                AiAskMultimodalTelemetry.TagAttachmentKinds, kinds));
 
         return answer;
     }

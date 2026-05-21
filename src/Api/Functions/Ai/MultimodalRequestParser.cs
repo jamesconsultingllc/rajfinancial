@@ -79,6 +79,7 @@ public sealed class MultimodalRequestParser(IOptions<AiAskMultimodalOptions> opt
     internal const int MaxQuestionLength = 2000;
 
     private readonly AiAskMultimodalOptions _options = options.Value;
+    private readonly HashSet<string> _allowedMediaTypes = BuildAllowedSet(options.Value.AllowedMediaTypes);
 
     public async Task<MultimodalRequestParseResult> ParseAsync(
         HttpRequestData request,
@@ -115,7 +116,6 @@ public sealed class MultimodalRequestParser(IOptions<AiAskMultimodalOptions> opt
 
         using var bodyStream = new MemoryStream(bodyBytes, writable: false);
 
-        var allowedTypes = BuildAllowedSet(_options.AllowedMediaTypes);
         var reader = new MultipartReader(boundary, bodyStream);
         string? question = null;
         var attachments = new List<AiMultimodalAttachment>();
@@ -133,7 +133,7 @@ public sealed class MultimodalRequestParser(IOptions<AiAskMultimodalOptions> opt
                 section,
                 disposition!,
                 fieldName!,
-                allowedTypes,
+                _allowedMediaTypes,
                 attachments,
                 question,
                 totalBytes,
@@ -208,10 +208,11 @@ public sealed class MultimodalRequestParser(IOptions<AiAskMultimodalOptions> opt
             }
 
             using var reader = new StreamReader(section.Body);
-            // Bound the read to MaxQuestionLength + 1 so we can detect overflow without
-            // buffering an arbitrarily large text part. AiAskRequestValidator enforces
-            // the same cap on the JSON endpoint via FluentValidation; multipart bypasses
-            // the validator, so the parser owns this rule.
+            // Bound the read to MaxQuestionLength + 1 chars: the +1 slot is the
+            // overflow sentinel — if it ever gets filled, the question is too long.
+            // AiAskRequestValidator enforces the same cap on the JSON endpoint via
+            // FluentValidation; multipart bypasses the validator, so the parser
+            // owns this rule.
             var buffer = new char[MaxQuestionLength + 1];
             var totalRead = 0;
             while (totalRead < buffer.Length)
@@ -222,10 +223,7 @@ public sealed class MultimodalRequestParser(IOptions<AiAskMultimodalOptions> opt
                 if (n == 0) break;
                 totalRead += n;
             }
-            if (totalRead > MaxQuestionLength
-                || (totalRead == buffer.Length
-                    && await reader.ReadAsync(new char[1].AsMemory(0, 1), cancellationToken)
-                        .ConfigureAwait(false) > 0))
+            if (totalRead > MaxQuestionLength)
             {
                 return new SectionOutcome(
                     MultimodalRequestParseResult.Failure(
@@ -235,7 +233,7 @@ public sealed class MultimodalRequestParser(IOptions<AiAskMultimodalOptions> opt
                     question,
                     totalBytes);
             }
-            var read = new string(buffer, 0, Math.Min(totalRead, MaxQuestionLength));
+            var read = new string(buffer, 0, totalRead);
             return new SectionOutcome(null, read, totalBytes);
         }
 
