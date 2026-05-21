@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Net;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Azure.Functions.Worker;
@@ -403,32 +404,44 @@ public sealed class MultimodalRequestParser(IOptions<AiAskMultimodalOptions> opt
         // the entire over-budget payload into memory. Each ReadAsync call is clamped
         // to the remaining budget (plus the +1 sentinel) so we cannot overshoot the
         // cap by more than one byte, regardless of CopyBufferSize.
-        using var buffer = new MemoryStream();
-        var rented = new byte[CopyBufferSize];
-        long copied = 0;
-        while (true)
+        // Pre-size MemoryStream to (hardCap, capped at int.MaxValue) to avoid the
+        // doubling/copy churn the default-capacity ctor produces on multi-MiB
+        // payloads. Rent the copy buffer from the shared pool — must be returned
+        // in a finally so abnormal exits don't leak capacity to the pool.
+        var initialCapacity = (int)Math.Min(hardCap, int.MaxValue);
+        using var buffer = new MemoryStream(initialCapacity);
+        var rented = ArrayPool<byte>.Shared.Rent(CopyBufferSize);
+        try
         {
-            // Remaining = (hardCap - copied) bytes still in-budget, plus 1 sentinel
-            // byte we are willing to read past the cap to detect overflow.
-            var remaining = hardCap - copied + 1;
-            if (remaining <= 0) break;
-            var toRead = (int)Math.Min(CopyBufferSize, remaining);
-            var read = await source.ReadAsync(rented.AsMemory(0, toRead), cancellationToken).ConfigureAwait(false);
-            if (read == 0) break;
-
-            copied += read;
-            if (copied > perAttachmentLimit)
+            long copied = 0;
+            while (true)
             {
-                return new CaptureResult(ReadOutcome.AttachmentTooLarge, null);
-            }
-            if (copied > hardCap)
-            {
-                return new CaptureResult(ReadOutcome.TotalTooLarge, null);
+                // Remaining = (hardCap - copied) bytes still in-budget, plus 1 sentinel
+                // byte we are willing to read past the cap to detect overflow.
+                var remaining = hardCap - copied + 1;
+                if (remaining <= 0) break;
+                var toRead = (int)Math.Min(CopyBufferSize, remaining);
+                var read = await source.ReadAsync(rented.AsMemory(0, toRead), cancellationToken).ConfigureAwait(false);
+                if (read == 0) break;
+
+                copied += read;
+                if (copied > perAttachmentLimit)
+                {
+                    return new CaptureResult(ReadOutcome.AttachmentTooLarge, null);
+                }
+                if (copied > hardCap)
+                {
+                    return new CaptureResult(ReadOutcome.TotalTooLarge, null);
+                }
+
+                await buffer.WriteAsync(rented.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
             }
 
-            await buffer.WriteAsync(rented.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
+            return new CaptureResult(ReadOutcome.Ok, buffer.ToArray());
         }
-
-        return new CaptureResult(ReadOutcome.Ok, buffer.ToArray());
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(rented);
+        }
     }
 }

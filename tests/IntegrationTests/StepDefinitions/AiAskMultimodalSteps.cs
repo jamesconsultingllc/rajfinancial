@@ -70,7 +70,7 @@ public class AiAskMultimodalSteps
     [When(@"I send a multimodal Ask request with question ""(.*)"" and no attachments")]
     public async Task WhenISendAMultimodalAskWithQuestionAndNoAttachments(string question)
     {
-        using var content = new MultipartFormDataContent();
+        var content = new MultipartFormDataContent();
         content.Add(new StringContent(question), "question");
         await SendMultimodalAsync(content);
     }
@@ -78,7 +78,7 @@ public class AiAskMultimodalSteps
     [When(@"I send a multimodal Ask request with question ""(.*)"" and an attachment of type ""(.*)"" with (\d+) bytes")]
     public async Task WhenISendAMultimodalAskWithSingleAttachment(string question, string mediaType, int bytes)
     {
-        using var content = new MultipartFormDataContent();
+        var content = new MultipartFormDataContent();
         content.Add(new StringContent(question), "question");
         content.Add(BuildBinaryPart(new byte[bytes], mediaType), "attachment", "test.bin");
         await SendMultimodalAsync(content);
@@ -87,7 +87,7 @@ public class AiAskMultimodalSteps
     [When(@"I send a multimodal Ask request with question ""(.*)"" and (\d+) small ""(.*)"" attachments")]
     public async Task WhenISendAMultimodalAskWithManySmallAttachments(string question, int count, string mediaType)
     {
-        using var content = new MultipartFormDataContent();
+        var content = new MultipartFormDataContent();
         content.Add(new StringContent(question), "question");
         for (var i = 0; i < count; i++)
         {
@@ -103,7 +103,7 @@ public class AiAskMultimodalSteps
     [When(@"I send a multimodal Ask request with no question and no attachments")]
     public async Task WhenISendAMultimodalAskWithNoQuestionAndNoAttachments()
     {
-        using var content = new MultipartFormDataContent();
+        var content = new MultipartFormDataContent();
         await SendMultimodalAsync(content);
     }
 
@@ -158,6 +158,10 @@ public class AiAskMultimodalSteps
 
     private async Task SendMultimodalAsync(HttpContent content)
     {
+        // Ownership note: HttpRequestMessage.Dispose() disposes its Content, so
+        // we deliberately do NOT wrap callers' MultipartFormDataContent in an
+        // outer `using` — that would double-dispose. The `using` on the request
+        // below is the single owner.
         using var request = new HttpRequestMessage(HttpMethod.Post, MultimodalAskPath)
         {
             Content = content
