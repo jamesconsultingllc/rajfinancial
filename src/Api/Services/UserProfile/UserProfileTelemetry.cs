@@ -34,8 +34,9 @@ internal static class UserProfileTelemetry
     internal const string ActivityUpdateProfile = "UserProfile.UpdateProfile";
 
     // Tag keys
-    // (Cross-cutting tags `user.id` and `user.tenant_id` are owned by
-    // TelemetryEnrichmentMiddleware — do not declare or set them here.)
+    // (Cross-cutting tags `user.id` and `user.tenant_id` are applied to every
+    // domain span automatically by CrossCuttingActivityEnricher (an
+    // ActivityListener) — do not declare or set them here.)
 
     // Metric instrument names
     private const string METRIC_ENSURE_DURATION = "userprofile.ensure.duration.ms";

@@ -9,13 +9,13 @@ namespace RajFinancial.Architecture.Tests;
 ///
 /// <list type="bullet">
 ///   <item>Cross-cutting tags (<c>user.id</c>, <c>user.tenant_id</c>, <c>user.role</c>,
-///         <c>http.method</c>, <c>http.route</c>, <c>route.template</c>) are owned by
-///         <c>CrossCuttingActivityEnricher</c> (an <c>ActivityListener</c>) which reads
-///         <c>AmbientRequestContext</c> populated by middleware. No other file under
-///         <c>src/Api/</c> may declare a constant with one of these literal values, nor
-///         pass these literals to <c>SetTag</c>.</item>
-///   <item>The only allow-listed sites are the enricher (which declares the tag names)
-///         and middleware that retro-tags activities via the enricher's helper.</item>
+///         <c>route.template</c>) are owned by <c>CrossCuttingActivityEnricher</c>
+///         (an <c>ActivityListener</c>) which reads <c>AmbientRequestContext</c>
+///         populated by middleware. No other file under <c>src/Api/</c> may declare
+///         a constant with one of these literal values, pass these literals to
+///         <c>SetTag</c>, or pass the enricher's tag-name constants to <c>SetTag</c>.</item>
+///   <item>The only allow-listed site is the enricher itself (which declares and
+///         applies the tag names).</item>
 /// </list>
 /// </summary>
 public class TelemetryInvariantsTests
@@ -25,9 +25,21 @@ public class TelemetryInvariantsTests
         "user.id",
         "user.tenant_id",
         "user.role",
-        "http.method",
-        "http.route",
         "route.template",
+    ];
+
+    // Identifier names of the cross-cutting tag constants exported from
+    // CrossCuttingActivityEnricher. Any SetTag call whose first argument
+    // resolves to one of these (e.g.,
+    // `SetTag(CrossCuttingActivityEnricher.TagUserId, ...)`) must be flagged
+    // in the same way as a direct string literal — both forms violate the
+    // listener-ownership contract.
+    private static readonly string[] ForbiddenEnricherTagConstNames =
+    [
+        "TagUserId",
+        "TagUserTenantId",
+        "TagUserRole",
+        "TagRouteTemplate",
     ];
 
     // Files under src/Api/ that are legitimately allowed to mention the
@@ -59,6 +71,20 @@ public class TelemetryInvariantsTests
                 if (Regex.IsMatch(content, $@"SetTag\(\s*""{Regex.Escape(tag)}"""))
                 {
                     violations.Add($"{rel}: SetTag uses forbidden literal \"{tag}\"");
+                }
+            }
+
+            // 2. Indirect reference through the enricher's tag constants
+            //    (e.g., `SetTag(CrossCuttingActivityEnricher.TagUserId, ...)`).
+            //    Catches the bypass where a caller imports the enricher's
+            //    public/internal constant instead of the bare string literal.
+            foreach (var name in ForbiddenEnricherTagConstNames)
+            {
+                if (Regex.IsMatch(
+                    content,
+                    $@"SetTag\(\s*(?:[A-Za-z_][\w]*\.)*{Regex.Escape(name)}\b"))
+                {
+                    violations.Add($"{rel}: SetTag passes CrossCuttingActivityEnricher.{name} (use ambient context instead)");
                 }
             }
         }
@@ -96,8 +122,8 @@ public class TelemetryInvariantsTests
         }
 
         violations.Should().BeEmpty(
-            "Cross-cutting tag values (user.id, user.tenant_id, user.role, http.method, " +
-            "http.route, route.template) must only be declared in CrossCuttingActivityEnricher. " +
+            "Cross-cutting tag values (user.id, user.tenant_id, user.role, route.template) " +
+            "must only be declared in CrossCuttingActivityEnricher. " +
             "Declaring them anywhere else invites duplicate tagging. Violations:\n" +
             string.Join("\n", violations));
     }

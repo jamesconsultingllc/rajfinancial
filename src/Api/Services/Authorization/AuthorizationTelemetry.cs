@@ -21,8 +21,10 @@ internal static class AuthorizationTelemetry
 
     // Tag keys — activity tags and metric tags share these so a typo/drift can't
     // split a dimension in Azure Monitor (e.g., `authz.tier` vs `authz_tier`).
-    // Note: cross-cutting tags (`user.id`, `user.tenant_id`, `user.role`) are owned
-    // by TelemetryEnrichmentMiddleware and must not be set here.
+    // Note: cross-cutting tags (`user.id`, `user.tenant_id`, `user.role`) are
+    // applied to every domain span automatically by CrossCuttingActivityEnricher
+    // (an ActivityListener that reads AmbientRequestContext populated by
+    // middleware) — do not declare or set them here.
     private const string TAG_RESOURCE_TYPE = "resource.type";
     private const string TAG_RESOURCE_OWNER_ID = "resource.owner.id";
     private const string TAG_AUTHZ_REQUIRED_LEVEL = "authz.required_level";
