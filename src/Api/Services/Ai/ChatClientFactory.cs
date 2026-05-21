@@ -99,6 +99,8 @@ internal sealed partial class ChatClientFactory : IChatClientFactory, IDisposabl
 
     public IChatClient GetClient() => GetClient(_options.DefaultProvider, AiCapabilityProfile.Chat);
 
+    public IChatClient GetClient(AiCapabilityProfile profile) => GetClient(_options.DefaultProvider, profile);
+
     public IChatClient GetClient(AiProviderId providerId) => GetClient(providerId, AiCapabilityProfile.Chat);
 
     public IChatClient GetClient(AiProviderId providerId, AiCapabilityProfile profile)

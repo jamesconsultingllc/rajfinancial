@@ -1,0 +1,401 @@
+using System.Net;
+using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.Azure.Functions.Worker;
+using Microsoft.Azure.Functions.Worker.Http;
+using Microsoft.Extensions.Options;
+using Microsoft.Net.Http.Headers;
+using RajFinancial.Api.Middleware;
+using RajFinancial.Api.Services.Ai.Ask;
+using RajFinancial.Api.Services.Ai.Safety;
+using RajFinancial.Shared.Contracts.Ai;
+
+namespace RajFinancial.Api.Functions.Ai;
+
+/// <summary>
+/// Outcome of <see cref="MultimodalRequestParser.ParseAsync"/>. Either a fully validated
+/// <see cref="AiMultimodalAskRequest"/> or a typed failure carrying the precise
+/// <see cref="HttpStatusCode"/> + <see cref="AiSafetyErrorCodes"/> code the function
+/// should surface to the caller. (AB#688)
+/// </summary>
+public sealed record MultimodalRequestParseResult
+{
+    public AiMultimodalAskRequest? Request { get; init; }
+
+    public HttpStatusCode? FailureStatus { get; init; }
+
+    public string? FailureCode { get; init; }
+
+    public string? FailureMessage { get; init; }
+
+    public bool IsSuccess => Request is not null;
+
+    public static MultimodalRequestParseResult Success(AiMultimodalAskRequest request) =>
+        new() { Request = request };
+
+    public static MultimodalRequestParseResult Failure(
+        HttpStatusCode status,
+        string code,
+        string message) =>
+        new() { FailureStatus = status, FailureCode = code, FailureMessage = message };
+}
+
+/// <summary>
+/// Parses a <c>multipart/form-data</c> request into a validated
+/// <see cref="AiMultimodalAskRequest"/>. Enforces the configured MIME allow-list,
+/// per-attachment + total byte limits, and per-request attachment-count limit. (AB#688)
+/// </summary>
+/// <remarks>
+/// <para>
+/// Streaming-aware: the per-attachment limit is enforced incrementally so an oversize
+/// attachment is rejected without buffering the entire payload, and the total-bytes
+/// limit short-circuits as soon as it is exceeded.
+/// </para>
+/// <para>
+/// Form-part name conventions: <c>question</c> for the text part (required, exactly
+/// one), <c>attachment</c> for each binary part (zero or more, ordered).
+/// </para>
+/// </remarks>
+public sealed class MultimodalRequestParser(IOptions<AiAskMultimodalOptions> options)
+{
+    internal const string QuestionFieldName = "question";
+    internal const string AttachmentFieldName = "attachment";
+
+    private const int CopyBufferSize = 81920;
+
+    /// <summary>
+    /// Mirrors <c>AiAskRequestValidator.MaxQuestionLength</c>. Multipart bypasses
+    /// FluentValidation, so the parser enforces the same 2000-character cap.
+    /// </summary>
+    internal const int MaxQuestionLength = 2000;
+
+    private readonly AiAskMultimodalOptions _options = options.Value;
+
+    public async Task<MultimodalRequestParseResult> ParseAsync(
+        HttpRequestData request,
+        FunctionContext context,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(context);
+
+        if (!TryGetBoundary(request, out var boundary))
+        {
+            return MultimodalRequestParseResult.Failure(
+                HttpStatusCode.BadRequest,
+                AiSafetyErrorCodes.AskMultimodalMalformedRequest,
+                "Request must be 'multipart/form-data' with a non-empty boundary parameter.");
+        }
+
+        // ContentNegotiationMiddleware drains the HTTP body into FunctionContext.Items
+        // before this function runs (multipart bodies arrive as raw bytes). request.Body
+        // is therefore an already-consumed stream by this point — read from the bytes
+        // captured by the middleware instead.
+        var bodyBytes = context.Items.TryGetValue(FunctionContextKeys.RequestBodyBytes, out var raw)
+            && raw is byte[] arr
+                ? arr
+                : Array.Empty<byte>();
+
+        if (bodyBytes.Length == 0)
+        {
+            return MultimodalRequestParseResult.Failure(
+                HttpStatusCode.BadRequest,
+                AiSafetyErrorCodes.AskMultimodalMalformedRequest,
+                "Multipart body was empty or could not be read.");
+        }
+
+        using var bodyStream = new MemoryStream(bodyBytes, writable: false);
+
+        var allowedTypes = BuildAllowedSet(_options.AllowedMediaTypes);
+        var reader = new MultipartReader(boundary, bodyStream);
+        string? question = null;
+        var attachments = new List<AiMultimodalAttachment>();
+        long totalBytes = 0;
+
+        MultipartSection? section;
+        while ((section = await reader.ReadNextSectionAsync(cancellationToken).ConfigureAwait(false)) is not null)
+        {
+            if (!TryReadFormData(section, out var disposition, out var fieldName))
+            {
+                continue;
+            }
+
+            var sectionResult = await HandleSectionAsync(
+                section,
+                disposition!,
+                fieldName!,
+                allowedTypes,
+                attachments,
+                question,
+                totalBytes,
+                cancellationToken).ConfigureAwait(false);
+
+            if (sectionResult.Failure is { } fail) return fail;
+            question = sectionResult.QuestionAfter;
+            totalBytes = sectionResult.TotalBytesAfter;
+        }
+
+        if (string.IsNullOrWhiteSpace(question))
+        {
+            return MultimodalRequestParseResult.Failure(
+                HttpStatusCode.BadRequest,
+                AiSafetyErrorCodes.AskQuestionRequired,
+                "The 'question' form part is required and must be non-empty.");
+        }
+
+        return MultimodalRequestParseResult.Success(new AiMultimodalAskRequest
+        {
+            Question = question.Trim(),
+            Attachments = attachments,
+        });
+    }
+
+    private readonly record struct SectionOutcome(
+        MultimodalRequestParseResult? Failure,
+        string? QuestionAfter,
+        long TotalBytesAfter);
+
+    private static bool TryReadFormData(
+        MultipartSection section,
+        out ContentDispositionHeaderValue? disposition,
+        out string? fieldName)
+    {
+        disposition = null;
+        fieldName = null;
+
+        if (!ContentDispositionHeaderValue.TryParse(section.ContentDisposition, out var parsed)
+            || parsed is null
+            || !parsed.DispositionType.Equals("form-data", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        disposition = parsed;
+        fieldName = HeaderUtilities.RemoveQuotes(parsed.Name).ToString();
+        return true;
+    }
+
+    private async Task<SectionOutcome> HandleSectionAsync(
+        MultipartSection section,
+        ContentDispositionHeaderValue disposition,
+        string fieldName,
+        HashSet<string> allowedTypes,
+        List<AiMultimodalAttachment> attachments,
+        string? question,
+        long totalBytes,
+        CancellationToken cancellationToken)
+    {
+        if (string.Equals(fieldName, QuestionFieldName, StringComparison.OrdinalIgnoreCase))
+        {
+            if (question is not null)
+            {
+                return new SectionOutcome(
+                    MultimodalRequestParseResult.Failure(
+                        HttpStatusCode.BadRequest,
+                        AiSafetyErrorCodes.AskMultimodalMalformedRequest,
+                        "Multiple 'question' parts are not allowed."),
+                    question,
+                    totalBytes);
+            }
+
+            using var reader = new StreamReader(section.Body);
+            // Bound the read to MaxQuestionLength + 1 so we can detect overflow without
+            // buffering an arbitrarily large text part. AiAskRequestValidator enforces
+            // the same cap on the JSON endpoint via FluentValidation; multipart bypasses
+            // the validator, so the parser owns this rule.
+            var buffer = new char[MaxQuestionLength + 1];
+            var totalRead = 0;
+            while (totalRead < buffer.Length)
+            {
+                var n = await reader.ReadAsync(
+                    buffer.AsMemory(totalRead, buffer.Length - totalRead), cancellationToken)
+                    .ConfigureAwait(false);
+                if (n == 0) break;
+                totalRead += n;
+            }
+            if (totalRead > MaxQuestionLength
+                || (totalRead == buffer.Length
+                    && await reader.ReadAsync(new char[1].AsMemory(0, 1), cancellationToken)
+                        .ConfigureAwait(false) > 0))
+            {
+                return new SectionOutcome(
+                    MultimodalRequestParseResult.Failure(
+                        HttpStatusCode.BadRequest,
+                        AiSafetyErrorCodes.AskQuestionTooLong,
+                        $"Question must be {MaxQuestionLength} characters or fewer."),
+                    question,
+                    totalBytes);
+            }
+            var read = new string(buffer, 0, Math.Min(totalRead, MaxQuestionLength));
+            return new SectionOutcome(null, read, totalBytes);
+        }
+
+        if (!string.Equals(fieldName, AttachmentFieldName, StringComparison.OrdinalIgnoreCase))
+        {
+            return new SectionOutcome(null, question, totalBytes);
+        }
+
+        return await HandleAttachmentSectionAsync(
+            section, disposition, allowedTypes, attachments, question, totalBytes, cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    private async Task<SectionOutcome> HandleAttachmentSectionAsync(
+        MultipartSection section,
+        ContentDispositionHeaderValue disposition,
+        HashSet<string> allowedTypes,
+        List<AiMultimodalAttachment> attachments,
+        string? question,
+        long totalBytes,
+        CancellationToken cancellationToken)
+    {
+        if (attachments.Count >= _options.MaxAttachmentCount)
+        {
+            return new SectionOutcome(
+                MultimodalRequestParseResult.Failure(
+                    HttpStatusCode.RequestEntityTooLarge,
+                    AiSafetyErrorCodes.AskAttachmentLimitExceeded,
+                    $"At most {_options.MaxAttachmentCount} attachments are allowed per request."),
+                question, totalBytes);
+        }
+
+        var mediaType = NormalizeMediaType(section.ContentType);
+        if (mediaType is null || !allowedTypes.Contains(mediaType))
+        {
+            return new SectionOutcome(
+                MultimodalRequestParseResult.Failure(
+                    HttpStatusCode.UnsupportedMediaType,
+                    AiSafetyErrorCodes.AskAttachmentUnsupportedMediaType,
+                    $"Attachment media type '{section.ContentType ?? "(missing)"}' is not in the allow-list."),
+                question, totalBytes);
+        }
+
+        var capture = await ReadBoundedAsync(
+            section.Body,
+            _options.MaxAttachmentBytes,
+            _options.MaxTotalBytes - totalBytes,
+            cancellationToken).ConfigureAwait(false);
+
+        if (capture.Outcome == ReadOutcome.AttachmentTooLarge)
+        {
+            return new SectionOutcome(
+                MultimodalRequestParseResult.Failure(
+                    HttpStatusCode.RequestEntityTooLarge,
+                    AiSafetyErrorCodes.AskAttachmentTooLarge,
+                    $"A single attachment exceeded the limit of {_options.MaxAttachmentBytes} bytes."),
+                question, totalBytes);
+        }
+
+        if (capture.Outcome == ReadOutcome.TotalTooLarge)
+        {
+            return new SectionOutcome(
+                MultimodalRequestParseResult.Failure(
+                    HttpStatusCode.RequestEntityTooLarge,
+                    AiSafetyErrorCodes.AskTotalPayloadTooLarge,
+                    $"Total attachment payload exceeded {_options.MaxTotalBytes} bytes."),
+                question, totalBytes);
+        }
+
+        var bytes = capture.Bytes!.Value;
+        var fn = HeaderUtilities.RemoveQuotes(disposition.FileName).ToString();
+        attachments.Add(new AiMultimodalAttachment(
+            FileName: fn.Length == 0 ? null : fn,
+            MediaType: mediaType,
+            Bytes: bytes));
+        return new SectionOutcome(null, question, totalBytes + bytes.Length);
+    }
+
+    private static bool TryGetBoundary(HttpRequestData request, out string boundary)
+    {
+        boundary = string.Empty;
+        if (!request.Headers.TryGetValues("Content-Type", out var values))
+        {
+            return false;
+        }
+
+        foreach (var value in values)
+        {
+            if (!MediaTypeHeaderValue.TryParse(value, out var mediaType) || mediaType is null)
+            {
+                continue;
+            }
+
+            if (!mediaType.MediaType.Equals("multipart/form-data", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            var raw = HeaderUtilities.RemoveQuotes(mediaType.Boundary).ToString();
+            if (!string.IsNullOrEmpty(raw))
+            {
+                boundary = raw;
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static HashSet<string> BuildAllowedSet(IList<string> configured)
+    {
+        var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var entry in configured)
+        {
+            if (!string.IsNullOrWhiteSpace(entry))
+            {
+                set.Add(entry.Trim());
+            }
+        }
+        return set;
+    }
+
+    private static string? NormalizeMediaType(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return null;
+        }
+        if (!MediaTypeHeaderValue.TryParse(raw, out var parsed) || parsed is null)
+        {
+            return null;
+        }
+        var mt = parsed.MediaType.ToString();
+        return string.IsNullOrEmpty(mt) ? null : mt.ToLowerInvariant();
+    }
+
+    private enum ReadOutcome { Ok, AttachmentTooLarge, TotalTooLarge }
+
+    private readonly record struct CaptureResult(ReadOutcome Outcome, ReadOnlyMemory<byte>? Bytes);
+
+    private static async Task<CaptureResult> ReadBoundedAsync(
+        Stream source,
+        long perAttachmentLimit,
+        long remainingTotalBudget,
+        CancellationToken cancellationToken)
+    {
+        var hardCap = Math.Min(perAttachmentLimit, Math.Max(remainingTotalBudget, 0L));
+        // Read up to hardCap+1 bytes — the +1 lets us detect overflow without loading
+        // the entire over-budget payload into memory.
+        using var buffer = new MemoryStream();
+        var rented = new byte[CopyBufferSize];
+        long copied = 0;
+        while (true)
+        {
+            var read = await source.ReadAsync(rented.AsMemory(0, CopyBufferSize), cancellationToken).ConfigureAwait(false);
+            if (read == 0) break;
+
+            copied += read;
+            if (copied > perAttachmentLimit)
+            {
+                return new CaptureResult(ReadOutcome.AttachmentTooLarge, null);
+            }
+            if (copied > hardCap)
+            {
+                return new CaptureResult(ReadOutcome.TotalTooLarge, null);
+            }
+
+            await buffer.WriteAsync(rented.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
+        }
+
+        return new CaptureResult(ReadOutcome.Ok, buffer.ToArray());
+    }
+}

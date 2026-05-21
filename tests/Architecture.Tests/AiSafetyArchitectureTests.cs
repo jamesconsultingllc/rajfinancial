@@ -123,6 +123,12 @@ public class AiSafetyArchitectureTests
         // attacker-controlled (both names come from the registered tool set).
         "ExpectedPreviewToolName",
         "ActualPreviewToolName",
+        // AB#688 multimodal Ask: counts (no bodies); ErrorCode is from a closed
+        // enum (AiSafetyErrorCodes.AskAttachment* / AskMultimodalMalformedRequest);
+        // StatusCode is the integer HTTP code emitted to the caller.
+        "AttachmentCount",
+        "ErrorCode",
+        "StatusCode",
     };
 
     // Strip {{ and }} escape sequences (literal braces in LoggerMessage

@@ -1,0 +1,163 @@
+using System.Diagnostics;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using Microsoft.Extensions.AI;
+using Microsoft.Extensions.Logging;
+using RajFinancial.Api.Services.Ai.Abstractions;
+using RajFinancial.Api.Services.Ai.Safety;
+using RajFinancial.Shared.Contracts.Ai;
+
+namespace RajFinancial.Api.Services.Ai.Ask;
+
+/// <summary>
+/// Default <see cref="IAiMultimodalAskService"/>. Mirrors <see cref="AiAskService"/>'s
+/// system-prompt + citation-validating pipeline contract, but builds a
+/// multipart <see cref="ChatMessage"/> (text + image/PDF parts) and routes through the
+/// capability profile chosen by <see cref="AttachmentVisionRoutingPredicate"/>. (AB#688)
+/// </summary>
+/// <remarks>
+/// <para><b>No bypass.</b> This service MUST NOT set
+/// <see cref="AiSafetyErrorCodes.BypassCitationValidationKey"/>.</para>
+/// </remarks>
+internal sealed partial class AiMultimodalAskService(
+    IChatClientFactory chatClientFactory,
+    AttachmentVisionRoutingPredicate routingPredicate,
+    ILogger<AiMultimodalAskService> logger) : IAiMultimodalAskService
+{
+    private static readonly Regex CodeFenceRegex = new(
+        @"^\s*```(?:json)?\s*\r?\n?([\s\S]*?)\r?\n?```\s*$",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    private static readonly JsonSerializerOptions DeserializeOptions = new(JsonSerializerDefaults.Web);
+
+    private const string SystemPrompt = """
+        You are a financial-planning assistant for RAJ Financial. The user may attach
+        images (screenshots, charts, photos of statements) and PDF documents. Read the
+        attachments and use them as primary evidence for any numeric assertions in the
+        answer.
+
+        Respond with EXACTLY one JSON object matching this schema and NOTHING ELSE:
+        {
+          "answer": "<natural-language answer text>",
+          "question": "<the user's question, echoed verbatim>",
+          "citations": [
+            { "sourceId": "<id>", "sourceLabel": "<human label>", "value": <number>, "currencyCode": "<ISO 4217 or null>", "unit": "<unit or null>" }
+          ]
+        }
+
+        Rules:
+        - Return ONLY the JSON object. No prose before or after. No markdown fences. No commentary.
+        - Every numeric value mentioned in the answer text MUST appear as a citation entry's `value`.
+        - When citing a number that appears in an attachment, set `sourceLabel` to a short description of where it was read from (e.g., "Attached statement, line 4").
+        - Use digit form for all numerics, e.g. `12000`, not `twelve thousand`.
+        - If you have no data to cite, return `"citations": []` and keep the answer purely qualitative (no numbers).
+        - Use ISO 4217 codes for `currencyCode` when the value is monetary (e.g., "USD"); otherwise omit or set null.
+        """;
+
+    public async Task<AiAnsweredQuestion> AskAsync(
+        AiMultimodalAskRequest request,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        var profile = routingPredicate.Decide(request.Attachments);
+        var client = chatClientFactory.GetClient(profile);
+
+        var userContents = new List<AIContent>(capacity: 1 + request.Attachments.Count)
+        {
+            new TextContent(request.Question),
+        };
+        foreach (var attachment in request.Attachments)
+        {
+            userContents.Add(new DataContent(attachment.Bytes, attachment.MediaType));
+        }
+
+        var messages = new List<ChatMessage>
+        {
+            new(ChatRole.System, SystemPrompt),
+            new(ChatRole.User, userContents),
+        };
+
+        var activity = Activity.Current;
+        activity?.SetTag(AiAskMultimodalTelemetry.TagCapabilityProfile, profile.ToString());
+        activity?.SetTag(AiAskMultimodalTelemetry.TagAttachmentCount, request.Attachments.Count);
+        activity?.SetTag(AiAskMultimodalTelemetry.TagAttachmentKinds, ClassifyKinds(request.Attachments));
+
+        var response = await client.GetResponseAsync(messages, new ChatOptions(), cancellationToken)
+            .ConfigureAwait(false);
+
+        AiAskMultimodalTelemetry.Requests.Add(
+            1,
+            new KeyValuePair<string, object?>(
+                AiAskMultimodalTelemetry.TagOutcome, AiAskMultimodalTelemetry.OutcomeSuccess),
+            new KeyValuePair<string, object?>(
+                AiAskMultimodalTelemetry.TagCapabilityProfile, profile.ToString()),
+            new KeyValuePair<string, object?>(
+                AiAskMultimodalTelemetry.TagAttachmentCount, request.Attachments.Count),
+            new KeyValuePair<string, object?>(
+                AiAskMultimodalTelemetry.TagAttachmentKinds, ClassifyKinds(request.Attachments)));
+
+        var text = response.Text;
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            LogEmptyResponseAfterValidation();
+            throw new AiSafetyInvariantViolationException(
+                AiSafetyErrorCodes.CitationValidationFailed,
+                "AI provider returned an empty response after citation validation.");
+        }
+
+        return Deserialize(text);
+    }
+
+    internal static string ClassifyKinds(IReadOnlyCollection<AiMultimodalAttachment> attachments)
+    {
+        var hasImage = false;
+        var hasPdf = false;
+        foreach (var a in attachments)
+        {
+            if (a.MediaType.StartsWith("image/", StringComparison.OrdinalIgnoreCase)) hasImage = true;
+            else if (a.MediaType.Equals("application/pdf", StringComparison.OrdinalIgnoreCase)) hasPdf = true;
+        }
+        return (hasImage, hasPdf) switch
+        {
+            (true, true) => "image+pdf",
+            (true, false) => "image",
+            (false, true) => "pdf",
+            _ => "none",
+        };
+    }
+
+    private AiAnsweredQuestion Deserialize(string text)
+    {
+        var match = CodeFenceRegex.Match(text);
+        var payload = match.Success ? match.Groups[1].Value : text;
+
+        try
+        {
+            var parsed = JsonSerializer.Deserialize<AiAnsweredQuestion>(payload, DeserializeOptions);
+            if (parsed is null)
+            {
+                LogPostValidationDeserializeFailed("null_payload");
+                throw new AiSafetyInvariantViolationException(
+                    AiSafetyErrorCodes.CitationValidationFailed,
+                    "AI response deserialized to null after citation validation.");
+            }
+            return parsed;
+        }
+        catch (JsonException ex)
+        {
+            LogPostValidationDeserializeFailed(ex.GetType().FullName ?? "JsonException");
+            throw new AiSafetyInvariantViolationException(
+                AiSafetyErrorCodes.CitationValidationFailed,
+                "Failed to deserialize AI response after citation validation.");
+        }
+    }
+
+    [LoggerMessage(EventId = 8240, Level = LogLevel.Warning,
+        Message = "AI multimodal ask: provider returned empty text after citation validation passed.")]
+    private partial void LogEmptyResponseAfterValidation();
+
+    [LoggerMessage(EventId = 8241, Level = LogLevel.Warning,
+        Message = "AI multimodal ask: post-validation deserialization failed (errorType={ErrorType}).")]
+    private partial void LogPostValidationDeserializeFailed(string errorType);
+}
