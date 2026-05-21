@@ -16,7 +16,7 @@ namespace RajFinancial.Api.Functions.Ai;
 /// <see cref="HttpStatusCode"/> + <see cref="AiSafetyErrorCodes"/> code the function
 /// should surface to the caller. (AB#688)
 /// </summary>
-public sealed record MultimodalRequestParseResult
+internal sealed record MultimodalRequestParseResult
 {
     public AiMultimodalAskRequest? Request { get; init; }
 
@@ -80,7 +80,7 @@ public sealed class MultimodalRequestParser(IOptions<AiAskMultimodalOptions> opt
     private readonly AiAskMultimodalOptions _options = options.Value;
     private readonly HashSet<string> _allowedMediaTypes = BuildAllowedSet(options.Value.AllowedMediaTypes);
 
-    public async Task<MultimodalRequestParseResult> ParseAsync(
+    internal async Task<MultimodalRequestParseResult> ParseAsync(
         HttpRequestData request,
         FunctionContext context,
         CancellationToken cancellationToken)

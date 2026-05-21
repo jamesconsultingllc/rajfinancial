@@ -91,11 +91,14 @@ public partial class AiAskMultimodalFunction(
         }
         catch (Exception ex)
         {
-            // Record the terminal-rejected outcome before the exception middleware
-            // turns it into an error response. The success-path counter increment
-            // lives in AiMultimodalAskService and runs only after deserialization;
-            // any exception path (provider failure, citation validation, etc.)
-            // must still be counted so total request volume is accurate.
+            // Record the terminal-rejected outcome before the exception propagates.
+            // The success-path counter increment lives in AiMultimodalAskService and
+            // runs only after deserialization; any exception path (provider failure,
+            // citation validation, cancellation, etc.) must still be counted so
+            // total request volume is accurate. Note ExceptionMiddleware rethrows
+            // OperationCanceledException without writing a response envelope, so
+            // those calls terminate the request without a status code — they are
+            // still tagged AI_ASK_CANCELED here for visibility.
             RecordRejected(ClassifyExceptionCode(ex));
             throw;
         }

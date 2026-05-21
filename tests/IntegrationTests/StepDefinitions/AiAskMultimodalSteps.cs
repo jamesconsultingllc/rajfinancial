@@ -80,7 +80,7 @@ public class AiAskMultimodalSteps
     {
         using var content = new MultipartFormDataContent();
         content.Add(new StringContent(question), "question");
-        content.Add(BuildBinaryPart(new byte[bytes], mediaType, "test.bin"), "attachment", "test.bin");
+        content.Add(BuildBinaryPart(new byte[bytes], mediaType), "attachment", "test.bin");
         await SendMultimodalAsync(content);
     }
 
@@ -92,7 +92,7 @@ public class AiAskMultimodalSteps
         for (var i = 0; i < count; i++)
         {
             content.Add(
-                BuildBinaryPart(new byte[64], mediaType, $"a{i}.bin"),
+                BuildBinaryPart(new byte[64], mediaType),
                 "attachment",
                 $"a{i}.bin");
         }
@@ -144,15 +144,15 @@ public class AiAskMultimodalSteps
     // Helpers
     // =========================================================================
 
-    private static ByteArrayContent BuildBinaryPart(byte[] payload, string mediaType, string fileName)
+    private static ByteArrayContent BuildBinaryPart(byte[] payload, string mediaType)
     {
+        // Content-Disposition (name + fileName) is set by callers via
+        // MultipartFormDataContent.Add(content, name, fileName); explicitly
+        // assigning it here would just be overwritten on Add(). We only set
+        // Content-Type — that's the one header MultipartFormDataContent.Add
+        // does not touch.
         var part = new ByteArrayContent(payload);
         part.Headers.ContentType = MediaTypeHeaderValue.Parse(mediaType);
-        part.Headers.ContentDisposition = new ContentDispositionHeaderValue("form-data")
-        {
-            Name = "\"attachment\"",
-            FileName = $"\"{fileName}\""
-        };
         return part;
     }
 
