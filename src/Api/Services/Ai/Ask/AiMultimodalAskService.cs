@@ -78,7 +78,8 @@ internal sealed partial class AiMultimodalAskService(
             new(ChatRole.User, userContents),
         };
 
-        var activity = Activity.Current;
+        using var activity = AiAskMultimodalTelemetry.ActivitySource.StartActivity(
+            AiAskMultimodalTelemetry.SpanName, ActivityKind.Internal);
         activity?.SetTag(AiAskMultimodalTelemetry.TagCapabilityProfile, profile.ToString());
         activity?.SetTag(AiAskMultimodalTelemetry.TagAttachmentCount, request.Attachments.Count);
         activity?.SetTag(AiAskMultimodalTelemetry.TagAttachmentKinds, ClassifyKinds(request.Attachments));
@@ -86,6 +87,20 @@ internal sealed partial class AiMultimodalAskService(
         var response = await client.GetResponseAsync(messages, new ChatOptions(), cancellationToken)
             .ConfigureAwait(false);
 
+        var text = response.Text;
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            LogEmptyResponseAfterValidation();
+            throw new AiSafetyInvariantViolationException(
+                AiSafetyErrorCodes.CitationValidationFailed,
+                "AI provider returned an empty response after citation validation.");
+        }
+
+        var answer = Deserialize(text);
+
+        // Emit the success counter only after the response has been validated and
+        // deserialized. Empty/malformed provider output throws above and is therefore
+        // surfaced to the caller as a 422 — those should not be counted as success.
         AiAskMultimodalTelemetry.Requests.Add(
             1,
             new KeyValuePair<string, object?>(
@@ -97,16 +112,7 @@ internal sealed partial class AiMultimodalAskService(
             new KeyValuePair<string, object?>(
                 AiAskMultimodalTelemetry.TagAttachmentKinds, ClassifyKinds(request.Attachments)));
 
-        var text = response.Text;
-        if (string.IsNullOrWhiteSpace(text))
-        {
-            LogEmptyResponseAfterValidation();
-            throw new AiSafetyInvariantViolationException(
-                AiSafetyErrorCodes.CitationValidationFailed,
-                "AI provider returned an empty response after citation validation.");
-        }
-
-        return Deserialize(text);
+        return answer;
     }
 
     internal static string ClassifyKinds(IReadOnlyCollection<AiMultimodalAttachment> attachments)
