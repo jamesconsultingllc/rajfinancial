@@ -268,7 +268,7 @@ internal sealed partial class ChatClientFactory : IChatClientFactory, IDisposabl
                 }
                 catch (Exception ex)
                 {
-                    LogProviderClientDisposeFailed(ex, kvp.Key.Item1);
+                    LogProviderClientDisposeFailed(ex, kvp.Key.Item1, kvp.Key.Item2);
                 }
             }
 
