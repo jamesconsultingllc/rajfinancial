@@ -20,7 +20,7 @@ namespace RajFinancial.Api.Services.Ai.Ask;
 /// modalities for the providers we support.
 /// </para>
 /// </remarks>
-public sealed class AttachmentVisionRoutingPredicate
+internal sealed class AttachmentVisionRoutingPredicate
 {
     /// <summary>
     /// Returns the capability profile to use for a multimodal request.

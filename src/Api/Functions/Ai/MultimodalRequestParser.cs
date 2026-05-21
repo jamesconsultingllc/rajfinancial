@@ -73,10 +73,11 @@ public sealed class MultimodalRequestParser(IOptions<AiAskMultimodalOptions> opt
     private const int CopyBufferSize = 81920;
 
     /// <summary>
-    /// Mirrors <c>AiAskRequestValidator.MaxQuestionLength</c>. Multipart bypasses
-    /// FluentValidation, so the parser enforces the same 2000-character cap.
+    /// References <see cref="AiAskLimits.MaxQuestionLength"/> directly so the
+    /// JSON and multipart endpoints can never drift out of sync. Multipart bypasses
+    /// FluentValidation, so the parser enforces the same character cap inline.
     /// </summary>
-    internal const int MaxQuestionLength = 2000;
+    internal const int MaxQuestionLength = AiAskLimits.MaxQuestionLength;
 
     private readonly AiAskMultimodalOptions _options = options.Value;
     private readonly HashSet<string> _allowedMediaTypes = BuildAllowedSet(options.Value.AllowedMediaTypes);
@@ -130,7 +131,7 @@ public sealed class MultimodalRequestParser(IOptions<AiAskMultimodalOptions> opt
         HttpRequestData request,
         FunctionContext context,
         out Stream bodyStream,
-        out IDisposable? leasedStream,
+        out MemoryStream? leasedStream,
         out MultimodalRequestParseResult? failure)
     {
         if (context.Items.TryGetValue(FunctionContextKeys.RequestBodyBytes, out var raw) && raw is byte[] arr)
