@@ -30,10 +30,13 @@ internal static class AiAskMultimodalTelemetry
     internal static readonly Meter Meter = AiToolTelemetry.Meter;
 
     /// <summary>
-    /// Per-request counter. Always tagged with <see cref="TagOutcome"/>.
+    /// Per-request terminal-outcome counter. Always tagged with <see cref="TagOutcome"/>.
     /// Success increments add <see cref="TagCapabilityProfile"/>,
     /// <see cref="TagAttachmentCount"/>, and <see cref="TagAttachmentKinds"/>;
-    /// rejected increments add <see cref="TagErrorCode"/>.
+    /// rejected increments add <see cref="TagErrorCode"/> (covering auth, parser
+    /// rejections, and downstream service failures). Rate-limit rejections (429)
+    /// are emitted by <c>RateLimitingMiddleware</c> via its own counter and are
+    /// intentionally NOT double-counted here.
     /// </summary>
     internal static readonly Counter<long> Requests = Meter.CreateCounter<long>(
         "ai.ask.multimodal.requests.count",

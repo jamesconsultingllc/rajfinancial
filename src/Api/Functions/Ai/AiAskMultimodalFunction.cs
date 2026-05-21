@@ -11,6 +11,7 @@ using RajFinancial.Api.Observability;
 using RajFinancial.Api.Services.Ai.Ask;
 using RajFinancial.Api.Services.Ai.Safety;
 using RajFinancial.Api.Services.RateLimit;
+using RajFinancial.Shared.Contracts.Ai;
 
 namespace RajFinancial.Api.Functions.Ai;
 
@@ -49,6 +50,7 @@ public partial class AiAskMultimodalFunction(
 
         if (!userIdGuid.HasValue)
         {
+            RecordRejected(MiddlewareErrorCodes.AuthRequired);
             LogAskMissingContext();
             return await FunctionHelpers.WriteErrorResponse(req, HttpStatusCode.Unauthorized,
                 MiddlewareErrorCodes.AuthRequired, "Authentication is required");
@@ -59,6 +61,7 @@ public partial class AiAskMultimodalFunction(
         if (!context.HasRole(ClientManagementTelemetry.RoleAdvisor)
             && !context.HasRole(ClientManagementTelemetry.RoleAdministrator))
         {
+            RecordRejected(MiddlewareErrorCodes.AuthForbidden);
             LogAskForbidden(callerSubjectHash);
             return await FunctionHelpers.WriteErrorResponse(req, HttpStatusCode.Forbidden,
                 MiddlewareErrorCodes.AuthForbidden, "Insufficient permissions");
@@ -67,12 +70,7 @@ public partial class AiAskMultimodalFunction(
         var parseResult = await parser.ParseAsync(req, context, context.CancellationToken);
         if (!parseResult.IsSuccess)
         {
-            var rejectedTags = new TagList
-            {
-                { AiAskMultimodalTelemetry.TagOutcome, AiAskMultimodalTelemetry.OutcomeRejected },
-                { AiAskMultimodalTelemetry.TagErrorCode, parseResult.FailureCode! },
-            };
-            AiAskMultimodalTelemetry.Requests.Add(1, rejectedTags);
+            RecordRejected(parseResult.FailureCode!);
             LogAskRejected(callerSubjectHash, parseResult.FailureCode!, (int)parseResult.FailureStatus!.Value);
             return await FunctionHelpers.WriteErrorResponse(
                 req,
@@ -81,7 +79,21 @@ public partial class AiAskMultimodalFunction(
                 parseResult.FailureMessage ?? "Multimodal Ask request was rejected.");
         }
 
-        var answer = await askService.AskAsync(parseResult.Request!, context.CancellationToken);
+        AiAnsweredQuestion answer;
+        try
+        {
+            answer = await askService.AskAsync(parseResult.Request!, context.CancellationToken);
+        }
+        catch (Exception ex)
+        {
+            // Record the terminal-rejected outcome before the exception middleware
+            // turns it into an error response. The success-path counter increment
+            // lives in AiMultimodalAskService and runs only after deserialization;
+            // any exception path (provider failure, citation validation, etc.)
+            // must still be counted so total request volume is accurate.
+            RecordRejected(ClassifyExceptionCode(ex));
+            throw;
+        }
 
         LogAskAnswered(callerSubjectHash, parseResult.Request!.Attachments.Count, answer.Citations.Count);
 
@@ -90,6 +102,22 @@ public partial class AiAskMultimodalFunction(
         await response.WriteStringAsync(
             JsonSerializer.Serialize(answer, FunctionHelpers.JsonOptions));
         return response;
+
+        static void RecordRejected(string errorCode)
+        {
+            var tags = new TagList
+            {
+                { AiAskMultimodalTelemetry.TagOutcome, AiAskMultimodalTelemetry.OutcomeRejected },
+                { AiAskMultimodalTelemetry.TagErrorCode, errorCode },
+            };
+            AiAskMultimodalTelemetry.Requests.Add(1, tags);
+        }
+
+        static string ClassifyExceptionCode(Exception ex) => ex switch
+        {
+            OperationCanceledException => "AI_ASK_CANCELED",
+            _ => "AI_ASK_FAILED",
+        };
     }
 
     [LoggerMessage(EventId = 8220, Level = LogLevel.Warning,
