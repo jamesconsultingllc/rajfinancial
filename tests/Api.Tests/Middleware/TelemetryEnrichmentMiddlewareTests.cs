@@ -67,6 +67,28 @@ public sealed class TelemetryEnrichmentMiddlewareTests
     }
 
     [Fact]
+    public async Task Skips_route_values_for_non_http_triggers()
+    {
+        // Non-HTTP triggers (queue/timer/blob) may expose binding data with
+        // keys that collide with our HTTP route allow-list (`id`, `roleId`,
+        // `userId`), but those values are not route parameters. Tagging
+        // them as `route.id` etc. would mislead dashboards into joining
+        // unrelated message-id values onto HTTP route metrics.
+        var context = new BindingDataFunctionContext(new Dictionary<string, object?>
+        {
+            ["id"] = Guid.NewGuid(),
+            ["userId"] = Guid.NewGuid(),
+        }).WithFunctionDefinition("OnQueueMessage", "queueTrigger");
+
+        using var activity = TestActivitySource.StartActivity("test");
+        var middleware = new TelemetryEnrichmentMiddleware();
+        await middleware.Invoke(context, _ => Task.CompletedTask);
+
+        activity!.GetTagItem("route.id").Should().BeNull();
+        activity.GetTagItem("route.userId").Should().BeNull();
+    }
+
+    [Fact]
     public async Task Tags_allow_listed_route_values_from_binding_data()
     {
         // Real Azure Functions HTTP triggers populate `id` and `roleId` from
@@ -80,7 +102,7 @@ public sealed class TelemetryEnrichmentMiddlewareTests
             ["roleId"] = roleId,
             ["someUnrelatedKey"] = "ignored",
             ["assetId"] = "should-be-ignored",
-        });
+        }).WithFunctionDefinition("GetEntityRole", "httpTrigger");
 
         using var activity = TestActivitySource.StartActivity("test");
         var middleware = new TelemetryEnrichmentMiddleware();

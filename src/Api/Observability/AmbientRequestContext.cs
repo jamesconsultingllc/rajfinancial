@@ -1,5 +1,3 @@
-using System.Collections.ObjectModel;
-
 namespace RajFinancial.Api.Observability;
 
 /// <summary>
@@ -20,7 +18,7 @@ namespace RajFinancial.Api.Observability;
 ///         Use <see cref="Push" /> with a <c>using</c> declaration to install a
 ///         scope-bounded value; on disposal the previous value (typically
 ///         <see langword="null" />) is restored. Scopes can be nested and
-///         augmented via <see cref="Augment" />.
+///         augmented via <see cref="AugmentRoute" />.
 ///     </para>
 /// </remarks>
 internal static class AmbientRequestContext
@@ -88,7 +86,4 @@ internal sealed record AmbientRequestContextValue(
         UserRole: null,
         RouteTemplate: null,
         RouteValues: null);
-
-    internal static readonly IReadOnlyDictionary<string, string> EmptyRouteValues =
-        new ReadOnlyDictionary<string, string>(new Dictionary<string, string>());
 }

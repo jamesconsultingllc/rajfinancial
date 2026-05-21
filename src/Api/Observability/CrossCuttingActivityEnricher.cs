@@ -70,8 +70,12 @@ internal static class CrossCuttingActivityEnricher
     ///     middleware activity).
     /// </summary>
     /// <remarks>
-    ///     Already-set tags are not overwritten. <see cref="Activity.SetTag" />
-    ///     replaces by key, so re-applying the same tag is idempotent and cheap.
+    ///     <see cref="Activity.SetTag" /> replaces the value for an existing
+    ///     key, so re-applying a tag with the same value is idempotent. If
+    ///     an ancestor already had a different value for one of the
+    ///     cross-cutting keys it would be overwritten — but in practice the
+    ///     ambient context is the single source of truth for these keys
+    ///     and no other code path sets them, so re-tagging is cheap and safe.
     /// </remarks>
     internal static void EnrichAlreadyActiveAncestors()
     {

@@ -26,6 +26,16 @@ public class TelemetryInvariantsTests
         "user.tenant_id",
         "user.role",
         "route.template",
+        // Route-value tags applied by CrossCuttingActivityEnricher from the
+        // ambient RouteValues dictionary. The allow-listed binding keys are
+        // declared in TelemetryEnrichmentMiddleware.RouteValueAllowList; the
+        // listener prefixes them with `route.` before tagging. Manual
+        // SetTag("route.id", ...) etc. in Functions/Services bypasses the
+        // ambient pipeline and breaks dashboards that expect a single owner
+        // for these keys.
+        "route.id",
+        "route.roleId",
+        "route.userId",
     ];
 
     // Identifier names of the cross-cutting tag constants exported from
@@ -122,7 +132,8 @@ public class TelemetryInvariantsTests
         }
 
         violations.Should().BeEmpty(
-            "Cross-cutting tag values (user.id, user.tenant_id, user.role, route.template) " +
+            "Cross-cutting tag values (user.id, user.tenant_id, user.role, route.template, " +
+            "route.id, route.roleId, route.userId) " +
             "must only be declared in CrossCuttingActivityEnricher. " +
             "Declaring them anywhere else invites duplicate tagging. Violations:\n" +
             string.Join("\n", violations));

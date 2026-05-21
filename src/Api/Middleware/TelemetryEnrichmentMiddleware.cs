@@ -59,7 +59,14 @@ public sealed class TelemetryEnrichmentMiddleware : IFunctionsWorkerMiddleware
     public async Task Invoke(FunctionContext context, FunctionExecutionDelegate next)
     {
         var routeTemplate = ResolveRouteTemplate(context);
-        var routeValues = ResolveRouteValues(context);
+        // Route values are HTTP-trigger-only: the binding keys we allow-list
+        // (`id`, `roleId`, `userId`) are populated by HTTP route templates
+        // such as `assets/{id}`. Non-HTTP triggers (queue/timer/blob) can
+        // happen to expose binding data with the same key names but those
+        // values are not route parameters and tagging them as `route.id`
+        // etc. would be misleading. `ResolveRouteTemplate` already returns
+        // null for non-HTTP triggers, so we use it as the gate.
+        var routeValues = routeTemplate is null ? null : ResolveRouteValues(context);
 
         using var _ = AmbientRequestContext.AugmentRoute(routeTemplate, routeValues);
         CrossCuttingActivityEnricher.EnrichAlreadyActiveAncestors();
