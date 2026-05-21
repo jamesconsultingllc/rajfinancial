@@ -97,93 +97,14 @@ public sealed class MultimodalRequestParser(IOptions<AiAskMultimodalOptions> opt
                 "Request must be 'multipart/form-data' with a non-empty boundary parameter.");
         }
 
-        // ContentNegotiationMiddleware captures the raw HTTP body into
-        // FunctionContext.Items[RequestBodyBytes] before this function runs (multipart
-        // bodies are sent through as raw bytes). The parser prefers those captured
-        // bytes — they are the single canonical source so size limits, content-type
-        // policy, and rate-limiting all see the same payload. Falls back to reading
-        // request.Body directly if the items entry is missing (so the parser is
-        // still usable in tests/standalone harnesses that bypass the middleware
-        // pipeline). The fallback also enforces the same MaxTotalBytes ceiling
-        // applied to attachment captures further down.
-        Stream bodyStream;
-        IDisposable? leasedStream = null;
-        if (context.Items.TryGetValue(FunctionContextKeys.RequestBodyBytes, out var raw) && raw is byte[] arr)
+        if (!TryResolveBodyStream(request, context, out var bodyStream, out var leasedStream, out var immediateFailure))
         {
-            if (arr.Length == 0)
-            {
-                return MultimodalRequestParseResult.Failure(
-                    HttpStatusCode.BadRequest,
-                    AiSafetyErrorCodes.AskMultimodalMalformedRequest,
-                    "Multipart body was empty or could not be read.");
-            }
-            var ms = new MemoryStream(arr, writable: false);
-            bodyStream = ms;
-            leasedStream = ms;
-        }
-        else
-        {
-            // Fallback: middleware did not capture the body (e.g., a test bypassing
-            // ContentNegotiationMiddleware). Use request.Body directly.
-            bodyStream = request.Body;
-            if (bodyStream.CanSeek)
-            {
-                bodyStream.Position = 0;
-            }
+            return immediateFailure!;
         }
 
         try
         {
-            var reader = new MultipartReader(boundary, bodyStream);
-            string? question = null;
-            var attachments = new List<AiMultimodalAttachment>();
-            long totalBytes = 0;
-
-            MultipartSection? section;
-            while ((section = await reader.ReadNextSectionAsync(cancellationToken).ConfigureAwait(false)) is not null)
-            {
-                if (!TryReadFormData(section, out var disposition, out var fieldName))
-                {
-                    // Fail closed on unparseable sections (missing/invalid Content-Disposition
-                    // or non-form-data) rather than silently dropping client-supplied content.
-                    return MultimodalRequestParseResult.Failure(
-                        HttpStatusCode.BadRequest,
-                        AiSafetyErrorCodes.AskMultimodalMalformedRequest,
-                        "Multipart section was missing a valid form-data Content-Disposition header.");
-                }
-
-                var sectionResult = await HandleSectionAsync(
-                    section,
-                    disposition!,
-                    fieldName!,
-                    _allowedMediaTypes,
-                    attachments,
-                    question,
-                    totalBytes,
-                    cancellationToken).ConfigureAwait(false);
-
-                if (sectionResult.Failure is { } fail) return fail;
-                question = sectionResult.QuestionAfter;
-                totalBytes = sectionResult.TotalBytesAfter;
-            }
-
-            if (string.IsNullOrWhiteSpace(question))
-            {
-                return MultimodalRequestParseResult.Failure(
-                    HttpStatusCode.BadRequest,
-                    AiSafetyErrorCodes.AskQuestionRequired,
-                    "The 'question' form part is required and must be non-empty.");
-            }
-
-            return MultimodalRequestParseResult.Success(new AiMultimodalAskRequest
-            {
-                // Pass the question verbatim (no Trim()). The model's system prompt
-                // requires it echoed exactly, and AiAskRequestValidator (the JSON
-                // sibling endpoint) does not trim either — keeping behavior aligned
-                // across the two endpoints.
-                Question = question,
-                Attachments = attachments,
-            });
+            return await ReadMultipartAsync(bodyStream, boundary, cancellationToken).ConfigureAwait(false);
         }
         finally
         {
@@ -192,6 +113,124 @@ public sealed class MultimodalRequestParser(IOptions<AiAskMultimodalOptions> opt
             // disposed here.
             leasedStream?.Dispose();
         }
+    }
+
+    /// <summary>
+    /// Pick the body stream the parser should read from, preferring the bytes
+    /// captured by <c>ContentNegotiationMiddleware</c>
+    /// (<see cref="FunctionContextKeys.RequestBodyBytes"/>) and falling back
+    /// to <see cref="HttpRequestData.Body"/> when the middleware did not capture
+    /// (e.g., tests bypassing the pipeline). Returns <c>false</c> with a populated
+    /// <paramref name="failure"/> when the captured bytes are present but empty
+    /// (consistent malformed classification). <paramref name="leasedStream"/> is
+    /// non-null only when the parser owns the stream and must dispose it;
+    /// <c>request.Body</c> belongs to the host.
+    /// </summary>
+    private static bool TryResolveBodyStream(
+        HttpRequestData request,
+        FunctionContext context,
+        out Stream bodyStream,
+        out IDisposable? leasedStream,
+        out MultimodalRequestParseResult? failure)
+    {
+        if (context.Items.TryGetValue(FunctionContextKeys.RequestBodyBytes, out var raw) && raw is byte[] arr)
+        {
+            if (arr.Length == 0)
+            {
+                bodyStream = default!;
+                leasedStream = null;
+                failure = MultimodalRequestParseResult.Failure(
+                    HttpStatusCode.BadRequest,
+                    AiSafetyErrorCodes.AskMultimodalMalformedRequest,
+                    "Multipart body was empty or could not be read.");
+                return false;
+            }
+            var ms = new MemoryStream(arr, writable: false);
+            bodyStream = ms;
+            leasedStream = ms;
+            failure = null;
+            return true;
+        }
+
+        var body = request.Body;
+        if (body.CanSeek)
+        {
+            body.Position = 0;
+        }
+        bodyStream = body;
+        leasedStream = null;
+        failure = null;
+        return true;
+    }
+
+    private async Task<MultimodalRequestParseResult> ReadMultipartAsync(
+        Stream bodyStream,
+        string boundary,
+        CancellationToken cancellationToken)
+    {
+        var reader = new MultipartReader(boundary, bodyStream);
+        string? question = null;
+        var attachments = new List<AiMultimodalAttachment>();
+        long totalBytes = 0;
+        var sectionCount = 0;
+
+        MultipartSection? section;
+        while ((section = await reader.ReadNextSectionAsync(cancellationToken).ConfigureAwait(false)) is not null)
+        {
+            sectionCount++;
+            if (!TryReadFormData(section, out var disposition, out var fieldName))
+            {
+                return MultimodalRequestParseResult.Failure(
+                    HttpStatusCode.BadRequest,
+                    AiSafetyErrorCodes.AskMultimodalMalformedRequest,
+                    "Multipart section was missing a valid form-data Content-Disposition header.");
+            }
+
+            var sectionResult = await HandleSectionAsync(
+                section,
+                disposition!,
+                fieldName!,
+                _allowedMediaTypes,
+                attachments,
+                question,
+                totalBytes,
+                cancellationToken).ConfigureAwait(false);
+
+            if (sectionResult.Failure is { } fail) return fail;
+            question = sectionResult.QuestionAfter;
+            totalBytes = sectionResult.TotalBytesAfter;
+        }
+
+        if (sectionCount == 0)
+        {
+            // Empty multipart body (request.Body had no parts to read). Mirrors
+            // the captured-bytes path's MALFORMED classification so empty bodies
+            // are consistently malformed regardless of which path was taken —
+            // never AI_ASK_QUESTION_REQUIRED, which would imply the body parsed
+            // but the 'question' part was missing.
+            return MultimodalRequestParseResult.Failure(
+                HttpStatusCode.BadRequest,
+                AiSafetyErrorCodes.AskMultimodalMalformedRequest,
+                "Multipart body was empty or contained no form-data sections.");
+        }
+
+        if (string.IsNullOrWhiteSpace(question))
+        {
+            return MultimodalRequestParseResult.Failure(
+                HttpStatusCode.BadRequest,
+                AiSafetyErrorCodes.AskQuestionRequired,
+                "The 'question' form part is required and must be non-empty.");
+        }
+
+        return MultimodalRequestParseResult.Success(new AiMultimodalAskRequest
+        {
+            // Pass the question verbatim (no Trim()). The model's system prompt
+            // requires it echoed exactly, and AiAskRequestValidator (the JSON
+            // sibling endpoint) does not trim either — keeping behavior aligned
+            // across the two endpoints.
+            Question = question,
+            Attachments = attachments,
+        });
     }
 
     private readonly record struct SectionOutcome(
