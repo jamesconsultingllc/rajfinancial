@@ -49,7 +49,7 @@ internal sealed partial class AiMultimodalAskService(
         - Return ONLY the JSON object. No prose before or after. No markdown fences. No commentary.
         - Every numeric value mentioned in the answer text MUST appear as a citation entry's `value`.
         - When citing a number that appears in an attachment, set `sourceLabel` to a short description of where it was read from (e.g., "Attached statement, line 4").
-        - Use digit form for all numerics, e.g. `12000`, not `twelve thousand`.
+        - Use digit form for all numerics, e.g. `12000`, not `twelve thousand`. Use K/M/B/T suffixes only when the cited source value is already scaled the same way.
         - If you have no data to cite, return `"citations": []` and keep the answer purely qualitative (no numbers).
         - Use ISO 4217 codes for `currencyCode` when the value is monetary (e.g., "USD"); otherwise omit or set null.
         """;
