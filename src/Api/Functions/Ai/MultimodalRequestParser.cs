@@ -97,10 +97,13 @@ public sealed class MultimodalRequestParser(IOptions<AiAskMultimodalOptions> opt
                 "Request must be 'multipart/form-data' with a non-empty boundary parameter.");
         }
 
-        // ContentNegotiationMiddleware drains the HTTP body into FunctionContext.Items
-        // before this function runs (multipart bodies arrive as raw bytes). request.Body
-        // is therefore an already-consumed stream by this point — read from the bytes
-        // captured by the middleware instead.
+        // ContentNegotiationMiddleware captures the raw HTTP body into
+        // FunctionContext.Items[RequestBodyBytes] before this function runs (multipart
+        // bodies are sent through as raw bytes). The parser prefers those captured
+        // bytes over re-reading request.Body — even when the body stream is seekable
+        // and rewindable, going through the middleware capture is the single canonical
+        // source so size limits, content-type policy, and rate-limiting all see the
+        // same payload.
         var bodyBytes = context.Items.TryGetValue(FunctionContextKeys.RequestBodyBytes, out var raw)
             && raw is byte[] arr
                 ? arr
