@@ -54,7 +54,10 @@ internal static class AuthorizationTelemetry
 
     /// <summary>
     /// Starts the <c>Authorization.CheckAccess</c> activity and tags it with the
-    /// request envelope (user, resource type, owner, required level).
+    /// resource envelope (type, owner, required level). The cross-cutting user
+    /// tags (<c>user.id</c>, <c>user.tenant_id</c>, <c>user.role</c>) are
+    /// applied automatically by <c>CrossCuttingActivityEnricher</c> and must
+    /// not be set here.
     /// </summary>
     internal static Activity? StartCheckAccess(
         string resourceType,

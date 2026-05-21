@@ -60,13 +60,15 @@ public class TelemetryInvariantsTests
     ];
 
     [Fact]
-    public void FunctionsAndServices_ShouldNotSetCrossCuttingTelemetryTags()
+    public void ApiCode_ShouldNotSetCrossCuttingTelemetryTags()
     {
         var apiRoot = GetApiRoot();
         var violations = new List<string>();
 
+        // Scan every C# file under src/Api/ (minus generated/obj/bin) so the
+        // contract really is "no other file under src/Api/ may pass these
+        // literals to SetTag" — not just the three folders we used to scan.
         var filesToScan = EnumerateApiCsFiles(apiRoot)
-            .Where(f => ContainsSegment(f, "Functions") || ContainsSegment(f, "Services") || ContainsSegment(f, "Middleware"))
             .Where(f => !AllowedFileSuffixes.Any(suffix => Normalize(f).EndsWith(suffix, StringComparison.Ordinal)))
             .ToList();
 
@@ -100,8 +102,8 @@ public class TelemetryInvariantsTests
         }
 
         violations.Should().BeEmpty(
-            "Functions, services, and middleware must not set cross-cutting telemetry tags " +
-            "directly — they are applied automatically by CrossCuttingActivityEnricher. Violations:\n" +
+            "No file under src/Api/ (other than CrossCuttingActivityEnricher) may set cross-cutting " +
+            "telemetry tags directly — they are applied automatically by CrossCuttingActivityEnricher. Violations:\n" +
             string.Join("\n", violations));
     }
 
