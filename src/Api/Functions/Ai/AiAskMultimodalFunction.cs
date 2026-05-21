@@ -49,9 +49,14 @@ public partial class AiAskMultimodalFunction(
     {
         var userIdGuid = context.GetUserIdAsGuid();
 
+        // [RequireRole] above causes AuthorizationMiddleware to short-circuit
+        // unauthenticated/unauthorized requests with 401/403 before this function
+        // runs, so these guards are defense-in-depth. We deliberately do NOT
+        // increment the rejected counter here — middleware-rejected requests
+        // never reach this code path in production, and emitting the counter
+        // only from the test-harness path would skew metrics.
         if (!userIdGuid.HasValue)
         {
-            RecordRejected(MiddlewareErrorCodes.AuthRequired);
             LogAskMissingContext();
             return await FunctionHelpers.WriteErrorResponse(req, HttpStatusCode.Unauthorized,
                 MiddlewareErrorCodes.AuthRequired, "Authentication is required");
@@ -62,7 +67,6 @@ public partial class AiAskMultimodalFunction(
         if (!context.HasRole(ClientManagementTelemetry.RoleAdvisor)
             && !context.HasRole(ClientManagementTelemetry.RoleAdministrator))
         {
-            RecordRejected(MiddlewareErrorCodes.AuthForbidden);
             LogAskForbidden(callerSubjectHash);
             return await FunctionHelpers.WriteErrorResponse(req, HttpStatusCode.Forbidden,
                 MiddlewareErrorCodes.AuthForbidden, "Insufficient permissions");
