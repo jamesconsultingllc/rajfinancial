@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using RajFinancial.Api.Functions.Ai;
 using RajFinancial.Api.Services.Ai;
 using RajFinancial.Api.Services.Ai.Abstractions;
 using RajFinancial.Api.Services.Ai.Ask;
@@ -39,6 +40,16 @@ internal static class ApplicationServicesRegistration
 
         // B2 PR-A3.5: AI ask endpoint slice (closes AB#654, AB#661).
         services.AddScoped<IAiAskService, AiAskService>();
+
+        // AB#688: multimodal AI ask endpoint (image/PDF attachments routed to vision deployment).
+        services.AddOptions<AiAskMultimodalOptions>()
+            .Bind(configuration.GetSection(AiAskMultimodalOptions.SectionName))
+            .ValidateOnStart();
+        services.AddSingleton<Microsoft.Extensions.Options.IValidateOptions<AiAskMultimodalOptions>,
+            AiAskMultimodalOptionsValidator>();
+        services.AddSingleton<AttachmentVisionRoutingPredicate>();
+        services.AddSingleton<MultimodalRequestParser>();
+        services.AddScoped<IAiMultimodalAskService, AiMultimodalAskService>();
 
         // B1: rate-limit subsystem (AI/tool endpoints).
         services.AddRajFinancialRateLimit(configuration);

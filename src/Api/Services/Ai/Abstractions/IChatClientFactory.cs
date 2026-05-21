@@ -93,4 +93,20 @@ public interface IChatClientFactory
     /// provider has no <see cref="AiProviderOptions.VisionModel"/> configured.
     /// </exception>
     IChatClient GetClient(AiProviderId providerId, AiCapabilityProfile profile);
+
+    /// <summary>
+    /// Returns a chat client for the application's default provider
+    /// (<see cref="AiOptions.DefaultProvider"/>) at the given capability profile.
+    /// </summary>
+    /// <param name="profile">
+    /// The capability profile. See <see cref="GetClient(AiProviderId, AiCapabilityProfile)"/>
+    /// for resolution semantics.
+    /// </param>
+    /// <returns>A configured <see cref="IChatClient"/> ready for use.</returns>
+    /// <exception cref="InvalidOperationException">
+    /// The default provider is missing or incomplete; or <paramref name="profile"/> is
+    /// <see cref="AiCapabilityProfile.Vision"/> and the default provider has no
+    /// <see cref="AiProviderOptions.VisionModel"/> configured.
+    /// </exception>
+    IChatClient GetClient(AiCapabilityProfile profile);
 }

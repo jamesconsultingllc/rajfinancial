@@ -1,4 +1,5 @@
 using FluentValidation;
+using RajFinancial.Api.Services.Ai.Ask;
 using RajFinancial.Shared.Contracts.Ai;
 
 namespace RajFinancial.Api.Validators;
@@ -22,7 +23,7 @@ namespace RajFinancial.Api.Validators;
 public sealed class AiAskRequestValidator : AbstractValidator<AiAskRequest>
 {
     /// <summary>Maximum allowed question length, in characters.</summary>
-    public const int MaxQuestionLength = 2000;
+    public const int MaxQuestionLength = AiAskLimits.MaxQuestionLength;
 
     public AiAskRequestValidator()
     {

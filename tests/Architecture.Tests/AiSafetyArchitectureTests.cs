@@ -123,6 +123,16 @@ public class AiSafetyArchitectureTests
         // attacker-controlled (both names come from the registered tool set).
         "ExpectedPreviewToolName",
         "ActualPreviewToolName",
+        // AB#688 multimodal Ask: counts (no bodies). ErrorCode is the stable
+        // response-envelope code emitted by ExceptionMiddleware /
+        // AiAskMultimodalFunction (closed set: AiSafetyErrorCodes.AskAttachment*
+        // / AskMultimodalMalformedRequest, MiddlewareErrorCodes.*, plus the
+        // function-local AI_ASK_CANCELED tag for OperationCanceledException —
+        // never attacker-controlled). StatusCode is the integer HTTP code
+        // emitted to the caller.
+        "AttachmentCount",
+        "ErrorCode",
+        "StatusCode",
     };
 
     // Strip {{ and }} escape sequences (literal braces in LoggerMessage

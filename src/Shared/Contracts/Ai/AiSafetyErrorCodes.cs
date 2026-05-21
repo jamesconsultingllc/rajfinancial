@@ -68,4 +68,36 @@ public static class AiSafetyErrorCodes
 
     /// <summary>The /api/ai/ask question exceeded the maximum allowed length (PR-A3.5).</summary>
     public const string AskQuestionTooLong = "AI_ASK_QUESTION_TOO_LONG";
+
+    /// <summary>
+    /// A multimodal Ask attachment used a media type that is not in the configured
+    /// allow-list. Maps to HTTP 415. (AB#688)
+    /// </summary>
+    public const string AskAttachmentUnsupportedMediaType = "AI_ASK_ATTACHMENT_UNSUPPORTED_MEDIA_TYPE";
+
+    /// <summary>
+    /// A single multimodal Ask attachment exceeded the per-attachment byte limit. Maps to
+    /// HTTP 413. (AB#688)
+    /// </summary>
+    public const string AskAttachmentTooLarge = "AI_ASK_ATTACHMENT_TOO_LARGE";
+
+    /// <summary>
+    /// The multimodal Ask request as a whole exceeded the total-payload byte limit. Maps
+    /// to HTTP 413. (AB#688)
+    /// </summary>
+    public const string AskTotalPayloadTooLarge = "AI_ASK_TOTAL_PAYLOAD_TOO_LARGE";
+
+    /// <summary>
+    /// The multimodal Ask request supplied more attachments than the configured maximum.
+    /// Maps to HTTP 413. (AB#688)
+    /// </summary>
+    public const string AskAttachmentLimitExceeded = "AI_ASK_ATTACHMENT_LIMIT_EXCEEDED";
+
+    /// <summary>
+    /// The multimodal Ask request was not a parseable <c>multipart/form-data</c> body
+    /// (missing/invalid Content-Type boundary, empty body, duplicate <c>question</c>
+    /// parts). A missing <c>question</c> part instead returns
+    /// <see cref="AskQuestionRequired"/>. Maps to HTTP 400. (AB#688)
+    /// </summary>
+    public const string AskMultimodalMalformedRequest = "AI_ASK_MULTIMODAL_MALFORMED_REQUEST";
 }
