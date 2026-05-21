@@ -460,7 +460,14 @@ public sealed class MultimodalRequestParser(IOptions<AiAskMultimodalOptions> opt
         }
         finally
         {
-            ArrayPool<byte>.Shared.Return(rented);
+            // clearArray: true zeroes the rented buffer before returning it to
+            // the pool. Attachment bytes are user-supplied and may contain PII
+            // (financial documents, identity images, etc.); pooled buffers are
+            // reused process-wide, and without clearing the next tenant of the
+            // same buffer slot would observe leftover plaintext until they
+            // overwrite it. Cost is one memset per attachment, negligible vs.
+            // the I/O.
+            ArrayPool<byte>.Shared.Return(rented, clearArray: true);
         }
     }
 }
