@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using System.Text.Json;
 using Microsoft.Azure.Functions.Worker;
@@ -66,12 +67,12 @@ public partial class AiAskMultimodalFunction(
         var parseResult = await parser.ParseAsync(req, context, context.CancellationToken);
         if (!parseResult.IsSuccess)
         {
-            AiAskMultimodalTelemetry.Requests.Add(
-                1,
-                new KeyValuePair<string, object?>(
-                    AiAskMultimodalTelemetry.TagOutcome, AiAskMultimodalTelemetry.OutcomeRejected),
-                new KeyValuePair<string, object?>(
-                    AiAskMultimodalTelemetry.TagErrorCode, parseResult.FailureCode!));
+            var rejectedTags = new TagList
+            {
+                { AiAskMultimodalTelemetry.TagOutcome, AiAskMultimodalTelemetry.OutcomeRejected },
+                { AiAskMultimodalTelemetry.TagErrorCode, parseResult.FailureCode! },
+            };
+            AiAskMultimodalTelemetry.Requests.Add(1, rejectedTags);
             LogAskRejected(callerSubjectHash, parseResult.FailureCode!, (int)parseResult.FailureStatus!.Value);
             return await FunctionHelpers.WriteErrorResponse(
                 req,

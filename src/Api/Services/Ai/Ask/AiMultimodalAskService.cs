@@ -105,16 +105,14 @@ internal sealed partial class AiMultimodalAskService(
         // Emit the success counter only after the response has been validated and
         // deserialized. Empty/malformed provider output throws above and is therefore
         // surfaced to the caller as a 422 — those should not be counted as success.
-        AiAskMultimodalTelemetry.Requests.Add(
-            1,
-            new KeyValuePair<string, object?>(
-                AiAskMultimodalTelemetry.TagOutcome, AiAskMultimodalTelemetry.OutcomeSuccess),
-            new KeyValuePair<string, object?>(
-                AiAskMultimodalTelemetry.TagCapabilityProfile, profileTag),
-            new KeyValuePair<string, object?>(
-                AiAskMultimodalTelemetry.TagAttachmentCount, attachmentCount),
-            new KeyValuePair<string, object?>(
-                AiAskMultimodalTelemetry.TagAttachmentKinds, kinds));
+        var successTags = new TagList
+        {
+            { AiAskMultimodalTelemetry.TagOutcome, AiAskMultimodalTelemetry.OutcomeSuccess },
+            { AiAskMultimodalTelemetry.TagCapabilityProfile, profileTag },
+            { AiAskMultimodalTelemetry.TagAttachmentCount, attachmentCount },
+            { AiAskMultimodalTelemetry.TagAttachmentKinds, kinds },
+        };
+        AiAskMultimodalTelemetry.Requests.Add(1, successTags);
 
         return answer;
     }

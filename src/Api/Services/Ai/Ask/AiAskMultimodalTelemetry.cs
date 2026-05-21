@@ -30,11 +30,12 @@ internal static class AiAskMultimodalTelemetry
     internal static readonly Meter Meter = AiToolTelemetry.Meter;
 
     /// <summary>
-    /// Per-request counter. Tagged with <see cref="TagOutcome"/> on every increment;
-    /// success increments add <see cref="TagCapabilityProfile"/>, <see cref="TagAttachmentCount"/>,
-    /// and <see cref="TagAttachmentKinds"/>; rejected increments add <see cref="TagErrorCode"/>.
+    /// Per-request counter. Always tagged with <see cref="TagOutcome"/>.
+    /// Success increments add <see cref="TagCapabilityProfile"/>,
+    /// <see cref="TagAttachmentCount"/>, and <see cref="TagAttachmentKinds"/>;
+    /// rejected increments add <see cref="TagErrorCode"/>.
     /// </summary>
     internal static readonly Counter<long> Requests = Meter.CreateCounter<long>(
         "ai.ask.multimodal.requests.count",
-        description: "Multimodal Ask requests grouped by capability profile, attachment kinds, and outcome.");
+        description: "Multimodal Ask requests. Always tagged with outcome; success adds capability_profile/attachment.count/attachment.kinds, rejected adds error_code.");
 }
