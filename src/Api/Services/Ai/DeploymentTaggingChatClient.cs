@@ -40,9 +40,8 @@ internal sealed class DeploymentTaggingChatClient : DelegatingChatClient
     private readonly string _deployment;
 
     public DeploymentTaggingChatClient(IChatClient innerClient, string deployment)
-        : base(innerClient)
+        : base(innerClient ?? throw new ArgumentNullException(nameof(innerClient)))
     {
-        ArgumentNullException.ThrowIfNull(innerClient);
         ArgumentException.ThrowIfNullOrWhiteSpace(deployment);
         _deployment = deployment;
     }
