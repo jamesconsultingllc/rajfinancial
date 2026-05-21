@@ -22,8 +22,6 @@ internal static class AuthTelemetry
     internal const string EndpointTag = "endpoint";
     internal const string ReasonTag = "reason";
     internal const string SourceTag = "source";
-    internal const string HttpRouteTag = "http.route";
-    internal const string HttpMethodTag = "http.method";
     internal const string AuthOutcomeTag = "auth.outcome";
     internal const string AuthRolesCountTag = "auth.roles.count";
 

@@ -5,6 +5,7 @@ using Microsoft.Azure.Functions.Worker.Middleware;
 using Microsoft.Extensions.Logging;
 using RajFinancial.Api.Observability;
 using RajFinancial.Api.Services.Auth;
+using RajFinancial.Api.Services.UserProfile;
 
 namespace RajFinancial.Api.Middleware;
 
@@ -65,15 +66,27 @@ public partial class AuthenticationMiddleware(
 
         var (principal, failureReason) = await GetClaimsPrincipalAsync(context);
 
+        IDisposable? ambientScope = null;
         if (principal?.Identity?.IsAuthenticated == true && PopulateAuthenticatedContext(context, principal))
         {
-            var userId = context.Items.TryGetValue(FunctionContextKeys.UserId, out var uid)
-                ? uid as string
-                : null;
             activity?.SetTag("auth.authenticated", true);
-            if (!string.IsNullOrEmpty(userId))
-                activity?.SetTag("user.id", userId);
             AuthTelemetry.RecordSuccess(new TagList { { AuthTelemetry.SourceTag, AuthTelemetry.OutcomeMiddlewareSource } });
+
+            // Populate ambient request context so CrossCuttingActivityEnricher can
+            // tag every domain activity (RajFinancial.* sources) with user.id /
+            // user.tenant_id / user.role automatically. Then retro-tag activities
+            // that started before now (the function-invocation root and this
+            // Auth.Authenticate activity).
+            var ambient = new AmbientRequestContextValue(
+                UserId: context.GetUserIdAsGuid(),
+                TenantId: context.GetTenantId(),
+                UserRole: context.GetUserRoles() is { Count: > 0 } roles
+                    ? roles.MapHighestPriority().ToString()
+                    : null,
+                RouteTemplate: null,
+                RouteValues: null);
+            ambientScope = AmbientRequestContext.Push(ambient);
+            CrossCuttingActivityEnricher.EnrichAlreadyActiveAncestors();
         }
         else
         {
@@ -89,7 +102,14 @@ public partial class AuthenticationMiddleware(
             AuthTelemetry.RecordFailure(new TagList { { AuthTelemetry.ReasonTag, effectiveReason } });
         }
 
-        await next(context);
+        try
+        {
+            await next(context);
+        }
+        finally
+        {
+            ambientScope?.Dispose();
+        }
     }
 
     private bool PopulateAuthenticatedContext(FunctionContext context, ClaimsPrincipal principal)

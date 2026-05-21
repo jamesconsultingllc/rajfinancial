@@ -65,8 +65,6 @@ public partial class AuthFunctions(
         FunctionContext context)
     {
         using var activity = AuthTelemetry.StartActivity(AuthTelemetry.ActivityGetMe);
-        activity?.SetTag(AuthTelemetry.HttpMethodTag, req.Method);
-        activity?.SetTag(AuthTelemetry.HttpRouteTag, AuthTelemetry.RouteAuthMe);
 
         var userIdGuid = context.GetUserIdAsGuid();
 
@@ -78,8 +76,6 @@ public partial class AuthFunctions(
             return await FunctionHelpers.WriteErrorResponse(req, HttpStatusCode.Unauthorized,
                 MiddlewareErrorCodes.AuthRequired, "Authentication is required");
         }
-
-        activity?.SetTag("user.id", userIdGuid.Value.ToString());
 
         var email = context.GetUserEmail() ?? string.Empty;
         var displayName = context.GetUserName();
@@ -141,8 +137,6 @@ public partial class AuthFunctions(
         FunctionContext context)
     {
         using var activity = AuthTelemetry.StartActivity(AuthTelemetry.ActivityGetRoles);
-        activity?.SetTag(AuthTelemetry.HttpMethodTag, req.Method);
-        activity?.SetTag(AuthTelemetry.HttpRouteTag, AuthTelemetry.RouteAuthRoles);
 
         var userIdGuid = context.GetUserIdAsGuid();
 
@@ -154,8 +148,6 @@ public partial class AuthFunctions(
             return await FunctionHelpers.WriteErrorResponse(req, HttpStatusCode.Unauthorized,
                 MiddlewareErrorCodes.AuthRequired, "Authentication is required");
         }
-
-        activity?.SetTag("user.id", userIdGuid.Value.ToString());
 
         var roles = context.GetUserRoles();
         var isAdministrator = context.IsAdministrator();

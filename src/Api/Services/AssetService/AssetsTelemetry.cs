@@ -46,7 +46,6 @@ internal static class AssetsTelemetry
     internal const string ActivityDeleteService = "Assets.Delete.Service";
 
     // Tag keys
-    internal const string TagUserId = "user.id";
     internal const string TagOwnerUserId = "owner.user.id";
     internal const string TagAssetId = "asset.id";
     internal const string TagAssetType = "asset.type";

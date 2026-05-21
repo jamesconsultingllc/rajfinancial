@@ -23,7 +23,6 @@ internal static class ClientManagementTelemetry
     private const string SelfAssignmentBlockedInstrument = "clientmanagement.self_assignment.blocked.count";
 
     // Tag keys.
-    internal const string UserIdTag = "user.id";
     internal const string UserIsAdminTag = "user.is_admin";
     internal const string GrantIdTag = "grant.id";
     internal const string GrantTypeTag = "grant.type";

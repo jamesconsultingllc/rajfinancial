@@ -76,7 +76,6 @@ public partial class AssetFunctions(
         var includeDisposed = ParseBool(req, "includeDisposed");
 
         using var activity = AssetsTelemetry.ActivitySource.StartActivity(AssetsTelemetry.ActivityGetList);
-        activity?.SetTag(AssetsTelemetry.TagUserId, userId);
         if (filterType.HasValue)
             activity?.SetTag(AssetsTelemetry.TagAssetType, filterType.Value.ToString());
 
@@ -134,7 +133,6 @@ public partial class AssetFunctions(
             throw new ValidationException($"Invalid asset ID format: '{id}'");
 
         using var activity = AssetsTelemetry.ActivitySource.StartActivity(AssetsTelemetry.ActivityGetById);
-        activity?.SetTag(AssetsTelemetry.TagUserId, userId);
         activity?.SetTag(AssetsTelemetry.TagAssetId, assetId);
 
         try
@@ -186,7 +184,6 @@ public partial class AssetFunctions(
         var request = await context.GetValidatedBodyAsync<CreateAssetRequest>();
 
         using var activity = AssetsTelemetry.ActivitySource.StartActivity(AssetsTelemetry.ActivityCreate);
-        activity?.SetTag(AssetsTelemetry.TagUserId, userId);
         activity?.SetTag(AssetsTelemetry.TagOwnerUserId, userId);
         activity?.SetTag(AssetsTelemetry.TagAssetType, request.Type.ToString());
 
@@ -245,7 +242,6 @@ public partial class AssetFunctions(
         var request = await context.GetValidatedBodyAsync<UpdateAssetRequest>();
 
         using var activity = AssetsTelemetry.ActivitySource.StartActivity(AssetsTelemetry.ActivityUpdate);
-        activity?.SetTag(AssetsTelemetry.TagUserId, userId);
         activity?.SetTag(AssetsTelemetry.TagAssetId, assetId);
         activity?.SetTag(AssetsTelemetry.TagAssetType, request.Type.ToString());
 
@@ -298,7 +294,6 @@ public partial class AssetFunctions(
             throw new ValidationException($"Invalid asset ID format: '{id}'");
 
         using var activity = AssetsTelemetry.ActivitySource.StartActivity(AssetsTelemetry.ActivityDelete);
-        activity?.SetTag(AssetsTelemetry.TagUserId, userId);
         activity?.SetTag(AssetsTelemetry.TagAssetId, assetId);
 
         try

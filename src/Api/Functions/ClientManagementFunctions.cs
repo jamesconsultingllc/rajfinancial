@@ -90,7 +90,6 @@ public partial class ClientManagementFunctions(
                 MiddlewareErrorCodes.AuthRequired, "Authentication is required");
         }
 
-        activity?.SetTag(ClientManagementTelemetry.UserIdTag, userIdGuid.Value.ToString());
 
         // Defense-in-depth: [RequireRole] on the class is enforced by
         // AuthorizationMiddleware in production, but middleware is bypassed
@@ -169,7 +168,6 @@ public partial class ClientManagementFunctions(
                 MiddlewareErrorCodes.AuthRequired, "Authentication is required");
         }
 
-        activity?.SetTag(ClientManagementTelemetry.UserIdTag, userIdGuid.Value.ToString());
 
         // Defense-in-depth: [RequireRole] on the class is enforced by
         // AuthorizationMiddleware in production, but middleware is bypassed
@@ -245,7 +243,6 @@ public partial class ClientManagementFunctions(
                 MiddlewareErrorCodes.AuthRequired, "Authentication is required");
         }
 
-        activity?.SetTag(ClientManagementTelemetry.UserIdTag, userIdGuid.Value.ToString());
 
         // Defense-in-depth: [RequireRole] on the class is enforced by
         // AuthorizationMiddleware in production, but middleware is bypassed

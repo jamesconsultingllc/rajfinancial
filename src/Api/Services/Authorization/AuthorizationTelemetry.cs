@@ -21,7 +21,8 @@ internal static class AuthorizationTelemetry
 
     // Tag keys — activity tags and metric tags share these so a typo/drift can't
     // split a dimension in Azure Monitor (e.g., `authz.tier` vs `authz_tier`).
-    private const string TAG_USER_ID = "user.id";
+    // Note: cross-cutting tags (`user.id`, `user.tenant_id`, `user.role`) are owned
+    // by TelemetryEnrichmentMiddleware and must not be set here.
     private const string TAG_RESOURCE_TYPE = "resource.type";
     private const string TAG_RESOURCE_OWNER_ID = "resource.owner.id";
     private const string TAG_AUTHZ_REQUIRED_LEVEL = "authz.required_level";
@@ -54,7 +55,6 @@ internal static class AuthorizationTelemetry
     /// request envelope (user, resource type, owner, required level).
     /// </summary>
     internal static Activity? StartCheckAccess(
-        Guid requestingUserId,
         string resourceType,
         Guid resourceOwnerId,
         AccessType requiredLevel)
@@ -62,7 +62,6 @@ internal static class AuthorizationTelemetry
         var activity = ActivitySource.StartActivity(ACTIVITY_CHECK_ACCESS);
         if (activity is not null)
         {
-            activity.SetTag(TAG_USER_ID, requestingUserId);
             activity.SetTag(TAG_RESOURCE_TYPE, resourceType);
             activity.SetTag(TAG_RESOURCE_OWNER_ID, resourceOwnerId);
             activity.SetTag(TAG_AUTHZ_REQUIRED_LEVEL, requiredLevel.ToString());

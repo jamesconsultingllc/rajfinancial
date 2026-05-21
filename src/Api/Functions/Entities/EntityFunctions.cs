@@ -55,7 +55,6 @@ public partial class EntityFunctions(
         var ownerUserId = ParseGuid(req, "ownerUserId") ?? userId;
         var filterType = ParseEntityType(req);
 
-        activity?.SetTag(EntityTelemetry.UserIdTag, userId.ToString());
         if (filterType.HasValue)
             activity?.SetTag(EntityTelemetry.EntityTypeTag, filterType.Value.ToString());
 
@@ -91,7 +90,6 @@ public partial class EntityFunctions(
         if (!Guid.TryParse(id, out var entityId))
             throw new ValidationException($"Invalid entity ID format: '{id}'");
 
-        activity?.SetTag(EntityTelemetry.UserIdTag, userId.ToString());
         activity?.SetTag(EntityTelemetry.EntityIdTag, entityId.ToString());
 
         LogFetchingEntityById(entityId, userId);
@@ -123,7 +121,6 @@ public partial class EntityFunctions(
 
         var request = await context.GetValidatedBodyAsync<CreateEntityRequest>();
 
-        activity?.SetTag(EntityTelemetry.UserIdTag, userId.ToString());
         if (request.Type.HasValue)
             activity?.SetTag(EntityTelemetry.EntityTypeTag, request.Type.Value.ToString());
 
@@ -160,7 +157,6 @@ public partial class EntityFunctions(
 
         var request = await context.GetValidatedBodyAsync<UpdateEntityRequest>();
 
-        activity?.SetTag(EntityTelemetry.UserIdTag, userId.ToString());
         activity?.SetTag(EntityTelemetry.EntityIdTag, entityId.ToString());
 
         LogUpdatingEntity(entityId, userId);
@@ -194,7 +190,6 @@ public partial class EntityFunctions(
         if (!Guid.TryParse(id, out var entityId))
             throw new ValidationException($"Invalid entity ID format: '{id}'");
 
-        activity?.SetTag(EntityTelemetry.UserIdTag, userId.ToString());
         activity?.SetTag(EntityTelemetry.EntityIdTag, entityId.ToString());
 
         LogDeletingEntity(entityId, userId);
@@ -224,7 +219,6 @@ public partial class EntityFunctions(
         if (!Guid.TryParse(id, out var entityId))
             throw new ValidationException($"Invalid entity ID format: '{id}'");
 
-        activity?.SetTag(EntityTelemetry.UserIdTag, userId.ToString());
         activity?.SetTag(EntityTelemetry.EntityIdTag, entityId.ToString());
 
         var roles = await entityService.GetRolesAsync(userId, entityId);
@@ -255,7 +249,6 @@ public partial class EntityFunctions(
 
         var request = await context.GetValidatedBodyAsync<CreateEntityRoleRequest>();
 
-        activity?.SetTag(EntityTelemetry.UserIdTag, userId.ToString());
         activity?.SetTag(EntityTelemetry.EntityIdTag, entityId.ToString());
         if (request.RoleType.HasValue)
             activity?.SetTag(EntityTelemetry.EntityRoleTypeTag, request.RoleType.Value.ToString());
@@ -294,7 +287,6 @@ public partial class EntityFunctions(
         if (!Guid.TryParse(roleId, out var roleGuid))
             throw new ValidationException($"Invalid role ID format: '{roleId}'");
 
-        activity?.SetTag(EntityTelemetry.UserIdTag, userId.ToString());
         activity?.SetTag(EntityTelemetry.EntityIdTag, entityId.ToString());
         activity?.SetTag(EntityTelemetry.EntityRoleIdTag, roleGuid.ToString());
 

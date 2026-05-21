@@ -45,7 +45,6 @@ public partial class ClientManagementService(
         CancellationToken cancellationToken = default)
     {
         using var activity = ClientManagementTelemetry.StartActivity(ClientManagementTelemetry.ActivityAssignClientService);
-        activity?.SetTag(ClientManagementTelemetry.UserIdTag, grantorUserId.ToString());
         activity?.SetTag(ClientManagementTelemetry.GrantorUserIdTag, grantorUserId.ToString());
 
         try
@@ -92,7 +91,6 @@ public partial class ClientManagementService(
         CancellationToken cancellationToken = default)
     {
         using var activity = ClientManagementTelemetry.StartActivity(ClientManagementTelemetry.ActivityGetClientsService);
-        activity?.SetTag(ClientManagementTelemetry.UserIdTag, userId.ToString());
         activity?.SetTag(ClientManagementTelemetry.UserIsAdminTag, isAdmin);
 
         try

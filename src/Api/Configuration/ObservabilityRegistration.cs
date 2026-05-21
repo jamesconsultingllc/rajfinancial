@@ -6,6 +6,7 @@ using Microsoft.Extensions.Hosting;
 using NReco.Logging.File;
 using OpenTelemetry.Metrics;
 using OpenTelemetry.Trace;
+using RajFinancial.Api.Observability;
 
 namespace RajFinancial.Api.Configuration;
 
@@ -49,6 +50,10 @@ internal static class ObservabilityRegistration
         IHostEnvironment env,
         IConfiguration configuration)
     {
+        // Register the cross-cutting ActivityListener once, before any
+        // ActivitySource-emitted activity starts. Idempotent.
+        CrossCuttingActivityEnricher.Register();
+
         ConfigureFileLogging(services, env);
         ConfigureOpenTelemetry(services, env, configuration);
         return services;

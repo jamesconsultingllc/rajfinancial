@@ -36,7 +36,6 @@ public partial class EntityService(
         EntityType? filterType = null)
     {
         using var activity = EntityTelemetry.StartActivity(EntityTelemetry.ActivityGetEntitiesService);
-        activity?.SetTag(EntityTelemetry.UserIdTag, requestingUserId.ToString());
         if (filterType.HasValue)
             activity?.SetTag(EntityTelemetry.EntityTypeTag, filterType.Value.ToString());
 
@@ -81,7 +80,6 @@ public partial class EntityService(
     public async Task<EntityDetailDto> GetEntityByIdAsync(Guid requestingUserId, Guid entityId)
     {
         using var activity = EntityTelemetry.StartActivity(EntityTelemetry.ActivityGetEntityByIdService);
-        activity?.SetTag(EntityTelemetry.UserIdTag, requestingUserId.ToString());
         activity?.SetTag(EntityTelemetry.EntityIdTag, entityId.ToString());
 
         try
@@ -129,7 +127,6 @@ public partial class EntityService(
     public async Task<EntityDto> CreateEntityAsync(Guid userId, CreateEntityRequest request)
     {
         using var activity = EntityTelemetry.StartActivity(EntityTelemetry.ActivityCreateEntityService);
-        activity?.SetTag(EntityTelemetry.UserIdTag, userId.ToString());
         if (request.Type.HasValue)
             activity?.SetTag(EntityTelemetry.EntityTypeTag, request.Type.Value.ToString());
 
@@ -253,7 +250,6 @@ public partial class EntityService(
         UpdateEntityRequest request)
     {
         using var activity = EntityTelemetry.StartActivity(EntityTelemetry.ActivityUpdateEntityService);
-        activity?.SetTag(EntityTelemetry.UserIdTag, requestingUserId.ToString());
         activity?.SetTag(EntityTelemetry.EntityIdTag, entityId.ToString());
 
         try
@@ -311,7 +307,6 @@ public partial class EntityService(
     public async Task DeleteEntityAsync(Guid requestingUserId, Guid entityId)
     {
         using var activity = EntityTelemetry.StartActivity(EntityTelemetry.ActivityDeleteEntityService);
-        activity?.SetTag(EntityTelemetry.UserIdTag, requestingUserId.ToString());
         activity?.SetTag(EntityTelemetry.EntityIdTag, entityId.ToString());
 
         try
@@ -357,7 +352,6 @@ public partial class EntityService(
     public async Task<EntityDto> EnsurePersonalEntityAsync(Guid userId)
     {
         using var activity = EntityTelemetry.StartActivity(EntityTelemetry.ActivityEnsurePersonalEntityService);
-        activity?.SetTag(EntityTelemetry.UserIdTag, userId.ToString());
         activity?.SetTag(EntityTelemetry.EntityTypeTag, EntityType.Personal.ToString());
 
         try
@@ -436,7 +430,6 @@ public partial class EntityService(
         CreateEntityRoleRequest request)
     {
         using var activity = EntityTelemetry.StartActivity(EntityTelemetry.ActivityAssignRoleService);
-        activity?.SetTag(EntityTelemetry.UserIdTag, requestingUserId.ToString());
         activity?.SetTag(EntityTelemetry.EntityIdTag, entityId.ToString());
         if (request.RoleType.HasValue)
             activity?.SetTag(EntityTelemetry.EntityRoleTypeTag, request.RoleType.Value.ToString());
@@ -546,7 +539,6 @@ public partial class EntityService(
     public async Task<IReadOnlyList<EntityRoleDto>> GetRolesAsync(Guid requestingUserId, Guid entityId)
     {
         using var activity = EntityTelemetry.StartActivity(EntityTelemetry.ActivityGetRolesService);
-        activity?.SetTag(EntityTelemetry.UserIdTag, requestingUserId.ToString());
         activity?.SetTag(EntityTelemetry.EntityIdTag, entityId.ToString());
 
         try
@@ -591,7 +583,6 @@ public partial class EntityService(
     public async Task RemoveRoleAsync(Guid requestingUserId, Guid entityId, Guid roleId)
     {
         using var activity = EntityTelemetry.StartActivity(EntityTelemetry.ActivityRemoveRoleService);
-        activity?.SetTag(EntityTelemetry.UserIdTag, requestingUserId.ToString());
         activity?.SetTag(EntityTelemetry.EntityIdTag, entityId.ToString());
         activity?.SetTag(EntityTelemetry.EntityRoleIdTag, roleId.ToString());
 
