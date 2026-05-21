@@ -94,8 +94,10 @@ public static class AiSafetyErrorCodes
     public const string AskAttachmentLimitExceeded = "AI_ASK_ATTACHMENT_LIMIT_EXCEEDED";
 
     /// <summary>
-    /// The multimodal Ask request was not a parseable <c>multipart/form-data</c> body, or
-    /// the <c>question</c> form part was missing. Maps to HTTP 400. (AB#688)
+    /// The multimodal Ask request was not a parseable <c>multipart/form-data</c> body
+    /// (missing/invalid Content-Type boundary, empty body, duplicate <c>question</c>
+    /// parts). A missing <c>question</c> part instead returns
+    /// <see cref="AskQuestionRequired"/>. Maps to HTTP 400. (AB#688)
     /// </summary>
     public const string AskMultimodalMalformedRequest = "AI_ASK_MULTIMODAL_MALFORMED_REQUEST";
 }

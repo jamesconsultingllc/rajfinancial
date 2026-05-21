@@ -46,9 +46,19 @@ public sealed record MultimodalRequestParseResult
 /// </summary>
 /// <remarks>
 /// <para>
-/// Streaming-aware: the per-attachment limit is enforced incrementally so an oversize
-/// attachment is rejected without buffering the entire payload, and the total-bytes
-/// limit short-circuits as soon as it is exceeded.
+/// Per-section enforcement: per-attachment + total byte limits and the attachment-count
+/// limit are checked incrementally as <c>MultipartReader</c> walks each section, so an
+/// oversize attachment is rejected without iterating the rest of the body.
+/// </para>
+/// <para>
+/// <b>Buffering note:</b> the upstream <c>ContentNegotiationMiddleware</c> currently
+/// drains the entire HTTP body into <c>FunctionContext.Items[RequestBodyBytes]</c>
+/// before any function runs. As a result, the per-section bounded reads in this
+/// parser are defense-in-depth (preventing buffering past the configured caps in
+/// the parser's own working memory), <i>not</i> the first line of memory protection
+/// against an oversize request — that is the host's request-size limit + the
+/// rate-limit policy. A middleware-level early-reject by <c>Content-Length</c>
+/// would close that gap for every endpoint at once and is tracked as a follow-up.
 /// </para>
 /// <para>
 /// Form-part name conventions: <c>question</c> for the text part (required, exactly

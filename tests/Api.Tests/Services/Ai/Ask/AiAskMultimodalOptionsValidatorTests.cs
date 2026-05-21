@@ -58,7 +58,10 @@ public class AiAskMultimodalOptionsValidatorTests
     [InlineData("image-png")]
     [InlineData("")]
     [InlineData("   ")]
-    public void AllowedMediaTypes_entries_must_be_type_subtype(string entry)
+    [InlineData("image/png; charset=utf-8")]
+    [InlineData("image/*")]
+    [InlineData("*/*")]
+    public void AllowedMediaTypes_entries_must_be_bare_type_subtype(string entry)
     {
         var opts = Defaults();
         opts.AllowedMediaTypes = new List<string> { entry };

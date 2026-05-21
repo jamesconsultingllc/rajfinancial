@@ -58,11 +58,14 @@ internal sealed class AiAskMultimodalOptionsValidator : IValidateOptions<AiAskMu
                     || parsed is null
                     || string.IsNullOrEmpty(parsed.Type.ToString())
                     || string.IsNullOrEmpty(parsed.SubType.ToString())
-                    || parsed.Parameters.Count > 0)
+                    || parsed.Parameters.Count > 0
+                    || parsed.MatchesAllTypes
+                    || parsed.MatchesAllSubTypes)
                 {
                     failures.Add(
                         $"{AiAskMultimodalOptions.SectionName}:AllowedMediaTypes[{i}] " +
-                        $"('{entry}') must be a bare '<type>/<subtype>' media type with no parameters.");
+                        $"('{entry}') must be a bare '<type>/<subtype>' media type with no " +
+                        "parameters and no wildcards (the parser uses exact-match comparison).");
                 }
             }
         }

@@ -1,13 +1,16 @@
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
-using RajFinancial.Api.Configuration;
+using RajFinancial.Api.Services.Ai.Telemetry;
 
 namespace RajFinancial.Api.Services.Ai.Ask;
 
 /// <summary>
-/// Per-request telemetry primitives for <c>POST /api/ai/ask/multimodal</c>. Shares the
-/// AI domain meter/source name (<see cref="ObservabilityDomains.Ai"/>) per AGENTS.md
-/// "Centralized Interceptor Only" rule. (AB#688)
+/// Per-request telemetry primitives for <c>POST /api/ai/ask/multimodal</c>. Re-exposes
+/// (NOT re-declares) <see cref="AiToolTelemetry.ActivitySource"/> and
+/// <see cref="AiToolTelemetry.Meter"/> per the codebase convention — a single
+/// <c>RajFinancial.Api.Ai</c> Meter/Source instance is owned by
+/// <see cref="AiToolTelemetry"/> and aliased here so callers don't import the
+/// Telemetry namespace directly. (AB#688)
 /// </summary>
 internal static class AiAskMultimodalTelemetry
 {
@@ -23,8 +26,8 @@ internal static class AiAskMultimodalTelemetry
 
     internal const string TagErrorCode = "ai.ask.multimodal.error_code";
 
-    internal static readonly ActivitySource ActivitySource = new(ObservabilityDomains.Ai);
-    internal static readonly Meter Meter = new(ObservabilityDomains.Ai);
+    internal static readonly ActivitySource ActivitySource = AiToolTelemetry.ActivitySource;
+    internal static readonly Meter Meter = AiToolTelemetry.Meter;
 
     /// <summary>
     /// Per-request counter. Tagged with <see cref="TagOutcome"/> on every increment;
