@@ -1,26 +1,34 @@
 using System.Diagnostics;
 using Microsoft.Azure.Functions.Worker;
 using Microsoft.Azure.Functions.Worker.Middleware;
-using RajFinancial.Api.Services.UserProfile;
+using RajFinancial.Api.Observability;
 
 namespace RajFinancial.Api.Middleware;
 
 /// <summary>
-///     Tags the current OpenTelemetry <see cref="Activity"/> with the
-///     authenticated user's id, tenant id, role, the function's route template,
-///     and any allow-listed route values extracted from the function trigger
-///     binding data.
+///     Augments the ambient request context (<see cref="AmbientRequestContext" />)
+///     with the function's route template and any allow-listed route values
+///     extracted from the function trigger binding data, then retroactively
+///     tags activities that started before the augmentation
+///     (the function-invocation root and any earlier middleware activities).
 /// </summary>
 /// <remarks>
 ///     <para>
-///         Runs <b>after</b> <see cref="UserProfileProvisioningMiddleware" />
-///         (so the user context is populated by <see cref="AuthenticationMiddleware" />)
-///         and <b>before</b> <see cref="Authorization.AuthorizationMiddleware" />
-///         so authorization-related spans inherit the enriched tags.
+///         User-identity tags (<c>user.id</c>, <c>user.tenant_id</c>,
+///         <c>user.role</c>) are owned by <see cref="AuthenticationMiddleware" />
+///         which populates the ambient context after authentication succeeds.
+///         This middleware adds only the route fields. Together,
+///         <see cref="CrossCuttingActivityEnricher" /> (an
+///         <see cref="System.Diagnostics.ActivityListener" /> registered at
+///         host boot) tags every subsequently-started activity from the
+///         <c>RajFinancial.*</c> source family with all five tags
+///         automatically.
 ///     </para>
 ///     <para>
-///         Tagging is best-effort: missing claims/route values/function metadata
-///         are skipped silently and never block the pipeline.
+///         Runs <b>after</b> <see cref="AuthenticationMiddleware" /> and
+///         <c>UserProfileProvisioningMiddleware</c> and <b>before</b>
+///         <see cref="Authorization.AuthorizationMiddleware" /> so
+///         authorization-related spans inherit the enriched ambient context.
 ///     </para>
 ///     <para>
 ///         The route-value allow-list mirrors the binding keys that Azure
@@ -33,11 +41,6 @@ namespace RajFinancial.Api.Middleware;
 /// </remarks>
 public sealed class TelemetryEnrichmentMiddleware : IFunctionsWorkerMiddleware
 {
-    private const string TagUserId = "user.id";
-    private const string TagUserTenantId = "user.tenant_id";
-    private const string TagUserRole = "user.role";
-    private const string TagRouteTemplate = "route.template";
-
     private const string HttpTriggerBindingType = "httpTrigger";
 
     // Real Azure Functions HTTP triggers in this codebase use these binding
@@ -55,58 +58,27 @@ public sealed class TelemetryEnrichmentMiddleware : IFunctionsWorkerMiddleware
     /// <inheritdoc />
     public async Task Invoke(FunctionContext context, FunctionExecutionDelegate next)
     {
-        var activity = Activity.Current;
-        if (activity is not null)
-        {
-            EnrichActivity(activity, context);
-        }
+        var routeTemplate = ResolveRouteTemplate(context);
+        // Route values are HTTP-trigger-only: the binding keys we allow-list
+        // (`id`, `roleId`, `userId`) are populated by HTTP route templates
+        // such as `assets/{id}`. Non-HTTP triggers (queue/timer/blob) can
+        // happen to expose binding data with the same key names but those
+        // values are not route parameters and tagging them as `route.id`
+        // etc. would be misleading. `ResolveRouteTemplate` already returns
+        // null for non-HTTP triggers, so we use it as the gate.
+        var routeValues = routeTemplate is null ? null : ResolveRouteValues(context);
+
+        using var _ = AmbientRequestContext.AugmentRoute(routeTemplate, routeValues);
+        CrossCuttingActivityEnricher.EnrichAlreadyActiveAncestors();
 
         await next(context);
     }
 
-    private static void EnrichActivity(Activity activity, FunctionContext context)
-    {
-        var userId = context.GetUserIdAsGuid();
-        if (userId is not null)
-        {
-            activity.SetTag(TagUserId, userId.Value.ToString());
-        }
-
-        var tenantId = context.GetTenantId();
-        if (tenantId is not null)
-        {
-            activity.SetTag(TagUserTenantId, tenantId.Value.ToString());
-        }
-
-        var roles = context.GetUserRoles();
-        if (roles.Count > 0)
-        {
-            activity.SetTag(TagUserRole, roles.MapHighestPriority().ToString());
-        }
-
-        TagRouteTemplateIfHttpTrigger(activity, context);
-
-        var bindingContext = SafeGetBindingContext(context);
-        if (bindingContext is not null)
-        {
-            var bindingData = bindingContext.BindingData;
-            foreach (var routeKey in RouteValueAllowList)
-            {
-                if (bindingData.TryGetValue(routeKey, out var value) && value is not null)
-                {
-                    activity.SetTag($"route.{routeKey}", value.ToString());
-                }
-            }
-        }
-    }
-
-    private static void TagRouteTemplateIfHttpTrigger(Activity activity, FunctionContext context)
+    private static string? ResolveRouteTemplate(FunctionContext context)
     {
         var definition = SafeGetFunctionDefinition(context);
         if (definition is null)
-        {
-            return;
-        }
+            return null;
 
         var hasHttpTrigger = false;
         foreach (var binding in definition.InputBindings.Values)
@@ -119,19 +91,32 @@ public sealed class TelemetryEnrichmentMiddleware : IFunctionsWorkerMiddleware
         }
 
         if (!hasHttpTrigger)
-        {
-            return;
-        }
+            return null;
 
         // The Azure Functions worker SDK does not surface the route template
         // string on `BindingMetadata`. The function's name (set via
         // `[Function("GetAssetById")]`) is the next best stable identifier and
         // gives dashboards a 1:1 distinguisher per endpoint.
         var name = definition.Name;
-        if (!string.IsNullOrEmpty(name))
+        return string.IsNullOrEmpty(name) ? null : name;
+    }
+
+    private static IReadOnlyDictionary<string, string>? ResolveRouteValues(FunctionContext context)
+    {
+        var bindingContext = SafeGetBindingContext(context);
+        if (bindingContext is null)
+            return null;
+
+        Dictionary<string, string>? values = null;
+        foreach (var routeKey in RouteValueAllowList)
         {
-            activity.SetTag(TagRouteTemplate, name);
+            if (bindingContext.BindingData.TryGetValue(routeKey, out var value) && value is not null)
+            {
+                values ??= new Dictionary<string, string>(RouteValueAllowList.Length, StringComparer.Ordinal);
+                values[routeKey] = value.ToString() ?? string.Empty;
+            }
         }
+        return values;
     }
 
     private static FunctionDefinition? SafeGetFunctionDefinition(FunctionContext context)

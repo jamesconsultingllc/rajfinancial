@@ -42,6 +42,7 @@ Pattern:
 - Primary constructor injecting `ILogger<T>` and `I<Resource>Service`
 - Decorated with `[RequireRole(...)]` using string role names. The convention is to define them as `internal const string` on the per-feature telemetry class (e.g., `ClientManagementTelemetry.RoleAdvisor` / `RoleAdministrator`) and reference those constants — never reference `AppRoleOptions` (that holds role *GUIDs* for options binding, not names).
 - One method per HTTP verb/route
+- Do not set cross-cutting tags (`user.id`, `user.tenant_id`, `user.role`, `route.template`, `route.<key>`) — `CrossCuttingActivityEnricher` (an `ActivityListener` that reads `AmbientRequestContext` populated by middleware) applies them automatically to every span from `RajFinancial.*` `ActivitySource`s.
 - Extract request body via `FunctionHelpers` middleware — never re-read `HttpRequestData.Body` directly
 - Return typed `HttpResponseData` with appropriate `HttpStatusCode`
 - Use `ObservabilityDomains` and `ObservabilityConstants` for activity/metric names

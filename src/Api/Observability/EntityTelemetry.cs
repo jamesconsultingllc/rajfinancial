@@ -20,7 +20,6 @@ internal static class EntityTelemetry
     private const string EntitiesQueryDurationInstrument = "entities.query.duration.ms";
 
     // Tag keys.
-    internal const string UserIdTag = "user.id";
     internal const string EntityIdTag = "entity.id";
     internal const string EntityTypeTag = "entity.type";
     internal const string EntitySlugTag = "entity.slug";

@@ -69,8 +69,6 @@ public partial class ProfileFunctions(
                 MiddlewareErrorCodes.AuthRequired, "Authentication is required");
         }
 
-        Activity.Current?.SetTag(UserProfileTelemetry.TagUserId, userIdGuid.Value);
-
         var profile = await userProfileService.GetByIdAsync(userIdGuid.Value);
 
         if (profile is null)
@@ -129,8 +127,6 @@ public partial class ProfileFunctions(
             return await FunctionHelpers.WriteErrorResponse(req, HttpStatusCode.Unauthorized,
                 MiddlewareErrorCodes.AuthRequired, "Authentication is required");
         }
-
-        Activity.Current?.SetTag(UserProfileTelemetry.TagUserId, userIdGuid.Value);
 
         var request = await context.GetValidatedBodyAsync<UpdateProfileRequest>();
 

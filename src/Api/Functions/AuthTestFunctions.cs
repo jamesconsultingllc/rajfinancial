@@ -50,15 +50,12 @@ public partial class AuthTestFunctions(
         FunctionContext context)
     {
         using var activity = AuthTelemetry.StartActivity(AuthTelemetry.ActivityStatus);
-        activity?.SetTag(AuthTelemetry.HttpMethodTag, req.Method);
-        activity?.SetTag(AuthTelemetry.HttpRouteTag, AuthTelemetry.RouteAuthStatus);
 
         var userId = context.GetUserId();
         var email = context.GetUserEmail();
         var name = context.GetUserName();
         var roles = context.GetUserRoles();
 
-        activity?.SetTag("user.id", userId);
         AuthTelemetry.RecordSuccess(new TagList { { AuthTelemetry.EndpointTag, AuthTelemetry.RouteAuthStatus } });
         LogAuthStatusAccessed(userId);
 
@@ -92,11 +89,8 @@ public partial class AuthTestFunctions(
         FunctionContext context)
     {
         using var activity = AuthTelemetry.StartActivity(AuthTelemetry.ActivityClient);
-        activity?.SetTag(AuthTelemetry.HttpMethodTag, req.Method);
-        activity?.SetTag(AuthTelemetry.HttpRouteTag, AuthTelemetry.RouteAuthClient);
 
         var userId = context.GetUserId();
-        activity?.SetTag("user.id", userId);
         AuthTelemetry.RecordSuccess(new TagList { { AuthTelemetry.EndpointTag, AuthTelemetry.RouteAuthClient } });
         LogClientEndpointAccessed(userId);
 
@@ -128,11 +122,8 @@ public partial class AuthTestFunctions(
         FunctionContext context)
     {
         using var activity = AuthTelemetry.StartActivity(AuthTelemetry.ActivityAdmin);
-        activity?.SetTag(AuthTelemetry.HttpMethodTag, req.Method);
-        activity?.SetTag(AuthTelemetry.HttpRouteTag, AuthTelemetry.RouteAuthAdmin);
 
         var adminUserId = context.GetUserId();
-        activity?.SetTag("user.id", adminUserId);
         AuthTelemetry.RecordSuccess(new TagList { { AuthTelemetry.EndpointTag, AuthTelemetry.RouteAuthAdmin } });
         LogAdminEndpointAccessed(adminUserId);
 
@@ -164,8 +155,6 @@ public partial class AuthTestFunctions(
         FunctionContext context)
     {
         using var activity = AuthTelemetry.StartActivity(AuthTelemetry.ActivityPublic);
-        activity?.SetTag(AuthTelemetry.HttpMethodTag, req.Method);
-        activity?.SetTag(AuthTelemetry.HttpRouteTag, AuthTelemetry.RouteAuthPublic);
 
         var isAuthenticated = context.IsAuthenticated();
         var userId = isAuthenticated ? context.GetUserId() : null;

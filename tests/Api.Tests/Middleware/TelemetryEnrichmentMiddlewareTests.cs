@@ -4,19 +4,31 @@ using FluentAssertions;
 using Microsoft.Azure.Functions.Worker;
 using Moq;
 using RajFinancial.Api.Middleware;
+using RajFinancial.Api.Observability;
 
 namespace RajFinancial.Api.Tests.Middleware;
 
 /// <summary>
-///     Unit tests for <see cref="TelemetryEnrichmentMiddleware"/>.
+///     Unit tests for <see cref="TelemetryEnrichmentMiddleware"/> against the
+///     ActivityListener-based architecture: the middleware pushes route fields
+///     into <see cref="AmbientRequestContext"/> and retro-tags
+///     <see cref="Activity.Current"/>; <see cref="CrossCuttingActivityEnricher"/>
+///     applies the tags. User-identity tags are owned by
+///     <c>AuthenticationMiddleware</c> and covered by
+///     <c>CrossCuttingActivityEnricherTests</c>.
 /// </summary>
 public sealed class TelemetryEnrichmentMiddlewareTests
 {
-    private static readonly ActivitySource TestActivitySource = new("TelemetryEnrichmentMiddlewareTests");
+    // The production CrossCuttingActivityEnricher listens to the RajFinancial.*
+    // family, so we name our test source accordingly to exercise the real path.
+    private static readonly ActivitySource TestActivitySource = new("RajFinancial.TelemetryEnrichmentTests");
 
     static TelemetryEnrichmentMiddlewareTests()
     {
-        // Ensure ActivitySource samples our test spans regardless of listener configuration.
+        // Register the production enricher (idempotent).
+        CrossCuttingActivityEnricher.Register();
+
+        // Provide a sampling listener so our test source produces real activities.
         ActivitySource.AddActivityListener(new ActivityListener
         {
             ShouldListenTo = source => source.Name == TestActivitySource.Name,
@@ -27,50 +39,53 @@ public sealed class TelemetryEnrichmentMiddlewareTests
     }
 
     [Fact]
-    public async Task Tags_user_id_and_tenant_id_from_function_context()
+    public async Task Tags_route_template_with_function_name_for_http_triggers()
     {
-        var userId = Guid.NewGuid();
-        var tenantId = Guid.NewGuid();
         var context = new BindingDataFunctionContext()
-            .WithAuthentication(userId)
-            .WithTenantId(tenantId);
+            .WithFunctionDefinition("GetAssetById", "httpTrigger");
 
         using var activity = TestActivitySource.StartActivity("test");
-        activity.Should().NotBeNull(because: "the test ActivityListener samples AllData");
+        activity.Should().NotBeNull();
 
         var middleware = new TelemetryEnrichmentMiddleware();
         await middleware.Invoke(context, _ => Task.CompletedTask);
 
-        activity!.GetTagItem("user.id").Should().Be(userId.ToString());
-        activity.GetTagItem("user.tenant_id").Should().Be(tenantId.ToString());
+        activity!.GetTagItem("route.template").Should().Be("GetAssetById");
     }
 
     [Fact]
-    public async Task Tags_user_role_from_function_context_user_roles()
+    public async Task Skips_route_template_for_non_http_triggers()
     {
-        // GetUserRoles + UserRoleMapper.MapHighestPriority maps Administrator > Advisor > Client.
         var context = new BindingDataFunctionContext()
-            .WithAuthentication(Guid.NewGuid())
-            .WithRoles("Client", "Advisor");
+            .WithFunctionDefinition("OnTimerTick", "timerTrigger");
 
         using var activity = TestActivitySource.StartActivity("test");
         var middleware = new TelemetryEnrichmentMiddleware();
         await middleware.Invoke(context, _ => Task.CompletedTask);
 
-        activity!.GetTagItem("user.role").Should().Be("Advisor");
+        activity!.GetTagItem("route.template").Should().BeNull();
     }
 
     [Fact]
-    public async Task Skips_user_role_when_no_roles_are_present()
+    public async Task Skips_route_values_for_non_http_triggers()
     {
-        var context = new BindingDataFunctionContext()
-            .WithAuthentication(Guid.NewGuid());
+        // Non-HTTP triggers (queue/timer/blob) may expose binding data with
+        // keys that collide with our HTTP route allow-list (`id`, `roleId`,
+        // `userId`), but those values are not route parameters. Tagging
+        // them as `route.id` etc. would mislead dashboards into joining
+        // unrelated message-id values onto HTTP route metrics.
+        var context = new BindingDataFunctionContext(new Dictionary<string, object?>
+        {
+            ["id"] = Guid.NewGuid(),
+            ["userId"] = Guid.NewGuid(),
+        }).WithFunctionDefinition("OnQueueMessage", "queueTrigger");
 
         using var activity = TestActivitySource.StartActivity("test");
         var middleware = new TelemetryEnrichmentMiddleware();
         await middleware.Invoke(context, _ => Task.CompletedTask);
 
-        activity!.GetTagItem("user.role").Should().BeNull();
+        activity!.GetTagItem("route.id").Should().BeNull();
+        activity.GetTagItem("route.userId").Should().BeNull();
     }
 
     [Fact]
@@ -87,7 +102,7 @@ public sealed class TelemetryEnrichmentMiddlewareTests
             ["roleId"] = roleId,
             ["someUnrelatedKey"] = "ignored",
             ["assetId"] = "should-be-ignored",
-        });
+        }).WithFunctionDefinition("GetEntityRole", "httpTrigger");
 
         using var activity = TestActivitySource.StartActivity("test");
         var middleware = new TelemetryEnrichmentMiddleware();
@@ -100,41 +115,40 @@ public sealed class TelemetryEnrichmentMiddlewareTests
     }
 
     [Fact]
-    public async Task Tags_route_template_with_function_name_for_http_triggers()
+    public async Task Preserves_user_fields_from_outer_ambient_scope()
     {
+        // AuthenticationMiddleware pushes user fields before TelemetryEnrichmentMiddleware
+        // runs. AugmentRoute must preserve them.
+        var userId = Guid.NewGuid();
+        var outer = new AmbientRequestContextValue(
+            UserId: userId,
+            TenantId: null,
+            UserRole: "Advisor",
+            RouteTemplate: null,
+            RouteValues: null);
+        using var outerScope = AmbientRequestContext.Push(outer);
+
         var context = new BindingDataFunctionContext()
-            .WithAuthentication(Guid.NewGuid())
-            .WithFunctionDefinition("GetAssetById", "httpTrigger");
+            .WithFunctionDefinition("GetThing", "httpTrigger");
 
         using var activity = TestActivitySource.StartActivity("test");
         var middleware = new TelemetryEnrichmentMiddleware();
         await middleware.Invoke(context, _ => Task.CompletedTask);
 
-        activity!.GetTagItem("route.template").Should().Be("GetAssetById");
+        // After Invoke returns, the inner Augment scope has been disposed,
+        // but the tags on the activity persist. Assert on the activity.
+        activity!.GetTagItem("user.id").Should().Be(userId.ToString());
+        activity.GetTagItem("user.role").Should().Be("Advisor");
+        activity.GetTagItem("route.template").Should().Be("GetThing");
     }
 
     [Fact]
-    public async Task Skips_route_template_for_non_http_triggers()
+    public async Task Is_no_op_when_no_active_activity_or_route()
     {
-        var context = new BindingDataFunctionContext()
-            .WithAuthentication(Guid.NewGuid())
-            .WithFunctionDefinition("OnTimerTick", "timerTrigger");
-
-        using var activity = TestActivitySource.StartActivity("test");
-        var middleware = new TelemetryEnrichmentMiddleware();
-        await middleware.Invoke(context, _ => Task.CompletedTask);
-
-        activity!.GetTagItem("route.template").Should().BeNull();
-    }
-
-    [Fact]
-    public async Task Is_no_op_when_Activity_Current_is_null()
-    {
-        // No StartActivity → Activity.Current stays null. The middleware must
-        // simply pass through without tagging.
+        // No StartActivity → Activity.Current null. With no HTTP trigger, no
+        // route values, the middleware must pass through cleanly.
         Activity.Current = null;
-        var context = new BindingDataFunctionContext()
-            .WithAuthentication(Guid.NewGuid());
+        var context = new BindingDataFunctionContext();
 
         var middleware = new TelemetryEnrichmentMiddleware();
         var act = async () => await middleware.Invoke(context, _ => Task.CompletedTask);
@@ -145,7 +159,7 @@ public sealed class TelemetryEnrichmentMiddlewareTests
     [Fact]
     public async Task Calls_next_exactly_once()
     {
-        var context = new BindingDataFunctionContext().WithAuthentication(Guid.NewGuid());
+        var context = new BindingDataFunctionContext();
         var callCount = 0;
 
         using var activity = TestActivitySource.StartActivity("test");
@@ -173,25 +187,6 @@ internal sealed class BindingDataFunctionContext : FunctionContext
     public BindingDataFunctionContext(IReadOnlyDictionary<string, object?>? bindingData = null)
     {
         bindingContext = new TestBindingContext(bindingData ?? new Dictionary<string, object?>());
-    }
-
-    public BindingDataFunctionContext WithAuthentication(Guid userId)
-    {
-        items[FunctionContextKeys.UserIdGuid] = userId;
-        items[FunctionContextKeys.IsAuthenticated] = true;
-        return this;
-    }
-
-    public BindingDataFunctionContext WithTenantId(Guid tenantId)
-    {
-        items[FunctionContextKeys.TenantId] = tenantId;
-        return this;
-    }
-
-    public BindingDataFunctionContext WithRoles(params string[] roles)
-    {
-        items[FunctionContextKeys.UserRoles] = (IReadOnlyList<string>)roles;
-        return this;
     }
 
     public BindingDataFunctionContext WithFunctionDefinition(string name, string triggerType)

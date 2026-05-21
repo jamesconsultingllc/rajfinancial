@@ -39,11 +39,6 @@ public partial class UserProfileService(
         CancellationToken cancellationToken = default)
     {
         using var activity = UserProfileTelemetry.ActivitySource.StartActivity(UserProfileTelemetry.ActivityEnsureProfileExistsService);
-        activity?.SetTag(UserProfileTelemetry.TagUserId, userId);
-        if (tenantId.HasValue)
-        {
-            activity?.SetTag(UserProfileTelemetry.TagUserTenantId, tenantId.Value);
-        }
 
         var stopwatch = Stopwatch.StartNew();
         try
@@ -171,7 +166,6 @@ public partial class UserProfileService(
         CancellationToken cancellationToken = default)
     {
         using var activity = UserProfileTelemetry.ActivitySource.StartActivity(UserProfileTelemetry.ActivityGetById);
-        activity?.SetTag(UserProfileTelemetry.TagUserId, userId);
 
         try
         {
@@ -191,7 +185,6 @@ public partial class UserProfileService(
         CancellationToken cancellationToken = default)
     {
         using var activity = UserProfileTelemetry.ActivitySource.StartActivity(UserProfileTelemetry.ActivityUpdateProfile);
-        activity?.SetTag(UserProfileTelemetry.TagUserId, userId);
 
         try
         {

@@ -54,7 +54,7 @@ public partial class AuthorizationService(
                 nameof(requiredLevel));
 
         using var activity = AuthorizationTelemetry.StartCheckAccess(
-            requestingUserId, category, resourceOwnerId, requiredLevel);
+            category, resourceOwnerId, requiredLevel);
 
         var sw = Stopwatch.StartNew();
         try

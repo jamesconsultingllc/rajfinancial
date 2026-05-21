@@ -61,7 +61,15 @@ If a role-gated endpoint *also* did per-owner authorization in the service, a de
 
 ## 3. Observability layering
 
-### 3.1 Activity names
+### 3.1 Telemetry layering (read first)
+
+*   **Cross-cutting tags** (`user.id`, `user.tenant_id`, `user.role`, `route.template`, `route.<key>`) are owned by a single `ActivityListener`: `CrossCuttingActivityEnricher`. It is registered once at host boot from `AddApplicationObservability` and listens to every `ActivitySource` whose name starts with `RajFinancial.`. Functions and services MUST NOT call `activity.SetTag("user.id", …)` or any of the other cross-cutting tag literals.
+*   **Middleware populates the ambient context** (`AmbientRequestContext`, an `AsyncLocal` carrier) — `AuthenticationMiddleware` pushes `user.id`/`user.tenant_id`/`user.role` after a successful auth; `TelemetryEnrichmentMiddleware` augments the same scope with `route.template` and allow-listed `route.<key>` values. The listener reads ambient on every `ActivityStarted` and applies the tags. Activities started **before** the ambient context is populated (the function-invocation root and the `Auth.Authenticate` middleware activity, both opened before auth completes) are tagged retroactively via `CrossCuttingActivityEnricher.EnrichAlreadyActiveAncestors()`. Note that OpenTelemetry tags are per-span and do **not** inherit from parent to child — the listener-driven model is what guarantees every domain span receives the tags without manual `SetTag` calls.
+*   **Functions and services** own their own domain span (`StartActivity("<Domain>.<Op>")`) and domain-specific tags (entity ids, outcome reasons, durations).
+*   **Business-event counters** (`assets.created.count`, `entities.deleted.count`, etc.) are owned by `BusinessEventsInterceptor` + `TelemetryMeters`. Services and functions MUST NOT call `Counter<long>.Add(...)` for these events directly.
+*   **Enforcement:** This contract is enforced by the `TelemetryInvariantsTests` architecture test, which scans every `.cs` file under `src/Api/` (excluding `obj/`, `bin/`, and generated files: `*.g.cs`, `*.feature.cs`) for forbidden `SetTag("user.id", …)` literals and forbidden `const string … = "user.id"` declarations. The only allow-listed file is `src/Api/Observability/CrossCuttingActivityEnricher.cs`.
+
+### 3.2 Activity names
 
 Per Phase 1c (Option b2, see [`docs/plans/phase-1c-span-validation.md §7`](../plans/phase-1c-span-validation.md)):
 
@@ -80,13 +88,13 @@ Dotted lowercase, namespaced by the domain or the OpenTelemetry semantic convent
 
 Not every identifier follows the same rule:
 
-- **Always safe pre-auth:** `user.id` for the authenticated caller (the middleware already validated it) and the route id of the resource being acted on (e.g. `asset.id` / `entity.id` from the request path). Tagging these early lets the attempted operation be correlated in traces even when it ends up denied.
+- **Always safe pre-auth:** `user.id` is applied automatically to every span by `CrossCuttingActivityEnricher`; the route id of the resource being acted on (e.g. `asset.id` / `entity.id` from the request path) is also safe to tag early. Both are useful for correlating attempted operations in traces even when they end up denied.
 - **Sensitive — tag only after authorization succeeds:** user-supplied query/body values that reveal *who* owns a resource (e.g. `owner.user.id`), and identifiers derived from storage or related records that were loaded before the authorization check. Tagging these before the authorization call leaks them into telemetry on denied requests, which lets a privileged telemetry reader enumerate resources the caller was not allowed to learn about.
 
 ```csharp
-// ✅ correct — user.id and the route asset.id are safe pre-auth;
-// owner.user.id (user-supplied) is sensitive and only tagged post-auth.
-activity?.SetTag(AssetsTelemetry.TagUserId, requestingUserId);
+// ✅ correct — user.id is auto-tagged by CrossCuttingActivityEnricher; the route
+// asset.id is safe pre-auth; owner.user.id (user-supplied) is sensitive and
+// only tagged post-auth.
 activity?.SetTag(AssetsTelemetry.TagAssetId, assetId);
 
 await AuthorizeReadAsync(requestingUserId, ownerUserId);
