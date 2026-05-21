@@ -121,22 +121,17 @@ public partial class AiAskMultimodalFunction(
             AiAskMultimodalTelemetry.Requests.Add(1, tags);
         }
 
-        static string ClassifyExceptionCode(Exception ex) => ex switch
+        static string ClassifyExceptionCode(Exception ex)
         {
-            // Mirror ExceptionMiddleware.HandleExceptionAsync so the
-            // ai.ask.multimodal.requests.count error_code tag matches the stable
-            // error code that ExceptionMiddleware writes to the response envelope.
-            OperationCanceledException => "AI_ASK_CANCELED",
-            BusinessRuleException brex => brex.ErrorCode,
-            ConflictException cex => cex.ErrorCode,
-            NotFoundException nfe => nfe.ErrorCode,
-            ValidationException => MiddlewareErrorCodes.ValidationFailed,
-            UnauthorizedException => MiddlewareErrorCodes.AuthRequired,
-            ForbiddenException => MiddlewareErrorCodes.AuthForbidden,
-            DbUpdateConcurrencyException => MiddlewareErrorCodes.DbConcurrencyConflict,
-            ConfigurationException => MiddlewareErrorCodes.ConfigurationError,
-            _ => MiddlewareErrorCodes.InternalError,
-        };
+            // OperationCanceledException is the only path ExceptionMiddleware does
+            // *not* translate to a response envelope (it re-throws), so it has no
+            // canonical response error code — we tag it locally as AI_ASK_CANCELED
+            // for visibility on the metric. Everything else delegates to the shared
+            // helper so the function and middleware can never drift.
+            if (ex is OperationCanceledException) return "AI_ASK_CANCELED";
+            return ExceptionClassification.MapToResponseErrorCode(ex)
+                ?? MiddlewareErrorCodes.InternalError;
+        }
     }
 
     [LoggerMessage(EventId = 8220, Level = LogLevel.Warning,

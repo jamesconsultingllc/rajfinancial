@@ -33,4 +33,31 @@ internal static class ExceptionClassification
         BusinessRuleException or
         RateLimitedException or
         DbUpdateConcurrencyException;
+
+    /// <summary>
+    ///     Returns the stable response-envelope <c>error.code</c> that
+    ///     <see cref="ExceptionMiddleware" /> writes for <paramref name="ex" />.
+    ///     Use this from per-function telemetry (e.g., terminal-outcome counters)
+    ///     so the metric's <c>error_code</c> tag stays in lock-step with the
+    ///     response body the client actually receives.
+    /// </summary>
+    /// <remarks>
+    ///     Returns <c>null</c> for exception types that the middleware does not
+    ///     itself translate (e.g., <see cref="OperationCanceledException"/>,
+    ///     which the middleware re-throws). Callers that need to tag those paths
+    ///     should layer their own domain-specific code on top.
+    /// </remarks>
+    public static string? MapToResponseErrorCode(System.Exception ex) => ex switch
+    {
+        BusinessRuleException brex => brex.ErrorCode,
+        ConflictException cex => cex.ErrorCode,
+        NotFoundException nfe => nfe.ErrorCode,
+        ValidationException => MiddlewareErrorCodes.ValidationFailed,
+        UnauthorizedException => MiddlewareErrorCodes.AuthRequired,
+        ForbiddenException => MiddlewareErrorCodes.AuthForbidden,
+        DbUpdateConcurrencyException => MiddlewareErrorCodes.DbConcurrencyConflict,
+        ConfigurationException => MiddlewareErrorCodes.ConfigurationError,
+        RateLimitedException rlex => RateLimitResponseHelper.ErrorCode(rlex),
+        _ => null,
+    };
 }

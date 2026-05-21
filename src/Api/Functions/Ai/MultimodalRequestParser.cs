@@ -444,16 +444,19 @@ public sealed class MultimodalRequestParser(IOptions<AiAskMultimodalOptions> opt
                 await buffer.WriteAsync(rented.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
             }
 
-            // Wrap the MemoryStream's internal buffer as ReadOnlyMemory<byte> rather
-            // than calling ToArray() — ToArray allocates and copies the captured bytes
-            // (up to ~10 MiB at the default cap) even though they are already contiguous
-            // in the stream's backing array. GetBuffer() returns that array directly;
-            // slicing to buffer.Length trims any unused tail capacity. MemoryStream.Dispose
-            // does not free the array, so the returned ReadOnlyMemory remains valid after
-            // 'using' exits scope.
-            return new CaptureResult(
-                ReadOutcome.Ok,
-                new ReadOnlyMemory<byte>(buffer.GetBuffer(), 0, (int)buffer.Length));
+            // Avoid both pitfalls: (a) ToArray() always copies — wasteful when the
+            // backing buffer is already tightly sized, (b) GetBuffer() can retain
+            // up to ~2x the payload size after MemoryStream's last doubling step
+            // — wasteful when the slack is large. Choose per call: if slack is
+            // ≤25%, return a slice over GetBuffer(); otherwise compact via ToArray
+            // so the over-allocated tail is released to the GC. MemoryStream.Dispose
+            // does not free the array, so the slice remains valid past 'using'.
+            var underlying = buffer.GetBuffer();
+            var length = (int)buffer.Length;
+            ReadOnlyMemory<byte> bytes = underlying.Length <= length + (length / 4)
+                ? new ReadOnlyMemory<byte>(underlying, 0, length)
+                : buffer.ToArray();
+            return new CaptureResult(ReadOutcome.Ok, bytes);
         }
         finally
         {
