@@ -255,7 +255,7 @@ public sealed class MultimodalRequestParser(IOptions<AiAskMultimodalOptions> opt
                 MultimodalRequestParseResult.Failure(
                     HttpStatusCode.BadRequest,
                     AiSafetyErrorCodes.AskMultimodalMalformedRequest,
-                    $"Unexpected form-data field '{fieldName}'. Only 'question' and 'attachment' are allowed."),
+                    "Unexpected form-data field. Only 'question' and 'attachment' are allowed."),
                 question,
                 totalBytes);
         }
@@ -444,7 +444,16 @@ public sealed class MultimodalRequestParser(IOptions<AiAskMultimodalOptions> opt
                 await buffer.WriteAsync(rented.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
             }
 
-            return new CaptureResult(ReadOutcome.Ok, buffer.ToArray());
+            // Wrap the MemoryStream's internal buffer as ReadOnlyMemory<byte> rather
+            // than calling ToArray() — ToArray allocates and copies the captured bytes
+            // (up to ~10 MiB at the default cap) even though they are already contiguous
+            // in the stream's backing array. GetBuffer() returns that array directly;
+            // slicing to buffer.Length trims any unused tail capacity. MemoryStream.Dispose
+            // does not free the array, so the returned ReadOnlyMemory remains valid after
+            // 'using' exits scope.
+            return new CaptureResult(
+                ReadOutcome.Ok,
+                new ReadOnlyMemory<byte>(buffer.GetBuffer(), 0, (int)buffer.Length));
         }
         finally
         {
