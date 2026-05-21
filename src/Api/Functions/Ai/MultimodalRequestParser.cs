@@ -244,7 +244,17 @@ public sealed class MultimodalRequestParser(IOptions<AiAskMultimodalOptions> opt
 
         if (!string.Equals(fieldName, AttachmentFieldName, StringComparison.OrdinalIgnoreCase))
         {
-            return new SectionOutcome(null, question, totalBytes);
+            // Unknown form parts are rejected as malformed. Silently skipping them
+            // (a) risks the MultipartReader stalling because we never drain
+            // section.Body, (b) lets clients bypass the per-request size budget
+            // by stuffing large unknown fields, and (c) hides client bugs.
+            return new SectionOutcome(
+                MultimodalRequestParseResult.Failure(
+                    HttpStatusCode.BadRequest,
+                    AiSafetyErrorCodes.AskMultimodalMalformedRequest,
+                    $"Unexpected form-data field '{fieldName}'. Only 'question' and 'attachment' are allowed."),
+                question,
+                totalBytes);
         }
 
         return await HandleAttachmentSectionAsync(
@@ -391,13 +401,20 @@ public sealed class MultimodalRequestParser(IOptions<AiAskMultimodalOptions> opt
     {
         var hardCap = Math.Min(perAttachmentLimit, Math.Max(remainingTotalBudget, 0L));
         // Read up to hardCap+1 bytes — the +1 lets us detect overflow without loading
-        // the entire over-budget payload into memory.
+        // the entire over-budget payload into memory. Each ReadAsync call is clamped
+        // to the remaining budget (plus the +1 sentinel) so we cannot overshoot the
+        // cap by more than one byte, regardless of CopyBufferSize.
         using var buffer = new MemoryStream();
         var rented = new byte[CopyBufferSize];
         long copied = 0;
         while (true)
         {
-            var read = await source.ReadAsync(rented.AsMemory(0, CopyBufferSize), cancellationToken).ConfigureAwait(false);
+            // Remaining = (hardCap - copied) bytes still in-budget, plus 1 sentinel
+            // byte we are willing to read past the cap to detect overflow.
+            var remaining = hardCap - copied + 1;
+            if (remaining <= 0) break;
+            var toRead = (int)Math.Min(CopyBufferSize, remaining);
+            var read = await source.ReadAsync(rented.AsMemory(0, toRead), cancellationToken).ConfigureAwait(false);
             if (read == 0) break;
 
             copied += read;
