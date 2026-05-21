@@ -404,11 +404,15 @@ public sealed class MultimodalRequestParser(IOptions<AiAskMultimodalOptions> opt
         // the entire over-budget payload into memory. Each ReadAsync call is clamped
         // to the remaining budget (plus the +1 sentinel) so we cannot overshoot the
         // cap by more than one byte, regardless of CopyBufferSize.
-        // Pre-size MemoryStream to (hardCap, capped at int.MaxValue) to avoid the
-        // doubling/copy churn the default-capacity ctor produces on multi-MiB
-        // payloads. Rent the copy buffer from the shared pool — must be returned
-        // in a finally so abnormal exits don't leak capacity to the pool.
-        var initialCapacity = (int)Math.Min(hardCap, int.MaxValue);
+        // Initial MemoryStream capacity = min(hardCap, CopyBufferSize). Pre-sizing to
+        // the full hardCap would allocate ~10 MiB per attachment under the default
+        // cap regardless of actual payload size (and would attempt an int.MaxValue
+        // allocation if misconfigured to a very large limit); doubling from the
+        // copy-buffer size is the right tradeoff — small payloads stay small, large
+        // payloads still avoid the default 256-byte ctor's growth churn. Rent the
+        // copy buffer from the shared pool — returned in finally so abnormal exits
+        // don't leak capacity.
+        var initialCapacity = (int)Math.Min(hardCap, CopyBufferSize);
         using var buffer = new MemoryStream(initialCapacity);
         var rented = ArrayPool<byte>.Shared.Rent(CopyBufferSize);
         try
