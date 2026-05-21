@@ -6,7 +6,6 @@ using Microsoft.Extensions.Options;
 using Microsoft.Net.Http.Headers;
 using RajFinancial.Api.Middleware;
 using RajFinancial.Api.Services.Ai.Ask;
-using RajFinancial.Api.Services.Ai.Safety;
 using RajFinancial.Shared.Contracts.Ai;
 
 namespace RajFinancial.Api.Functions.Ai;
