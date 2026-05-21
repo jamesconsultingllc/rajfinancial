@@ -64,6 +64,7 @@ public class AiSafetyArchitectureTests
         "LengthBucket",
         "TokenCategory",
         "CapabilityMode",
+        "CapabilityProfile",
         "EntityScope",
         // Retry / attempt bookkeeping
         "Attempt",

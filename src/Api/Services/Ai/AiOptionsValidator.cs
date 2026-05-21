@@ -104,6 +104,7 @@ internal sealed partial class AiOptionsValidator(IHostEnvironment env) : IValida
             }
 
             ValidateCapabilityRow(id, provider, options.ProviderCapabilities, failures);
+            ValidateVisionModel(id, provider, options.ProviderCapabilities, failures);
         }
 
         ValidateSafetyOptions(options.Safety, failures);
@@ -151,6 +152,44 @@ internal sealed partial class AiOptionsValidator(IHostEnvironment env) : IValida
                 $"{AiOptions.SectionName}:ProviderCapabilities:{id} row for Model='{match.Model}' has " +
                 "StructuredOutputMode=Unknown. Set one of: SchemaBoundStructuredOutput, " +
                 "JsonModeWithValidationRetry, UnavailableForToolCalling.");
+        }
+    }
+
+    /// <summary>
+    /// When a provider declares <see cref="AiProviderOptions.VisionModel"/>, the
+    /// capability matrix MUST contain a row matching that model (exact match, with
+    /// wildcard fallback). The factory uses VisionModel as the deployment name for
+    /// <see cref="AiCapabilityProfile.Vision"/>; if the capability matrix has no entry,
+    /// the per-request capability decorator would fail closed at runtime — surface
+    /// that misconfiguration at startup instead.
+    /// </summary>
+    private static void ValidateVisionModel(
+        AiProviderId id,
+        AiProviderOptions provider,
+        IReadOnlyDictionary<AiProviderId, List<AiProviderCapabilityRow>>? matrix,
+        List<string> failures)
+    {
+        if (string.IsNullOrWhiteSpace(provider.VisionModel))
+        {
+            return;
+        }
+
+        if (matrix is null || !matrix.TryGetValue(id, out var rows) || rows is null || rows.Count == 0)
+        {
+            // Already flagged by ValidateCapabilityRow; don't double-report.
+            return;
+        }
+
+        var match = rows.FirstOrDefault(r =>
+                string.Equals(r?.Model, provider.VisionModel, StringComparison.Ordinal))
+            ?? rows.FirstOrDefault(r => string.Equals(r?.Model, "*", StringComparison.Ordinal));
+
+        if (match is null)
+        {
+            failures.Add(
+                $"{AiOptions.SectionName}:Providers:{id}:VisionModel='{provider.VisionModel}' has no matching " +
+                $"row in {AiOptions.SectionName}:ProviderCapabilities:{id} and no wildcard '*' row. " +
+                "Add a capability row for the vision deployment.");
         }
     }
 

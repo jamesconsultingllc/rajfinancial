@@ -39,11 +39,23 @@ public interface IChatClientProvider
 
     /// <summary>
     /// Constructs a <see cref="IChatClient"/> for this provider using the supplied
-    /// configuration. Called at most once per provider id by the factory; the result is
-    /// cached for the lifetime of the factory.
+    /// configuration. Called at most once per <c>(provider id, capability profile)</c>
+    /// pair by the factory; the result is cached for the lifetime of the factory.
     /// </summary>
+    /// <remarks>
+    /// As of AB#686, the factory may call <see cref="CreateClient"/> more than once per
+    /// provider id — once for <see cref="AiCapabilityProfile.Chat"/> (with <see cref="AiProviderOptions.Model"/>
+    /// as the deployment) and once for <see cref="AiCapabilityProfile.Vision"/> (with
+    /// <see cref="AiProviderOptions.VisionModel"/> projected onto <see cref="AiProviderOptions.Model"/>).
+    /// Implementations MUST therefore treat each invocation independently and MUST NOT
+    /// memoize state at the provider-id level — for example, do not stash a single
+    /// <see cref="IChatClient"/> in a static field keyed by provider id. Building one
+    /// client per call is fine; the factory caches the result.
+    /// </remarks>
     /// <param name="options">Per-provider configuration bound from
-    /// <c>Ai:Providers:&lt;ProviderId&gt;</c>. Will not be <see langword="null"/>.</param>
+    /// <c>Ai:Providers:&lt;ProviderId&gt;</c>, with <see cref="AiProviderOptions.Model"/>
+    /// already projected to the deployment for the requested capability profile. Will not
+    /// be <see langword="null"/>.</param>
     /// <returns>A configured <see cref="IChatClient"/> ready for use. Must not be
     /// <see langword="null"/>.</returns>
     /// <exception cref="InvalidOperationException">

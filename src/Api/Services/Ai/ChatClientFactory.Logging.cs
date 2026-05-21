@@ -29,8 +29,8 @@ internal sealed partial class ChatClientFactory
     [LoggerMessage(
         EventId = 8010,
         Level = LogLevel.Warning,
-        Message = "Disposing cached AI chat client for provider {ProviderId} threw")]
-    private partial void LogProviderClientDisposeFailed(Exception ex, AiProviderId providerId);
+        Message = "Disposing cached AI chat client for provider {ProviderId} (capability profile {CapabilityProfile}) threw")]
+    private partial void LogProviderClientDisposeFailed(Exception ex, AiProviderId providerId, AiCapabilityProfile capabilityProfile);
 
     [LoggerMessage(
         EventId = 8011,
