@@ -3,6 +3,7 @@ using System.Net;
 using System.Text.Json;
 using Microsoft.Azure.Functions.Worker;
 using Microsoft.Azure.Functions.Worker.Http;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using RajFinancial.Api.Middleware;
 using RajFinancial.Api.Middleware.Authorization;
@@ -115,8 +116,19 @@ public partial class AiAskMultimodalFunction(
 
         static string ClassifyExceptionCode(Exception ex) => ex switch
         {
+            // Mirror ExceptionMiddleware.HandleExceptionAsync so the
+            // ai.ask.multimodal.requests.count error_code tag matches the stable
+            // error code that ExceptionMiddleware writes to the response envelope.
             OperationCanceledException => "AI_ASK_CANCELED",
-            _ => "AI_ASK_FAILED",
+            BusinessRuleException brex => brex.ErrorCode,
+            ConflictException cex => cex.ErrorCode,
+            NotFoundException nfe => nfe.ErrorCode,
+            ValidationException => MiddlewareErrorCodes.ValidationFailed,
+            UnauthorizedException => MiddlewareErrorCodes.AuthRequired,
+            ForbiddenException => MiddlewareErrorCodes.AuthForbidden,
+            DbUpdateConcurrencyException => MiddlewareErrorCodes.DbConcurrencyConflict,
+            ConfigurationException => MiddlewareErrorCodes.ConfigurationError,
+            _ => MiddlewareErrorCodes.InternalError,
         };
     }
 
