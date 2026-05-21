@@ -126,7 +126,12 @@ public sealed class MultimodalRequestParser(IOptions<AiAskMultimodalOptions> opt
         {
             if (!TryReadFormData(section, out var disposition, out var fieldName))
             {
-                continue;
+                // Fail closed on unparseable sections (missing/invalid Content-Disposition
+                // or non-form-data) rather than silently dropping client-supplied content.
+                return MultimodalRequestParseResult.Failure(
+                    HttpStatusCode.BadRequest,
+                    AiSafetyErrorCodes.AskMultimodalMalformedRequest,
+                    "Multipart section was missing a valid form-data Content-Disposition header.");
             }
 
             var sectionResult = await HandleSectionAsync(
@@ -343,9 +348,13 @@ public sealed class MultimodalRequestParser(IOptions<AiAskMultimodalOptions> opt
         return false;
     }
 
-    private static HashSet<string> BuildAllowedSet(IList<string> configured)
+    private static HashSet<string> BuildAllowedSet(IList<string>? configured)
     {
         var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (configured is null)
+        {
+            return set;
+        }
         foreach (var entry in configured)
         {
             if (!string.IsNullOrWhiteSpace(entry))
