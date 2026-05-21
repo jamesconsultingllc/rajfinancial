@@ -129,10 +129,11 @@ internal sealed partial class ChatClientFactory : IChatClientFactory, IDisposabl
                 "Ensure the provider's adapter package is wired in DI.");
         }
 
-        // Resolve effective options (chat -> Model; vision -> VisionModel) BEFORE the
-        // cache lookup so a missing VisionModel surfaces immediately rather than after
-        // a cache miss.
-        var effectiveOptions = AiProviderOptionsResolver.Resolve(providerId, providerOptions, profile);
+        // Cheap precondition check (no allocation) — surfaces missing VisionModel
+        // configuration on every call, including cache hits, without paying for an
+        // AiProviderOptions clone on the hot path.
+        AiProviderOptionsResolver.EnsureSupports(providerId, providerOptions, profile);
+
         var cacheKey = (providerId, profile);
 
         // Fast path: client already created and published, no synchronization needed.
@@ -140,6 +141,11 @@ internal sealed partial class ChatClientFactory : IChatClientFactory, IDisposabl
         {
             return existing.Value;
         }
+
+        // Slow path: only now resolve effective options (vision allocates a clone with
+        // Model swapped to VisionModel) — paid once per (provider, profile) pair.
+        // Resolve still re-validates as defense-in-depth.
+        var effectiveOptions = AiProviderOptionsResolver.Resolve(providerId, providerOptions, profile);
 
         // Slow path: creation is serialized against Dispose so a client can never be
         // published into _clients after Dispose has drained. Lazy<T>(ExecutionAndPublication)

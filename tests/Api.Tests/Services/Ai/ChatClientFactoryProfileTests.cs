@@ -190,6 +190,62 @@ public class ChatClientFactoryProfileTests
         activity!.GetTagItem(DeploymentTaggingChatClient.DeploymentTag).Should().Be(VisionModel);
     }
 
+    [Fact]
+    public async Task Factory_routes_chat_and_vision_to_distinct_deployment_tags()
+    {
+        // End-to-end factory-level proof for AB#686: a single factory, two profile
+        // requests, two distinct ai.deployment tag values landing on the consumer's
+        // Activity.Current. This is the assertion the public XML doc on
+        // DeploymentTaggingChatClient promises.
+        //
+        // The pipeline includes CitationValidatingChatClient which would otherwise
+        // reject the empty fake response — bypass it via the safety sentinel since
+        // citation validation is orthogonal to the routing/tagging concern under test.
+        var provider = new FakeChatClientProvider(
+            AiProviderId.Foundry,
+            opts => new RecordingChatClient());
+
+        using var factory = CreateFactory(OptionsWithFoundry(), provider);
+
+        using var listener = new ActivityListener
+        {
+            ShouldListenTo = source => source.Name == TestSourceName,
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllData,
+        };
+        ActivitySource.AddActivityListener(listener);
+        using var source = new ActivitySource(TestSourceName);
+
+        var bypassOptions = new ChatOptions
+        {
+            AdditionalProperties = new AdditionalPropertiesDictionary
+            {
+                [AiSafetyErrorCodes.BypassCitationValidationKey] = true,
+            },
+        };
+
+        string? chatTag;
+        using (var chatActivity = source.StartActivity("chat-span")!)
+        {
+            chatActivity.Should().NotBeNull();
+            var chatClient = factory.GetClient(AiProviderId.Foundry, AiCapabilityProfile.Chat);
+            await chatClient.GetResponseAsync([new ChatMessage(ChatRole.User, "hi")], bypassOptions);
+            chatTag = chatActivity!.GetTagItem(DeploymentTaggingChatClient.DeploymentTag) as string;
+        }
+
+        string? visionTag;
+        using (var visionActivity = source.StartActivity("vision-span")!)
+        {
+            visionActivity.Should().NotBeNull();
+            var visionClient = factory.GetClient(AiProviderId.Foundry, AiCapabilityProfile.Vision);
+            await visionClient.GetResponseAsync([new ChatMessage(ChatRole.User, "hi")], bypassOptions);
+            visionTag = visionActivity!.GetTagItem(DeploymentTaggingChatClient.DeploymentTag) as string;
+        }
+
+        chatTag.Should().Be(ChatModel);
+        visionTag.Should().Be(VisionModel);
+        chatTag.Should().NotBe(visionTag, "chat and vision must produce distinct ai.deployment tag values");
+    }
+
     private const string TestSourceName = "RajFinancial.Tests.Ai.Vision";
 
     private sealed class RecordingChatClient : IChatClient

@@ -31,6 +31,7 @@ internal static class AiProviderOptionsResolver
         AiCapabilityProfile profile)
     {
         ArgumentNullException.ThrowIfNull(options);
+        EnsureSupports(providerId, options, profile);
 
         if (profile == AiCapabilityProfile.Chat)
         {
@@ -39,15 +40,6 @@ internal static class AiProviderOptionsResolver
 
         if (profile == AiCapabilityProfile.Vision)
         {
-            if (string.IsNullOrWhiteSpace(options.VisionModel))
-            {
-                throw new InvalidOperationException(
-                    $"AI provider '{providerId}' was requested with " +
-                    $"AiCapabilityProfile.Vision but {AiOptions.SectionName}:Providers:{providerId}:VisionModel " +
-                    "is not configured. Set VisionModel to the deployment / model id that should serve " +
-                    "image and PDF requests, or use AiCapabilityProfile.Chat.");
-            }
-
             return new AiProviderOptions
             {
                 Model = options.VisionModel!,
@@ -59,5 +51,43 @@ internal static class AiProviderOptionsResolver
 
         throw new InvalidOperationException(
             $"Unknown {nameof(AiCapabilityProfile)} value '{profile}'.");
+    }
+
+    /// <summary>
+    /// Allocation-free precondition check: throws the same configuration error as
+    /// <see cref="Resolve"/> without cloning <paramref name="options"/>. Lets callers
+    /// fail fast on a hot path (e.g., before a cache lookup) without paying for the
+    /// clone every call.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">
+    /// <paramref name="profile"/> is <see cref="AiCapabilityProfile.Vision"/> but
+    /// <paramref name="options"/> has no <see cref="AiProviderOptions.VisionModel"/>
+    /// configured, or <paramref name="profile"/> is an unknown enum value.
+    /// </exception>
+    public static void EnsureSupports(
+        AiProviderId providerId,
+        AiProviderOptions options,
+        AiCapabilityProfile profile)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+
+        switch (profile)
+        {
+            case AiCapabilityProfile.Chat:
+                return;
+            case AiCapabilityProfile.Vision:
+                if (string.IsNullOrWhiteSpace(options.VisionModel))
+                {
+                    throw new InvalidOperationException(
+                        $"AI provider '{providerId}' was requested with " +
+                        $"AiCapabilityProfile.Vision but {AiOptions.SectionName}:Providers:{providerId}:VisionModel " +
+                        "is not configured. Set VisionModel to the deployment / model id that should serve " +
+                        "image and PDF requests, or use AiCapabilityProfile.Chat.");
+                }
+                return;
+            default:
+                throw new InvalidOperationException(
+                    $"Unknown {nameof(AiCapabilityProfile)} value '{profile}'.");
+        }
     }
 }

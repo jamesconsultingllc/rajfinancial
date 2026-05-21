@@ -21,9 +21,12 @@ namespace RajFinancial.Api.Services.Ai;
 /// by the number of provider deployments wired into the host. Safe as a span tag.
 /// </para>
 /// <para>
-/// <b>AB#686 acceptance:</b> a unit test asserts the tag is set with the chat
-/// deployment for <see cref="Microsoft.Extensions.AI.IChatClient.GetResponseAsync(System.Collections.Generic.IEnumerable{Microsoft.Extensions.AI.ChatMessage}, Microsoft.Extensions.AI.ChatOptions, System.Threading.CancellationToken)"/>
-/// calls and the vision deployment for vision requests.
+/// <b>AB#686 acceptance:</b>
+/// <c>ChatClientFactoryProfileTests.Factory_routes_chat_and_vision_to_distinct_deployment_tags</c>
+/// drives a single <see cref="ChatClientFactory"/> through both
+/// <see cref="AiCapabilityProfile.Chat"/> and <see cref="AiCapabilityProfile.Vision"/>
+/// and asserts the per-request <see cref="Activity"/> ends up with the chat deployment
+/// for chat requests and the vision deployment for vision requests.
 /// </para>
 /// </remarks>
 internal sealed class DeploymentTaggingChatClient : DelegatingChatClient
