@@ -260,18 +260,9 @@ public class ChatClientFactoryProfileTests
             IEnumerable<ChatMessage> messages,
             ChatOptions? options = null,
             CancellationToken cancellationToken = default) =>
-            AsyncEnumerable.Empty<ChatResponseUpdate>();
+            System.Linq.AsyncEnumerable.Empty<ChatResponseUpdate>();
 
         public object? GetService(Type serviceType, object? serviceKey = null) => null;
         public void Dispose() { }
-    }
-
-    private static class AsyncEnumerable
-    {
-        public static async IAsyncEnumerable<T> Empty<T>()
-        {
-            await Task.CompletedTask;
-            yield break;
-        }
     }
 }
