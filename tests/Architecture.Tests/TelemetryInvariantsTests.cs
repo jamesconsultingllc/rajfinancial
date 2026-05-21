@@ -88,15 +88,35 @@ public class TelemetryInvariantsTests
 
             // 2. Indirect reference through the enricher's tag constants
             //    (e.g., `SetTag(CrossCuttingActivityEnricher.TagUserId, ...)`).
-            //    Catches the bypass where a caller imports the enricher's
-            //    public/internal constant instead of the bare string literal.
+            //    The qualifier is anchored to `CrossCuttingActivityEnricher.`
+            //    (optionally prefixed by its namespace) so an unrelated
+            //    `OtherClass.TagUserId` constant cannot accidentally match.
+            //
+            //    Bare-identifier usage via `using static
+            //    RajFinancial.Api.Observability.CrossCuttingActivityEnricher`
+            //    is also forbidden — detected by combining the `using static`
+            //    import with a bare `SetTag(TagUserId, …)` call site.
+            var hasUsingStatic = Regex.IsMatch(
+                content,
+                @"using\s+static\s+(?:[A-Za-z_][\w]*\.)*CrossCuttingActivityEnricher\s*;");
+
             foreach (var name in ForbiddenEnricherTagConstNames)
             {
-                if (Regex.IsMatch(
-                    content,
-                    $@"SetTag\(\s*(?:[A-Za-z_][\w]*\.)*{Regex.Escape(name)}\b"))
+                var qualifiedPattern =
+                    $@"SetTag\(\s*(?:[A-Za-z_][\w]*\.)*CrossCuttingActivityEnricher\.{Regex.Escape(name)}\b";
+                if (Regex.IsMatch(content, qualifiedPattern))
                 {
                     violations.Add($"{rel}: SetTag passes CrossCuttingActivityEnricher.{name} (use ambient context instead)");
+                    continue;
+                }
+
+                if (hasUsingStatic)
+                {
+                    var barePattern = $@"SetTag\(\s*{Regex.Escape(name)}\b";
+                    if (Regex.IsMatch(content, barePattern))
+                    {
+                        violations.Add($"{rel}: SetTag passes {name} via `using static CrossCuttingActivityEnricher` (use ambient context instead)");
+                    }
                 }
             }
         }

@@ -126,9 +126,15 @@ public class CrossCuttingActivityEnricherTests
     [Fact]
     public void Register_IsIdempotent()
     {
+        var attachedBefore = CrossCuttingActivityEnricher.ListenersAttached;
+
         CrossCuttingActivityEnricher.Register();
         CrossCuttingActivityEnricher.Register();
         CrossCuttingActivityEnricher.Register();
+
+        var attachedAfter = CrossCuttingActivityEnricher.ListenersAttached;
+        (attachedAfter - attachedBefore).Should().BeLessThanOrEqualTo(1,
+            "Register() must attach at most one ActivityListener regardless of how many times it is called");
 
         var userId = Guid.NewGuid();
         var ambient = new AmbientRequestContextValue(userId, null, null, null, null);

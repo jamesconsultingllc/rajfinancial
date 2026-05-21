@@ -44,6 +44,15 @@ internal static class CrossCuttingActivityEnricher
     private const string DomainSourcePrefix = "RajFinancial.";
 
     private static int _registered;
+    private static int _listenersAttached;
+
+    /// <summary>
+    ///     Number of <see cref="ActivityListener" /> instances this class has
+    ///     successfully attached to <see cref="ActivitySource" />. Exposed for
+    ///     architecture / unit tests to verify <see cref="Register" /> idempotency.
+    ///     Production code MUST NOT read this.
+    /// </summary>
+    internal static int ListenersAttached => Volatile.Read(ref _listenersAttached);
 
     /// <summary>
     ///     Registers the process-wide <see cref="ActivityListener" />. Idempotent —
@@ -60,6 +69,7 @@ internal static class CrossCuttingActivityEnricher
             ShouldListenTo = source => source.Name.StartsWith(DomainSourcePrefix, StringComparison.Ordinal),
             ActivityStarted = OnActivityStarted,
         });
+        Interlocked.Increment(ref _listenersAttached);
     }
 
     /// <summary>
