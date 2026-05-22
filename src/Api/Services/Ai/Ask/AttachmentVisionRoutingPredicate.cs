@@ -29,7 +29,9 @@ internal sealed class AttachmentVisionRoutingPredicate
     /// The validated attachments parsed off the request. Must be non-null; an empty
     /// collection is the legitimate text-only case.
     /// </param>
+#pragma warning disable S2325 // Decide is intentionally instance-based: AttachmentVisionRoutingPredicate is registered as a DI singleton (ApplicationServicesRegistration.cs:50) and injected into AiMultimodalAskService by concrete type, so the call site depends on a real service object. Making Decide static would force callers to either hardcode the static type (service-locator pattern) or carry a redundant instance just to call a static method on it.
     public AiCapabilityProfile Decide(IReadOnlyCollection<AiMultimodalAttachment> attachments)
+#pragma warning restore S2325
     {
         ArgumentNullException.ThrowIfNull(attachments);
         return attachments.Count > 0 ? AiCapabilityProfile.Vision : AiCapabilityProfile.Chat;

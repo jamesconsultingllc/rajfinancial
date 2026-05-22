@@ -112,8 +112,10 @@ public class InMemoryConfirmationTokenStoreTests
 
         time.Advance(DefaultTtl + TimeSpan.FromSeconds(1));
 
+#pragma warning disable S125 // Explanatory narrative comment; not commented-out code.
         // Another caller (distinct payload hash) issues their own token;
         // this must NOT evict the first caller's expired row.
+#pragma warning restore S125
         await store.IssueAsync(OtherCaller, Scope, ToolName, OtherPayloadHash, null, DefaultTtl, CancellationToken.None);
 
         var result = await store.ClaimAsync(raw, Caller, PayloadHash, CancellationToken.None);

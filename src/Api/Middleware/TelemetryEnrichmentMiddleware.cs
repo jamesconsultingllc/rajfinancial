@@ -80,16 +80,8 @@ public sealed class TelemetryEnrichmentMiddleware : IFunctionsWorkerMiddleware
         if (definition is null)
             return null;
 
-        var hasHttpTrigger = false;
-        foreach (var binding in definition.InputBindings.Values)
-        {
-            if (string.Equals(binding.Type, HttpTriggerBindingType, StringComparison.OrdinalIgnoreCase))
-            {
-                hasHttpTrigger = true;
-                break;
-            }
-        }
-
+        var hasHttpTrigger = definition.InputBindings.Values
+            .Any(b => string.Equals(b.Type, HttpTriggerBindingType, StringComparison.OrdinalIgnoreCase));
         if (!hasHttpTrigger)
             return null;
 

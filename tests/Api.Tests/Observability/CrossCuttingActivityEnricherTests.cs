@@ -19,9 +19,9 @@ public class CrossCuttingActivityEnricherTests
 
     // Ensures the test ActivitySources are sampled. Without this, StartActivity
     // returns null because no listener voted to record.
-#pragma warning disable IDE0052
+#pragma warning disable IDE0052, S1144 // Field is intentionally kept alive to root the ActivityListener for the lifetime of the test class.
     private static readonly ActivityListener AlwaysOn = RegisterAlwaysOnListener();
-#pragma warning restore IDE0052
+#pragma warning restore IDE0052, S1144
 
     public CrossCuttingActivityEnricherTests()
     {

@@ -80,10 +80,10 @@ internal sealed class TelemetryAIFunction : AIFunction
         }
 
         var stopwatch = Stopwatch.StartNew();
+#pragma warning disable S1854 // EVERY assignment to `outcome`/`errorType` in this try/catch is read by the finally block (lines 129, 137-140). Sonar's flow analysis cannot see across the try/catch ↔ finally boundary in the presence of `throw` in the catch arms, so it reports each assignment as dead even though the finally consumes it. The scope must span the whole try/catch because the same root cause produces a warning at every assignment site.
         string outcome = AiToolTelemetry.OutcomeError;
         string? errorType = null;
 
-#pragma warning disable S1854 // Sonar's flow analysis misses use-in-finally for outcome/errorType
         try
         {
             var result = await _inner.InvokeAsync(arguments, cancellationToken).ConfigureAwait(false);

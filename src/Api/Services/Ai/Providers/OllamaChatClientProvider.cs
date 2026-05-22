@@ -73,7 +73,9 @@ internal sealed partial class OllamaChatClientProvider(
         IChatClient ollamaClient = new OllamaApiClient(endpoint, options.Model);
         var instrumented = BuildPipeline(ollamaClient, options);
 
+#pragma warning disable CA1873 // LogProviderInitialized fires once per provider per app start; RedactBaseUrlForLog cost is negligible.
         LogProviderInitialized(options.Model, RedactBaseUrlForLog(baseUrl));
+#pragma warning restore CA1873
         return instrumented;
     }
 

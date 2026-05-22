@@ -49,9 +49,11 @@ internal sealed partial class AiToolRegistry : IAiToolRegistry
         IEnumerable<AiToolDescriptor> descriptors,
         IServiceProvider rootServices,
         IAiTelemetryRedactor redactor,
+#pragma warning disable S6672 // safetyLogger / confirmLogger are intentionally typed to the wrapper classes (SafetyAIFunction / AiConfirmFunction) they're handed to inside Build*Wrapper; the categories must match those wrapper types, not the registry.
         ILogger<SafetyAIFunction> safetyLogger,
         IConfirmationTokenStore confirmTokenStore,
         ILogger<AiConfirmFunction> confirmLogger,
+#pragma warning restore S6672
         ILogger<AiToolRegistry> registryLogger)
     {
         ArgumentNullException.ThrowIfNull(descriptors);
