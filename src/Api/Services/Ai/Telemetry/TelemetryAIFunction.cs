@@ -79,7 +79,7 @@ internal sealed class TelemetryAIFunction : AIFunction
             EmitRedactedArgumentEvent(activity, arguments);
         }
 
-#pragma warning disable S1854, S1144 // Sonar's flow analysis misses use-in-finally for outcome/errorType; tag fields used by [LoggerMessage] partials
+#pragma warning disable S1854, S1144 // Sonar's flow analysis misses that `outcome` and `errorType` are assigned in try/catch arms and then read in the finally block (lines 129, 137-140) where they tag metrics/activities. The fields are alive across the try/finally boundary.
         var stopwatch = Stopwatch.StartNew();
         string outcome = AiToolTelemetry.OutcomeError;
         string? errorType = null;
