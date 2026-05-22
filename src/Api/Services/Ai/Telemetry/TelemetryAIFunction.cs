@@ -79,8 +79,8 @@ internal sealed class TelemetryAIFunction : AIFunction
             EmitRedactedArgumentEvent(activity, arguments);
         }
 
-#pragma warning disable S1854 // Sonar's flow analysis misses that the initial `outcome = AiToolTelemetry.OutcomeError` and `errorType = null` assignments to these local variables are read in the finally block (lines 129, 137-140) when an exception is thrown before any catch arm re-assigns them. They are live across the try/finally boundary.
         var stopwatch = Stopwatch.StartNew();
+#pragma warning disable S1854 // EVERY assignment to `outcome`/`errorType` in this try/catch is read by the finally block (lines 129, 137-140). Sonar's flow analysis cannot see across the try/catch ↔ finally boundary in the presence of `throw` in the catch arms, so it reports each assignment as dead even though the finally consumes it. The scope must span the whole try/catch because the same root cause produces a warning at every assignment site.
         string outcome = AiToolTelemetry.OutcomeError;
         string? errorType = null;
 
