@@ -149,15 +149,31 @@ foreach ($user in $testUsers) {
     Write-Host "→ $($user.UserPrincipalName)" -ForegroundColor Yellow
 
     # 1) Confirm user exists; refusing to silently create one. Create-test-users.ps1 owns creation.
+    # Capture stderr alongside stdout and inspect $LASTEXITCODE so we can
+    # distinguish "user not found" (404) from "you're not allowed to read
+    # this tenant" (401/403) or transient Graph errors. Suppressing stderr
+    # and treating empty stdout as "not found" — as the previous version
+    # did — would silently misreport a permissions failure as a missing
+    # user, sending the operator on a wild goose chase through
+    # create-test-users.ps1.
     $upn = $user.UserPrincipalName
     $lookup = az rest --method GET `
         --uri "https://graph.microsoft.com/v1.0/users/$upn`?`$select=id,userPrincipalName,passwordPolicies" `
-        2>$null
-    if (-not $lookup) {
-        Write-Error "User $upn not found. Create it first with scripts/infra/create-test-users.ps1 -Environment $Environment"
+        2>&1
+    if ($LASTEXITCODE -ne 0) {
+        if ($lookup -match '"code"\s*:\s*"Request_ResourceNotFound"' -or $lookup -match '\b404\b') {
+            Write-Error "User $upn not found. Create it first with scripts/infra/create-test-users.ps1 -Environment $Environment"
+        } else {
+            Write-Error "Graph GET for $upn failed (az rest exit $LASTEXITCODE):`n$lookup"
+        }
         exit 1
     }
-    $existing = $lookup | ConvertFrom-Json
+    try {
+        $existing = $lookup | ConvertFrom-Json -ErrorAction Stop
+    } catch {
+        Write-Error "Graph returned a non-JSON response for $upn (az rest exit 0):`n$lookup"
+        exit 1
+    }
     Write-Host "  id=$($existing.id)" -ForegroundColor Gray
 
     # 2) Generate a fresh password client-side and PATCH it onto the user.
@@ -184,7 +200,14 @@ foreach ($user in $testUsers) {
 
     $tempFile = [System.IO.Path]::GetTempFileName()
     try {
-        Set-Content -Path $tempFile -Value $patchBody -NoNewline
+        # Force UTF-8 without BOM. Windows PowerShell 5.1 defaults
+        # Set-Content to the OS ANSI code page, and pwsh 7's default
+        # `utf8NoBOM` is not guaranteed across hosts. `az rest --body
+        # @file` reads the file as bytes — a stray BOM or CP-1252 byte
+        # in our JSON would produce a Graph 400 that is painful to
+        # diagnose. Bypass Set-Content's encoding machinery entirely by
+        # writing bytes through .NET.
+        [System.IO.File]::WriteAllText($tempFile, $patchBody, [System.Text.UTF8Encoding]::new($false))
         az rest --method PATCH `
             --uri "https://graph.microsoft.com/v1.0/users/$($existing.id)" `
             --body "@$tempFile" `
@@ -199,9 +222,19 @@ foreach ($user in $testUsers) {
     }
 
     # 3) Verify the policy stuck before we hand the password to the operator.
-    $verify = az rest --method GET `
+    $verifyRaw = az rest --method GET `
         --uri "https://graph.microsoft.com/v1.0/users/$($existing.id)`?`$select=passwordPolicies,lastPasswordChangeDateTime" `
-        | ConvertFrom-Json
+        2>&1
+    if ($LASTEXITCODE -ne 0) {
+        Write-Error "Graph GET (verify) for $upn failed (az rest exit $LASTEXITCODE):`n$verifyRaw"
+        exit 1
+    }
+    try {
+        $verify = $verifyRaw | ConvertFrom-Json -ErrorAction Stop
+    } catch {
+        Write-Error "Graph returned a non-JSON verify response for $upn:`n$verifyRaw"
+        exit 1
+    }
     if ($verify.passwordPolicies -notlike "*DisablePasswordExpiration*") {
         Write-Error ("  passwordPolicies on $upn is '$($verify.passwordPolicies)'; expected DisablePasswordExpiration. " +
             "Graph accepted the PATCH but did not persist the policy — refusing to advertise this password as long-lived. " +
