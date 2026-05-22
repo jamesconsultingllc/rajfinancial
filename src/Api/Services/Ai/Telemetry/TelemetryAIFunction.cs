@@ -79,7 +79,7 @@ internal sealed class TelemetryAIFunction : AIFunction
             EmitRedactedArgumentEvent(activity, arguments);
         }
 
-#pragma warning disable S1854, S1144 // Sonar's flow analysis misses that `outcome` and `errorType` are assigned in try/catch arms and then read in the finally block (lines 129, 137-140) where they tag metrics/activities. The fields are alive across the try/finally boundary.
+#pragma warning disable S1854 // Sonar's flow analysis misses that the initial `outcome = AiToolTelemetry.OutcomeError` and `errorType = null` assignments to these local variables are read in the finally block (lines 129, 137-140) when an exception is thrown before any catch arm re-assigns them. They are live across the try/finally boundary.
         var stopwatch = Stopwatch.StartNew();
         string outcome = AiToolTelemetry.OutcomeError;
         string? errorType = null;
@@ -116,7 +116,7 @@ internal sealed class TelemetryAIFunction : AIFunction
                 }));
             throw;
         }
-#pragma warning restore S1854, S1144
+#pragma warning restore S1854
         finally
         {
             stopwatch.Stop();
