@@ -13,6 +13,7 @@ namespace RajFinancial.Architecture.Tests;
 
 // ============================================================================
 // B2 PR-A3 AI safety invariants — four architectural rules:
+#pragma warning disable S125 // Explanatory narrative comment; not commented-out code.
 //   1. EventId uniqueness in 8000–8999 range (collision guard)
 //   2. PII guard: LoggerMessage placeholders in 8000–8999 must be subset of
 //      a closed allowlist (catches future contributor adding {Question} /
@@ -28,6 +29,7 @@ namespace RajFinancial.Architecture.Tests;
 //      BypassCitationValidationKey may only be referenced from
 //      RajFinancial.Api.Services.Ai.* (or test assemblies). Prevents the
 //      flag from being set by an endpoint that pipes user-controlled
+#pragma warning restore S125
 //      ChatOptions through, which would silently bypass AC1 end-to-end.
 //
 // In addition to the four rules above, this file hosts regression-style
@@ -254,6 +256,7 @@ public class AiSafetyArchitectureTests
         var apiSrcRoot = LocateApiSrcRoot();
         var aiRoot = Path.Combine(apiSrcRoot, "Services", "Ai");
 
+#pragma warning disable S125 // Explanatory narrative comment block; not commented-out code.
         // Tag-construction patterns we need to catch (METRIC tags only —
         // activity tags via *.SetTag/*.AddTag are intentionally excluded
         // because activities permit higher-cardinality keys like `ai.model`):
@@ -263,6 +266,7 @@ public class AiSafetyArchitectureTests
         //      metric-tag bundles before passing to Counter<>.Add / Histogram<>.Record
         // Codebase always uses single-line literals for tag construction so a
         // multi-line top-level scan is unnecessary.
+#pragma warning restore S125
         //
         // Round-5 review: a previous "target-typed new" branch
         // (`new\("name", ... object\?`) was dropped — in real call sites
@@ -473,10 +477,13 @@ public class AiSafetyArchitectureTests
         // elsewhere would let safety violations be silently recovered from,
         // defeating the fail-closed contract enforced by ExceptionMiddleware
         // (422). This test scans src/Api/**/*.cs for any
+#pragma warning disable S125 // Explanatory narrative comment block; not commented-out code.
         // `catch (AiSafetyInvariantViolationException` clause and allow-lists
         // only the citation-retry decorator.
+#pragma warning restore S125
         var apiSrcRoot = LocateApiSrcRoot();
         const string AllowedRelativePath = "Services/Ai/Citation/CitationValidatingChatClient.cs";
+#pragma warning disable S125 // Explanatory narrative comment block; not commented-out code.
         // Copilot review (PR #116, thread PRRT_kwDOF9HAas6Ax92W): switched
         // from a single `catch (AiSafetyInvariantViolationException`
         // substring (defeated by formatting changes — extra whitespace,
@@ -491,6 +498,7 @@ public class AiSafetyArchitectureTests
         // code; if a real case appears, prefer extending
         // StripCommentsForScan to also blank out string literals over
         // weakening this regex.
+#pragma warning restore S125
         var catchRegex = new System.Text.RegularExpressions.Regex(
             @"catch\s*\(\s*(?:global::)?(?:[\w\.]+\.)?AiSafetyInvariantViolationException\b",
             System.Text.RegularExpressions.RegexOptions.Compiled);
@@ -609,11 +617,13 @@ public class AiSafetyArchitectureTests
 
             // Verbatim / interpolated-verbatim string: @"..." or $@"..." / @$"...".
             // Escapes inside: "" produces a single ". Newlines allowed.
+#pragma warning disable S3358 // Cascading ternary over (char, next-char) cases is the most readable form of this tokenizer dispatch; splitting hurts locality.
             var verbatimStart =
                 (c == '@' && i + 1 < n && source[i + 1] == '"') ? 2 :
                 (c == '@' && i + 2 < n && source[i + 1] == '$' && source[i + 2] == '"') ? 3 :
                 (c == '$' && i + 2 < n && source[i + 1] == '@' && source[i + 2] == '"') ? 3 :
                 0;
+#pragma warning restore S3358
             if (verbatimStart > 0)
             {
                 sb.Append(source, i, verbatimStart);
@@ -639,10 +649,12 @@ public class AiSafetyArchitectureTests
             }
 
             // Regular string or interpolated regular string: "..." or $"...".
+#pragma warning disable S3358 // Cascading ternary over (char, next-char) cases is the most readable form of this tokenizer dispatch.
             var regularStart =
                 c == '"' ? 1 :
                 (c == '$' && i + 1 < n && source[i + 1] == '"') ? 2 :
                 0;
+#pragma warning restore S3358
             if (regularStart > 0)
             {
                 sb.Append(source, i, regularStart);

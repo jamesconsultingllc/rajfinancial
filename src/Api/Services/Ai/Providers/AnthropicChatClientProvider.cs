@@ -60,7 +60,9 @@ internal sealed partial class AnthropicChatClientProvider(
         var sdkClient = CreateSdkClient(apiKey, options.BaseUrl);
         var instrumented = BuildPipeline(sdkClient.Messages, options);
 
+#pragma warning disable CA1873 // LogProviderInitialized fires once per provider per app start; RedactBaseUrlForLog cost is negligible.
         LogProviderInitialized(options.Model, RedactBaseUrlForLog(options.BaseUrl));
+#pragma warning restore CA1873
         return instrumented;
     }
 

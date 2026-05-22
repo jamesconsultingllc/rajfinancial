@@ -79,11 +79,11 @@ internal sealed class TelemetryAIFunction : AIFunction
             EmitRedactedArgumentEvent(activity, arguments);
         }
 
+#pragma warning disable S1854, S1144 // Sonar's flow analysis misses use-in-finally for outcome/errorType; tag fields used by [LoggerMessage] partials
         var stopwatch = Stopwatch.StartNew();
         string outcome = AiToolTelemetry.OutcomeError;
         string? errorType = null;
 
-#pragma warning disable S1854 // Sonar's flow analysis misses use-in-finally for outcome/errorType
         try
         {
             var result = await _inner.InvokeAsync(arguments, cancellationToken).ConfigureAwait(false);
@@ -116,7 +116,7 @@ internal sealed class TelemetryAIFunction : AIFunction
                 }));
             throw;
         }
-#pragma warning restore S1854
+#pragma warning restore S1854, S1144
         finally
         {
             stopwatch.Stop();

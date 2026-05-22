@@ -292,6 +292,8 @@ public class AiCitationValidatorTests
     // numeric must NOT be silently exempt.
     [InlineData("Your $529 fee is on top of $100.")]
     [InlineData("You have 529 widgets totaling $100.")]
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Sonar", "S4144",
+        Justification = "Identical body to NonRetirementPlanLikeNumeric_NotExempt_RequiresOwnCitation is intentional: each theory guards a distinct regression category with its own [InlineData] surface, and merging them would erase the documentation value of the separate test names.")]
     public void Bare529_NotInPlanContext_RequiresOwnCitation(string answer)
     {
         var result = AiCitationValidator.Validate(Build(answer, (100m, "USD", null)));

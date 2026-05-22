@@ -399,11 +399,13 @@ internal sealed partial class AiConfirmFunction : AIFunction
         LogAlreadyCompleted(_inner.Name);
         AiSafetyTelemetry.TokenIdempotentHit.Add(1, BuildToolTags());
 
+#pragma warning disable S125 // Explanatory narrative comment; not commented-out code.
         // Returning the cached payload as a JsonElement keeps the asymmetry vs
         // Granted explicit: Granted returns the inner tool's typed value;
         // AlreadyCompleted returns the deserialized JSON snapshot. Callers that
         // need a typed value must re-deserialize; in practice the FunctionInvoker
         // serializes either shape back to the model identically.
+#pragma warning restore S125
         var json = entry.ResultPayloadJson ?? "null";
         using var doc = JsonDocument.Parse(json);
         return doc.RootElement.Clone();

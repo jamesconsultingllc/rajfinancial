@@ -718,7 +718,7 @@ public class AiConfirmFunctionTests
         // interrupted. AiConfirmFunction must best-effort Abandon (with an
         // unbound CancellationToken) before rethrowing the OCE.
         var fn = Build(out var store);
-        var cts = new CancellationTokenSource();
+        using var cts = new CancellationTokenSource();
         store.Setup(s => s.ClaimAsync(Token, CallerSubjectHash, PayloadHash, It.IsAny<CancellationToken>()))
             .Callback(() => cts.Cancel())
             .ThrowsAsync(new OperationCanceledException());

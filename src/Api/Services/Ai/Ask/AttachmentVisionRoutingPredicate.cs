@@ -29,7 +29,9 @@ internal sealed class AttachmentVisionRoutingPredicate
     /// The validated attachments parsed off the request. Must be non-null; an empty
     /// collection is the legitimate text-only case.
     /// </param>
+#pragma warning disable S2325 // Decide is intentionally instance-based: registered as a singleton service for DI so callers depend on the predicate by interface, not via a static call site.
     public AiCapabilityProfile Decide(IReadOnlyCollection<AiMultimodalAttachment> attachments)
+#pragma warning restore S2325
     {
         ArgumentNullException.ThrowIfNull(attachments);
         return attachments.Count > 0 ? AiCapabilityProfile.Vision : AiCapabilityProfile.Chat;

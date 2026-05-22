@@ -83,7 +83,9 @@ internal sealed partial class FoundryChatClientProvider(
         IChatClient innerClient = azureClient.GetChatClient(options.Model).AsIChatClient();
         var instrumented = BuildPipeline(innerClient, options);
 
+#pragma warning disable CA1873 // LogProviderInitialized fires once per provider per app start; RedactBaseUrlForLog cost is negligible.
         LogProviderInitialized(options.Model, RedactBaseUrlForLog(options.BaseUrl));
+#pragma warning restore CA1873
         return instrumented;
     }
 

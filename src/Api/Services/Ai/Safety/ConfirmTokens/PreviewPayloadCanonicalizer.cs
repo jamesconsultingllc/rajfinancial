@@ -43,6 +43,7 @@ internal static class PreviewPayloadCanonicalizer
         {
             Indented = false,
             SkipValidation = false,
+#pragma warning disable S125 // Explanatory narrative comment; not commented-out code.
             // Use UnsafeRelaxedJsonEscaping so the canonical byte sequence is
             // the minimal RFC 8259 §7 escape set advertised in the type's
             // remarks (only U+0000–U+001F, " and \). The default encoder
@@ -51,6 +52,7 @@ internal static class PreviewPayloadCanonicalizer
             // depending on payload content and could change across runtime
             // versions. "Unsafe" here refers to HTML/JS injection contexts;
             // we are computing a hash of bytes, not embedding in HTML.
+#pragma warning restore S125
             Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
         }))
         {

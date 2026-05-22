@@ -143,7 +143,7 @@ public class TelemetryAIFunctionTests
         var subject = new TelemetryAIFunction(inner, Redactor(), AiToolScopes.Diagnostics);
 
         using var cts = new CancellationTokenSource();
-        cts.Cancel();
+        await cts.CancelAsync();
 
         var act = async () => await subject.InvokeAsync(new AIFunctionArguments(), cts.Token);
         await act.Should().ThrowAsync<OperationCanceledException>();

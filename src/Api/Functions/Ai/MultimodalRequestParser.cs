@@ -112,7 +112,8 @@ public sealed class MultimodalRequestParser(IOptions<AiAskMultimodalOptions> opt
             // Only dispose the MemoryStream we created from the captured-bytes
             // path. request.Body is owned by the host pipeline and must not be
             // disposed here.
-            leasedStream?.Dispose();
+            if (leasedStream is not null)
+                await leasedStream.DisposeAsync().ConfigureAwait(false);
         }
     }
 
@@ -435,13 +436,9 @@ public sealed class MultimodalRequestParser(IOptions<AiAskMultimodalOptions> opt
         {
             return set;
         }
-        foreach (var entry in configured)
-        {
-            if (!string.IsNullOrWhiteSpace(entry))
-            {
-                set.Add(entry.Trim());
-            }
-        }
+        set.UnionWith(configured
+            .Where(e => !string.IsNullOrWhiteSpace(e))
+            .Select(e => e.Trim()));
         return set;
     }
 

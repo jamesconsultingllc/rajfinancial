@@ -121,11 +121,13 @@ internal sealed partial class AiMultimodalAskService(
     {
         var hasImage = false;
         var hasPdf = false;
+#pragma warning disable S3267 // Multi-flag accumulation (hasImage + hasPdf) over a single pass doesn't compose into a single .Where/.Select.
         foreach (var a in attachments)
         {
             if (a.MediaType.StartsWith("image/", StringComparison.OrdinalIgnoreCase)) hasImage = true;
             else if (a.MediaType.Equals("application/pdf", StringComparison.OrdinalIgnoreCase)) hasPdf = true;
         }
+#pragma warning restore S3267
         return (hasImage, hasPdf) switch
         {
             (true, true) => "image+pdf",
