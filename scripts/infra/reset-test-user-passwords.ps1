@@ -240,5 +240,10 @@ Write-Host "Next steps:" -ForegroundColor Cyan
 Write-Host "  1. Open https://github.com/jamesconsultingllc/rajfinancial/settings/environments/$( if ($Environment -eq 'dev') { 'development' } else { 'production' } )" -ForegroundColor Gray
 Write-Host "  2. Update each TEST_*_PASSWORD secret above" -ForegroundColor Gray
 Write-Host "  3. Re-run the failed 'Azure Functions CI/CD' workflow on the most recent develop commit" -ForegroundColor Gray
-Write-Host "  4. Clear your terminal history (clear; history -c) once secrets are in GitHub" -ForegroundColor Gray
+Write-Host "  4. Clear PowerShell history so the printed passwords don't linger:" -ForegroundColor Gray
+Write-Host "       Clear-Host                                            # blank the visible buffer" -ForegroundColor Gray
+Write-Host "       Clear-History                                         # current-session history" -ForegroundColor Gray
+Write-Host "       Remove-Item (Get-PSReadlineOption).HistorySavePath -Force -ErrorAction SilentlyContinue  # PSReadLine on-disk history" -ForegroundColor Gray
+Write-Host "       # On macOS/Linux pwsh, also clear the shell that launched pwsh:" -ForegroundColor Gray
+Write-Host "       # zsh:  fc -p; history -c          bash:  history -c && history -w" -ForegroundColor Gray
 Write-Host ""
