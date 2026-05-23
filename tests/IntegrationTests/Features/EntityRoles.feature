@@ -107,14 +107,14 @@ Feature: Entity Role Management
     # IDOR — Broken Access Control on roles sub-resource
     # =========================================================================
 
-    @security @A01
+    @security @A01 @localJwtOnly
     Scenario: Cannot list roles on an entity owned by another user
         Given I am authenticated as user "attacker@rajfinancial.com" with role "Client"
         And another user "victim@rajfinancial.com" has a business entity "Victim Co"
         When I send a GET request to "/api/entities/{victimEntityId}/roles"
         Then the response status should be 404
 
-    @security @A01
+    @security @A01 @localJwtOnly
     Scenario: Cannot assign a role on an entity owned by another user
         Given I am authenticated as user "attacker@rajfinancial.com" with role "Client"
         And another user "victim@rajfinancial.com" has a business entity "Victim Co"
@@ -122,7 +122,7 @@ Feature: Entity Role Management
         When I assign role "Owner" to contact "Attacker Contact" on entity with id "{victimEntityId}"
         Then the response status should be 404
 
-    @security @A01
+    @security @A01 @localJwtOnly
     Scenario: Cannot delete a role on an entity owned by another user
         Given I am authenticated as user "attacker@rajfinancial.com" with role "Client"
         And another user "victim@rajfinancial.com" has a business entity "Victim Co" with a role assigned

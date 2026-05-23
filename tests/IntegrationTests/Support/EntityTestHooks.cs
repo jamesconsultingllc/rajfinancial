@@ -8,7 +8,7 @@ namespace RajFinancial.IntegrationTests.Support;
 /// or <c>@entity-roles</c>.
 /// </summary>
 [Binding]
-public sealed class EntityTestHooks(FunctionsHostFixture fixture)
+public sealed class EntityTestHooks(FunctionsHostFixture fixture, TestAuthHelper authHelper)
 {
     [BeforeScenario(Order = 10)]
     [Scope(Tag = "entities")]
@@ -26,6 +26,7 @@ public sealed class EntityTestHooks(FunctionsHostFixture fixture)
         // scenario remain in memory and could mask "this contactId is not seeded"
         // assertions in subsequent scenarios. Reset between role scenarios so
         // each test starts from an empty contact map.
-        await ContactSeedingHelper.ResetAsync(fixture.Client);
+        var adminToken = await authHelper.GetAdminTokenAsync();
+        await ContactSeedingHelper.ResetAsync(fixture.Client, adminToken);
     }
 }

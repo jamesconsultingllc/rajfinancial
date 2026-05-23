@@ -5,7 +5,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.43.8.12551",
-      "templateHash": "13820588701887765163"
+      "templateHash": "1421406838142725951"
     }
   },
   "parameters": {
@@ -141,6 +141,13 @@
       "minLength": 32,
       "metadata": {
         "description": "Secret used by Ai:Telemetry:MerchantHashSecret to hash merchant strings before they enter telemetry. Must be at least 32 characters of high-entropy random material AND must NOT equal the committed dev placeholder \"rajfin-telemetry-dev-only-do-not-use-in-prod\" (the runtime validator rejects it; the scripted infra path scripts/infra/deploy-environment.ps1 also rejects it before deployment). Source from a GitHub Actions secret / env var via .bicepparam; Bicep can only enforce length here without enabling the experimental \"Assertions\" feature."
+      }
+    },
+    "enableContactTestSeeding": {
+      "type": "bool",
+      "defaultValue": false,
+      "metadata": {
+        "description": "Enable the /api/testing/seed-contact endpoint. Set true in dev so integration tests can seed contacts via the API; must stay false in prod."
       }
     },
     "tags": {
@@ -917,6 +924,9 @@
           "foundryChatModelDeploymentName": {
             "value": "[reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, variables('resourceGroupName')), 'Microsoft.Resources/deployments', 'foundry-deployment'), '2025-04-01').outputs.chatModelDeploymentName.value]"
           },
+          "enableContactTestSeeding": {
+            "value": "[parameters('enableContactTestSeeding')]"
+          },
           "tags": {
             "value": "[parameters('tags')]"
           }
@@ -928,7 +938,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.43.8.12551",
-              "templateHash": "17088554785772863132"
+              "templateHash": "5037399920970524629"
             }
           },
           "parameters": {
@@ -1045,6 +1055,13 @@
                 "description": "Azure AI Foundry chat model deployment name (default gpt-5-mini post-AB#687). Emitted as Ai__Providers__Foundry__Model."
               }
             },
+            "enableContactTestSeeding": {
+              "type": "bool",
+              "defaultValue": false,
+              "metadata": {
+                "description": "Enable the /api/testing/seed-contact endpoint (dev only). Required by integration tests that seed contacts via the API. Must remain false in production — the API itself fails closed in IsProduction(), but defense in depth lives here too."
+              }
+            },
             "tags": {
               "type": "object",
               "metadata": {
@@ -1109,7 +1126,7 @@
                     ],
                     "supportCredentials": true
                   },
-                  "appSettings": "[concat(createArray(createObject('name', 'AzureWebJobsStorage__accountName', 'value', parameters('storageAccountName')), createObject('name', 'AzureStorageConnection', 'value', format('DefaultEndpointsProtocol=https;AccountName={0};AccountKey={1};EndpointSuffix=core.windows.net', parameters('storageAccountName'), listKeys(resourceId('Microsoft.Storage/storageAccounts', parameters('storageAccountName')), '2023-01-01').keys[0].value)), createObject('name', 'FUNCTIONS_EXTENSION_VERSION', 'value', '~4'), createObject('name', 'FUNCTIONS_WORKER_RUNTIME', 'value', 'dotnet-isolated'), createObject('name', 'WEBSITE_RUN_FROM_PACKAGE', 'value', '1'), createObject('name', 'Ai__Safety__Confirm__Storage__Type', 'value', 'Azure'), createObject('name', 'Ai__Safety__Confirm__Storage__ConnectionStringName', 'value', 'AzureStorageConnection'), createObject('name', 'Ai__Safety__Confirm__Storage__TableName', 'value', 'AiConfirmTokens'), createObject('name', 'Ai__Telemetry__MerchantHashSecret', 'value', parameters('aiTelemetryMerchantHashSecret')), createObject('name', 'Ai__Providers__Foundry__BaseUrl', 'value', parameters('foundryEndpoint')), createObject('name', 'Ai__Providers__Foundry__Model', 'value', parameters('foundryChatModelDeploymentName')), createObject('name', 'RateLimit__StorageConnectionName', 'value', 'AzureStorageConnection'), createObject('name', 'APPLICATIONINSIGHTS_CONNECTION_STRING', 'value', parameters('appInsightsConnectionString')), createObject('name', 'APPINSIGHTS_INSTRUMENTATIONKEY', 'value', parameters('appInsightsInstrumentationKey')), createObject('name', 'SqlConnectionString', 'value', format('Server=tcp:{0},1433;Initial Catalog={1};Encrypt=True;TrustServerCertificate=False;Connection Timeout=30;Authentication=Active Directory Default', parameters('sqlServerFqdn'), parameters('sqlDatabaseName'))), createObject('name', 'EntraExternalId__TenantId', 'value', parameters('entraExternalIdTenantId')), createObject('name', 'EntraExternalId__ClientId', 'value', parameters('entraExternalIdClientId')), createObject('name', 'EntraExternalId__Instance', 'value', parameters('entraExternalIdInstance')), createObject('name', 'EntraExternalId__ServicePrincipalId', 'value', parameters('entraServicePrincipalId')), createObject('name', 'AppRoles__Client', 'value', parameters('appRoleClient')), createObject('name', 'AppRoles__Administrator', 'value', parameters('appRoleAdministrator')), createObject('name', 'AppRoles__Advisor', 'value', parameters('appRoleAdvisor'))), variables('validAudiencesAppSettings'))]"
+                  "appSettings": "[concat(createArray(createObject('name', 'AzureWebJobsStorage__accountName', 'value', parameters('storageAccountName')), createObject('name', 'AzureStorageConnection', 'value', format('DefaultEndpointsProtocol=https;AccountName={0};AccountKey={1};EndpointSuffix=core.windows.net', parameters('storageAccountName'), listKeys(resourceId('Microsoft.Storage/storageAccounts', parameters('storageAccountName')), '2023-01-01').keys[0].value)), createObject('name', 'FUNCTIONS_EXTENSION_VERSION', 'value', '~4'), createObject('name', 'FUNCTIONS_WORKER_RUNTIME', 'value', 'dotnet-isolated'), createObject('name', 'WEBSITE_RUN_FROM_PACKAGE', 'value', '1'), createObject('name', 'Ai__Safety__Confirm__Storage__Type', 'value', 'Azure'), createObject('name', 'Ai__Safety__Confirm__Storage__ConnectionStringName', 'value', 'AzureStorageConnection'), createObject('name', 'Ai__Safety__Confirm__Storage__TableName', 'value', 'AiConfirmTokens'), createObject('name', 'Ai__Telemetry__MerchantHashSecret', 'value', parameters('aiTelemetryMerchantHashSecret')), createObject('name', 'Ai__Providers__Foundry__BaseUrl', 'value', parameters('foundryEndpoint')), createObject('name', 'Ai__Providers__Foundry__Model', 'value', parameters('foundryChatModelDeploymentName')), createObject('name', 'RateLimit__StorageConnectionName', 'value', 'AzureStorageConnection'), createObject('name', 'APPLICATIONINSIGHTS_CONNECTION_STRING', 'value', parameters('appInsightsConnectionString')), createObject('name', 'APPINSIGHTS_INSTRUMENTATIONKEY', 'value', parameters('appInsightsInstrumentationKey')), createObject('name', 'SqlConnectionString', 'value', format('Server=tcp:{0},1433;Initial Catalog={1};Encrypt=True;TrustServerCertificate=False;Connection Timeout=30;Authentication=Active Directory Default', parameters('sqlServerFqdn'), parameters('sqlDatabaseName'))), createObject('name', 'EntraExternalId__TenantId', 'value', parameters('entraExternalIdTenantId')), createObject('name', 'EntraExternalId__ClientId', 'value', parameters('entraExternalIdClientId')), createObject('name', 'EntraExternalId__Instance', 'value', parameters('entraExternalIdInstance')), createObject('name', 'EntraExternalId__ServicePrincipalId', 'value', parameters('entraServicePrincipalId')), createObject('name', 'AppRoles__Client', 'value', parameters('appRoleClient')), createObject('name', 'AppRoles__Administrator', 'value', parameters('appRoleAdministrator')), createObject('name', 'AppRoles__Advisor', 'value', parameters('appRoleAdvisor'))), variables('validAudiencesAppSettings'), if(parameters('enableContactTestSeeding'), createArray(createObject('name', 'ENABLE_CONTACT_TEST_SEEDING', 'value', 'true')), createArray()))]"
                 }
               },
               "dependsOn": [

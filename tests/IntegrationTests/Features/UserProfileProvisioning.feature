@@ -1,4 +1,4 @@
-@api @integration @userprofile @provisioning
+@api @integration @userprofile @provisioning @localJwtOnly
 Feature: UserProfile JIT Provisioning
     As a system operator
     I want user profiles to be automatically created on first authenticated API call

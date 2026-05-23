@@ -69,6 +69,10 @@ param foundryEndpoint string
 @minLength(1)
 param foundryChatModelDeploymentName string
 
+@description('Enable the /api/testing/seed-contact endpoint (dev only). Required by integration tests that seed contacts via the API. Must remain false in production — the API itself fails closed in IsProduction(), but defense in depth lives here too.')
+param enableContactTestSeeding bool = false
+
+
 @description('Tags to apply to resources')
 param tags object
 
@@ -270,7 +274,12 @@ resource functionApp 'Microsoft.Web/sites@2023-12-01' = {
           name: 'AppRoles__Advisor'
           value: appRoleAdvisor
         }
-      ], validAudiencesAppSettings)
+      ], validAudiencesAppSettings, (enableContactTestSeeding ? [
+        {
+          name: 'ENABLE_CONTACT_TEST_SEEDING'
+          value: 'true'
+        }
+      ] : []))
     }
   }
 }

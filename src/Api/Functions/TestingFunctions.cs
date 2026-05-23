@@ -4,15 +4,28 @@ using Microsoft.Azure.Functions.Worker;
 using Microsoft.Azure.Functions.Worker.Http;
 using Microsoft.Extensions.Logging;
 using RajFinancial.Api.Middleware;
+using RajFinancial.Api.Middleware.Authorization;
 using RajFinancial.Api.Services.Contacts;
 
 namespace RajFinancial.Api.Functions;
 
 /// <summary>
 ///     Test-only endpoints for seeding integration test data into the running host.
-///     Guarded by the <c>ENABLE_CONTACT_TEST_SEEDING</c> environment flag; returns
-///     404 from every route when the flag is not set, so the endpoint cannot be
-///     reached in production even if the assembly is deployed there.
+///     Triple-guarded for defense-in-depth:
+///     <list type="number">
+///         <item>The <c>ENABLE_CONTACT_TEST_SEEDING</c> environment flag must be
+///             <c>true</c> (returns 404 otherwise, so production cannot reach the route
+///             even if the assembly is deployed there).</item>
+///         <item><see cref="RequireRoleAttribute"/> requires the caller to present a
+///             valid Entra token containing the <c>Administrator</c> app-role
+///             (401 if unauthenticated, 403 if authenticated without role).</item>
+///         <item><see cref="ContactResolverRegistration.ShouldUseSeedableResolver"/>
+///             throws at startup when the host runs in Production, so the seedable
+///             resolver is never even constructed there.</item>
+///     </list>
+///     Together these mean a public dev Function App with the flag set still
+///     refuses anonymous callers — only callers holding an Administrator token
+///     issued for this tenant can mutate the in-memory contact resolver.
 /// </summary>
 /// <remarks>
 ///     The Functions host runs out-of-process from the test runner, so Reqnroll
@@ -20,6 +33,7 @@ namespace RajFinancial.Api.Functions;
 ///     <c>Given a contact "x" exists for user "y"</c> steps seed the
 ///     <see cref="SeedableContactResolver" /> via an HTTP POST.
 /// </remarks>
+[RequireRole("Administrator")]
 public partial class TestingFunctions(
     ILogger<TestingFunctions> logger,
     IContactResolver contactResolver)

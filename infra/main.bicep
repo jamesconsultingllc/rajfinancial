@@ -78,6 +78,9 @@ param foundryLocation string = ''
 @minLength(32)
 param aiTelemetryMerchantHashSecret string
 
+@description('Enable the /api/testing/seed-contact endpoint. Set true in dev so integration tests can seed contacts via the API; must stay false in prod.')
+param enableContactTestSeeding bool = false
+
 @description('Tags to apply to all resources')
 param tags object = {
   Project: 'RAJ Financial'
@@ -220,6 +223,7 @@ module functions 'modules/functions.bicep' = {
     aiTelemetryMerchantHashSecret: aiTelemetryMerchantHashSecret
     foundryEndpoint: foundry.outputs.foundryEndpoint
     foundryChatModelDeploymentName: foundry.outputs.chatModelDeploymentName
+    enableContactTestSeeding: enableContactTestSeeding
     tags: tags
   }
 }
