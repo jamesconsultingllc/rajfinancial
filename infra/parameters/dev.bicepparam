@@ -61,6 +61,11 @@ param foundryLocation = 'eastus2'
 // var is not set — this is a hard gate, not a soft warning.
 param aiTelemetryMerchantHashSecret = readEnvironmentVariable('AI_MERCHANT_HASH_SECRET_DEV', '')
 
+// Dev integration tests seed contacts via /api/testing/seed-contact. The API
+// guard in ContactResolverRegistration still refuses to honour this in
+// IsProduction() — this only enables the endpoint in dev.
+param enableContactTestSeeding = true
+
 param tags = {
   Project: 'RAJ Financial'
   Environment: 'dev'

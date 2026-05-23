@@ -192,14 +192,14 @@ Feature: Entity CRUD Operations
     # IDOR Prevention — Cross-User Access
     # =========================================================================
 
-    @security @A01 @idor
+    @security @A01 @idor @localJwtOnly
     Scenario: User cannot access another user's entity by ID
         Given I am authenticated as user "other@rajfinancial.com" with role "Client"
         And user "owner@rajfinancial.com" has a business entity
         When I request that entity by ID
         Then access should be denied by the service tier
 
-    @security @A01
+    @security @A01 @localJwtOnly
     Scenario: Administrator can access any user's entities
         Given I am authenticated as user "admin@rajfinancial.com" with role "Administrator"
         And user "owner@rajfinancial.com" has entities
