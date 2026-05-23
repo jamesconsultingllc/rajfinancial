@@ -5,7 +5,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.43.8.12551",
-      "templateHash": "4485597460032073034"
+      "templateHash": "13820588701887765163"
     }
   },
   "parameters": {
@@ -680,7 +680,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.43.8.12551",
-              "templateHash": "6836039256648278374"
+              "templateHash": "8074367048020408408"
             }
           },
           "parameters": {
@@ -791,7 +791,7 @@
               "apiVersion": "2024-10-01",
               "name": "[format('{0}/{1}', parameters('foundryAccountName'), parameters('chatModelDeploymentName'))]",
               "sku": {
-                "name": "Standard",
+                "name": "GlobalStandard",
                 "capacity": "[parameters('chatModelCapacity')]"
               },
               "properties": {
@@ -812,7 +812,7 @@
               "apiVersion": "2024-10-01",
               "name": "[format('{0}/{1}', parameters('foundryAccountName'), parameters('visionModelDeploymentName'))]",
               "sku": {
-                "name": "Standard",
+                "name": "GlobalStandard",
                 "capacity": "[parameters('visionModelCapacity')]"
               },
               "properties": {

@@ -229,6 +229,22 @@ jobs:
           echo "::add-mask::${{ secrets.ENTRA_ROPC_CLIENT_ID }}"
           echo "::add-mask::${{ secrets.ENTRA_API_SCOPE }}"
 
+      # EntityTestDataCleanup opens a direct SqlConnection from the test runner
+      # against rajfinancial-dev.database.windows.net. The connection string
+      # uses `Authentication=Active Directory Default`, which makes SqlClient
+      # invoke DefaultAzureCredential inside this runner — and DAC's chain
+      # has no usable credential here unless we federate first. Without this
+      # step every scenario that touches the cleanup hook fails with
+      # "DefaultAzureCredential failed to retrieve a token..." (61 scenarios
+      # in run 26264017645). The OIDC subject must be granted access on
+      # rajfinancial-dev SQL Server (already configured for migrate-dev).
+      - name: Azure Login with OIDC
+        uses: azure/login@532459ea530d8321f2fb9bb10d1e0bcf23869a43 # v3
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
       - name: Run integration tests against dev
         id: integration_tests
         continue-on-error: true

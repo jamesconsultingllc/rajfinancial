@@ -113,9 +113,13 @@ resource chatDeployment 'Microsoft.CognitiveServices/accounts/deployments@2024-1
   parent: foundry
   name: chatModelDeploymentName
   sku: {
-    // Standard SKU is on-demand, pay-per-token. ProvisionedManaged would
-    // pre-reserve capacity (~10x cost minimum); not needed at our scale.
-    name: 'Standard'
+    // GlobalStandard SKU is on-demand, pay-per-token, routed across regions
+    // by Azure. The gpt-5 family (post-AB#687) is NOT offered on the
+    // legacy 'Standard' (regional) SKU — `az cognitiveservices model list`
+    // reports only GlobalStandard / DataZoneStandard / ProvisionedManaged
+    // variants for gpt-5-mini and gpt-5. ProvisionedManaged would pre-reserve
+    // capacity (~10x cost minimum); not needed at our scale.
+    name: 'GlobalStandard'
     capacity: chatModelCapacity
   }
   properties: {
@@ -144,7 +148,7 @@ resource visionDeployment 'Microsoft.CognitiveServices/accounts/deployments@2024
   parent: foundry
   name: visionModelDeploymentName
   sku: {
-    name: 'Standard'
+    name: 'GlobalStandard'
     capacity: visionModelCapacity
   }
   properties: {
