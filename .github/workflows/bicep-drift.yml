@@ -1,0 +1,69 @@
+name: Bicep Drift Check
+
+# Catches the PR #142 class of bug — someone edits a .bicep file but forgets
+# to regenerate the matching ARM JSON (or vice versa), so what runs in Azure
+# doesn't match what's in source. We saw this go undetected for 10 days when
+# the Foundry SKU change in main.bicep was never compiled to main.json.
+
+on:
+  pull_request:
+    branches:
+      - main
+      - develop
+    paths:
+      - 'infra/**/*.bicep'
+      - 'infra/**/*.bicepparam'
+      - 'infra/**/*.json'
+      - '.github/workflows/bicep-drift.yml'
+  push:
+    branches:
+      - develop
+      - main
+    paths:
+      - 'infra/**/*.bicep'
+      - 'infra/**/*.bicepparam'
+      - 'infra/**/*.json'
+      - '.github/workflows/bicep-drift.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  drift-check:
+    name: Verify generated ARM matches Bicep source
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
+
+      - name: Install Azure CLI + Bicep
+        shell: bash
+        run: |
+          # az is preinstalled on ubuntu-latest; ensure Bicep is fresh.
+          az bicep install
+          az bicep version
+
+      - name: Regenerate ARM from Bicep
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Build every top-level Bicep template under infra/ that has a matching .json sibling.
+          # Modules are compiled implicitly via their parent template, so we don't iterate them.
+          shopt -s nullglob
+          for bicep in infra/*.bicep; do
+            json="${bicep%.bicep}.json"
+            if [ -f "$json" ]; then
+              echo "==> az bicep build $bicep"
+              az bicep build --file "$bicep"
+            fi
+          done
+
+      - name: Fail if ARM JSON differs from regenerated output
+        shell: bash
+        run: |
+          if ! git diff --exit-code -- 'infra/**/*.json'; then
+            echo "::error::Generated ARM JSON does not match the .bicep source. Run 'az bicep build' on the changed templates and commit the regenerated .json files."
+            git status -- 'infra/**/*.json'
+            exit 1
+          fi
+          echo "ARM JSON is in sync with Bicep source."

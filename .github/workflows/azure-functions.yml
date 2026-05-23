@@ -41,6 +41,9 @@ permissions:
   # events. After the public→private repo flip, the default GITHUB_TOKEN no
   # longer grants pull-requests:read implicitly, so this must be declared.
   pull-requests: read
+  # notify-failure opens an issue when a post-merge job on develop/main fails,
+  # so we don't silently break dev/prod for 10 days again (#142).
+  issues: write
 
 # Cancel any in-progress run on the same ref when a new commit is pushed.
 # Saves CI minutes on iterative PR pushes — only the latest commit gets a full build.
@@ -129,6 +132,13 @@ jobs:
     needs: build
     environment: development
     steps:
+      - name: Checkout (composite actions only)
+        uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
+        with:
+          sparse-checkout: |
+            .github/actions
+          sparse-checkout-cone-mode: false
+
       - name: Download migration script
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
@@ -142,12 +152,10 @@ jobs:
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
       - name: Apply migration to dev database
-        shell: pwsh
-        run: |
-          Install-Module -Name SqlServer -Force -AllowClobber -Scope CurrentUser
-          $token = az account get-access-token --resource "https://database.windows.net/" --query accessToken -o tsv
-          Invoke-Sqlcmd -ServerInstance "rajfinancial-dev.database.windows.net" -Database "rajfinancial" -AccessToken $token -InputFile migrations.sql -ErrorAction Stop
-          Write-Host "Migration applied successfully to dev database"
+        uses: ./.github/actions/apply-sql-migration
+        with:
+          server: rajfinancial-dev.database.windows.net
+          database: rajfinancial
 
   deploy-dev:
     runs-on: ubuntu-latest
@@ -304,6 +312,13 @@ jobs:
     needs: build
     environment: production
     steps:
+      - name: Checkout (composite actions only)
+        uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
+        with:
+          sparse-checkout: |
+            .github/actions
+          sparse-checkout-cone-mode: false
+
       - name: Download migration script
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
@@ -317,12 +332,10 @@ jobs:
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
       - name: Apply migration to prod database
-        shell: pwsh
-        run: |
-          Install-Module -Name SqlServer -Force -AllowClobber -Scope CurrentUser
-          $token = az account get-access-token --resource "https://database.windows.net/" --query accessToken -o tsv
-          Invoke-Sqlcmd -ServerInstance "rajfinancial.database.windows.net" -Database "rajfinancial" -AccessToken $token -InputFile migrations.sql -ErrorAction Stop
-          Write-Host "Migration applied successfully to prod database"
+        uses: ./.github/actions/apply-sql-migration
+        with:
+          server: rajfinancial.database.windows.net
+          database: rajfinancial
 
   deploy-prod:
     runs-on: ubuntu-latest
@@ -407,3 +420,103 @@ jobs:
   #         TEST_ADVISOR_PASSWORD: ${{ secrets.TEST_ADVISOR_PASSWORD }}
   #         TEST_CLIENT_PASSWORD: ${{ secrets.TEST_CLIENT_PASSWORD }}
   #       run: dotnet test ${{ env.INTEGRATION_TEST_PROJECT }} --configuration Release --verbosity normal --filter "Category!=devOnly"
+
+  notify-failure:
+    # Opens (or appends to) a GitHub issue when any post-merge job on develop or main fails.
+    # Prevents silent CI breakage like the 10-day Foundry deploy outage in May 2026 (#142):
+    # build/migrate/deploy were dying with no one noticing because there was no notification.
+    name: Notify on failure
+    runs-on: ubuntu-latest
+    needs: [build, migrate-dev, deploy-dev, integration-test-dev, migrate-prod, deploy-prod]
+    if: |
+      always() &&
+      github.event_name == 'push' &&
+      (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main') &&
+      (needs.build.result == 'failure' ||
+       needs.migrate-dev.result == 'failure' ||
+       needs.deploy-dev.result == 'failure' ||
+       needs.integration-test-dev.result == 'failure' ||
+       needs.migrate-prod.result == 'failure' ||
+       needs.deploy-prod.result == 'failure')
+    permissions:
+      issues: write
+      contents: read
+    steps:
+      - name: Open or update CI-failure issue
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          BRANCH: ${{ github.ref_name }}
+          COMMIT: ${{ github.sha }}
+          BUILD: ${{ needs.build.result }}
+          MIGRATE_DEV: ${{ needs.migrate-dev.result }}
+          DEPLOY_DEV: ${{ needs.deploy-dev.result }}
+          INTEGRATION_DEV: ${{ needs.integration-test-dev.result }}
+          MIGRATE_PROD: ${{ needs.migrate-prod.result }}
+          DEPLOY_PROD: ${{ needs.deploy-prod.result }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          # Build a per-job status table for the issue body.
+          fmt() {
+            local r="$1"
+            case "$r" in
+              success)   echo ":white_check_mark: success" ;;
+              failure)   echo ":x: **failure**" ;;
+              cancelled) echo ":no_entry: cancelled" ;;
+              skipped)   echo ":fast_forward: skipped" ;;
+              "")        echo "—" ;;
+              *)         echo "$r" ;;
+            esac
+          }
+
+          title="CI failure on ${BRANCH} — run ${{ github.run_number }}"
+          body=$(cat <<MD
+          A post-merge **azure-functions** workflow run on \`${BRANCH}\` failed.
+
+          - **Run:** ${RUN_URL}
+          - **Commit:** \`${COMMIT}\`
+          - **Triggered by:** @${{ github.actor }}
+
+          ## Job results
+
+          | Job | Result |
+          |---|---|
+          | Build and Test | $(fmt "${BUILD}") |
+          | Migrate Dev DB | $(fmt "${MIGRATE_DEV}") |
+          | Deploy to Dev | $(fmt "${DEPLOY_DEV}") |
+          | Integration Tests (Dev) | $(fmt "${INTEGRATION_DEV}") |
+          | Migrate Prod DB | $(fmt "${MIGRATE_PROD}") |
+          | Deploy to Prod | $(fmt "${DEPLOY_PROD}") |
+
+          See the workflow run logs for the failing step's output.
+
+          ---
+          *This issue was opened automatically by the \`notify-failure\` job. Close it once the
+          underlying failure is resolved. If multiple runs fail in a row, this job will leave a
+          comment on the existing open issue instead of opening a new one.*
+          MD
+          )
+
+          # If an open issue with the ci-failure label exists, comment on it; otherwise open a new one.
+          # This keeps the issue list clean when the same break recurs across multiple pushes.
+          existing=$(gh issue list \
+            --repo "${{ github.repository }}" \
+            --label ci-failure \
+            --state open \
+            --limit 1 \
+            --json number \
+            -q '.[0].number // empty')
+
+          if [ -n "$existing" ]; then
+            echo "Existing ci-failure issue #$existing open — adding a comment"
+            gh issue comment "$existing" --repo "${{ github.repository }}" --body "$body"
+          else
+            echo "No existing ci-failure issue — opening a new one"
+            gh issue create \
+              --repo "${{ github.repository }}" \
+              --title "$title" \
+              --label ci-failure \
+              --body "$body"
+          fi
