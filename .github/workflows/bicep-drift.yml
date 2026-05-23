@@ -38,25 +38,49 @@ jobs:
 
       - name: Install Azure CLI + Bicep
         shell: bash
+        env:
+          # Pin Bicep to a known version so this gate is reproducible. Floating
+          # 'latest' would mean a future Bicep release that emits subtly
+          # different JSON could turn every PR red until we caught up. Bump
+          # this together with the local pin developers use in dev-up.ps1.
+          BICEP_VERSION: v0.30.23
         run: |
-          # az is preinstalled on ubuntu-latest; ensure Bicep is fresh.
-          az bicep install
+          set -euo pipefail
+          # az is preinstalled on ubuntu-latest. Install the pinned Bicep CLI
+          # directly (the 'az bicep install' shim doesn't accept --version on
+          # all CLI versions; downloading the binary is the documented path).
+          mkdir -p "$HOME/.azure/bin"
+          curl -fsSL "https://github.com/Azure/bicep/releases/download/${BICEP_VERSION}/bicep-linux-x64" \
+            -o "$HOME/.azure/bin/bicep"
+          chmod +x "$HOME/.azure/bin/bicep"
+          # az looks for ~/.azure/bin/bicep before falling back to its own copy.
           az bicep version
 
       - name: Regenerate ARM from Bicep
         shell: bash
         run: |
           set -euo pipefail
-          # Build every top-level Bicep template under infra/ that has a matching .json sibling.
-          # Modules are compiled implicitly via their parent template, so we don't iterate them.
+          # Build every top-level Bicep template under infra/. Modules are
+          # compiled implicitly via their parent template, so we don't iterate
+          # them. Every top-level .bicep MUST have a committed .json sibling —
+          # an unmatched .bicep means someone added a template without
+          # regenerating the ARM, which is exactly what this gate exists to
+          # catch. Fail loudly rather than silently skipping.
           shopt -s nullglob
+          missing=0
           for bicep in infra/*.bicep; do
             json="${bicep%.bicep}.json"
-            if [ -f "$json" ]; then
-              echo "==> az bicep build $bicep"
-              az bicep build --file "$bicep"
+            if [ ! -f "$json" ]; then
+              echo "::error file=${bicep}::Top-level Bicep template has no matching ARM JSON sibling at ${json}. Run 'az bicep build --file ${bicep}' and commit the regenerated .json."
+              missing=$((missing + 1))
+              continue
             fi
+            echo "==> az bicep build $bicep"
+            az bicep build --file "$bicep"
           done
+          if [ "$missing" -gt 0 ]; then
+            exit 1
+          fi
 
       - name: Fail if ARM JSON differs from regenerated output
         shell: bash

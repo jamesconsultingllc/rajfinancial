@@ -41,9 +41,9 @@ permissions:
   # events. After the public→private repo flip, the default GITHUB_TOKEN no
   # longer grants pull-requests:read implicitly, so this must be declared.
   pull-requests: read
-  # notify-failure opens an issue when a post-merge job on develop/main fails,
-  # so we don't silently break dev/prod for 10 days again (#142).
-  issues: write
+  # NOTE: 'issues: write' lives on the notify-failure job only (least
+  # privilege) — every other job in this workflow has no business opening
+  # GitHub issues.
 
 # Cancel any in-progress run on the same ref when a new commit is pushed.
 # Saves CI minutes on iterative PR pushes — only the latest commit gets a full build.
@@ -498,6 +498,20 @@ jobs:
           comment on the existing open issue instead of opening a new one.*
           MD
           )
+
+          # Ensure the ci-failure label exists. 'gh issue create --label X'
+          # hard-fails when X doesn't exist yet, which would defeat this
+          # whole job on a fresh repo. 'gh label create' returns non-zero
+          # when the label already exists, so we silence its output and
+          # ignore the exit code — followed by 'gh label list' to confirm
+          # the label is present (real failures still surface there).
+          gh label create ci-failure \
+            --repo "${{ github.repository }}" \
+            --color B60205 \
+            --description "Automated alert from notify-failure job; close when underlying CI failure is resolved." \
+            >/dev/null 2>&1 || true
+          gh label list --repo "${{ github.repository }}" --search ci-failure | grep -q '^ci-failure' \
+            || { echo "::error::Could not create or find the 'ci-failure' label; aborting."; exit 1; }
 
           # If an open issue with the ci-failure label exists, comment on it; otherwise open a new one.
           # This keeps the issue list clean when the same break recurs across multiple pushes.
