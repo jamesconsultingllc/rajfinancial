@@ -72,12 +72,11 @@ internal static class EntityTestDataCleanup
         var paramNames = emails.Select((_, i) => $"@e{i}").ToArray();
         var inClause = string.Join(", ", paramNames);
 
-        // Order matters: EntityRoles FK to Entities. Delete roles first.
-        // UserProfile rows are intentionally retained — provisioning middleware reuses them by oid,
-        // and FK from Assets.UserId would block a UserProfile delete here anyway.
+        // EntityRoles cascade-delete with their parent Entity (configured in
+        // EntityRoleConfiguration with DeleteBehavior.Cascade), so we only need to delete
+        // the Entities themselves — SQL Server handles the EntityRoles rows automatically.
         var commands = new[]
         {
-            $"DELETE FROM [EntityRoles] WHERE [EntityId] IN (SELECT [Id] FROM [Entities] WHERE [UserId] IN (SELECT [Id] FROM [UserProfiles] WHERE [Email] IN ({inClause})))",
             $"DELETE FROM [Entities] WHERE [UserId] IN (SELECT [Id] FROM [UserProfiles] WHERE [Email] IN ({inClause}))"
         };
 
