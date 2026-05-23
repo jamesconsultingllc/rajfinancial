@@ -104,9 +104,13 @@ jobs:
       - name: Fail if ARM JSON differs from regenerated output
         shell: bash
         run: |
-          if ! git diff --exit-code -- 'infra/**/*.json'; then
+          # Use Git's :(glob) pathspec magic so ** matches any number of path
+          # components. Plain 'infra/**/*.json' uses fnmatch semantics, which
+          # silently miss root-level files like infra/main.json (the most
+          # important one). See gitglossary(7) → "pathspec".
+          if ! git diff --exit-code -- ':(glob)infra/**/*.json'; then
             echo "::error::Generated ARM JSON does not match the .bicep source. Run 'az bicep build' on the changed templates and commit the regenerated .json files."
-            git status -- 'infra/**/*.json'
+            git status -- ':(glob)infra/**/*.json'
             exit 1
           fi
           echo "ARM JSON is in sync with Bicep source."
