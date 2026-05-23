@@ -23,7 +23,7 @@ internal static class EntityTestDataCleanup
     /// </summary>
     /// <remarks>
     /// In remote mode (ROPC against deployed dev), the actual UPNs come from configuration
-    /// (<c>Entra:TestUsers:Client/Administrator/Advisor</c>). <see cref="CleanupAsync"/>
+    /// (<c>Entra:TestUsers:{Client|Administrator|Advisor}</c>). <see cref="CleanupAsync"/>
     /// merges both lists so the same hook works in both modes — the configured emails are
     /// what UserProfile.Email rows actually carry in dev SQL, and the hardcoded ones are
     /// what local unsigned-JWT scenarios produce.
