@@ -41,18 +41,32 @@ jobs:
         env:
           # Pin Bicep to a known version so this gate is reproducible. Floating
           # 'latest' would mean a future Bicep release that emits subtly
-          # different JSON could turn every PR red until we caught up. Bump
-          # this together with the local pin developers use in dev-up.ps1.
+          # different JSON could turn every PR red until we caught up.
+          # When bumping, also update BICEP_SHA256 below to the published
+          # SHA256 of the new bicep-linux-x64 asset (compute locally with
+          # `shasum -a 256 bicep-linux-x64`). There is no developer-side
+          # equivalent pin in this repo today — local devs use whatever
+          # `az bicep` ships — so this pin only governs CI.
           BICEP_VERSION: v0.30.23
+          BICEP_SHA256: b6a41ce8bdbf448feaf8fe2286164fb8c84e5d006c293fbc20591ff9baf76f18
         run: |
           set -euo pipefail
           # az is preinstalled on ubuntu-latest. Install the pinned Bicep CLI
           # directly (the 'az bicep install' shim doesn't accept --version on
           # all CLI versions; downloading the binary is the documented path).
           mkdir -p "$HOME/.azure/bin"
+          dest="$HOME/.azure/bin/bicep"
           curl -fsSL "https://github.com/Azure/bicep/releases/download/${BICEP_VERSION}/bicep-linux-x64" \
-            -o "$HOME/.azure/bin/bicep"
-          chmod +x "$HOME/.azure/bin/bicep"
+            -o "$dest"
+          # Supply-chain guard: verify the downloaded binary matches the
+          # SHA256 pinned above. If GitHub serves a tampered or wrong asset,
+          # this step fails before we ever execute it.
+          actual=$(sha256sum "$dest" | awk '{print $1}')
+          if [ "$actual" != "$BICEP_SHA256" ]; then
+            echo "::error::Bicep ${BICEP_VERSION} checksum mismatch. expected=${BICEP_SHA256} actual=${actual}"
+            exit 1
+          fi
+          chmod +x "$dest"
           # az looks for ~/.azure/bin/bicep before falling back to its own copy.
           az bicep version
 
