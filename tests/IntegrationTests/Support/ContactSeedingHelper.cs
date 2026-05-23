@@ -65,8 +65,9 @@ public static class ContactSeedingHelper
             return;
         }
 
-        // 401/403 during reset is non-fatal here — surface the body for diagnostics
-        // but don't block scenario setup if e.g. admin creds aren't yet wired in CI.
+        // 401/403 means admin credentials are missing or invalid — fail loudly so
+        // CI surfaces the misconfiguration rather than silently running scenarios
+        // against a stale, non-reset contact map.
         if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
         {
             throw new InvalidOperationException(
