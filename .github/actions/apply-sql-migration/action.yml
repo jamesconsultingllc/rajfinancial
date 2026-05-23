@@ -1,0 +1,57 @@
+name: Apply SQL Migration
+description: >-
+  Applies an EF Core migration SQL script to an Azure SQL database using
+  Microsoft Entra ID (Azure AD) authentication via the runner's existing
+  azure/login session. Hardened against transient PowerShell Gallery flakes:
+  explicitly registers PSGallery, marks it Trusted, and retries Install-Module
+  up to 3 times with linear backoff. Used by both migrate-dev and migrate-prod
+  jobs so the two stay in lockstep.
+
+inputs:
+  server:
+    description: SQL server FQDN (e.g., rajfinancial-dev.database.windows.net)
+    required: true
+  database:
+    description: SQL database name
+    required: true
+  script-path:
+    description: Path to the migration SQL file (defaults to migrations.sql in workspace root)
+    required: false
+    default: migrations.sql
+
+runs:
+  using: composite
+  steps:
+    - name: Apply migration via Invoke-Sqlcmd
+      shell: pwsh
+      run: |
+        # Harden against transient PSGallery flakes (saw "No match was found for
+        # module 'SqlServer'" on 2026-05-23): explicitly register PSGallery,
+        # mark it Trusted, and retry Install-Module on failure.
+        Set-PSRepository -Name PSGallery -InstallationPolicy Trusted -ErrorAction SilentlyContinue
+        if (-not (Get-PSRepository -Name PSGallery -ErrorAction SilentlyContinue)) {
+          Register-PSRepository -Default
+          Set-PSRepository -Name PSGallery -InstallationPolicy Trusted
+        }
+        $attempt = 0
+        $maxAttempts = 3
+        while ($true) {
+          $attempt++
+          try {
+            Install-Module -Name SqlServer -Force -AllowClobber -Scope CurrentUser -ErrorAction Stop
+            break
+          } catch {
+            if ($attempt -ge $maxAttempts) { throw }
+            Write-Host "Install-Module SqlServer attempt $attempt failed: $_ — retrying in $(5 * $attempt)s"
+            Start-Sleep -Seconds (5 * $attempt)
+          }
+        }
+        $token = az account get-access-token --resource "https://database.windows.net/" --query accessToken -o tsv
+        if (-not $token) { throw "Failed to obtain AAD access token for database.windows.net — is azure/login configured upstream?" }
+        Invoke-Sqlcmd `
+          -ServerInstance "${{ inputs.server }}" `
+          -Database "${{ inputs.database }}" `
+          -AccessToken $token `
+          -InputFile "${{ inputs.script-path }}" `
+          -ErrorAction Stop
+        Write-Host "Migration applied successfully to ${{ inputs.server }}/${{ inputs.database }}"

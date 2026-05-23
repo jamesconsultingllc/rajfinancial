@@ -4,8 +4,8 @@
   "metadata": {
     "_generator": {
       "name": "bicep",
-      "version": "0.40.2.10011",
-      "templateHash": "12113312145315618996"
+      "version": "0.43.8.12551",
+      "templateHash": "2172664172231346164"
     }
   },
   "parameters": {
@@ -51,6 +51,27 @@
       "metadata": {
         "description": "Optional: Region of the linked backend (must match Functions app region)"
       }
+    },
+    "customDomain": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "Optional: Custom domain to configure (e.g., app.rajfinancial.net)"
+      }
+    },
+    "repositoryUrl": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "GitHub repository URL for source control integration"
+      }
+    },
+    "repositoryBranch": {
+      "type": "string",
+      "defaultValue": "main",
+      "metadata": {
+        "description": "GitHub branch for deployments"
+      }
     }
   },
   "resources": [
@@ -67,13 +88,16 @@
       "properties": {
         "stagingEnvironmentPolicy": "Enabled",
         "allowConfigFileUpdates": true,
+        "repositoryUrl": "[if(not(equals(parameters('repositoryUrl'), '')), parameters('repositoryUrl'), null())]",
+        "branch": "[if(not(equals(parameters('repositoryUrl'), '')), parameters('repositoryBranch'), null())]",
+        "provider": "[if(not(equals(parameters('repositoryUrl'), '')), 'GitHub', null())]",
         "buildProperties": {
           "skipGithubActionWorkflowGeneration": true
         }
       }
     },
     {
-      "condition": "[not(equals(parameters('linkedBackendResourceId'), ''))]",
+      "condition": "[and(not(equals(parameters('linkedBackendResourceId'), '')), equals(parameters('skuName'), 'Standard'))]",
       "type": "Microsoft.Web/staticSites/linkedBackends",
       "apiVersion": "2023-12-01",
       "name": "[format('{0}/{1}', parameters('staticWebAppName'), 'backend')]",
@@ -81,6 +105,16 @@
         "backendResourceId": "[parameters('linkedBackendResourceId')]",
         "region": "[if(not(equals(parameters('linkedBackendRegion'), '')), parameters('linkedBackendRegion'), parameters('location'))]"
       },
+      "dependsOn": [
+        "[resourceId('Microsoft.Web/staticSites', parameters('staticWebAppName'))]"
+      ]
+    },
+    {
+      "condition": "[not(equals(parameters('customDomain'), ''))]",
+      "type": "Microsoft.Web/staticSites/customDomains",
+      "apiVersion": "2023-12-01",
+      "name": "[format('{0}/{1}', parameters('staticWebAppName'), parameters('customDomain'))]",
+      "properties": {},
       "dependsOn": [
         "[resourceId('Microsoft.Web/staticSites', parameters('staticWebAppName'))]"
       ]
