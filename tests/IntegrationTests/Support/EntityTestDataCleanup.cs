@@ -18,8 +18,16 @@ namespace RajFinancial.IntegrationTests.Support;
 internal static class EntityTestDataCleanup
 {
     /// <summary>
-    /// Emails of known test users used in <c>Entities.feature</c> and <c>EntityRoles.feature</c>.
+    /// Emails of known test users used in <c>Entities.feature</c> and <c>EntityRoles.feature</c>
+    /// when running in <b>local mode</b> (unsigned JWTs against <c>localhost:7071</c>).
     /// </summary>
+    /// <remarks>
+    /// In remote mode (ROPC against deployed dev), the actual UPNs come from configuration
+    /// (<c>Entra:TestUsers:Client/Administrator/Advisor</c>). <see cref="CleanupAsync"/>
+    /// merges both lists so the same hook works in both modes — the configured emails are
+    /// what UserProfile.Email rows actually carry in dev SQL, and the hardcoded ones are
+    /// what local unsigned-JWT scenarios produce.
+    /// </remarks>
     public static readonly IReadOnlyList<string> KnownTestEmails =
     [
         "owner@rajfinancial.com",
@@ -31,10 +39,14 @@ internal static class EntityTestDataCleanup
 
     /// <summary>
     /// Deletes all <c>EntityRoles</c> and <c>Entities</c> rows belonging to known test users.
-    /// The <c>UserProfileProvisioningMiddleware</c> will re-create the Personal entity
-    /// on the next authenticated request.
+    /// The cleanup matches by <c>UserProfile.Email</c> so it works in both local (unsigned JWT)
+    /// and remote (ROPC against Entra) modes — the prior version matched by a deterministic
+    /// UserId derived from the local-mode email, which never matched the real Entra oid stored
+    /// in dev SQL and so silently no-op'd against deployed environments.
+    /// <c>UserProfileProvisioningMiddleware</c> re-creates the Personal entity on the next authenticated request.
     /// </summary>
-    /// <param name="configuration">Test configuration (reads <c>ConnectionStrings:SqlConnectionString</c>).</param>
+    /// <param name="configuration">Test configuration (reads <c>ConnectionStrings:SqlConnectionString</c>
+    /// and <c>Entra:TestUsers:{Client|Administrator|Advisor}</c>).</param>
     public static async Task CleanupAsync(IConfiguration configuration)
     {
         var connectionString = configuration.GetConnectionString("SqlConnectionString");
@@ -50,35 +62,57 @@ internal static class EntityTestDataCleanup
 
         EnsureConnectionStringIsNonProduction(connectionString);
 
-        var userIds = KnownTestEmails
-            .Select(email => Guid.Parse(TestClaimsBuilder.DeterministicUserId(email)))
-            .ToArray();
+        var emails = ResolveTestEmails(configuration);
 
         await using var connection = new SqlConnection(connectionString);
         await connection.OpenAsync();
 
         // Build a parameterised IN clause. SqlClient has no first-class array-param support
-        // so we construct one placeholder per user id.
-        var paramNames = userIds.Select((_, i) => $"@u{i}").ToArray();
+        // so we construct one placeholder per email.
+        var paramNames = emails.Select((_, i) => $"@e{i}").ToArray();
         var inClause = string.Join(", ", paramNames);
 
         // Order matters: EntityRoles FK to Entities. Delete roles first.
+        // UserProfile rows are intentionally retained — provisioning middleware reuses them by oid,
+        // and FK from Assets.UserId would block a UserProfile delete here anyway.
         var commands = new[]
         {
-            $"DELETE FROM [EntityRoles] WHERE [EntityId] IN (SELECT [Id] FROM [Entities] WHERE [UserId] IN ({inClause}))",
-            $"DELETE FROM [Entities] WHERE [UserId] IN ({inClause})"
+            $"DELETE FROM [EntityRoles] WHERE [EntityId] IN (SELECT [Id] FROM [Entities] WHERE [UserId] IN (SELECT [Id] FROM [UserProfiles] WHERE [Email] IN ({inClause})))",
+            $"DELETE FROM [Entities] WHERE [UserId] IN (SELECT [Id] FROM [UserProfiles] WHERE [Email] IN ({inClause}))"
         };
 
         foreach (var sql in commands)
         {
             await using var cmd = new SqlCommand(sql, connection);
-            for (var i = 0; i < userIds.Length; i++)
+            for (var i = 0; i < emails.Count; i++)
             {
-                cmd.Parameters.Add(new SqlParameter(paramNames[i], userIds[i]));
+                cmd.Parameters.Add(new SqlParameter(paramNames[i], emails[i]));
             }
 
             await cmd.ExecuteNonQueryAsync();
         }
+    }
+
+    /// <summary>
+    /// Resolves the full set of test user emails to clean up: the hardcoded local-mode list
+    /// PLUS any configured remote-mode UPNs from <c>Entra:TestUsers:*</c>. Deduplicates
+    /// case-insensitively so a remote run that happens to share an email with the local set
+    /// only produces one parameter.
+    /// </summary>
+    internal static IReadOnlyList<string> ResolveTestEmails(IConfiguration configuration)
+    {
+        var emails = new HashSet<string>(KnownTestEmails, StringComparer.OrdinalIgnoreCase);
+
+        foreach (var role in new[] { "Client", "Administrator", "Advisor" })
+        {
+            var configured = configuration[$"Entra:TestUsers:{role}"];
+            if (!string.IsNullOrWhiteSpace(configured))
+            {
+                emails.Add(configured);
+            }
+        }
+
+        return [.. emails];
     }
 
     /// <summary>
