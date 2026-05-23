@@ -47,8 +47,8 @@ jobs:
           # `shasum -a 256 bicep-linux-x64`). There is no developer-side
           # equivalent pin in this repo today — local devs use whatever
           # `az bicep` ships — so this pin only governs CI.
-          BICEP_VERSION: v0.30.23
-          BICEP_SHA256: b6a41ce8bdbf448feaf8fe2286164fb8c84e5d006c293fbc20591ff9baf76f18
+          BICEP_VERSION: v0.43.8
+          BICEP_SHA256: 03b902a8d4da2df36348d20f039a7e6268798781cdeceb38d8c1760f2843bec8
         run: |
           set -euo pipefail
           # az is preinstalled on ubuntu-latest. Install the pinned Bicep CLI
@@ -79,19 +79,25 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # Build every top-level Bicep template under infra/. Modules are
-          # compiled implicitly via their parent template, so we don't iterate
-          # them. Every top-level .bicep MUST have a committed .json sibling —
-          # an unmatched .bicep means someone added a template without
-          # regenerating the ARM, which is exactly what this gate exists to
-          # catch. Fail loudly rather than silently skipping.
-          shopt -s nullglob
+          # Build every Bicep template under infra/ — both top-level templates and
+          # modules that have a committed .json sibling. We can't trust "modules
+          # are compiled implicitly via their parent" because a module .json may
+          # be referenced by other consumers (e.g. infra/modules/staticwebapp.json
+          # is shipped as a standalone ARM artifact) and drift in that sibling
+          # would slip through if only the parent were rebuilt.
+          shopt -s nullglob globstar
           missing=0
-          for bicep in infra/*.bicep; do
+          for bicep in infra/**/*.bicep; do
             json="${bicep%.bicep}.json"
             if [ ! -f "$json" ]; then
-              echo "::error file=${bicep}::Top-level Bicep template has no matching ARM JSON sibling at ${json}. Run 'az bicep build --file ${bicep}' and commit the regenerated .json."
-              missing=$((missing + 1))
+              # Modules without a .json sibling are compiled implicitly by their
+              # parent — only fail loudly when the file IS top-level (no
+              # subdirectory). A nested module without a sibling is expected.
+              parent_dir=$(dirname "$bicep")
+              if [ "$parent_dir" = "infra" ]; then
+                echo "::error file=${bicep}::Top-level Bicep template has no matching ARM JSON sibling at ${json}. Run 'az bicep build --file ${bicep}' and commit the regenerated .json."
+                missing=$((missing + 1))
+              fi
               continue
             fi
             echo "==> az bicep build $bicep"
