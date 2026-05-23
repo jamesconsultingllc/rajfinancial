@@ -1,31 +1,47 @@
 using System.Net;
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
 
 namespace RajFinancial.IntegrationTests.Support;
 
 /// <summary>
 ///     Posts seeded <c>(contactId, ownerUserId)</c> pairs to the running Functions
-///     host's <c>/api/testing/seed-contact</c> endpoint. The host only exposes the
-///     endpoint when the <c>ENABLE_CONTACT_TEST_SEEDING</c> environment variable
-///     is set (see <c>src/Api/local.settings.json</c>). A 404 response means the
-///     flag is off — in that case the tests should fail loudly rather than pretend
-///     to have seeded.
+///     host's <c>/api/testing/seed-contact</c> endpoint. The host gates the endpoint
+///     with both <c>ENABLE_CONTACT_TEST_SEEDING=true</c> (see <c>local.settings.json</c>
+///     / Function App settings) AND <c>[RequireRole("Administrator")]</c>, so callers
+///     MUST supply an Administrator Bearer token via <paramref name="adminToken"/>.
+///     A 404 indicates the flag is off; a 401/403 indicates the token is missing,
+///     invalid, or lacks the role.
 /// </summary>
 public static class ContactSeedingHelper
 {
     /// <summary>Seeds a single contact → owner mapping.</summary>
-    public static async Task SeedAsync(HttpClient client, Guid contactId, Guid ownerUserId)
+    public static async Task SeedAsync(HttpClient client, string adminToken, Guid contactId, Guid ownerUserId)
     {
-        var response = await client.PostAsJsonAsync(
-            "/api/testing/seed-contact",
-            new { contactId, userId = ownerUserId });
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/testing/seed-contact")
+        {
+            Content = JsonContent.Create(new { contactId, userId = ownerUserId })
+        };
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", adminToken);
+
+        using var response = await client.SendAsync(request);
 
         if (response.StatusCode == HttpStatusCode.NotFound)
         {
             throw new InvalidOperationException(
                 "Functions host returned 404 from /api/testing/seed-contact. " +
-                "Ensure ENABLE_CONTACT_TEST_SEEDING=true is set in src/Api/local.settings.json " +
-                "and that the host has been restarted after the change.");
+                "Ensure ENABLE_CONTACT_TEST_SEEDING=true is set (in src/Api/local.settings.json " +
+                "locally, or as an app setting on the deployed Function App) and that the host " +
+                "has been restarted after the change.");
+        }
+
+        if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+        {
+            throw new InvalidOperationException(
+                $"Seed-contact returned {(int)response.StatusCode} {response.StatusCode}. " +
+                "The endpoint requires an Administrator Bearer token — verify the admin test " +
+                "user is configured (Entra:TestUsers:Administrator + TEST_ADMINISTRATOR_PASSWORD) " +
+                "and was granted the Administrator app-role in Entra.");
         }
 
         if (!response.IsSuccessStatusCode)
@@ -38,12 +54,24 @@ public static class ContactSeedingHelper
     }
 
     /// <summary>Clears every seeded contact. Invoke between scenarios.</summary>
-    public static async Task ResetAsync(HttpClient client)
+    public static async Task ResetAsync(HttpClient client, string adminToken)
     {
-        var response = await client.PostAsync("/api/testing/reset-contacts", content: null);
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/testing/reset-contacts");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", adminToken);
+
+        using var response = await client.SendAsync(request);
         if (response.StatusCode == HttpStatusCode.NotFound)
         {
             return;
+        }
+
+        // 401/403 during reset is non-fatal here — surface the body for diagnostics
+        // but don't block scenario setup if e.g. admin creds aren't yet wired in CI.
+        if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+        {
+            throw new InvalidOperationException(
+                $"Reset-contacts returned {(int)response.StatusCode} {response.StatusCode}. " +
+                "The endpoint requires an Administrator Bearer token.");
         }
 
         response.EnsureSuccessStatusCode();

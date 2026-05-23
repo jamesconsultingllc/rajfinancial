@@ -4,6 +4,7 @@
 // Reqnroll step definitions for EntityRoles.feature integration tests.
 // ============================================================================
 
+using System.IdentityModel.Tokens.Jwt;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
@@ -87,7 +88,7 @@ public class EntityRoleSteps
         // so AssignRoleAsync's contact-ownership check passes for the current user.
         var contactId = DeterministicGuid(contactName);
         contactIds[contactName] = contactId;
-        await ContactSeedingHelper.SeedAsync(client, contactId, CurrentUserId());
+        await SeedContactForCurrentUserAsync(contactId);
     }
 
     [Given(@"a contact ""(.*)"" exists for user ""(.*)""")]
@@ -95,7 +96,8 @@ public class EntityRoleSteps
     {
         var contactId = DeterministicGuid(contactName);
         contactIds[contactName] = contactId;
-        await ContactSeedingHelper.SeedAsync(client, contactId, DeterministicUserId(email));
+        var adminToken = await authHelper.GetAdminTokenAsync();
+        await ContactSeedingHelper.SeedAsync(client, adminToken, contactId, DeterministicUserId(email));
     }
 
     [Given(@"I have a business entity ""(.*)"" with roles assigned")]
@@ -103,7 +105,7 @@ public class EntityRoleSteps
     {
         entityIds[name] = await CreateEntityWithTokenAsync(authToken!, name, "Business");
         var contactId = DeterministicGuid("Setup Owner");
-        await ContactSeedingHelper.SeedAsync(client, contactId, CurrentUserId());
+        await SeedContactForCurrentUserAsync(contactId);
         await AssignRoleAsync(entityIds[name], contactId, "Owner",
             new Dictionary<string, object> { ["ownershipPercent"] = 100.00m });
     }
@@ -119,7 +121,7 @@ public class EntityRoleSteps
     {
         entityIds[name] = await CreateEntityWithTokenAsync(authToken!, name, "Business");
         var contactId = DeterministicGuid("Existing Owner");
-        await ContactSeedingHelper.SeedAsync(client, contactId, CurrentUserId());
+        await SeedContactForCurrentUserAsync(contactId);
         await AssignRoleAsync(entityIds[name], contactId, "Owner",
             new Dictionary<string, object> { ["ownershipPercent"] = percent });
     }
@@ -140,7 +142,8 @@ public class EntityRoleSteps
         entityIds[name] = victimEntityId;
 
         var victimContactId = DeterministicGuid("Victim Owner");
-        await ContactSeedingHelper.SeedAsync(client, victimContactId, DeterministicUserId(email));
+        var adminToken = await authHelper.GetAdminTokenAsync();
+        await ContactSeedingHelper.SeedAsync(client, adminToken, victimContactId, DeterministicUserId(email));
 
         var body = new
         {
@@ -407,12 +410,56 @@ public class EntityRoleSteps
 
     private Guid CurrentUserId()
     {
+        // When we have a real JWT (remote/ROPC mode against a deployed host), the
+        // contact-ownership check on the server runs against the token's 'oid' claim.
+        // We MUST use that real oid for seeding, otherwise the seeded contact's
+        // owner won't match the caller and AssignRole returns 404.
+        // In local mode (unsigned JWT) the oid is also embedded — same code path works.
+        if (!string.IsNullOrEmpty(authToken))
+        {
+            var oid = TryExtractObjectId(authToken);
+            if (oid is not null) return oid.Value;
+        }
+
+        // Fallback for steps that haven't authenticated yet — preserves the
+        // pre-existing deterministic-from-email contract for unit-style local tests.
         if (string.IsNullOrEmpty(authEmail))
         {
             throw new InvalidOperationException(
                 "No authenticated user in scenario. Precede contact-seeding steps with 'Given I am authenticated as user ...'.");
         }
         return DeterministicUserId(authEmail);
+    }
+
+    /// <summary>
+    ///     Seeds a contact mapped to the current authenticated user. Acquires an
+    ///     Administrator token to call the protected seeding endpoint without
+    ///     mutating the test client's bearer (which carries the calling user's token).
+    /// </summary>
+    private async Task SeedContactForCurrentUserAsync(Guid contactId)
+    {
+        var adminToken = await authHelper.GetAdminTokenAsync();
+        await ContactSeedingHelper.SeedAsync(client, adminToken, contactId, CurrentUserId());
+    }
+
+    /// <summary>
+    ///     Best-effort parse of the JWT's <c>oid</c> claim (Entra object id). Returns
+    ///     null when the token is malformed or the claim is missing/non-GUID.
+    /// </summary>
+    private static Guid? TryExtractObjectId(string jwt)
+    {
+        try
+        {
+            var token = new JwtSecurityTokenHandler().ReadJwtToken(jwt);
+            var oidClaim = token.Claims.FirstOrDefault(c => c.Type == "oid")
+                           ?? token.Claims.FirstOrDefault(c => c.Type == "http://schemas.microsoft.com/identity/claims/objectidentifier")
+                           ?? token.Claims.FirstOrDefault(c => c.Type == "sub");
+            return oidClaim is not null && Guid.TryParse(oidClaim.Value, out var g) ? g : null;
+        }
+        catch (ArgumentException)
+        {
+            return null;
+        }
     }
 
     private string TruncateBody()
