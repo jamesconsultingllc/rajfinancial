@@ -441,6 +441,14 @@ jobs:
     permissions:
       issues: write
       contents: read
+    # Serialize notify-failure per branch so back-to-back failing pushes can't
+    # race the create-vs-comment logic and end up opening duplicate
+    # ci-failure issues. cancel-in-progress is intentionally false: we want
+    # every failure run to either open or comment on the tracking issue, not
+    # be cancelled by a newer one.
+    concurrency:
+      group: ci-failure-${{ github.ref }}
+      cancel-in-progress: false
     steps:
       - name: Open or update CI-failure issue
         env:
