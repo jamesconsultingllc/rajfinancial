@@ -56,7 +56,12 @@ jobs:
           # all CLI versions; downloading the binary is the documented path).
           mkdir -p "$HOME/.azure/bin"
           dest="$HOME/.azure/bin/bicep"
-          curl -fsSL "https://github.com/Azure/bicep/releases/download/${BICEP_VERSION}/bicep-linux-x64" \
+          curl -fsSL \
+            --retry 5 \
+            --retry-delay 2 \
+            --retry-connrefused \
+            --retry-all-errors \
+            "https://github.com/Azure/bicep/releases/download/${BICEP_VERSION}/bicep-linux-x64" \
             -o "$dest"
           # Supply-chain guard: verify the downloaded binary matches the
           # SHA256 pinned above. If GitHub serves a tampered or wrong asset,

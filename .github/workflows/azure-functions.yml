@@ -510,7 +510,11 @@ jobs:
             --color B60205 \
             --description "Automated alert from notify-failure job; close when underlying CI failure is resolved." \
             >/dev/null 2>&1 || true
-          gh label list --repo "${{ github.repository }}" --search ci-failure | grep -q '^ci-failure' \
+          # Exact-match the label name via JSON output to avoid false positives
+          # from prefix matches (e.g., a future "ci-failure-archived" would
+          # incorrectly satisfy 'grep ^ci-failure').
+          gh label list --repo "${{ github.repository }}" --search ci-failure --json name -q '.[].name' \
+            | grep -Fxq ci-failure \
             || { echo "::error::Could not create or find the 'ci-failure' label; aborting."; exit 1; }
 
           # If an open issue with the ci-failure label exists, comment on it; otherwise open a new one.
