@@ -83,9 +83,27 @@ public class AiAskViewModelTests
         vm.EchoedQuestion.Should().Be("What is my net worth?");
         vm.Citations.Should().ContainSingle().Which.SourceLabel.Should().Be("401k Vanguard");
         vm.HasAnswer.Should().BeTrue();
+        vm.HasCitations.Should().BeTrue();
         vm.HasError.Should().BeFalse();
         vm.ErrorMessage.Should().BeEmpty();
         vm.IsBusy.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task AskCommand_AnswerWithoutCitations_SetsHasCitationsFalse()
+    {
+        var client = Substitute.For<IApiClient>();
+        client.AskAsync(Arg.Any<AiAskRequest>(), Arg.Any<CancellationToken>())
+            .Returns(AnswerWith());
+
+        var vm = CreateVm(client);
+        vm.Question = "What is compound interest?";
+
+        await vm.AskCommand.ExecuteAsync(null);
+
+        vm.HasAnswer.Should().BeTrue();
+        vm.HasCitations.Should().BeFalse();
+        vm.Citations.Should().BeEmpty();
     }
 
     [Fact]

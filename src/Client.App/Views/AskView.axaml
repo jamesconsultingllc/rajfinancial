@@ -29,7 +29,7 @@
                  MinHeight="80"
                  MaxLength="2000"
                  AutomationProperties.Name="Question"
-                 AutomationProperties.HelpText="Up to 2000 characters. Press Ctrl+Enter to submit." />
+                 AutomationProperties.HelpText="Up to 2000 characters." />
 
         <StackPanel Grid.Row="3"
                     Orientation="Horizontal"
@@ -82,7 +82,7 @@
                     </StackPanel>
                 </Border>
 
-                <Border IsVisible="{Binding Citations.Count}"
+                <Border IsVisible="{Binding HasCitations}"
                         BorderThickness="1"
                         BorderBrush="#33000000"
                         CornerRadius="6"

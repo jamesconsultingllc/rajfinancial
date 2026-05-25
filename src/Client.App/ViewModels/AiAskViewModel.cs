@@ -83,6 +83,14 @@ public sealed partial class AiAskViewModel : ObservableObject
     [ObservableProperty]
     private bool hasAnswer;
 
+    /// <summary>
+    /// True when <see cref="Citations"/> has at least one entry. Bound by the View so
+    /// the citations panel can show/hide via a real <see cref="bool"/> binding —
+    /// Avalonia's <c>IsVisible</c> does not coerce <see cref="int"/> to <see cref="bool"/>.
+    /// </summary>
+    [ObservableProperty]
+    private bool hasCitations;
+
     /// <summary>Submit the current question.</summary>
     [RelayCommand(CanExecute = nameof(CanAsk))]
     private async Task AskAsync(CancellationToken cancellationToken)
@@ -110,13 +118,16 @@ public sealed partial class AiAskViewModel : ObservableObject
             {
                 Citations.Add(citation);
             }
+            HasCitations = Citations.Count > 0;
             HasAnswer = true;
             LogAskAnswered(response.Citations.Count);
         }
         catch (OperationCanceledException)
         {
-            // Cancellation is user-driven (window closing, navigation away) — do not
-            // surface as an error. Leave existing state intact.
+            // Cancellation is user-driven (window closing, navigation away). Error
+            // state was already cleared at the top of the try block; leave the
+            // previous Answer / Citations / HasAnswer alone so the UI still shows
+            // the most recently completed answer rather than blanking out.
         }
         catch (ApiClientException ex)
         {
