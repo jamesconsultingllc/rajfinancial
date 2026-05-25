@@ -37,7 +37,16 @@ public static class Program
     [STAThread]
     public static int Main(string[] args)
     {
-        var builder = Host.CreateApplicationBuilder(args);
+        // Pin ContentRootPath to the assembly directory so appsettings.*.json and
+        // any other content files load correctly regardless of the working
+        // directory the user launches from (e.g. `dotnet run --project ...` sets
+        // cwd to the repo root, not the project dir). Without this the host
+        // probes the cwd and silently misses environment overrides.
+        var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings
+        {
+            Args = args,
+            ContentRootPath = AppContext.BaseDirectory,
+        });
         ConfigureServices(builder.Services);
         AppHost = builder.Build();
         // Attach process-wide crash hooks immediately after Build (so the logging

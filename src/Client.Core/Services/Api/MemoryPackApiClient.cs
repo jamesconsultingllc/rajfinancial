@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json;
 using MemoryPack;
@@ -64,7 +65,7 @@ public sealed partial class MemoryPackApiClient : IApiClient
     {
         if (!authService.Current.IsAuthenticated)
         {
-            throw new ApiClientException("API call attempted while no user is signed in.");
+            throw new ApiClientException("API call attempted while no user is signed in.", HttpStatusCode.Unauthorized);
         }
 
         string token = await AcquireTokenAsync(cancellationToken).ConfigureAwait(false);
@@ -113,7 +114,7 @@ public sealed partial class MemoryPackApiClient : IApiClient
     {
         if (!authService.Current.IsAuthenticated)
         {
-            throw new ApiClientException("API call attempted while no user is signed in.");
+            throw new ApiClientException("API call attempted while no user is signed in.", HttpStatusCode.Unauthorized);
         }
 
         string token = await AcquireTokenAsync(cancellationToken).ConfigureAwait(false);

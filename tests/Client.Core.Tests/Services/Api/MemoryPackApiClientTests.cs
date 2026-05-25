@@ -29,7 +29,8 @@ public sealed class MemoryPackApiClientTests
         var act = () => sut.GetMeAsync();
 
         await act.Should().ThrowAsync<ApiClientException>()
-            .Where(e => e.Message.Contains("signed in", StringComparison.OrdinalIgnoreCase));
+            .Where(e => e.Message.Contains("signed in", StringComparison.OrdinalIgnoreCase)
+                && e.StatusCode == HttpStatusCode.Unauthorized);
         handler.LastRequest.Should().BeNull("the client must short-circuit before touching HttpClient");
     }
 

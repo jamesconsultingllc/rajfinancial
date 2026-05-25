@@ -107,9 +107,9 @@ public sealed partial class AiAskViewModel : ObservableObject
 
         // Clear the previous answer up-front so a failed (or in-flight) submission
         // never leaves the prior question's answer visible alongside an error banner
-        // for the *new* question — that's a misleading-information bug. Cancellation
-        // is the one exception: it doesn't reach the success / catch branches, so the
-        // previous answer naturally stays put (see OperationCanceledException handler).
+        // for the *new* question — that's a misleading-information bug. The
+        // OperationCanceledException handler therefore lands in the same cleared
+        // state, which is the correct outcome for a user-aborted ask.
         Answer = string.Empty;
         EchoedQuestion = string.Empty;
         Citations.Clear();
