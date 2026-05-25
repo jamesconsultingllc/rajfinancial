@@ -1,9 +1,11 @@
 using System.Net.Http.Headers;
+using System.Text;
 using System.Text.Json;
 using MemoryPack;
 using Microsoft.Extensions.Logging;
 using RajFinancial.Client.Core.Configuration;
 using RajFinancial.Client.Core.Services.Auth;
+using RajFinancial.Shared.Contracts.Ai;
 using RajFinancial.Shared.Contracts.Auth;
 
 namespace RajFinancial.Client.Core.Services.Api;
@@ -45,6 +47,68 @@ public sealed partial class MemoryPackApiClient : IApiClient
     public async Task<UserProfileResponse> GetMeAsync(CancellationToken cancellationToken = default)
         => await SendMemoryPackAsync<UserProfileResponse>(HttpMethod.Get, "api/auth/me", cancellationToken)
             .ConfigureAwait(false);
+
+    /// <inheritdoc />
+    public async Task<AiAnsweredQuestion> AskAsync(AiAskRequest request, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        return await SendJsonAsync<AiAskRequest, AiAnsweredQuestion>(
+                HttpMethod.Post, "api/ai/ask", request, cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    private async Task<TResponse> SendJsonAsync<TRequest, TResponse>(
+        HttpMethod method,
+        string relativeUri,
+        TRequest body,
+        CancellationToken cancellationToken)
+    {
+        if (!authService.Current.IsAuthenticated)
+        {
+            throw new ApiClientException("API call attempted while no user is signed in.");
+        }
+
+        string token = await AcquireTokenAsync(cancellationToken).ConfigureAwait(false);
+
+        using var request = BuildJsonRequest(method, relativeUri, token, body);
+
+        HttpResponseMessage response;
+        try
+        {
+            response = await httpClient.SendAsync(request, HttpCompletionOption.ResponseContentRead, cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (HttpRequestException ex)
+        {
+            LogHttpRequestFailed(ex, relativeUri);
+            throw new ApiClientException($"HTTP request to {relativeUri} failed.", inner: ex);
+        }
+
+        try
+        {
+            await ThrowIfNonSuccessAsync(response, relativeUri, cancellationToken).ConfigureAwait(false);
+            return await ReadAndDeserializeAsync<TResponse>(response, relativeUri, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            response.Dispose();
+        }
+    }
+
+    private static HttpRequestMessage BuildJsonRequest<TRequest>(
+        HttpMethod method, string relativeUri, string token, TRequest body)
+    {
+        var request = new HttpRequestMessage(method, relativeUri);
+        request.Headers.Authorization = new AuthenticationHeaderValue(ApiMediaTypes.BearerScheme, token);
+        // AI endpoints are JSON-only on both directions (per AiAnsweredQuestion remarks),
+        // so we send JSON in and accept JSON out. No MemoryPack on this path.
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue(ApiMediaTypes.Json, 1.0));
+        byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(body, JsonOptions);
+        var content = new ByteArrayContent(bytes);
+        content.Headers.ContentType = new MediaTypeHeaderValue(ApiMediaTypes.Json) { CharSet = "utf-8" };
+        request.Content = content;
+        return request;
+    }
 
     private async Task<T> SendMemoryPackAsync<T>(HttpMethod method, string relativeUri, CancellationToken cancellationToken)
     {

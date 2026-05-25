@@ -60,6 +60,9 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     /// <summary>Settings route VM. Placeholder in Phase 1b.</summary>
     public SettingsViewModel Settings { get; }
 
+    /// <summary>Ask route VM — local AI Q&amp;A via <c>POST /api/ai/ask</c>.</summary>
+    public AiAskViewModel AiAsk { get; }
+
     [ObservableProperty]
     private NavigationItem? selectedItem;
 
@@ -70,6 +73,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         DashboardViewModel dashboard,
         ProfileViewModel profile,
         SettingsViewModel settings,
+        AiAskViewModel aiAsk,
         ILogger<MainWindowViewModel> logger)
     {
         this.authService = authService;
@@ -78,10 +82,12 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         Dashboard = dashboard;
         Profile = profile;
         Settings = settings;
+        AiAsk = aiAsk;
 
         NavigationItems =
         [
             new NavigationItem("Dashboard", Dashboard),
+            new NavigationItem("Ask", AiAsk),
             new NavigationItem("Profile", Profile),
             new NavigationItem("Settings", Settings),
         ];

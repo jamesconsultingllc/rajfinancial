@@ -117,6 +117,7 @@ public static class Program
         services.AddTransient<DashboardViewModel>();
         services.AddTransient<ProfileViewModel>();
         services.AddTransient<SettingsViewModel>();
+        services.AddTransient<AiAskViewModel>();
         services.AddTransient<MainWindowViewModel>();
         services.AddTransient<MainWindow>();
     }

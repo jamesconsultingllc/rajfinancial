@@ -29,4 +29,10 @@ public sealed partial class MemoryPackApiClient
     [LoggerMessage(EventId = 30004, Level = LogLevel.Error,
         Message = "Access token acquisition failed for scope {Scope}")]
     private partial void LogTokenAcquisitionFailed(Exception ex, string scope);
+
+    // AI ask path — EventIds 30200-30209 reserved for the ask vertical.
+    // Currently the ask method routes through the shared SendJsonAsync helper,
+    // which reuses LogRequestOk / LogNonSuccessStatus / LogHttpRequestFailed
+    // above (so we get free coverage). Reserved here for future ask-specific
+    // events (e.g., citation-count histograms, server-side fallback signals).
 }
