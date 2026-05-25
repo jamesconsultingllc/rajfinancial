@@ -184,7 +184,7 @@ public class AiAskViewModelTests
     }
 
     [Fact]
-    public async Task AskCommand_OperationCanceled_LeavesStateUntouched()
+    public async Task AskCommand_OperationCanceled_LandsInEmptyState()
     {
         var client = Substitute.For<IApiClient>();
         client.AskAsync(Arg.Any<AiAskRequest>(), Arg.Any<CancellationToken>())
@@ -195,10 +195,43 @@ public class AiAskViewModelTests
 
         await vm.AskCommand.ExecuteAsync(null);
 
+        // Cancellation is not an error and not a successful answer — the VM
+        // lands in the same empty/idle state that submission-start cleared to.
         vm.HasError.Should().BeFalse();
         vm.ErrorMessage.Should().BeEmpty();
         vm.HasAnswer.Should().BeFalse();
+        vm.HasCitations.Should().BeFalse();
+        vm.Answer.Should().BeEmpty();
+        vm.Citations.Should().BeEmpty();
         vm.IsBusy.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task AskCommand_FailureAfterSuccessfulAnswer_ClearsPreviousAnswer()
+    {
+        // A failed submission must not leave the *previous* question's answer
+        // visible next to a new error banner — that's a misleading-info bug.
+        var client = Substitute.For<IApiClient>();
+        client.AskAsync(Arg.Any<AiAskRequest>(), Arg.Any<CancellationToken>())
+            .Returns(
+                _ => AnswerWith(("a", "A", 1m)),
+                _ => throw new ApiClientException("server down", System.Net.HttpStatusCode.InternalServerError));
+
+        var vm = CreateVm(client);
+        vm.Question = "first";
+        await vm.AskCommand.ExecuteAsync(null);
+        vm.HasAnswer.Should().BeTrue();
+        vm.HasCitations.Should().BeTrue();
+
+        vm.Question = "second";
+        await vm.AskCommand.ExecuteAsync(null);
+
+        vm.HasError.Should().BeTrue();
+        vm.HasAnswer.Should().BeFalse();
+        vm.HasCitations.Should().BeFalse();
+        vm.Answer.Should().BeEmpty();
+        vm.EchoedQuestion.Should().BeEmpty();
+        vm.Citations.Should().BeEmpty();
     }
 
     [Fact]

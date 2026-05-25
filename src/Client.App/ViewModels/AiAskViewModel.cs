@@ -105,6 +105,17 @@ public sealed partial class AiAskViewModel : ObservableObject
         HasError = false;
         ErrorMessage = string.Empty;
 
+        // Clear the previous answer up-front so a failed (or in-flight) submission
+        // never leaves the prior question's answer visible alongside an error banner
+        // for the *new* question — that's a misleading-information bug. Cancellation
+        // is the one exception: it doesn't reach the success / catch branches, so the
+        // previous answer naturally stays put (see OperationCanceledException handler).
+        Answer = string.Empty;
+        EchoedQuestion = string.Empty;
+        Citations.Clear();
+        HasAnswer = false;
+        HasCitations = false;
+
         try
         {
             var response = await apiClient.AskAsync(
@@ -113,7 +124,6 @@ public sealed partial class AiAskViewModel : ObservableObject
 
             Answer = response.Answer;
             EchoedQuestion = response.Question;
-            Citations.Clear();
             foreach (var citation in response.Citations)
             {
                 Citations.Add(citation);
@@ -125,9 +135,9 @@ public sealed partial class AiAskViewModel : ObservableObject
         catch (OperationCanceledException)
         {
             // Cancellation is user-driven (window closing, navigation away). Error
-            // state was already cleared at the top of the try block; leave the
-            // previous Answer / Citations / HasAnswer alone so the UI still shows
-            // the most recently completed answer rather than blanking out.
+            // state was already cleared at the top of the try block; the previous
+            // answer was also cleared at submission start, so the UI lands in the
+            // empty/idle state — which is the correct outcome for a user-aborted ask.
         }
         catch (ApiClientException ex)
         {

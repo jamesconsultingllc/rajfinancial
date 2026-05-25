@@ -3,6 +3,7 @@
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              xmlns:vm="using:RajFinancial.Client.App.ViewModels"
+             xmlns:ai="using:RajFinancial.Shared.Contracts.Ai"
              mc:Ignorable="d"
              d:DesignWidth="800" d:DesignHeight="600"
              x:Class="RajFinancial.Client.App.Views.AskView"
@@ -27,7 +28,7 @@
                  AcceptsReturn="True"
                  TextWrapping="Wrap"
                  MinHeight="80"
-                 MaxLength="2000"
+                 MaxLength="{x:Static vm:AiAskViewModel.MaxQuestionLength}"
                  AutomationProperties.Name="Question"
                  AutomationProperties.HelpText="Up to 2000 characters." />
 
@@ -71,6 +72,15 @@
                         CornerRadius="6"
                         Padding="16">
                     <StackPanel Spacing="8">
+                        <TextBlock Text="Question"
+                                   FontWeight="SemiBold"
+                                   FontSize="13"
+                                   Opacity="0.7" />
+                        <TextBlock Text="{Binding EchoedQuestion}"
+                                   TextWrapping="Wrap"
+                                   FontStyle="Italic"
+                                   AutomationProperties.Name="Answered question" />
+                        <Separator Margin="0,4" />
                         <TextBlock Text="Answer"
                                    FontWeight="SemiBold"
                                    FontSize="13"
@@ -95,7 +105,7 @@
                         <ItemsControl ItemsSource="{Binding Citations}"
                                       AutomationProperties.Name="Numeric citations">
                             <ItemsControl.ItemTemplate>
-                                <DataTemplate>
+                                <DataTemplate DataType="ai:AiCitation">
                                     <Grid ColumnDefinitions="*,Auto" Margin="0,2">
                                         <TextBlock Grid.Column="0"
                                                    Text="{Binding SourceLabel}"
