@@ -1,0 +1,126 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:vm="using:RajFinancial.Client.App.ViewModels"
+             xmlns:ai="using:RajFinancial.Shared.Contracts.Ai"
+             mc:Ignorable="d"
+             d:DesignWidth="800" d:DesignHeight="600"
+             x:Class="RajFinancial.Client.App.Views.AskView"
+             x:DataType="vm:AiAskViewModel">
+    <Grid Margin="32" RowDefinitions="Auto,Auto,Auto,Auto,Auto,*">
+        <TextBlock Grid.Row="0"
+                   Text="Ask"
+                   FontSize="24"
+                   FontWeight="SemiBold" />
+
+        <TextBlock Grid.Row="1"
+                   Text="Ask a question about your finances. Answers route through the same citation-validated AI pipeline used in production."
+                   FontSize="13"
+                   Opacity="0.7"
+                   TextWrapping="Wrap"
+                   Margin="0,4,0,12" />
+
+        <TextBox Grid.Row="2"
+                 Name="QuestionTextBox"
+                 Text="{Binding Question, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                 PlaceholderText="What's my net worth?"
+                 AcceptsReturn="True"
+                 TextWrapping="Wrap"
+                 MinHeight="80"
+                 MaxLength="{x:Static vm:AiAskViewModel.MaxQuestionLength}"
+                 AutomationProperties.Name="Question"
+                 AutomationProperties.HelpText="Up to 2000 characters." />
+
+        <StackPanel Grid.Row="3"
+                    Orientation="Horizontal"
+                    Spacing="12"
+                    Margin="0,12,0,0">
+            <Button Content="Ask"
+                    Command="{Binding AskCommand}"
+                    IsDefault="True"
+                    AutomationProperties.Name="Submit question"
+                    Padding="16,6" />
+            <ProgressBar IsIndeterminate="True"
+                         IsVisible="{Binding IsBusy}"
+                         Width="120"
+                         Height="4"
+                         VerticalAlignment="Center"
+                         AutomationProperties.Name="Loading answer" />
+        </StackPanel>
+
+        <Border Grid.Row="4"
+                IsVisible="{Binding HasError}"
+                Background="#33CC0000"
+                BorderBrush="#CCAA0000"
+                BorderThickness="1"
+                CornerRadius="4"
+                Padding="12,8"
+                Margin="0,12,0,0"
+                AutomationProperties.LiveSetting="Assertive">
+            <TextBlock Text="{Binding ErrorMessage}"
+                       TextWrapping="Wrap"
+                       AutomationProperties.Name="Error message" />
+        </Border>
+
+        <ScrollViewer Grid.Row="5"
+                      IsVisible="{Binding HasAnswer}"
+                      Margin="0,16,0,0">
+            <StackPanel Spacing="12">
+                <Border BorderThickness="1"
+                        BorderBrush="#33000000"
+                        CornerRadius="6"
+                        Padding="16">
+                    <StackPanel Spacing="8">
+                        <TextBlock Text="Question"
+                                   FontWeight="SemiBold"
+                                   FontSize="13"
+                                   Opacity="0.7" />
+                        <TextBlock Text="{Binding EchoedQuestion}"
+                                   TextWrapping="Wrap"
+                                   FontStyle="Italic"
+                                   AutomationProperties.Name="Answered question" />
+                        <Separator Margin="0,4" />
+                        <TextBlock Text="Answer"
+                                   FontWeight="SemiBold"
+                                   FontSize="13"
+                                   Opacity="0.7" />
+                        <TextBlock Text="{Binding Answer}"
+                                   TextWrapping="Wrap"
+                                   AutomationProperties.Name="Answer body"
+                                   AutomationProperties.LiveSetting="Polite" />
+                    </StackPanel>
+                </Border>
+
+                <Border IsVisible="{Binding HasCitations}"
+                        BorderThickness="1"
+                        BorderBrush="#33000000"
+                        CornerRadius="6"
+                        Padding="16">
+                    <StackPanel Spacing="8">
+                        <TextBlock Text="Citations"
+                                   FontWeight="SemiBold"
+                                   FontSize="13"
+                                   Opacity="0.7" />
+                        <ItemsControl ItemsSource="{Binding Citations}"
+                                      AutomationProperties.Name="Numeric citations">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate DataType="ai:AiCitation">
+                                    <Grid ColumnDefinitions="*,Auto" Margin="0,2">
+                                        <TextBlock Grid.Column="0"
+                                                   Text="{Binding SourceLabel}"
+                                                   TextWrapping="Wrap" />
+                                        <TextBlock Grid.Column="1"
+                                                   Text="{Binding Value}"
+                                                   FontFamily="Consolas,Menlo,monospace"
+                                                   Margin="12,0,0,0" />
+                                    </Grid>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </ScrollViewer>
+    </Grid>
+</UserControl>

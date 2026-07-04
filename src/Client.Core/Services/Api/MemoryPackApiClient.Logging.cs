@@ -6,7 +6,15 @@ namespace RajFinancial.Client.Core.Services.Api;
 /// Source-generated logging for <see cref="MemoryPackApiClient"/>.
 /// </summary>
 /// <remarks>
-/// EventId range 30000-30099 (subset of the Client.Core reservation 30000-39999).
+/// <para>
+/// The client owns EventId range 30000-39999 (the Client.Core reservation per
+/// <c>ClientObservabilityDomains</c>). Within that, <see cref="MemoryPackApiClient"/>
+/// allocates sub-ranges by feature area:
+/// </para>
+/// <list type="bullet">
+///   <item><description>30000-30099 — core request pipeline (success, non-success status, transport, deserialization, token acquisition).</description></item>
+///   <item><description>30200-30209 — AI ask vertical (currently reuses the core entries; reserved for future ask-specific events such as citation-count histograms or server-side fallback signals).</description></item>
+/// </list>
 /// </remarks>
 public sealed partial class MemoryPackApiClient
 {
@@ -29,4 +37,10 @@ public sealed partial class MemoryPackApiClient
     [LoggerMessage(EventId = 30004, Level = LogLevel.Error,
         Message = "Access token acquisition failed for scope {Scope}")]
     private partial void LogTokenAcquisitionFailed(Exception ex, string scope);
+
+    // AI ask path — EventIds 30200-30209 reserved for the ask vertical.
+    // Currently the ask method routes through the shared SendJsonAsync helper,
+    // which reuses LogRequestOk / LogNonSuccessStatus / LogHttpRequestFailed
+    // above (so we get free coverage). Reserved here for future ask-specific
+    // events (e.g., citation-count histograms, server-side fallback signals).
 }

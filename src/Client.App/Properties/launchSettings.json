@@ -1,0 +1,10 @@
+{
+  "profiles": {
+    "RajFinancial.Client.App": {
+      "commandName": "Project",
+      "environmentVariables": {
+        "DOTNET_ENVIRONMENT": "Development"
+      }
+    }
+  }
+}
