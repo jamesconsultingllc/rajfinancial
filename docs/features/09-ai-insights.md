@@ -78,7 +78,7 @@ The AI architecture follows a **BYOK (Bring Your Own Key)** model on the free ti
 | **BYOK-first** | Free users supply their own API key (any supported provider) — zero AI cost to the platform |
 | **Premium escalation** | Premium users get a platform-managed key with higher limits |
 | **Fail-safe** | AI features degrade gracefully — the platform works fully without AI |
-| **Privacy-conscious** | Minimize PII sent to AI providers; never send SSN/EIN/account numbers |
+| **Privacy-conscious** | Minimize PII sent to AI providers. Goal: never send SSN/EIN/account numbers. Redaction is best-effort and covers only what the redaction policy detects (see Privacy Safeguards in Prompts) |
 | **Observable** | Every AI call is logged with token usage, latency, and outcome |
 
 ---
@@ -893,10 +893,10 @@ public static class AiPrompts
 
 ### Privacy Safeguards in Prompts
 
-PII redaction with the Anonymize engine is the planned direction. It is not implemented yet: today the Avalonia client sends the AI Ask question unchanged. The plan is to redact on the device in the Avalonia client, so the original does not reach the API or the model provider for the two surfaces below:
+PII redaction with the Anonymize engine is the planned direction. It is not implemented yet: today the Avalonia client sends the AI Ask question unchanged. The plan is to redact on the device in the Avalonia client for the two surfaces below. Redaction covers only what the redaction policy or profile detects. Anything it does not cover is sent unchanged, so this reduces exposure and is not a guarantee that no PII reaches the API or the model provider.
 
-- **Statement uploads (planned, AB#1124):** statements are redacted and verified on the device, and only the redacted file is uploaded.
-- **AI Ask prompts (planned, AB#1125):** the client replaces the PII that its redaction policy covers in the user's question with session-scoped tokens and restores them in the reply. Redaction covers what the policy detects, not every possible piece of PII.
+- **Statement uploads (planned, AB#1124):** statements are redacted and verified on the device, and only the redacted file is uploaded. The redaction promise is client-attested, not enforced by the server.
+- **AI Ask prompts (planned, AB#1125):** the client replaces the PII that its redaction policy covers in the user's question with session-scoped tokens and restores them in the reply. Text the policy does not cover is sent unchanged.
 
 Design, engine constraints and the open coverage gap for content the server adds to a prompt are in [Anonymize engine integration](../plans/2026-12-17-anonymize-engine-integration.md).
 
@@ -907,7 +907,8 @@ Field-level filtering before data is sent to the provider:
 ```csharp
 /// <summary>
 /// Sanitizes transaction data before sending to Claude API.
-/// Removes all PII and sensitive identifiers.
+/// Drops the identifier fields it knows about. It does not remove every
+/// possible piece of PII (for example names inside free text).
 /// </summary>
 public static class AiDataSanitizer
 {
