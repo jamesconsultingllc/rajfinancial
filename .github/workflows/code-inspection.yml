@@ -55,7 +55,11 @@ jobs:
         run: dotnet restore ${{ env.SOLUTION }}
 
       - name: Install JetBrains InspectCode
-        run: dotnet tool install -g JetBrains.ReSharper.GlobalTools
+        # Self-hosted runners keep global tools between runs: update if present, install otherwise.
+        shell: bash
+        run: |
+          dotnet tool update -g JetBrains.ReSharper.GlobalTools || dotnet tool install -g JetBrains.ReSharper.GlobalTools
+          echo "$HOME/.dotnet/tools" >> "$GITHUB_PATH"
 
       - name: Determine changed .cs files
         id: changed
