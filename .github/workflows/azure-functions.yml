@@ -61,7 +61,7 @@ env:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, X64]
     name: Build and Test
     outputs:
       migrations_changed: ${{ steps.changes.outputs.migrations }}
@@ -127,7 +127,7 @@ jobs:
 
   migrate-dev:
     if: (github.ref == 'refs/heads/develop' || (github.event_name == 'workflow_dispatch' && github.event.inputs.environment == 'dev')) && needs.build.outputs.migrations_changed == 'true'
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, X64]
     name: Migrate Dev DB
     needs: build
     environment: development
@@ -158,7 +158,7 @@ jobs:
           database: rajfinancial
 
   deploy-dev:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, X64]
     name: Deploy to Dev
     needs: [build, migrate-dev]
     if: ${{ always() && (github.ref == 'refs/heads/develop' || (github.event_name == 'workflow_dispatch' && github.event.inputs.environment == 'dev')) && needs.build.result == 'success' && (needs.migrate-dev.result == 'success' || needs.migrate-dev.result == 'skipped') }}
@@ -204,7 +204,7 @@ jobs:
   # repo or environment level: TEST_*_EMAIL, TEST_*_PASSWORD, SQL_CONNECTION_STRING, ENTRA_*.
   integration-test-dev:
     if: ${{ needs.deploy-dev.result == 'success' }}
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, X64]
     name: Integration Tests (Dev)
     needs: deploy-dev
     environment: development
@@ -307,7 +307,7 @@ jobs:
 
   migrate-prod:
     if: (github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && github.event.inputs.environment == 'prod')) && needs.build.outputs.migrations_changed == 'true'
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, X64]
     name: Migrate Prod DB
     needs: build
     environment: production
@@ -338,7 +338,7 @@ jobs:
           database: rajfinancial
 
   deploy-prod:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, X64]
     name: Deploy to Prod
     needs: [build, migrate-prod]
     if: ${{ always() && (github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && github.event.inputs.environment == 'prod')) && needs.build.result == 'success' && (needs.migrate-prod.result == 'success' || needs.migrate-prod.result == 'skipped') }}
@@ -381,7 +381,7 @@ jobs:
   # TODO: Re-enable once CIAM tenant secrets and test user credentials are stable
   # integration-test-prod:
   #   if: ${{ needs.deploy-prod.result == 'success' }}
-  #   runs-on: ubuntu-latest
+  #   runs-on: [self-hosted, Linux, X64]
   #   name: Integration Tests (Prod)
   #   needs: deploy-prod
   #   environment: production
@@ -426,7 +426,7 @@ jobs:
     # Prevents silent CI breakage like the 10-day Foundry deploy outage in May 2026 (#142):
     # build/migrate/deploy were dying with no one noticing because there was no notification.
     name: Notify on failure
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, X64]
     needs: [build, migrate-dev, deploy-dev, integration-test-dev, migrate-prod, deploy-prod]
     if: |
       always() &&
