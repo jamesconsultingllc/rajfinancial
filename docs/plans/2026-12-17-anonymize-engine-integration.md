@@ -1,7 +1,7 @@
 # Anonymize Engine Integration for the Avalonia Client
 
-**Status:** DRAFT v2
-**Date:** 2026-12-17 (v2 revised the same day after review)
+**Status:** DRAFT v2.1
+**Date:** 2026-12-17 (v2 revised the same day after review; v2.1 records the owner's license decision)
 **Owner:** TBD (a named owner is required before approval, as in Plan A)
 **Parent plan:** [Plan A, Avalonia desktop client](2026-05-11-avalonia-replacement-plan-a.md), section 1.5
 **ADO:** Feature AB#1124 (statement redaction), Feature AB#1125 (AI prompt redaction), spikes AB#1126 and AB#1128, tasks AB#1127, AB#1129 and AB#1130
@@ -18,7 +18,7 @@ Reasons:
 - The Avalonia client and the engine share the .NET stack, and the engine expects the host to supply salts from an OS credential store (Windows Credential Manager, macOS Keychain). That is natural in a desktop app.
 - The React SPA stays running as the rollback path during the parallel run (Plan A section 6.6). This decision does not change that.
 
-If a web-only product is ever required, redaction would have to run on a server that sees the originals, or on a new browser build of the engine. The first is a different trust model that needs its own decision record. It must also solve the framework gap (the API is `net10.0` and the engine is `net11.0` only), and it needs licensor permission: section 4(b) of the engine license forbids offering the engine, or functionality substantially derived from it, as a hosted, managed or software-as-a-service offering unless a commercial license expressly allows it.
+If a web-only product is ever required, redaction would have to run on a server that sees the originals, or on a new browser build of the engine. The first is a different trust model that needs its own decision record. It must also solve the framework gap (the API is `net10.0` and the engine is `net11.0` only). The engine license is not an obstacle: see the owner decision in section 3.
 
 ## 2. Scope
 
@@ -52,7 +52,7 @@ These facts come from reading the engine repository at the commit named in the h
 | AI middleware | `Anonymize.Extensions.AI` wraps any `IChatClient`. It is text-only in v1, uses a fail-closed allow-list and rejects tools, non-text content and non-empty `AdditionalProperties` by default. It is not published without separate approval, so it is not available to consume today. |
 | Local AI | Optional detection through a caller-provided local Ollama server for documents. The in-process text engine used for prompts rejects it (`E_TEXT_LOCAL_AI_UNSUPPORTED`). |
 | Distribution | Stable releases from verified merges to `main` go to a private BaGetter feed on the James Consulting LAN, served over plain HTTP, so NuGet needs `allowInsecureConnections` for that source. Dev previews are published only from a manual `develop` build. The `JamesConsulting.Facets` dependency still comes from the private Azure Artifacts `anonymize` feed, which needs a credential. See "Configure the package feeds" in the engine's `docs/sdk-dotnet.md` for the exact sources. The README says the `develop` source is not ready for production distribution, and the `engine-v0.4.0` tag predates the .NET 11 engine. |
-| License | The `LICENSE` file is the proprietary Anonymize Engine Commercial License, adopted on 2026-11-28 (engine commit `b266233a`). Use requires a separate written commercial license. Section 4(a) forbids redistribution and section 4(b) forbids hosted or software-as-a-service use unless the commercial license expressly allows them. Section 8 states that the software does not guarantee all personal data is found or removed. The README license badge still says Apache 2.0, which contradicts the license text. |
+| License | The `LICENSE` file is the proprietary Anonymize Engine Commercial License, adopted on 2026-11-28 (engine commit `b266233a`). Use requires a separate written commercial license. Section 4(a) forbids redistribution and section 4(b) forbids hosted or software-as-a-service use unless the commercial license expressly allows them. Section 8 states that the software does not guarantee all personal data is found or removed. The README license badge still says Apache 2.0, which contradicts the license text. **Owner decision (2026-12-17):** the engine's owner, who also owns RAJ Financial, will change the license so RAJ Financial can use the engine wherever it needs to, in the client and on the server. The license is therefore not a constraint for this plan. |
 | Diagnostics | Treat every diagnostic as potentially sensitive unless its contract says otherwise. |
 
 ## 4. Drift from Plan A
@@ -62,7 +62,7 @@ Plan A section 1.5 records the engine as it was planned on 2026-05-13. The engin
 | Topic | Plan A assumes | Engine today | Consequence |
 |---|---|---|---|
 | Target framework | `net8.0` and `net10.0` | `net11.0` only | The client is `net10.0` today (`Client.App`, `Client.Core`). It cannot reference the engine without a change. |
-| License | Apache-2.0 (relicensed from AGPL-3.0), "all bundled dependencies are permissive" | Proprietary commercial license since 2026-11-28 that restricts redistribution and hosted use | Shipping the engine inside the RAJ Financial client is redistribution. A negotiated written commercial license that covers it is an explicit Phase 4b gate. Plan A sections 4.2 and 13 (items 13 and 18) and the client-license statement need updating. |
+| License | Apache-2.0 (relicensed from AGPL-3.0), "all bundled dependencies are permissive" | Proprietary commercial license since 2026-11-28 that restricts redistribution and hosted use | Not a constraint: the owner will change the engine license to allow RAJ Financial use in the client and on the server (section 3). Housekeeping only: land that change in the engine repository before the first release that ships the engine. Plan A sections 4.2 and 13 (items 13 and 18) are updated to match. |
 | Architecture | Python PyInstaller sidecar | .NET engine, in-process by default | The typed `IAnonymizeEngine` API is richer, but the process-isolation story changes (see below). |
 | Wire protocol | NDJSON protocol v1 (`engine-protocol-v1.schema.json`), `GetProtocolVersionAsync` | NDJSON protocol v2.0, negotiated with `--ui-json-version`; in-process hosts use the event model directly | Plan A's protocol-negotiation question (section 1.5 open question 1) must be re-answered for the chosen hosting model. |
 | Feed | nuget.org, public | Private LAN BaGetter feed over plain HTTP, plus Azure Artifacts for `JamesConsulting.Facets` | Restore needs network access to the LAN feed. GitHub-hosted runners cannot reach it, so CI needs a self-hosted runner on that network or a mirrored feed. The Azure Artifacts credential is a CI secret and is never committed. Plain HTTP gives no transport integrity, so the committed `packages.lock.json` hashes are the integrity control. |
@@ -151,7 +151,7 @@ Today `AiAskService` sends a fixed system prompt and the user's question to the 
 | Option | Behavior | Assessment |
 |---|---|---|
 | A. Client-side tokenize and restore | The client replaces the PII that its policy covers in the question with session-scoped tokens, sends tokens to the API, and restores them in the reply. | Preferred. Needs no .NET 11 on the Functions host and keeps the covered originals on the device. Needs the in-process text engine in the client, so it depends on framework option 1 or 3 in section 4. Text the policy does not cover is sent unchanged. |
-| B. Server-side `IChatClient` middleware | `Anonymize.Extensions.AI` wraps the client in the API. | Not available today: the package is not published without separate approval. Also blocked by the framework gap (API is `net10.0`) unless the API moves or a `net11.0` worker is added, and running the engine in a hosted API needs licensor permission under section 4(b) of the license. The server sees the original. |
+| B. Server-side `IChatClient` middleware | `Anonymize.Extensions.AI` wraps the client in the API. | Not available today: the package is not published, and publishing it is the engine owner's call. Also blocked by the framework gap (API is `net10.0`) unless the API moves or a `net11.0` worker is added. The license is not an obstacle (section 3). The server sees the original question, so this protects only what reaches the model provider. |
 | C. No redaction | Rely on the field-dropping `AiDataSanitizer` shown in `09-ai-insights.md`. | Rejected. That class is a documentation sample that was never implemented, and the approach cannot scrub names or account numbers inside free text. |
 
 Tokenization replaces only what the policy covers: literal pairs or a configuration profile. The engine documents that "anonymized with your profile" does not mean free of personal information: an unconfigured name passes through unchanged. The client must provision the policy (for example from the user's own known names, account numbers and addresses), show a preview, and let the user review it before sending. The feature must not promise that all PII is removed. Optional local-model detection is not available for prompt sessions (`E_TEXT_LOCAL_AI_UNSUPPORTED`), so treat it as separate future work.
@@ -159,6 +159,8 @@ Tokenization replaces only what the policy covers: literal pairs or a configurat
 ### Coverage gap
 
 Client-side redaction only covers text the client sends. If the server adds context or tool results to a prompt (the AI Tool Calling Host, AB#648), that content reaches the provider without passing through the client. Decide in AB#1128 whether the server must also redact that content, and with what.
+
+Running the engine on the server is a real option for this content. The owner's license decision (section 3) removes licensing as a planning constraint, and the trust argument is different from statements: the server already holds this data, so the goal is to limit what reaches the model provider, not to keep anything on the device. It still needs .NET 11 on the server (a `net11.0` worker, or the self-contained CLI), and the same rules apply as on the device: fail closed, no PII in diagnostics, and tokens restored only by exact match.
 
 ### Attachments (Surface C)
 
@@ -206,13 +208,13 @@ Sequencing: AB#1126 first, because it decides how the client consumes the engine
 
 | Risk or question | Mitigation or owner |
 |---|---|
-| The engine is under a proprietary license that forbids redistribution and hosted use without a commercial license | Explicit Phase 4b gate: a negotiated written commercial license that covers shipping the engine inside the RAJ Financial client. Counsel sign-off in Plan A section 13 item 13. |
+| The engine's current LICENSE text restricts redistribution and hosted use | Not a constraint: the owner decided on 2026-12-17 to change it for RAJ Financial use in the client and on the server. Housekeeping: land the change in the engine repository before the first release that ships the engine. Counsel still reviews the client's overall posture (Plan A section 13 item 13). |
 | Engine is not production-ready and is on a private LAN feed | Gate Phase 4b on a tagged stable release. Decide CI feed access (self-hosted runner or mirror) in AB#1126. Keep Phase 4a independent, as Plan A already does. |
 | Avalonia or a client dependency does not support `net11.0` | AB#1126 proves it, with option 2 as the fallback for documents (prompts need a separate answer). |
 | Native parsers in process with secrets | AB#1126 decides isolation (section 4, options 2 and 3). |
 | Detection misses PII, including text inside scanned images | Evaluate on a fictional corpus that mimics real statements. Use strict OCR policies. Decide on the confirm-before-upload step. |
 | Client-attested guarantee is not enforceable | Documented in Plan A. Server-side re-redaction would not enforce the device boundary; a stronger guarantee needs a different control. |
-| Tool calling bypasses client redaction | AB#1128 decides the server-side policy before AB#648 ships tools that read user data. |
+| Tool calling bypasses client redaction | AB#1128 decides the server-side policy before AB#648 ships tools that read user data. Running the engine on the server is now an option (section 6, Coverage gap). |
 | Multimodal attachments reach the provider unredacted | Interim rule in section 2; AB#1128 decides the long-term rule before any client sends attachments. |
 | No Linux credential store on some desktops | Fail closed (section 7); Linux stays best-effort per Plan A section 6.7. |
 | Optional local AI (Ollama) overlaps with the AI Ask local model | One local-model story for the client. Phase 4b can use deterministic rules only, and prompt sessions cannot use local AI today. |
