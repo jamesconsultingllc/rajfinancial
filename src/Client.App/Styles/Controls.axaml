@@ -243,7 +243,9 @@
     </Style>
 
     <!-- Window caption buttons (custom title bar): 46x32, flush top-right.
-         Close turns red on hover, as on Windows. -->
+         Close turns red on hover, as on Windows. Unlike native caption buttons
+         they stay in the Tab order, so keyboard users can reach them; keyboard
+         focus shows the hover look plus Fluent's focus ring. -->
     <Style Selector="Button.caption">
         <Setter Property="Width" Value="46" />
         <Setter Property="Height" Value="32" />
@@ -254,7 +256,6 @@
         <Setter Property="BorderThickness" Value="0" />
         <Setter Property="Foreground" Value="{DynamicResource MutedForegroundBrush}" />
         <Setter Property="VerticalAlignment" Value="Top" />
-        <Setter Property="Focusable" Value="False" />
         <Setter Property="Cursor" Value="Arrow" />
         <Style Selector="^:pointerover /template/ ContentPresenter#PART_ContentPresenter">
             <Setter Property="Background" Value="{DynamicResource SecondaryBrush}" />
@@ -265,7 +266,11 @@
             <Setter Property="Foreground" Value="{DynamicResource ForegroundBrush}" />
         </Style>
     </Style>
-    <Style Selector="Button.caption-close:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Style Selector="Button.caption:focus-visible /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="Background" Value="{DynamicResource SecondaryBrush}" />
+        <Setter Property="Foreground" Value="{DynamicResource ForegroundBrush}" />
+    </Style>
+    <Style Selector="Button.caption-close:pointerover /template/ ContentPresenter#PART_ContentPresenter, Button.caption-close:focus-visible /template/ ContentPresenter#PART_ContentPresenter">
         <Setter Property="Background" Value="#C42B1C" />
         <Setter Property="Foreground" Value="#FFFFFF" />
     </Style>
