@@ -61,6 +61,12 @@ jobs:
           dotnet tool update -g JetBrains.ReSharper.GlobalTools || dotnet tool install -g JetBrains.ReSharper.GlobalTools
           echo "$HOME/.dotnet/tools" >> "$GITHUB_PATH"
 
+      - name: Install PowerShell
+        # The self-hosted Linux runner has no pwsh, which the report step below
+        # needs. Install it as a .NET global tool; update when already present.
+        shell: bash
+        run: dotnet tool update -g PowerShell || dotnet tool install -g PowerShell
+
       - name: Determine changed .cs files
         id: changed
         shell: bash
