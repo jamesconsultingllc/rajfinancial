@@ -68,6 +68,7 @@ public sealed partial class AiAskViewModel : ObservableObject
 
     /// <summary>True while an HTTP request is in flight.</summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowEmptyState))]
     [NotifyCanExecuteChangedFor(nameof(AskCommand))]
     private bool isBusy;
 
@@ -77,10 +78,12 @@ public sealed partial class AiAskViewModel : ObservableObject
 
     /// <summary>True when the most recent submission failed.</summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowEmptyState))]
     private bool hasError;
 
     /// <summary>True once the first answer has been received in this session.</summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowEmptyState))]
     private bool hasAnswer;
 
     /// <summary>
@@ -90,6 +93,12 @@ public sealed partial class AiAskViewModel : ObservableObject
     /// </summary>
     [ObservableProperty]
     private bool hasCitations;
+
+    /// <summary>
+    /// True before the first question (nothing asked, nothing loading, no error),
+    /// so the chat panel can show its welcome prompt.
+    /// </summary>
+    public bool ShowEmptyState => !IsBusy && !HasAnswer && !HasError;
 
     /// <summary>Submit the current question.</summary>
     [RelayCommand(CanExecute = nameof(CanAsk))]

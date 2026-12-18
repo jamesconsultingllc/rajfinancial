@@ -1,28 +1,118 @@
+<!--
+  Layout mirrors the web Dashboard page (src/Client/src/pages/Dashboard.tsx).
+  The web page currently renders mock figures; the desktop client has no
+  financial data source yet, so each tile shows an empty state instead of
+  invented numbers. Bind the "—" values once the accounts API lands.
+-->
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              xmlns:vm="using:RajFinancial.Client.App.ViewModels"
+             xmlns:controls="using:RajFinancial.Client.App.Controls"
              mc:Ignorable="d"
-             d:DesignWidth="600" d:DesignHeight="400"
+             d:DesignWidth="1000" d:DesignHeight="760"
              x:Class="RajFinancial.Client.App.Views.DashboardView"
              x:DataType="vm:DashboardViewModel">
-    <StackPanel HorizontalAlignment="Center"
-                VerticalAlignment="Center"
-                Spacing="12">
-        <TextBlock Text="Dashboard"
-                   FontSize="28"
-                   FontWeight="SemiBold"
-                   HorizontalAlignment="Center" />
-        <TextBlock Text="{Binding DisplayName, StringFormat='Welcome, {0}'}"
-                   FontSize="16"
-                   Opacity="0.8"
-                   HorizontalAlignment="Center"
-                   AutomationProperties.Name="Welcome message" />
-        <TextBlock Text="Your financial overview will appear here in a future release."
-                   FontSize="13"
-                   Opacity="0.6"
-                   HorizontalAlignment="Center"
-                   Margin="0,16,0,0" />
-    </StackPanel>
+    <ScrollViewer>
+        <StackPanel Margin="24" Spacing="24">
+
+            <!-- Welcome -->
+            <StackPanel Spacing="4">
+                <TextBlock Classes="h1"
+                           Text="{Binding Greeting}"
+                           AutomationProperties.Name="Welcome message" />
+                <TextBlock Classes="muted" Text="Here's your financial overview" />
+            </StackPanel>
+
+            <!-- Net worth hero -->
+            <Border Classes="card" Padding="24">
+                <StackPanel Spacing="4">
+                    <TextBlock Classes="muted" Text="Net Worth" />
+                    <TextBlock Classes="display" Text="—" AutomationProperties.Name="Net worth" />
+                    <TextBlock Classes="caption"
+                               Margin="0,4,0,0"
+                               Text="Connect your accounts to see your net worth." />
+                </StackPanel>
+            </Border>
+
+            <!-- Summary cards: grid-cols-4 gap-4 -->
+            <Grid ColumnDefinitions="*,*,*,*" ColumnSpacing="16">
+                <Border Grid.Column="0" Classes="card card-hover" Padding="16">
+                    <StackPanel Spacing="12">
+                        <Grid ColumnDefinitions="*,Auto">
+                            <TextBlock Classes="muted" Text="Total Assets" />
+                            <controls:LucideIcon Grid.Column="1" Classes="gold" Data="{StaticResource IconWallet}" Width="16" Height="16" />
+                        </Grid>
+                        <StackPanel Spacing="4">
+                            <TextBlock Classes="stat" Text="—" />
+                            <TextBlock Classes="caption" Text="No data yet" />
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+                <Border Grid.Column="1" Classes="card card-hover" Padding="16">
+                    <StackPanel Spacing="12">
+                        <Grid ColumnDefinitions="*,Auto">
+                            <TextBlock Classes="muted" Text="Total Liabilities" />
+                            <controls:LucideIcon Grid.Column="1" Classes="gold" Data="{StaticResource IconCreditCard}" Width="16" Height="16" />
+                        </Grid>
+                        <StackPanel Spacing="4">
+                            <TextBlock Classes="stat" Text="—" />
+                            <TextBlock Classes="caption" Text="No data yet" />
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+                <Border Grid.Column="2" Classes="card card-hover" Padding="16">
+                    <StackPanel Spacing="12">
+                        <Grid ColumnDefinitions="*,Auto">
+                            <TextBlock Classes="muted" Text="Monthly Income" />
+                            <controls:LucideIcon Grid.Column="1" Classes="gold" Data="{StaticResource IconDollarSign}" Width="16" Height="16" />
+                        </Grid>
+                        <StackPanel Spacing="4">
+                            <TextBlock Classes="stat" Text="—" />
+                            <TextBlock Classes="caption" Text="No data yet" />
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+                <Border Grid.Column="3" Classes="card card-hover" Padding="16">
+                    <StackPanel Spacing="12">
+                        <Grid ColumnDefinitions="*,Auto">
+                            <TextBlock Classes="muted" Text="Monthly Expenses" />
+                            <controls:LucideIcon Grid.Column="1" Classes="gold" Data="{StaticResource IconTrendingDown}" Width="16" Height="16" />
+                        </Grid>
+                        <StackPanel Spacing="4">
+                            <TextBlock Classes="stat" Text="—" />
+                            <TextBlock Classes="caption" Text="No data yet" />
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+            </Grid>
+
+            <!-- Accounts (2/3) + Recent activity (1/3): grid-cols-3 gap-6 -->
+            <Grid ColumnDefinitions="2*,*" ColumnSpacing="24">
+                <Border Grid.Column="0" Classes="card">
+                    <StackPanel>
+                        <TextBlock Classes="h2" Text="Accounts" Margin="24,24,24,16" />
+                        <Border Classes="divider" />
+                        <StackPanel Margin="24,32" Spacing="8" HorizontalAlignment="Center">
+                            <controls:LucideIcon Classes="muted" Data="{StaticResource IconWallet}"
+                                                 Width="28" Height="28" HorizontalAlignment="Center" />
+                            <TextBlock Classes="muted" Text="No accounts linked yet" HorizontalAlignment="Center" />
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+                <Border Grid.Column="1" Classes="card">
+                    <StackPanel>
+                        <TextBlock Classes="h2" Text="Recent Activity" Margin="24,24,24,16" />
+                        <Border Classes="divider" />
+                        <StackPanel Margin="24,32" Spacing="8" HorizontalAlignment="Center">
+                            <controls:LucideIcon Classes="muted" Data="{StaticResource IconTrendingUp}"
+                                                 Width="28" Height="28" HorizontalAlignment="Center" />
+                            <TextBlock Classes="muted" Text="No recent activity" HorizontalAlignment="Center" />
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+            </Grid>
+        </StackPanel>
+    </ScrollViewer>
 </UserControl>

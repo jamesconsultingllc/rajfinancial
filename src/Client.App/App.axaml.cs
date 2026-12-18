@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
 using Microsoft.Extensions.DependencyInjection;
+using RajFinancial.Client.App.Services.Theme;
 
 namespace RajFinancial.Client.App;
 
@@ -9,9 +10,8 @@ namespace RajFinancial.Client.App;
 /// Avalonia application root.
 /// </summary>
 /// <remarks>
-/// Phase 1a scaffold: wires <see cref="MainWindow"/> as the desktop lifetime root and
-/// resolves the view-model via the generic host's DI container. Theming, localization,
-/// and the navigation shell arrive in Phase 1b.
+/// Wires <see cref="MainWindow"/> as the desktop lifetime root, resolved through the
+/// generic host's DI container, after applying the user's saved theme.
 /// </remarks>
 public partial class App : Application
 {
@@ -30,6 +30,10 @@ public partial class App : Application
                 ?? throw new InvalidOperationException(
                     "Generic host not initialized — Program.Main must build the host before " +
                     "the Avalonia lifetime starts.");
+
+            // Apply the remembered theme (dark on first run) before the window
+            // is built, so it never flashes the wrong theme.
+            services.GetRequiredService<IThemeService>().ApplySaved();
 
             desktop.MainWindow = services.GetRequiredService<MainWindow>();
         }

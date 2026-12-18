@@ -7,11 +7,29 @@
              d:DesignWidth="600" d:DesignHeight="400"
              x:Class="RajFinancial.Client.App.Views.SettingsView"
              x:DataType="vm:SettingsViewModel">
-    <StackPanel Margin="32" Spacing="12">
-        <TextBlock Text="Settings" FontSize="24" FontWeight="SemiBold" />
-        <TextBlock Text="Theme, language, and AI configuration will appear here in a future release."
-                   FontSize="13"
-                   Opacity="0.7"
-                   TextWrapping="Wrap" />
-    </StackPanel>
+    <ScrollViewer>
+        <StackPanel Margin="24" Spacing="24" MaxWidth="720" HorizontalAlignment="Left">
+            <StackPanel Spacing="4">
+                <TextBlock Classes="h1" Text="Settings" />
+                <TextBlock Classes="muted"
+                           TextWrapping="Wrap"
+                           Text="Manage your account preferences." />
+            </StackPanel>
+
+            <Border Classes="card" Padding="24">
+                <StackPanel Spacing="4">
+                    <TextBlock Classes="h2" Text="Appearance" />
+                    <TextBlock Classes="muted"
+                               TextWrapping="Wrap"
+                               Text="Use the sun / moon button in the top bar (Ctrl+Shift+T) to switch between light and dark. Your choice is remembered." />
+                </StackPanel>
+            </Border>
+
+            <Border Classes="alert">
+                <TextBlock FontSize="14"
+                           TextWrapping="Wrap"
+                           Text="Language and AI configuration will appear here in a future release." />
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
 </UserControl>

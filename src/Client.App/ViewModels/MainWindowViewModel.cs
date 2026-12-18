@@ -3,6 +3,8 @@ using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Microsoft.Extensions.Logging;
+using RajFinancial.Client.App.Services.Settings;
+using RajFinancial.Client.App.Services.Theme;
 using RajFinancial.Client.Core.Services.Api;
 using RajFinancial.Client.Core.Services.Auth;
 
@@ -31,13 +33,34 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     private readonly IEntraAuthService authService;
     private readonly IApiClient apiClient;
     private readonly ILogger<MainWindowViewModel> logger;
+    private readonly IThemeService themeService;
+    private readonly IDesktopSettingsStore settingsStore;
     private bool disposed;
 
     [ObservableProperty]
     private bool isAuthenticated;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(Initials))]
     private string displayName = string.Empty;
+
+    /// <summary>
+    /// Up to two initials from <see cref="DisplayName"/> for the top-bar avatar
+    /// (mirrors the web client's <c>AvatarFallback</c>); "U" when unknown.
+    /// </summary>
+    public string Initials
+    {
+        get
+        {
+            var parts = DisplayName.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            return parts.Length switch
+            {
+                0 => "U",
+                1 => parts[0][..1].ToUpperInvariant(),
+                _ => string.Concat(parts[0][..1], parts[^1][..1]).ToUpperInvariant(),
+            };
+        }
+    }
 
     [ObservableProperty]
     private string statusMessage = "Not signed in";
@@ -60,11 +83,46 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     /// <summary>Settings route VM. Placeholder in Phase 1b.</summary>
     public SettingsViewModel Settings { get; }
 
-    /// <summary>Ask route VM — local AI Q&amp;A via <c>POST /api/ai/ask</c>.</summary>
+    /// <summary>
+    /// Ask chat VM — AI Q&amp;A via <c>POST /api/ai/ask</c>. Shown in the dockable
+    /// Ask panel rather than as a navigation page.
+    /// </summary>
     public AiAskViewModel AiAsk { get; }
 
     [ObservableProperty]
     private NavigationItem? selectedItem;
+
+    /// <summary>
+    /// Whether the user collapsed the sidebar to its icon rail (Ctrl+B). Persisted.
+    /// The view also collapses it automatically when the window is narrow.
+    /// </summary>
+    [ObservableProperty]
+    private bool isSidebarCollapsed;
+
+    /// <summary>Whether the Ask chat panel is open (Ctrl+K). Persisted.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(AskPanelToolTip))]
+    private bool isAskPanelOpen;
+
+    /// <summary>
+    /// Where the Ask panel is docked: <see cref="DesktopSettings.DockRight"/> or
+    /// <see cref="DesktopSettings.DockBottom"/>. Persisted.
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsAskDockedRight), nameof(IsAskDockedBottom))]
+    private string askPanelDock = DesktopSettings.DockRight;
+
+    /// <summary>Whether the Ask panel is docked on the right.</summary>
+    public bool IsAskDockedRight => AskPanelDock == DesktopSettings.DockRight;
+
+    /// <summary>Whether the Ask panel is docked along the bottom.</summary>
+    public bool IsAskDockedBottom => AskPanelDock == DesktopSettings.DockBottom;
+
+    /// <summary>Tooltip for the top-bar Ask button.</summary>
+    public string AskPanelToolTip => IsAskPanelOpen ? "Close Ask (Ctrl+K)" : "Ask about your finances (Ctrl+K)";
+
+    /// <summary>Whether the dark theme is active; drives the theme toggle's tooltip.</summary>
+    public bool IsDarkTheme => themeService.IsDark;
 
     /// <summary>Creates the shell view-model and subscribes to auth state changes.</summary>
     public MainWindowViewModel(
@@ -74,8 +132,12 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         ProfileViewModel profile,
         SettingsViewModel settings,
         AiAskViewModel aiAsk,
+        IThemeService themeService,
+        IDesktopSettingsStore settingsStore,
         ILogger<MainWindowViewModel> logger)
     {
+        this.themeService = themeService;
+        this.settingsStore = settingsStore;
         this.authService = authService;
         this.apiClient = apiClient;
         this.logger = logger;
@@ -86,15 +148,74 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
         NavigationItems =
         [
-            new NavigationItem("Dashboard", Dashboard),
-            new NavigationItem("Ask", AiAsk),
-            new NavigationItem("Profile", Profile),
-            new NavigationItem("Settings", Settings),
+            new NavigationItem("Dashboard", "IconLayoutDashboard", "Ctrl+1", Dashboard),
+            new NavigationItem("Profile", "IconUser", "Ctrl+2", Profile),
+            new NavigationItem("Settings", "IconSettings", "Ctrl+3", Settings),
         ];
         SelectedItem = NavigationItems[0];
 
+        var saved = settingsStore.Current;
+        isSidebarCollapsed = saved.IsSidebarCollapsed;
+        isAskPanelOpen = saved.IsAskPanelOpen;
+        askPanelDock = saved.AskPanelDock == DesktopSettings.DockBottom
+            ? DesktopSettings.DockBottom
+            : DesktopSettings.DockRight;
+
         authService.AuthStateChanged += OnAuthStateChanged;
         ApplyState(authService.Current);
+    }
+
+    /// <summary>
+    /// Selects the navigation item at <paramref name="index"/> (0-based, passed as a
+    /// string from XAML key bindings). Out-of-range or non-numeric values are ignored.
+    /// </summary>
+    [RelayCommand]
+    private void NavigateTo(string? index)
+    {
+        if (int.TryParse(index, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var i)
+            && i >= 0 && i < NavigationItems.Count)
+        {
+            SelectedItem = NavigationItems[i];
+        }
+    }
+
+    /// <summary>Collapses or expands the sidebar and remembers the choice.</summary>
+    [RelayCommand]
+    private void ToggleSidebar() => IsSidebarCollapsed = !IsSidebarCollapsed;
+
+    partial void OnIsSidebarCollapsedChanged(bool value)
+        => settingsStore.Update(s => s with { IsSidebarCollapsed = value });
+
+    /// <summary>Opens or closes the Ask chat panel and remembers the choice.</summary>
+    [RelayCommand]
+    private void ToggleAskPanel() => IsAskPanelOpen = !IsAskPanelOpen;
+
+    /// <summary>
+    /// Docks the Ask panel on <c>"Right"</c> or <c>"Bottom"</c> (opening it if
+    /// closed). Other values are ignored.
+    /// </summary>
+    [RelayCommand]
+    private void DockAskPanel(string? dock)
+    {
+        if (dock is DesktopSettings.DockRight or DesktopSettings.DockBottom)
+        {
+            AskPanelDock = dock;
+            IsAskPanelOpen = true;
+        }
+    }
+
+    partial void OnIsAskPanelOpenChanged(bool value)
+        => settingsStore.Update(s => s with { IsAskPanelOpen = value });
+
+    partial void OnAskPanelDockChanged(string value)
+        => settingsStore.Update(s => s with { AskPanelDock = value });
+
+    /// <summary>Switches between the light and dark themes and remembers the choice.</summary>
+    [RelayCommand]
+    private void ToggleTheme()
+    {
+        themeService.Toggle();
+        OnPropertyChanged(nameof(IsDarkTheme));
     }
 
     /// <summary>

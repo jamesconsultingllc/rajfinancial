@@ -1,0 +1,134 @@
+<!--
+  RAJ Financial design tokens for the Avalonia client.
+
+  Mirrors the web client's design system in src/Client/src/index.css
+  (":root" = Light, ".dark" = Dark). The web defines tokens as HSL; the
+  values below are the same colours converted to hex. When a token changes
+  on the web, change it here too so both clients stay visually in step.
+
+  Always reference these with DynamicResource so they follow theme switches.
+-->
+<ResourceDictionary xmlns="https://github.com/avaloniaui"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <!-- Shape: web radius token = 0.75rem (12px); md = 10px; sm = 8px -->
+    <CornerRadius x:Key="RadiusLg">12</CornerRadius>
+    <CornerRadius x:Key="RadiusMd">10</CornerRadius>
+    <CornerRadius x:Key="RadiusSm">8</CornerRadius>
+    <!-- Fluent's own controls pick these up -->
+    <CornerRadius x:Key="ControlCornerRadius">8</CornerRadius>
+    <CornerRadius x:Key="OverlayCornerRadius">10</CornerRadius>
+
+    <ResourceDictionary.ThemeDictionaries>
+
+        <!-- ===================== LIGHT (web :root) ===================== -->
+        <ResourceDictionary x:Key="Light">
+            <!-- Spanish Yellow gold, darkened for light-mode contrast -->
+            <Color x:Key="PrimaryColor">#C69310</Color>
+            <Color x:Key="GoldLightColor">#EFC10B</Color>
+            <Color x:Key="GoldDarkColor">#936710</Color>
+
+            <SolidColorBrush x:Key="BackgroundBrush" Color="#FBFAF9" />
+            <SolidColorBrush x:Key="ForegroundBrush" Color="#2A2622" />
+            <SolidColorBrush x:Key="CardBrush" Color="#FFFFFF" />
+            <SolidColorBrush x:Key="TopBarBrush" Color="#E6FFFFFF" />
+            <SolidColorBrush x:Key="PrimaryBrush" Color="#C69310" />
+            <SolidColorBrush x:Key="PrimaryHoverBrush" Color="#E6C69310" />
+            <SolidColorBrush x:Key="PrimaryForegroundBrush" Color="#FFFFFF" />
+            <SolidColorBrush x:Key="PrimarySubtleBrush" Color="#1AC69310" />
+            <SolidColorBrush x:Key="PrimaryMutedBrush" Color="#33C69310" />
+            <SolidColorBrush x:Key="SecondaryBrush" Color="#F2F0ED" />
+            <SolidColorBrush x:Key="MutedBrush" Color="#EEECE8" />
+            <SolidColorBrush x:Key="MutedForegroundBrush" Color="#7C736A" />
+            <SolidColorBrush x:Key="DestructiveBrush" Color="#EB1414" />
+            <SolidColorBrush x:Key="DestructiveSubtleBrush" Color="#1AEB1414" />
+            <SolidColorBrush x:Key="SuccessBrush" Color="#1A9948" />
+            <SolidColorBrush x:Key="BorderBrush" Color="#E7E2DA" />
+            <SolidColorBrush x:Key="CardBorderBrush" Color="#80E7E2DA" />
+            <SolidColorBrush x:Key="InputBrush" Color="#E9E7E2" />
+            <SolidColorBrush x:Key="SidebarBrush" Color="#F7F5F3" />
+            <SolidColorBrush x:Key="SidebarForegroundBrush" Color="#464039" />
+            <SolidColorBrush x:Key="SidebarSectionBrush" Color="#80464039" />
+            <SolidColorBrush x:Key="SidebarAccentBrush" Color="#EEECE8" />
+            <SolidColorBrush x:Key="SidebarBorderBrush" Color="#E7E2DA" />
+
+            <!-- Fluent accent → gold (focus rings, progress bars, toggles, selection) -->
+            <Color x:Key="SystemAccentColor">#C69310</Color>
+            <Color x:Key="SystemAccentColorDark1">#B08310</Color>
+            <Color x:Key="SystemAccentColorDark2">#936710</Color>
+            <Color x:Key="SystemAccentColorDark3">#7A5610</Color>
+            <Color x:Key="SystemAccentColorLight1">#D9A60F</Color>
+            <Color x:Key="SystemAccentColorLight2">#EFC10B</Color>
+            <Color x:Key="SystemAccentColorLight3">#F5D45A</Color>
+
+            <!-- Fluent TextBox resources → web input -->
+            <SolidColorBrush x:Key="TextControlBackground" Color="#F2F0ED" />
+            <SolidColorBrush x:Key="TextControlBackgroundPointerOver" Color="#EEECE8" />
+            <SolidColorBrush x:Key="TextControlBackgroundFocused" Color="#FFFFFF" />
+            <SolidColorBrush x:Key="TextControlBorderBrush" Color="#E7E2DA" />
+            <SolidColorBrush x:Key="TextControlBorderBrushPointerOver" Color="#D6CFC4" />
+            <SolidColorBrush x:Key="TextControlBorderBrushFocused" Color="#C69310" />
+            <SolidColorBrush x:Key="TextControlForeground" Color="#2A2622" />
+            <SolidColorBrush x:Key="TextControlForegroundPointerOver" Color="#2A2622" />
+            <SolidColorBrush x:Key="TextControlForegroundFocused" Color="#2A2622" />
+            <SolidColorBrush x:Key="TextControlPlaceholderForeground" Color="#7C736A" />
+            <SolidColorBrush x:Key="TextControlPlaceholderForegroundPointerOver" Color="#7C736A" />
+            <SolidColorBrush x:Key="TextControlPlaceholderForegroundFocused" Color="#7C736A" />
+            <SolidColorBrush x:Key="TextControlSelectionHighlightColor" Color="#66C69310" />
+        </ResourceDictionary>
+
+        <!-- ====================== DARK (web .dark) ====================== -->
+        <ResourceDictionary x:Key="Dark">
+            <Color x:Key="PrimaryColor">#EFC10B</Color>
+            <Color x:Key="GoldLightColor">#FFDB4D</Color>
+            <Color x:Key="GoldDarkColor">#9D7715</Color>
+
+            <SolidColorBrush x:Key="BackgroundBrush" Color="#0A0A0A" />
+            <SolidColorBrush x:Key="ForegroundBrush" Color="#FFFFFF" />
+            <SolidColorBrush x:Key="CardBrush" Color="#141414" />
+            <SolidColorBrush x:Key="TopBarBrush" Color="#E6141414" />
+            <SolidColorBrush x:Key="PrimaryBrush" Color="#EFC10B" />
+            <SolidColorBrush x:Key="PrimaryHoverBrush" Color="#E6EFC10B" />
+            <SolidColorBrush x:Key="PrimaryForegroundBrush" Color="#0A0A0A" />
+            <SolidColorBrush x:Key="PrimarySubtleBrush" Color="#1AEFC10B" />
+            <SolidColorBrush x:Key="PrimaryMutedBrush" Color="#33EFC10B" />
+            <SolidColorBrush x:Key="SecondaryBrush" Color="#1F1F1F" />
+            <SolidColorBrush x:Key="MutedBrush" Color="#262626" />
+            <SolidColorBrush x:Key="MutedForegroundBrush" Color="#A6A19B" />
+            <SolidColorBrush x:Key="DestructiveBrush" Color="#CF3030" />
+            <SolidColorBrush x:Key="DestructiveSubtleBrush" Color="#26CF3030" />
+            <SolidColorBrush x:Key="SuccessBrush" Color="#21C45D" />
+            <SolidColorBrush x:Key="BorderBrush" Color="#423C24" />
+            <SolidColorBrush x:Key="CardBorderBrush" Color="#80423C24" />
+            <SolidColorBrush x:Key="InputBrush" Color="#262626" />
+            <SolidColorBrush x:Key="SidebarBrush" Color="#0F0F0F" />
+            <SolidColorBrush x:Key="SidebarForegroundBrush" Color="#E6E6E6" />
+            <SolidColorBrush x:Key="SidebarSectionBrush" Color="#80E6E6E6" />
+            <SolidColorBrush x:Key="SidebarAccentBrush" Color="#1F1F1F" />
+            <SolidColorBrush x:Key="SidebarBorderBrush" Color="#322D1B" />
+
+            <Color x:Key="SystemAccentColor">#EFC10B</Color>
+            <Color x:Key="SystemAccentColorDark1">#D9AE0A</Color>
+            <Color x:Key="SystemAccentColorDark2">#B89309</Color>
+            <Color x:Key="SystemAccentColorDark3">#9D7715</Color>
+            <Color x:Key="SystemAccentColorLight1">#F5CD2E</Color>
+            <Color x:Key="SystemAccentColorLight2">#FFDB4D</Color>
+            <Color x:Key="SystemAccentColorLight3">#FFE88A</Color>
+
+            <SolidColorBrush x:Key="TextControlBackground" Color="#1F1F1F" />
+            <SolidColorBrush x:Key="TextControlBackgroundPointerOver" Color="#262626" />
+            <SolidColorBrush x:Key="TextControlBackgroundFocused" Color="#141414" />
+            <SolidColorBrush x:Key="TextControlBorderBrush" Color="#262626" />
+            <SolidColorBrush x:Key="TextControlBorderBrushPointerOver" Color="#423C24" />
+            <SolidColorBrush x:Key="TextControlBorderBrushFocused" Color="#EFC10B" />
+            <SolidColorBrush x:Key="TextControlForeground" Color="#FFFFFF" />
+            <SolidColorBrush x:Key="TextControlForegroundPointerOver" Color="#FFFFFF" />
+            <SolidColorBrush x:Key="TextControlForegroundFocused" Color="#FFFFFF" />
+            <SolidColorBrush x:Key="TextControlPlaceholderForeground" Color="#A6A19B" />
+            <SolidColorBrush x:Key="TextControlPlaceholderForegroundPointerOver" Color="#A6A19B" />
+            <SolidColorBrush x:Key="TextControlPlaceholderForegroundFocused" Color="#A6A19B" />
+            <SolidColorBrush x:Key="TextControlSelectionHighlightColor" Color="#66EFC10B" />
+        </ResourceDictionary>
+
+    </ResourceDictionary.ThemeDictionaries>
+</ResourceDictionary>

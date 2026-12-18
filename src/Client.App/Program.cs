@@ -3,6 +3,8 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using RajFinancial.Client.App.Diagnostics;
 using RajFinancial.Client.App.Services.Auth;
+using RajFinancial.Client.App.Services.Settings;
+using RajFinancial.Client.App.Services.Theme;
 using RajFinancial.Client.App.ViewModels;
 using RajFinancial.Client.Core.Configuration;
 using RajFinancial.Client.Core.Services.Api;
@@ -107,6 +109,8 @@ public static class Program
     {
         services.AddSingleton<IEntraAuthService, MsalEntraAuthService>();
         services.AddSingleton<UnhandledExceptionHandler>();
+        services.AddSingleton<IDesktopSettingsStore, JsonDesktopSettingsStore>();
+        services.AddSingleton<IThemeService, AvaloniaThemeService>();
 
         // Bind ApiClientOptions from the "ApiClient" configuration section when
         // present; otherwise the type's defaults (local Functions host base URL)

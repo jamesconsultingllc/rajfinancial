@@ -254,4 +254,38 @@ public class AiAskViewModelTests
         vm.ErrorMessage.Should().BeEmpty();
         vm.HasAnswer.Should().BeTrue();
     }
+
+    [Fact]
+    public void ShowEmptyState_IsTrue_BeforeFirstQuestion()
+    {
+        CreateVm(Substitute.For<IApiClient>()).ShowEmptyState.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task ShowEmptyState_IsFalse_OnceAnswered()
+    {
+        var client = Substitute.For<IApiClient>();
+        client.AskAsync(Arg.Any<AiAskRequest>(), Arg.Any<CancellationToken>())
+            .Returns(AnswerWith());
+        var vm = CreateVm(client);
+        vm.Question = "What is my net worth?";
+
+        await vm.AskCommand.ExecuteAsync(null);
+
+        vm.ShowEmptyState.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task ShowEmptyState_IsFalse_WhenAskFails()
+    {
+        var client = Substitute.For<IApiClient>();
+        client.AskAsync(Arg.Any<AiAskRequest>(), Arg.Any<CancellationToken>())
+            .ThrowsAsync(new ApiClientException("api failed", HttpStatusCode.InternalServerError));
+        var vm = CreateVm(client);
+        vm.Question = "anything";
+
+        await vm.AskCommand.ExecuteAsync(null);
+
+        vm.ShowEmptyState.Should().BeFalse();
+    }
 }

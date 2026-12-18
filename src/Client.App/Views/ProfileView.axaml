@@ -8,43 +8,43 @@
              x:Class="RajFinancial.Client.App.Views.ProfileView"
              x:DataType="vm:ProfileViewModel">
     <ScrollViewer>
-        <StackPanel Margin="32" Spacing="16" MaxWidth="600" HorizontalAlignment="Stretch">
-            <TextBlock Text="Profile" FontSize="24" FontWeight="SemiBold" />
-            <TextBlock Text="Read-only display of your account settings. Editing arrives in a future release."
-                       FontSize="13"
-                       Opacity="0.7"
-                       TextWrapping="Wrap" />
+        <StackPanel Margin="24" Spacing="24" MaxWidth="720" HorizontalAlignment="Left">
+            <StackPanel Spacing="4">
+                <TextBlock Classes="h1" Text="Profile" />
+                <TextBlock Classes="muted"
+                           TextWrapping="Wrap"
+                           Text="Read-only display of your account settings. Editing arrives in a future release." />
+            </StackPanel>
 
-            <TextBlock Text="Loading…"
+            <TextBlock Classes="muted"
+                       Text="Loading…"
                        IsVisible="{Binding !IsLoaded}"
-                       Margin="0,8,0,0"
-                       Opacity="0.6"
                        AutomationProperties.LiveSetting="Polite" />
 
-            <Border IsVisible="{Binding IsLoaded}"
-                    BorderThickness="1"
-                    BorderBrush="#33000000"
-                    CornerRadius="6"
-                    Padding="20"
-                    Margin="0,8,0,0">
-                <Grid ColumnDefinitions="140,*" RowDefinitions="Auto,Auto,Auto,Auto" RowSpacing="10">
-                    <TextBlock Grid.Row="0" Grid.Column="0" Text="Locale" Opacity="0.7" />
-                    <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding Locale}"
-                               AutomationProperties.Name="Locale" />
+            <Border Classes="card" IsVisible="{Binding IsLoaded}">
+                <StackPanel>
+                    <TextBlock Classes="h2" Text="Account" Margin="24,20,24,12" />
+                    <Border Classes="divider" />
+                    <Grid ColumnDefinitions="160,*" RowDefinitions="Auto,Auto,Auto,Auto" Margin="24,8">
+                        <TextBlock Grid.Row="0" Classes="muted" Text="Locale" Margin="0,10" />
+                        <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding Locale}" FontSize="14" FontWeight="Medium" Margin="0,10"
+                                   AutomationProperties.Name="Locale" />
 
-                    <TextBlock Grid.Row="1" Grid.Column="0" Text="Timezone" Opacity="0.7" />
-                    <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding Timezone}"
-                               AutomationProperties.Name="Timezone" />
+                        <TextBlock Grid.Row="1" Classes="muted" Text="Timezone" Margin="0,10" />
+                        <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding Timezone}" FontSize="14" FontWeight="Medium" Margin="0,10"
+                                   AutomationProperties.Name="Timezone" />
 
-                    <TextBlock Grid.Row="2" Grid.Column="0" Text="Currency" Opacity="0.7" />
-                    <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding Currency}"
-                               AutomationProperties.Name="Currency" />
+                        <TextBlock Grid.Row="2" Classes="muted" Text="Currency" Margin="0,10" />
+                        <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding Currency}" FontSize="14" FontWeight="Medium" Margin="0,10"
+                                   AutomationProperties.Name="Currency" />
 
-                    <TextBlock Grid.Row="3" Grid.Column="0" Text="Member since" Opacity="0.7" />
-                    <TextBlock Grid.Row="3" Grid.Column="1"
-                               Text="{Binding MemberSince, StringFormat={}{0:yyyy-MM-dd}}"
-                               AutomationProperties.Name="Member since" />
-                </Grid>
+                        <TextBlock Grid.Row="3" Classes="muted" Text="Member since" Margin="0,10" />
+                        <TextBlock Grid.Row="3" Grid.Column="1"
+                                   Text="{Binding MemberSince, StringFormat={}{0:yyyy-MM-dd}}"
+                                   FontSize="14" FontWeight="Medium" Margin="0,10"
+                                   AutomationProperties.Name="Member since" />
+                    </Grid>
+                </StackPanel>
             </Border>
         </StackPanel>
     </ScrollViewer>

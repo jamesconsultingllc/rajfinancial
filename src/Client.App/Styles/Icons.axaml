@@ -1,0 +1,46 @@
+<!--
+  Lucide icon geometries (https://lucide.dev, ISC licence) — the same icon set
+  the web client uses via lucide-react. Each path is drawn on Lucide's 24x24
+  grid as a 2px round stroke; render with the "Icon" control theme in
+  Controls.axaml (a Viewbox around a stroked Path) rather than PathIcon, which
+  fills geometry and would turn these outlines into solid shapes.
+-->
+<ResourceDictionary xmlns="https://github.com/avaloniaui"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <StreamGeometry x:Key="IconLayoutDashboard">M4 3h5a1 1 0 0 1 1 1v7a1 1 0 0 1 -1 1H4a1 1 0 0 1 -1 -1V4a1 1 0 0 1 1 -1z M15 3h5a1 1 0 0 1 1 1v3a1 1 0 0 1 -1 1h-5a1 1 0 0 1 -1 -1V4a1 1 0 0 1 1 -1z M15 12h5a1 1 0 0 1 1 1v7a1 1 0 0 1 -1 1h-5a1 1 0 0 1 -1 -1v-7a1 1 0 0 1 1 -1z M4 16h5a1 1 0 0 1 1 1v3a1 1 0 0 1 -1 1H4a1 1 0 0 1 -1 -1v-3a1 1 0 0 1 1 -1z</StreamGeometry>
+    <StreamGeometry x:Key="IconMessageSquare">M21 15a2 2 0 0 1 -2 2H7l-4 4V5a2 2 0 0 1 2 -2h14a2 2 0 0 1 2 2z</StreamGeometry>
+    <StreamGeometry x:Key="IconUser">M19 21v-2a4 4 0 0 0 -4 -4H9a4 4 0 0 0 -4 4v2 M16 7a4 4 0 1 1 -8 0a4 4 0 0 1 8 0z</StreamGeometry>
+    <StreamGeometry x:Key="IconSettings">M12.22 2h-0.44a2 2 0 0 0 -2 2v0.18a2 2 0 0 1 -1 1.73l-0.43 0.25a2 2 0 0 1 -2 0l-0.15 -0.08a2 2 0 0 0 -2.73 0.73l-0.22 0.38a2 2 0 0 0 0.73 2.73l0.15 0.1a2 2 0 0 1 1 1.72v0.51a2 2 0 0 1 -1 1.74l-0.15 0.09a2 2 0 0 0 -0.73 2.73l0.22 0.38a2 2 0 0 0 2.73 0.73l0.15 -0.08a2 2 0 0 1 2 0l0.43 0.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h0.44a2 2 0 0 0 2 -2v-0.18a2 2 0 0 1 1 -1.73l0.43 -0.25a2 2 0 0 1 2 0l0.15 0.08a2 2 0 0 0 2.73 -0.73l0.22 -0.39a2 2 0 0 0 -0.73 -2.73l-0.15 -0.08a2 2 0 0 1 -1 -1.74v-0.5a2 2 0 0 1 1 -1.74l0.15 -0.09a2 2 0 0 0 0.73 -2.73l-0.22 -0.38a2 2 0 0 0 -2.73 -0.73l-0.15 0.08a2 2 0 0 1 -2 0l-0.43 -0.25a2 2 0 0 1 -1 -1.73V4a2 2 0 0 0 -2 -2z M15 12a3 3 0 1 1 -6 0a3 3 0 0 1 6 0z</StreamGeometry>
+    <StreamGeometry x:Key="IconLogOut">M9 21H5a2 2 0 0 1 -2 -2V5a2 2 0 0 1 2 -2h4 M16 17l5 -5l-5 -5 M21 12H9</StreamGeometry>
+    <StreamGeometry x:Key="IconLogIn">M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1 -2 2h-4 M10 17l5 -5l-5 -5 M15 12H3</StreamGeometry>
+    <StreamGeometry x:Key="IconSearch">M11 3a8 8 0 1 1 0 16a8 8 0 0 1 0 -16z M21 21l-4.3 -4.3</StreamGeometry>
+    <StreamGeometry x:Key="IconSun">M12 8a4 4 0 1 1 0 8a4 4 0 0 1 0 -8z M12 2v2 M12 20v2 M4.93 4.93l1.41 1.41 M17.66 17.66l1.41 1.41 M2 12h2 M20 12h2 M6.34 17.66l-1.41 1.41 M19.07 4.93l-1.41 1.41</StreamGeometry>
+    <StreamGeometry x:Key="IconMoon">M12 3a6 6 0 0 0 9 9a9 9 0 1 1 -9 -9z</StreamGeometry>
+    <StreamGeometry x:Key="IconBell">M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3 -2 3 -9 M10.3 21a1.94 1.94 0 0 0 3.4 0</StreamGeometry>
+    <StreamGeometry x:Key="IconSend">M22 2L11 13 M22 2l-7 20l-4 -9l-9 -4z</StreamGeometry>
+    <StreamGeometry x:Key="IconWallet">M19 7V4a1 1 0 0 0 -1 -1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1 -1v-2a1 1 0 0 0 -1 -1 M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1 -1v-4</StreamGeometry>
+    <StreamGeometry x:Key="IconCreditCard">M4 5h16a2 2 0 0 1 2 2v10a2 2 0 0 1 -2 2H4a2 2 0 0 1 -2 -2V7a2 2 0 0 1 2 -2z M2 10h20</StreamGeometry>
+    <StreamGeometry x:Key="IconDollarSign">M12 2v20 M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6</StreamGeometry>
+    <StreamGeometry x:Key="IconTrendingUp">M22 7l-8.5 8.5l-5 -5L2 17 M16 7h6v6</StreamGeometry>
+    <StreamGeometry x:Key="IconTrendingDown">M22 17l-8.5 -8.5l-5 5L2 7 M16 17h6v-6</StreamGeometry>
+    <StreamGeometry x:Key="IconAlertCircle">M12 2a10 10 0 1 1 0 20a10 10 0 0 1 0 -20z M12 8v4 M12 16h0.01</StreamGeometry>
+    <!-- Theme toggle shows the current theme, as the web ThemeToggle does -->
+    <ResourceDictionary.ThemeDictionaries>
+        <ResourceDictionary x:Key="Light">
+            <StreamGeometry x:Key="IconThemeToggle">M12 8a4 4 0 1 1 0 8a4 4 0 0 1 0 -8z M12 2v2 M12 20v2 M4.93 4.93l1.41 1.41 M17.66 17.66l1.41 1.41 M2 12h2 M20 12h2 M6.34 17.66l-1.41 1.41 M19.07 4.93l-1.41 1.41</StreamGeometry>
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="Dark">
+            <StreamGeometry x:Key="IconThemeToggle">M12 3a6 6 0 0 0 9 9a9 9 0 1 1 -9 -9z</StreamGeometry>
+        </ResourceDictionary>
+    </ResourceDictionary.ThemeDictionaries>
+
+    <StreamGeometry x:Key="IconPanelLeft">M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1 -2 2H5a2 2 0 0 1 -2 -2V5a2 2 0 0 1 2 -2z M9 3v18</StreamGeometry>
+    <!-- Window caption buttons -->
+    <StreamGeometry x:Key="IconWindowMinimize">M5 12h14</StreamGeometry>
+    <StreamGeometry x:Key="IconWindowMaximize">M6 4h12a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2H6a2 2 0 0 1 -2 -2V6a2 2 0 0 1 2 -2z</StreamGeometry>
+    <StreamGeometry x:Key="IconWindowRestore">M8 8h10a2 2 0 0 1 2 2v10a2 2 0 0 1 -2 2H8a2 2 0 0 1 -2 -2V10a2 2 0 0 1 2 -2z M10 4h8a4 4 0 0 1 4 4v8</StreamGeometry>
+    <StreamGeometry x:Key="IconWindowClose">M18 6L6 18 M6 6l12 12</StreamGeometry>
+    <StreamGeometry x:Key="IconPanelRight">M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1 -2 2H5a2 2 0 0 1 -2 -2V5a2 2 0 0 1 2 -2z M15 3v18</StreamGeometry>
+    <StreamGeometry x:Key="IconPanelBottom">M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1 -2 2H5a2 2 0 0 1 -2 -2V5a2 2 0 0 1 2 -2z M3 15h18</StreamGeometry>
+    <StreamGeometry x:Key="IconSparkles">M9.94 15.5A2 2 0 0 0 8.5 14.06l-6.14 -1.58a0.5 0.5 0 0 1 0 -0.96L8.5 9.94A2 2 0 0 0 9.94 8.5l1.58 -6.14a0.5 0.5 0 0 1 0.96 0L14.06 8.5A2 2 0 0 0 15.5 9.94l6.14 1.58a0.5 0.5 0 0 1 0 0.96L15.5 14.06a2 2 0 0 0 -1.44 1.44l-1.58 6.14a0.5 0.5 0 0 1 -0.96 0z</StreamGeometry>
+</ResourceDictionary>

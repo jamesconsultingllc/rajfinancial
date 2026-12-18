@@ -1,87 +1,398 @@
+<!--
+  Application shell. Layout follows the web client's DashboardLayout
+  (src/Client/src/components/dashboard/DashboardLayout.tsx) with desktop additions:
+
+  * Custom title bar: the client area extends into the window decorations, so the
+    sidebar header and top bar ARE the title bar (drag to move, double-click to
+    maximize). On Windows/Linux the drawn title bar is turned off (BorderOnly keeps
+    resize borders) and the top bar carries its own caption buttons. They use plain
+    Click handlers (role "User") rather than the OS caption roles so mouse, keyboard
+    and screen readers all behave the same; Win11's Snap Layouts hover flyout is
+    the trade-off (Win+Z still works). macOS keeps its native traffic lights, so
+    the sidebar header leaves room for them.
+  * Collapsible sidebar: Ctrl+B or the panel button toggles a 72px icon rail
+    (remembered between runs). Windows narrower than 1024px collapse it
+    automatically through the "shell" container query.
+  * Ask panel: AI chat docked on the right or along the bottom of the page area,
+    opened from the top bar or Ctrl+K and resized with the splitter. Open/closed,
+    dock side and size are remembered. The grid layout is set in code-behind
+    (ApplyAskPanelLayout) because the rows/columns change with the dock side.
+  * Keyboard shortcuts: Ctrl+1-3 pages, Ctrl+K Ask panel, Ctrl+B sidebar,
+    Ctrl+Shift+T theme. Each control's tooltip names its shortcut.
+-->
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         xmlns:vm="using:RajFinancial.Client.App.ViewModels"
+        xmlns:controls="using:RajFinancial.Client.App.Controls"
+        xmlns:conv="using:RajFinancial.Client.App.Converters"
         mc:Ignorable="d"
-        d:DesignWidth="1024" d:DesignHeight="768"
+        d:DesignWidth="1280" d:DesignHeight="800"
         x:Class="RajFinancial.Client.App.MainWindow"
         x:DataType="vm:MainWindowViewModel"
         Title="RAJ Financial"
-        Width="1024" Height="768"
-        WindowStartupLocation="CenterScreen">
-    <Grid RowDefinitions="Auto,*">
+        Icon="avares://RajFinancial.Client.App/Assets/logo-icon.png"
+        Width="1280" Height="800"
+        MinWidth="720" MinHeight="560"
+        WindowStartupLocation="CenterScreen"
+        ExtendClientAreaToDecorationsHint="True"
+        ExtendClientAreaTitleBarHeightHint="64"
+        WindowDecorations="{OnPlatform Default=BorderOnly, macOS=Full}">
 
-        <!-- Top bar: app title + sign-in/sign-out + status -->
-        <Border Grid.Row="0"
-                Background="#11000000"
-                BorderBrush="#22000000"
-                BorderThickness="0,0,0,1">
-            <Grid ColumnDefinitions="Auto,*,Auto" Margin="16,10">
-                <TextBlock Grid.Column="0"
-                           Text="RAJ Financial"
-                           FontSize="18"
-                           FontWeight="SemiBold"
-                           VerticalAlignment="Center" />
-                <TextBlock Grid.Column="1"
-                           Text="{Binding StatusMessage}"
-                           FontSize="13"
-                           Opacity="0.75"
-                           VerticalAlignment="Center"
-                           HorizontalAlignment="Center"
-                           Margin="16,0"
-                           AutomationProperties.LiveSetting="Polite" />
-                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8">
-                    <ProgressBar IsIndeterminate="True"
-                                 IsVisible="{Binding IsBusy}"
-                                 Width="100"
-                                 VerticalAlignment="Center" />
-                    <Button Content="Sign in"
-                            Command="{Binding SignInCommand}"
-                            IsVisible="{Binding !IsAuthenticated}"
-                            MinWidth="100"
-                            MinHeight="44" />
-                    <Button Content="Sign out"
+    <Window.KeyBindings>
+        <KeyBinding Gesture="Ctrl+D1" Command="{Binding NavigateToCommand}" CommandParameter="0" />
+        <KeyBinding Gesture="Ctrl+D2" Command="{Binding NavigateToCommand}" CommandParameter="1" />
+        <KeyBinding Gesture="Ctrl+D3" Command="{Binding NavigateToCommand}" CommandParameter="2" />
+        <KeyBinding Gesture="Ctrl+K" Command="{Binding ToggleAskPanelCommand}" />
+        <KeyBinding Gesture="Ctrl+B" Command="{Binding ToggleSidebarCommand}" />
+        <KeyBinding Gesture="Ctrl+Shift+T" Command="{Binding ToggleThemeCommand}" />
+    </Window.KeyBindings>
+
+    <Window.Styles>
+        <!-- Expanded sidebar (default). Width lives in a style, not a local value,
+             so the collapsed styles below can override it. -->
+        <Style Selector="Border#Sidebar">
+            <Setter Property="Width" Value="256" />
+            <Setter Property="Transitions">
+                <Transitions>
+                    <DoubleTransition Property="Width" Duration="0:0:0.2" Easing="CubicEaseOut" />
+                </Transitions>
+            </Setter>
+        </Style>
+        <Style Selector="Image#LogoIcon">
+            <Setter Property="IsVisible" Value="False" />
+        </Style>
+
+        <!-- Collapsed rail: user choice (Ctrl+B) ... -->
+        <Style Selector="Grid.sidebar-collapsed Border#Sidebar">
+            <Setter Property="Width" Value="72" />
+        </Style>
+        <Style Selector="Grid.sidebar-collapsed Border#SidebarHeader">
+            <Setter Property="Padding" Value="0" />
+        </Style>
+        <Style Selector="Grid.sidebar-collapsed Image#LogoFull">
+            <Setter Property="IsVisible" Value="False" />
+        </Style>
+        <Style Selector="Grid.sidebar-collapsed Image#LogoIcon">
+            <Setter Property="IsVisible" Value="True" />
+        </Style>
+        <Style Selector="Grid.sidebar-collapsed TextBlock.nav-label">
+            <Setter Property="IsVisible" Value="False" />
+        </Style>
+        <Style Selector="Grid.sidebar-collapsed ListBox.nav ListBoxItem">
+            <Setter Property="Padding" Value="0,10" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+        </Style>
+        <Style Selector="Grid.sidebar-collapsed Button#LogOutButton">
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+        </Style>
+
+        <!-- ... or automatically on narrow windows. Same setters as above. -->
+        <ContainerQuery Name="shell" Query="max-width:1024">
+            <Style Selector="Border#Sidebar">
+                <Setter Property="Width" Value="72" />
+            </Style>
+            <Style Selector="Border#SidebarHeader">
+                <Setter Property="Padding" Value="0" />
+            </Style>
+            <Style Selector="Image#LogoFull">
+                <Setter Property="IsVisible" Value="False" />
+            </Style>
+            <Style Selector="Image#LogoIcon">
+                <Setter Property="IsVisible" Value="True" />
+            </Style>
+            <Style Selector="TextBlock.nav-label">
+                <Setter Property="IsVisible" Value="False" />
+            </Style>
+            <Style Selector="ListBox.nav ListBoxItem">
+                <Setter Property="Padding" Value="0,10" />
+                <Setter Property="HorizontalContentAlignment" Value="Center" />
+            </Style>
+            <Style Selector="Button#LogOutButton">
+                <Setter Property="Padding" Value="0" />
+                <Setter Property="HorizontalContentAlignment" Value="Center" />
+            </Style>
+            <!-- The rail can't expand here, so the toggle would do nothing. -->
+            <Style Selector="Button#SidebarToggle">
+                <Setter Property="IsVisible" Value="False" />
+            </Style>
+        </ContainerQuery>
+    </Window.Styles>
+
+    <Grid ColumnDefinitions="Auto,*"
+          Container.Name="shell"
+          Container.Sizing="Width"
+          Classes.sidebar-collapsed="{Binding IsSidebarCollapsed}">
+
+        <!-- ============================ Sidebar ============================ -->
+        <Border x:Name="Sidebar"
+                Grid.Column="0"
+                ClipToBounds="True"
+                Background="{DynamicResource SidebarBrush}"
+                BorderBrush="{DynamicResource SidebarBorderBrush}"
+                BorderThickness="0,0,1,0">
+            <DockPanel>
+                <!-- Logo header (h-16): part of the title bar -->
+                <Border x:Name="SidebarHeader"
+                        DockPanel.Dock="Top"
+                        Height="64"
+                        Padding="{OnPlatform Default='16,0', macOS='80,0,16,0'}"
+                        Background="Transparent"
+                        BorderBrush="{DynamicResource SidebarBorderBrush}"
+                        BorderThickness="0,0,0,1"
+                        WindowDecorationProperties.ElementRole="TitleBar">
+                    <Panel>
+                        <!-- Assets/logo-horizontal.png is src/Client/src/assets/logo-horizontal.svg
+                             rendered at 1456x280 (transparent); re-render it if the SVG changes. -->
+                        <Image x:Name="LogoFull"
+                               Source="avares://RajFinancial.Client.App/Assets/logo-horizontal.png"
+                               Height="32"
+                               Stretch="Uniform"
+                               HorizontalAlignment="Left"
+                               VerticalAlignment="Center"
+                               RenderOptions.BitmapInterpolationMode="HighQuality"
+                               AutomationProperties.Name="RAJ Financial" />
+                        <Image x:Name="LogoIcon"
+                               Source="avares://RajFinancial.Client.App/Assets/logo-icon.png"
+                               Width="32" Height="32"
+                               HorizontalAlignment="Center"
+                               VerticalAlignment="Center"
+                               RenderOptions.BitmapInterpolationMode="HighQuality"
+                               AutomationProperties.Name="RAJ Financial" />
+                    </Panel>
+                </Border>
+
+                <!-- Footer: Log out in destructive colour -->
+                <Border DockPanel.Dock="Bottom"
+                        Padding="8"
+                        BorderBrush="{DynamicResource SidebarBorderBrush}"
+                        BorderThickness="0,1,0,0"
+                        IsVisible="{Binding IsAuthenticated}">
+                    <Button x:Name="LogOutButton"
+                            Classes="ghost-destructive"
                             Command="{Binding SignOutCommand}"
-                            IsVisible="{Binding IsAuthenticated}"
-                            MinWidth="100"
-                            MinHeight="44" />
-                </StackPanel>
-            </Grid>
+                            HorizontalAlignment="Stretch"
+                            HorizontalContentAlignment="Left"
+                            Padding="12,0"
+                            MinHeight="44"
+                            ToolTip.Tip="Log out"
+                            AutomationProperties.Name="Log out">
+                        <StackPanel Orientation="Horizontal" Spacing="12">
+                            <controls:LucideIcon Data="{StaticResource IconLogOut}" />
+                            <TextBlock Classes="nav-label" Text="Log out" FontWeight="Medium" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                </Border>
+
+                <ListBox Classes="nav"
+                         Margin="8,16"
+                         ItemsSource="{Binding NavigationItems}"
+                         SelectedItem="{Binding SelectedItem, Mode=TwoWay}"
+                         AutomationProperties.Name="Main navigation">
+                    <ListBox.ItemTemplate>
+                        <DataTemplate DataType="vm:NavigationItem">
+                            <StackPanel Orientation="Horizontal" Spacing="12"
+                                        Background="Transparent"
+                                        ToolTip.Tip="{Binding ToolTip}"
+                                        AutomationProperties.Name="{Binding Label}">
+                                <controls:LucideIcon Data="{Binding IconKey, Converter={x:Static conv:ResourceKeyToGeometryConverter.Instance}}" />
+                                <TextBlock Classes="nav-label" Text="{Binding Label}" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+            </DockPanel>
         </Border>
 
-        <!-- Shell: navigation rail + content -->
-        <SplitView Grid.Row="1"
-                   IsPaneOpen="True"
-                   DisplayMode="Inline"
-                   OpenPaneLength="220"
-                   PanePlacement="Left">
+        <!-- ========================= Main column ========================== -->
+        <Grid Grid.Column="1" RowDefinitions="64,*">
 
-            <SplitView.Pane>
-                <Border Background="#08000000"
-                        BorderBrush="#22000000"
-                        BorderThickness="0,0,1,0">
-                    <ListBox ItemsSource="{Binding NavigationItems}"
-                             SelectedItem="{Binding SelectedItem, Mode=TwoWay}"
-                             Padding="8"
-                             Background="Transparent"
-                             AutomationProperties.Name="Main navigation">
-                        <ListBox.ItemTemplate>
-                            <DataTemplate DataType="vm:NavigationItem">
-                                <TextBlock Text="{Binding Label}"
-                                           FontSize="14"
-                                           Padding="12,8"
-                                           AutomationProperties.Name="{Binding Label}" />
-                            </DataTemplate>
-                        </ListBox.ItemTemplate>
-                    </ListBox>
-                </Border>
-            </SplitView.Pane>
+            <!-- Top bar (h-16): the rest of the title bar -->
+            <Border Grid.Row="0"
+                    Background="{DynamicResource TopBarBrush}"
+                    BorderBrush="{DynamicResource CardBorderBrush}"
+                    BorderThickness="0,0,0,1"
+                    Padding="16,0,0,0"
+                    WindowDecorationProperties.ElementRole="TitleBar">
+                <Grid ColumnDefinitions="Auto,*,Auto,Auto">
+                    <Button x:Name="SidebarToggle"
+                            Grid.Column="0"
+                            Classes="ghost icon"
+                            Margin="0,0,12,0"
+                            VerticalAlignment="Center"
+                            Command="{Binding ToggleSidebarCommand}"
+                            ToolTip.Tip="Toggle sidebar (Ctrl+B)"
+                            WindowDecorationProperties.ElementRole="User"
+                            AutomationProperties.Name="Toggle sidebar">
+                        <controls:LucideIcon Data="{StaticResource IconPanelLeft}" />
+                    </Button>
 
-            <SplitView.Content>
-                <ContentControl Content="{Binding SelectedItem.ViewModel}"
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                        <TextBlock Text="{Binding StatusMessage}"
+                                   Classes="muted"
+                                   VerticalAlignment="Center"
+                                   AutomationProperties.LiveSetting="Polite" />
+                        <ProgressBar IsIndeterminate="True"
+                                     IsVisible="{Binding IsBusy}"
+                                     Width="100"
+                                     VerticalAlignment="Center"
+                                     AutomationProperties.Name="Working" />
+                    </StackPanel>
+
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <ToggleButton Classes="ghost"
+                                      IsChecked="{Binding IsAskPanelOpen, Mode=TwoWay}"
+                                      ToolTip.Tip="{Binding AskPanelToolTip}"
+                                      WindowDecorationProperties.ElementRole="User"
+                                      AutomationProperties.Name="Ask panel">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <controls:LucideIcon Data="{StaticResource IconSparkles}" Width="18" Height="18" />
+                                <TextBlock Text="Ask" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </ToggleButton>
+
+                        <Button Classes="ghost icon"
+                                Command="{Binding ToggleThemeCommand}"
+                                ToolTip.Tip="Toggle theme (Ctrl+Shift+T)"
+                                WindowDecorationProperties.ElementRole="User"
+                                AutomationProperties.Name="Toggle theme">
+                            <controls:LucideIcon Data="{DynamicResource IconThemeToggle}" />
+                        </Button>
+
+                        <Button Classes="primary"
+                                Command="{Binding SignInCommand}"
+                                IsVisible="{Binding !IsAuthenticated}"
+                                MinWidth="100"
+                                MinHeight="44"
+                                WindowDecorationProperties.ElementRole="User"
+                                AutomationProperties.Name="Sign in">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <controls:LucideIcon Data="{StaticResource IconLogIn}" Width="16" Height="16" />
+                                <TextBlock Text="Sign in" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+
+                        <!-- User chip: avatar w-8 h-8 bg-primary/20 text-primary + name -->
+                        <StackPanel Orientation="Horizontal"
+                                    Spacing="8"
+                                    Margin="4,0,0,0"
+                                    IsVisible="{Binding IsAuthenticated}"
+                                    AutomationProperties.Name="{Binding DisplayName}">
+                            <Border Width="32" Height="32"
+                                    CornerRadius="16"
+                                    Background="{DynamicResource PrimaryMutedBrush}">
+                                <TextBlock Text="{Binding Initials}"
+                                           Classes="gold"
+                                           FontSize="12"
+                                           FontWeight="SemiBold"
+                                           HorizontalAlignment="Center"
+                                           VerticalAlignment="Center" />
+                            </Border>
+                            <TextBlock Text="{Binding DisplayName}"
+                                       FontSize="14"
+                                       FontWeight="Medium"
+                                       VerticalAlignment="Center" />
+                        </StackPanel>
+                    </StackPanel>
+
+                    <!-- Caption buttons (not on macOS, which draws its own) -->
+                    <StackPanel Grid.Column="3"
+                                Orientation="Horizontal"
+                                Margin="12,0,0,0"
+                                VerticalAlignment="Top"
+                                IsVisible="{OnPlatform Default=True, macOS=False}">
+                        <Button Classes="caption"
+                                WindowDecorationProperties.ElementRole="User"
+                                Click="OnMinimizeClick"
+                                ToolTip.Tip="Minimize"
+                                AutomationProperties.Name="Minimize">
+                            <controls:LucideIcon Data="{StaticResource IconWindowMinimize}" Width="14" Height="14" />
+                        </Button>
+                        <Button Classes="caption"
+                                WindowDecorationProperties.ElementRole="User"
+                                Click="OnMaximizeClick"
+                                ToolTip.Tip="Maximize"
+                                AutomationProperties.Name="Maximize">
+                            <Panel>
+                                <controls:LucideIcon Data="{StaticResource IconWindowMaximize}" Width="13" Height="13"
+                                                     IsVisible="{Binding $parent[Window].WindowState, Converter={x:Static ObjectConverters.NotEqual}, ConverterParameter={x:Static WindowState.Maximized}}" />
+                                <controls:LucideIcon Data="{StaticResource IconWindowRestore}" Width="13" Height="13"
+                                                     IsVisible="{Binding $parent[Window].WindowState, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static WindowState.Maximized}}" />
+                            </Panel>
+                        </Button>
+                        <Button Classes="caption caption-close"
+                                WindowDecorationProperties.ElementRole="User"
+                                Click="OnCloseClick"
+                                ToolTip.Tip="Close"
+                                AutomationProperties.Name="Close">
+                            <controls:LucideIcon Data="{StaticResource IconWindowClose}" Width="14" Height="14" />
+                        </Button>
+                    </StackPanel>
+                </Grid>
+            </Border>
+
+            <!-- Work area: page + optional docked Ask panel. Rows/columns and the
+                 children's Grid positions are set by ApplyAskPanelLayout. -->
+            <Grid x:Name="WorkArea" Grid.Row="1">
+                <!-- Page content: each view scrolls and pads itself (web main p-6) -->
+                <ContentControl x:Name="PageHost"
+                                Content="{Binding SelectedItem.ViewModel}"
                                 AutomationProperties.Name="Main content" />
-            </SplitView.Content>
-        </SplitView>
+
+                <GridSplitter x:Name="AskSplitter"
+                              IsVisible="{Binding IsAskPanelOpen}"
+                              AutomationProperties.Name="Resize Ask panel" />
+
+                <Border x:Name="AskPanel"
+                        IsVisible="{Binding IsAskPanelOpen}"
+                        Background="{DynamicResource CardBrush}"
+                        BorderBrush="{DynamicResource CardBorderBrush}"
+                        AutomationProperties.Name="Ask panel">
+                    <DockPanel>
+                        <!-- Panel header: title, dock side, close -->
+                        <Border DockPanel.Dock="Top"
+                                Height="48"
+                                Padding="16,0,8,0"
+                                BorderBrush="{DynamicResource CardBorderBrush}"
+                                BorderThickness="0,0,0,1">
+                            <Grid ColumnDefinitions="Auto,*,Auto">
+                                <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                    <controls:LucideIcon Classes="gold" Data="{StaticResource IconSparkles}" Width="16" Height="16" />
+                                    <TextBlock Text="Ask" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+                                    <Button Classes="ghost icon icon-sm"
+                                            Classes.active="{Binding IsAskDockedRight}"
+                                            Command="{Binding DockAskPanelCommand}"
+                                            CommandParameter="Right"
+                                            ToolTip.Tip="Dock right"
+                                            AutomationProperties.Name="Dock right">
+                                        <controls:LucideIcon Data="{StaticResource IconPanelRight}" Width="16" Height="16" />
+                                    </Button>
+                                    <Button Classes="ghost icon icon-sm"
+                                            Classes.active="{Binding IsAskDockedBottom}"
+                                            Command="{Binding DockAskPanelCommand}"
+                                            CommandParameter="Bottom"
+                                            ToolTip.Tip="Dock bottom"
+                                            AutomationProperties.Name="Dock bottom">
+                                        <controls:LucideIcon Data="{StaticResource IconPanelBottom}" Width="16" Height="16" />
+                                    </Button>
+                                    <Button Classes="ghost icon icon-sm"
+                                            Command="{Binding ToggleAskPanelCommand}"
+                                            ToolTip.Tip="Close (Ctrl+K)"
+                                            AutomationProperties.Name="Close Ask panel">
+                                        <controls:LucideIcon Data="{StaticResource IconWindowClose}" Width="16" Height="16" />
+                                    </Button>
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+
+                        <ContentControl x:Name="AskHost" Content="{Binding AiAsk}" />
+                    </DockPanel>
+                </Border>
+            </Grid>
+        </Grid>
     </Grid>
 </Window>

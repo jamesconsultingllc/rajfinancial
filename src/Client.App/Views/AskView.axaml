@@ -1,126 +1,169 @@
+<!--
+  Ask chat panel, hosted in the shell's dockable panel (right or bottom; see
+  MainWindow.axaml). The panel header (title, dock and close buttons) belongs to
+  the shell; this view is the conversation plus the composer.
+
+  Composer: Enter sends, Shift+Enter inserts a new line (handled in code-behind).
+-->
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              xmlns:vm="using:RajFinancial.Client.App.ViewModels"
              xmlns:ai="using:RajFinancial.Shared.Contracts.Ai"
+             xmlns:controls="using:RajFinancial.Client.App.Controls"
              mc:Ignorable="d"
-             d:DesignWidth="800" d:DesignHeight="600"
+             d:DesignWidth="420" d:DesignHeight="640"
              x:Class="RajFinancial.Client.App.Views.AskView"
              x:DataType="vm:AiAskViewModel">
-    <Grid Margin="32" RowDefinitions="Auto,Auto,Auto,Auto,Auto,*">
-        <TextBlock Grid.Row="0"
-                   Text="Ask"
-                   FontSize="24"
-                   FontWeight="SemiBold" />
 
-        <TextBlock Grid.Row="1"
-                   Text="Ask a question about your finances. Answers route through the same citation-validated AI pipeline used in production."
-                   FontSize="13"
-                   Opacity="0.7"
-                   TextWrapping="Wrap"
-                   Margin="0,4,0,12" />
+    <UserControl.Styles>
+        <Style Selector="Button.suggestion">
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="HorizontalContentAlignment" Value="Left" />
+            <Setter Property="MinHeight" Value="36" />
+            <Setter Property="Padding" Value="12,8" />
+            <Setter Property="FontWeight" Value="Normal" />
+            <Setter Property="FontSize" Value="13" />
+        </Style>
+    </UserControl.Styles>
 
-        <TextBox Grid.Row="2"
-                 Name="QuestionTextBox"
-                 Text="{Binding Question, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                 PlaceholderText="What's my net worth?"
-                 AcceptsReturn="True"
-                 TextWrapping="Wrap"
-                 MinHeight="80"
-                 MaxLength="{x:Static vm:AiAskViewModel.MaxQuestionLength}"
-                 AutomationProperties.Name="Question"
-                 AutomationProperties.HelpText="Up to 2000 characters." />
-
-        <StackPanel Grid.Row="3"
-                    Orientation="Horizontal"
-                    Spacing="12"
-                    Margin="0,12,0,0">
-            <Button Content="Ask"
-                    Command="{Binding AskCommand}"
-                    IsDefault="True"
-                    AutomationProperties.Name="Submit question"
-                    Padding="16,6" />
-            <ProgressBar IsIndeterminate="True"
-                         IsVisible="{Binding IsBusy}"
-                         Width="120"
-                         Height="4"
-                         VerticalAlignment="Center"
-                         AutomationProperties.Name="Loading answer" />
-        </StackPanel>
-
-        <Border Grid.Row="4"
-                IsVisible="{Binding HasError}"
-                Background="#33CC0000"
-                BorderBrush="#CCAA0000"
-                BorderThickness="1"
-                CornerRadius="4"
-                Padding="12,8"
-                Margin="0,12,0,0"
-                AutomationProperties.LiveSetting="Assertive">
-            <TextBlock Text="{Binding ErrorMessage}"
-                       TextWrapping="Wrap"
-                       AutomationProperties.Name="Error message" />
+    <DockPanel>
+        <!-- ========================== Composer ========================== -->
+        <Border DockPanel.Dock="Bottom"
+                Padding="12"
+                BorderBrush="{DynamicResource CardBorderBrush}"
+                BorderThickness="0,1,0,0">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                <TextBox Name="QuestionTextBox"
+                         Text="{Binding Question, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                         PlaceholderText="Ask about your finances…"
+                         AcceptsReturn="True"
+                         TextWrapping="Wrap"
+                         MinHeight="44"
+                         MaxHeight="160"
+                         VerticalContentAlignment="Center"
+                         MaxLength="{x:Static vm:AiAskViewModel.MaxQuestionLength}"
+                         AutomationProperties.Name="Question"
+                         AutomationProperties.HelpText="Enter to send, Shift+Enter for a new line. Up to 2000 characters." />
+                <Button Grid.Column="1"
+                        Classes="primary icon"
+                        Width="44" Height="44" MinHeight="44"
+                        VerticalAlignment="Bottom"
+                        Command="{Binding AskCommand}"
+                        ToolTip.Tip="Send (Enter)"
+                        AutomationProperties.Name="Submit question">
+                    <controls:LucideIcon Data="{StaticResource IconSend}" Width="18" Height="18" />
+                </Button>
+            </Grid>
         </Border>
 
-        <ScrollViewer Grid.Row="5"
-                      IsVisible="{Binding HasAnswer}"
-                      Margin="0,16,0,0">
-            <StackPanel Spacing="12">
-                <Border BorderThickness="1"
-                        BorderBrush="#33000000"
-                        CornerRadius="6"
-                        Padding="16">
-                    <StackPanel Spacing="8">
-                        <TextBlock Text="Question"
-                                   FontWeight="SemiBold"
-                                   FontSize="13"
-                                   Opacity="0.7" />
-                        <TextBlock Text="{Binding EchoedQuestion}"
+        <!-- ======================== Conversation ======================== -->
+        <ScrollViewer Name="ConversationScroller">
+            <StackPanel Margin="16" Spacing="16">
+
+                <!-- Empty state: before the first question -->
+                <StackPanel Spacing="16" IsVisible="{Binding ShowEmptyState}" Margin="0,8,0,0">
+                    <Border Width="44" Height="44"
+                            CornerRadius="22"
+                            HorizontalAlignment="Left"
+                            Background="{DynamicResource PrimaryMutedBrush}">
+                        <controls:LucideIcon Classes="gold" Data="{StaticResource IconSparkles}"
+                                             HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                    <StackPanel Spacing="4">
+                        <TextBlock Classes="h2" Text="Ask about your finances" />
+                        <TextBlock Classes="muted small"
                                    TextWrapping="Wrap"
-                                   FontStyle="Italic"
-                                   AutomationProperties.Name="Answered question" />
-                        <Separator Margin="0,4" />
-                        <TextBlock Text="Answer"
-                                   FontWeight="SemiBold"
-                                   FontSize="13"
-                                   Opacity="0.7" />
-                        <TextBlock Text="{Binding Answer}"
-                                   TextWrapping="Wrap"
-                                   AutomationProperties.Name="Answer body"
-                                   AutomationProperties.LiveSetting="Polite" />
+                                   Text="Answers come from your own data and cite the figures they use." />
                     </StackPanel>
+                    <StackPanel Spacing="8">
+                        <TextBlock Classes="section" Text="TRY ASKING" />
+                        <Button Classes="outline suggestion" Click="OnSuggestionClick" Content="What's my net worth?" />
+                        <Button Classes="outline suggestion" Click="OnSuggestionClick" Content="What are my biggest liabilities?" />
+                        <Button Classes="outline suggestion" Click="OnSuggestionClick" Content="How are my assets split up?" />
+                    </StackPanel>
+                </StackPanel>
+
+                <!-- The question that was asked, as the user's message -->
+                <Border IsVisible="{Binding HasAnswer}"
+                        HorizontalAlignment="Right"
+                        MaxWidth="560"
+                        Padding="14,10"
+                        CornerRadius="12,12,4,12"
+                        Background="{DynamicResource PrimarySubtleBrush}">
+                    <TextBlock Text="{Binding EchoedQuestion}"
+                               TextWrapping="Wrap"
+                               FontSize="14"
+                               AutomationProperties.Name="Answered question" />
                 </Border>
 
-                <Border IsVisible="{Binding HasCitations}"
-                        BorderThickness="1"
-                        BorderBrush="#33000000"
-                        CornerRadius="6"
-                        Padding="16">
-                    <StackPanel Spacing="8">
-                        <TextBlock Text="Citations"
-                                   FontWeight="SemiBold"
-                                   FontSize="13"
-                                   Opacity="0.7" />
-                        <ItemsControl ItemsSource="{Binding Citations}"
-                                      AutomationProperties.Name="Numeric citations">
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate DataType="ai:AiCitation">
-                                    <Grid ColumnDefinitions="*,Auto" Margin="0,2">
-                                        <TextBlock Grid.Column="0"
-                                                   Text="{Binding SourceLabel}"
-                                                   TextWrapping="Wrap" />
-                                        <TextBlock Grid.Column="1"
-                                                   Text="{Binding Value}"
-                                                   FontFamily="Consolas,Menlo,monospace"
-                                                   Margin="12,0,0,0" />
-                                    </Grid>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
-                    </StackPanel>
+                <!-- Thinking -->
+                <StackPanel Orientation="Horizontal" Spacing="10" IsVisible="{Binding IsBusy}">
+                    <controls:LucideIcon Classes="gold" Data="{StaticResource IconSparkles}" Width="16" Height="16" />
+                    <TextBlock Classes="muted small" Text="Thinking…" VerticalAlignment="Center" />
+                    <ProgressBar IsIndeterminate="True"
+                                 Width="80"
+                                 VerticalAlignment="Center"
+                                 AutomationProperties.Name="Loading answer" />
+                </StackPanel>
+
+                <!-- Error -->
+                <Border Classes="alert alert-destructive"
+                        IsVisible="{Binding HasError}"
+                        AutomationProperties.LiveSetting="Assertive">
+                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
+                        <controls:LucideIcon Data="{StaticResource IconAlertCircle}"
+                                             Foreground="{DynamicResource DestructiveBrush}"
+                                             Width="16" Height="16" VerticalAlignment="Top" Margin="0,2,0,0" />
+                        <TextBlock Grid.Column="1"
+                                   Text="{Binding ErrorMessage}"
+                                   TextWrapping="Wrap"
+                                   FontSize="14"
+                                   AutomationProperties.Name="Error message" />
+                    </Grid>
                 </Border>
+
+                <!-- Answer, as the assistant's message, with its citations -->
+                <StackPanel Spacing="10" IsVisible="{Binding HasAnswer}">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <controls:LucideIcon Classes="gold" Data="{StaticResource IconSparkles}" Width="16" Height="16" />
+                        <TextBlock Classes="caption gold" Text="RAJ AI" FontWeight="SemiBold" LetterSpacing="1" VerticalAlignment="Center" />
+                    </StackPanel>
+                    <SelectableTextBlock Text="{Binding Answer}"
+                                         TextWrapping="Wrap"
+                                         FontSize="14"
+                                         LineHeight="22"
+                                         AutomationProperties.Name="Answer body"
+                                         AutomationProperties.LiveSetting="Polite" />
+
+                    <Border Classes="card" IsVisible="{Binding HasCitations}" Margin="0,4,0,0">
+                        <StackPanel>
+                            <TextBlock Classes="section" Text="SOURCES" Margin="14,12,14,6" />
+                            <ItemsControl ItemsSource="{Binding Citations}"
+                                          Margin="0,0,0,6"
+                                          AutomationProperties.Name="Numeric citations">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate DataType="ai:AiCitation">
+                                        <Grid ColumnDefinitions="*,Auto" Margin="14,6">
+                                            <TextBlock Grid.Column="0"
+                                                       Text="{Binding SourceLabel}"
+                                                       FontSize="13"
+                                                       TextWrapping="Wrap" />
+                                            <TextBlock Grid.Column="1"
+                                                       Text="{Binding Value}"
+                                                       FontSize="13"
+                                                       FontWeight="SemiBold"
+                                                       FontFamily="Cascadia Mono,Consolas,Menlo,monospace"
+                                                       Margin="12,0,0,0" />
+                                        </Grid>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
             </StackPanel>
         </ScrollViewer>
-    </Grid>
+    </DockPanel>
 </UserControl>

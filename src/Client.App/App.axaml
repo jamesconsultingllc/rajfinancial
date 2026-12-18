@@ -3,7 +3,7 @@
              xmlns:vm="using:RajFinancial.Client.App.ViewModels"
              xmlns:views="using:RajFinancial.Client.App.Views"
              x:Class="RajFinancial.Client.App.App"
-             RequestedThemeVariant="Default">
+             RequestedThemeVariant="Dark">
     <Application.DataTemplates>
         <DataTemplate DataType="vm:DashboardViewModel">
             <views:DashboardView />
@@ -18,7 +18,16 @@
             <views:AskView />
         </DataTemplate>
     </Application.DataTemplates>
+    <Application.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceInclude Source="avares://RajFinancial.Client.App/Styles/Tokens.axaml" />
+                <ResourceInclude Source="avares://RajFinancial.Client.App/Styles/Icons.axaml" />
+            </ResourceDictionary.MergedDictionaries>
+        </ResourceDictionary>
+    </Application.Resources>
     <Application.Styles>
         <FluentTheme />
+        <StyleInclude Source="avares://RajFinancial.Client.App/Styles/Controls.axaml" />
     </Application.Styles>
 </Application>

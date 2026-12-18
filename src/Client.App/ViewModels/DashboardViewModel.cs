@@ -16,5 +16,14 @@ using CommunityToolkit.Mvvm.ComponentModel;
 public sealed partial class DashboardViewModel : ObservableObject
 {
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(Greeting))]
     private string displayName = string.Empty;
+
+    /// <summary>
+    /// Page heading, matching the web dashboard: "Welcome back, {name}", or
+    /// just "Welcome back" while signed out.
+    /// </summary>
+    public string Greeting => string.IsNullOrWhiteSpace(DisplayName)
+        ? "Welcome back"
+        : $"Welcome back, {DisplayName}";
 }
