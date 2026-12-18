@@ -106,8 +106,10 @@ jobs:
         if: steps.changes.outputs.migrations == 'true'
         run: dotnet ef migrations script --idempotent --project ${{ env.API_PROJECT_PATH }} --configuration Release --no-build --output migrations.sql
 
+      # Artifacts are only consumed by the migrate/deploy jobs, which never run on
+      # pull requests: skip the uploads there to save artifact storage.
       - name: Upload migration script
-        if: steps.changes.outputs.migrations == 'true'
+        if: steps.changes.outputs.migrations == 'true' && github.event_name != 'pull_request'
         uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
         with:
           name: ef-migration-script
@@ -118,6 +120,7 @@ jobs:
         run: dotnet publish ${{ env.API_PROJECT_PATH }} --configuration Release --output ./publish
 
       - name: Upload artifact
+        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
         with:
           name: function-app
@@ -290,6 +293,8 @@ jobs:
 
       - name: Upload LivingDoc report
         if: always()
+        # Diagnostic report only; don't fail the job if artifact storage is full.
+        continue-on-error: true
         uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
         with:
           name: livingdoc-report

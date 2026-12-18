@@ -123,6 +123,8 @@ jobs:
 
       - name: Upload SARIF report
         if: always() && steps.changed.outputs.count != '0'
+        # Diagnostic report only; don't fail the check if artifact storage is full.
+        continue-on-error: true
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: inspectcode-sarif
