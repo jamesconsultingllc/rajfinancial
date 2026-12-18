@@ -31,7 +31,7 @@ env:
 jobs:
   inspect:
     name: JetBrains InspectCode
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, X64]
     steps:
       - name: Checkout
         uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
@@ -55,7 +55,11 @@ jobs:
         run: dotnet restore ${{ env.SOLUTION }}
 
       - name: Install JetBrains InspectCode
-        run: dotnet tool install -g JetBrains.ReSharper.GlobalTools
+        # Self-hosted runners keep global tools between runs: update if present, install otherwise.
+        shell: bash
+        run: |
+          dotnet tool update -g JetBrains.ReSharper.GlobalTools || dotnet tool install -g JetBrains.ReSharper.GlobalTools
+          echo "$HOME/.dotnet/tools" >> "$GITHUB_PATH"
 
       - name: Determine changed .cs files
         id: changed
@@ -119,6 +123,8 @@ jobs:
 
       - name: Upload SARIF report
         if: always() && steps.changed.outputs.count != '0'
+        # Diagnostic report only; don't fail the check if artifact storage is full.
+        continue-on-error: true
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: inspectcode-sarif
