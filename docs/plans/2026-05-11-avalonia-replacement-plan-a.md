@@ -1,9 +1,19 @@
 # Plan A — Avalonia Desktop Client (replacement)
 
-**Status:** DRAFT SKELETON v9 — replacement-vs-companion strategic decision resolved by owner on 2026-05-13 (**replacement chosen**); §0, §1.3, §6.4, §11, §13 #1 updated accordingly. External package dependency tracked in §1.5: the `Anonymize.Engine.*` NuGet family ([jamesconsultingllc/anonymize](https://github.com/jamesconsultingllc/anonymize)) — license / architecture / API / feed all locked (Apache-2.0, `net8.0;net10.0`, NDJSON sidecar, nuget.org); **consuming phase = Phase 4 statement uploads on Assets screens** (owner-decided 2026-05-13); engine release ETA + 4 sub-gates (protocol negotiation, Ollama deconfliction, installer-size budget, server-side `Statement-Redacted` API implementation of the contract locked in §1.4) remain — see §13 #18.
+**Status:** DRAFT SKELETON v10 — v10 (2026-12-18) adds the post-GA mobile companion phase (§6.8, §7 Phase 10, §13 #19; see v9 → v10 change-log). v9: replacement-vs-companion strategic decision resolved by owner on 2026-05-13 (**replacement chosen**); §0, §1.3, §6.4, §11, §13 #1 updated accordingly. External package dependency tracked in §1.5: the `Anonymize.Engine.*` NuGet family ([jamesconsultingllc/anonymize](https://github.com/jamesconsultingllc/anonymize)) — license / architecture / API / feed all locked (Apache-2.0, `net8.0;net10.0`, NDJSON sidecar, nuget.org); **consuming phase = Phase 4 statement uploads on Assets screens** (owner-decided 2026-05-13); engine release ETA + 4 sub-gates (protocol negotiation, Ollama deconfliction, installer-size budget, server-side `Statement-Redacted` API implementation of the contract locked in §1.4) remain — see §13 #18.
 **Date:** 2026-05-13 (v9 revision — replacement decision recorded; `Anonymize.Engine.*` dependency resolved-pending-release; consuming phase = Phase 4. **Scope of v9 stakeholder-list movement:** §13 #1 RESOLVED, §13 #13 simplified, and §13 #18 updated to mark consuming-phase resolved while retaining 5 remaining sub-gates (ETA, protocol negotiation, Ollama deconfliction, installer-size budget, `Statement-Redacted` API implementation of the §1.4 contract). The other §13 items (#2, #6–#12, #14, #16) are unchanged and remain open — see §13 for the authoritative list.)
 **Owner:** _TBD (named owner required before approval)_
-**Reviewers:** Claude, GPT-5.5 (joint v0 → rejected predecessor; v1 → 10-item list; v2 → 18-item list; v3 → 11-item list; v4 → 8-item must-fix; v5 → 3-item must-fix; v6 → 1-item must-fix; v7 → APPROVE AS DRAFT SKELETON; v8 → ADO IDs filed; **v9 records replacement decision + `anonymize` NuGet blocker**)
+**Reviewers:** Claude, GPT-5.5 (joint v0 → rejected predecessor; v1 → 10-item list; v2 → 18-item list; v3 → 11-item list; v4 → 8-item must-fix; v5 → 3-item must-fix; v6 → 1-item must-fix; v7 → APPROVE AS DRAFT SKELETON; v8 → ADO IDs filed; **v9 records replacement decision + `anonymize` NuGet blocker**; v10 adds post-GA mobile phase)
+
+### v9 → v10 change-log
+
+1. **Mobile moves from "deferred" to a planned post-GA phase (owner-decided 2026-12-18).** Strategy: **desktop-first, mobile as a phone companion built on the same Avalonia codebase** — not mobile-first, and not a separate React Native / Expo stack. Rationale: `Client.Core` (ViewModels, API client, auth abstractions) is already Avalonia-free and arch-test-enforced, so iOS/Android heads reuse it unchanged; one C# stack keeps MemoryPack contracts, MSAL.NET + Entra External ID, observability and test tooling uniform. The planning-heavy surfaces (estate planning, beneficiaries, real-estate analysis) stay desktop-primary.
+2. **§1 non-goals** — "Mobile (iOS/Android — deferred)" replaced: mobile is out of **v1 GA** scope but is now **Phase 10** (§7).
+3. **New §6.8 "Mobile readiness"** — guardrails that apply to desktop Phases 1b–9 now (cheap, keep mobile an addition rather than a rewrite) plus the target mobile-head topology.
+4. **New §7 Phase 10 — Mobile companion (iOS + Android)** — 10.0 spike gate → 10a heads + auth → 10b phone verticals → 10c store release.
+5. **§11** — three mobile risk rows added (mobile screen-reader maturity, Phase 4b redaction sidecar not available on mobile, desktop-density UX on phones).
+6. **§12** — one v1-GA acceptance line added for the §6.8 guardrails (mobile itself is not a v1-GA criterion).
+7. **§13 #19** added — mobile open questions (push provider, store accounts, macOS build runner, broker vs system browser on CIAM).
 
 ### v8 → v9 change-log
 
@@ -145,7 +155,7 @@ This desktop client **replaces** the React SPA (decided 2026-05-13 — see §1.3
 ### Non-goals (client-driven)
 
 - Browser / WASM target (deferred indefinitely)
-- Mobile (iOS/Android — deferred)
+- Mobile (iOS/Android) **in v1 GA** — mobile follows as a post-GA phone companion on the same Avalonia codebase (§7 Phase 10). During desktop phases only the §6.8 readiness guardrails apply.
 - Offline / local-first sync
 - **API changes driven by this client** — the client adapts to existing contracts. (Note: four server-side additions are required as unblocking dependencies — three new endpoints plus one request-header / metadata contract; see §1.4.)
 - Plugin platform (deferred to future plan B)
@@ -224,7 +234,7 @@ Beyond the server-side API additions in §1.4, Plan A consumes a first-party SDK
 
 ## 2. Why Avalonia
 
-- Single Avalonia 11/12 + .NET 10 codebase for Win/macOS/Linux desktop targets
+- Single Avalonia 11/12 + .NET 10 codebase for Win/macOS/Linux desktop targets, with iOS/Android heads available from the same solution for the post-GA mobile companion (§6.8, §7 Phase 10)
 - Direct `ProjectReference` to `RajFinancial.Shared.csproj` — **AUDITED CLEAN (Phase 0, 2026-05-11):** only depends on `MemoryPack 1.21.4`, targets `net9.0;net10.0`, no server-only transitive deps. The "kills `gen:dtos` codegen" win is real.
 - `CommunityToolkit.Mvvm` source-generated `[ObservableProperty]` / `[RelayCommand]`
 - `Microsoft.Extensions.DependencyInjection` matches server-side conventions in `src/Api`
@@ -614,6 +624,32 @@ The work required to make Linux first-class (libsecret-backed `ILocalSecretStore
 
 When any trigger fires, file the follow-up plan and route through the same Phase 0 → Phase 7 cadence as Plan A. Until then, on-demand AppImage publishing is the entire Linux story.
 
+### 6.8 Mobile readiness (guardrails now, heads in Phase 10)
+
+**Posture (decided 2026-12-18):** desktop-first. Mobile is a **phone companion** for quick-look and capture tasks, built as additional Avalonia heads in Phase 10. It is not a separate stack (React Native / Expo / MAUI rejected — they forfeit `Client.Core` reuse, MemoryPack-direct and the single MSAL.NET auth path).
+
+**Guardrails for Phases 1b–9 (enforced in code review; arch tests where noted):**
+
+1. **`Client.Core` stays platform-agnostic** — no Avalonia refs (existing arch test) **and** no desktop-only APIs (`System.Windows.*`, Win32 P/Invoke, filesystem paths assumed writable outside app storage). Extend `ClientLayeringTests` to forbid `Microsoft.Win32` and `System.Diagnostics.Process` from `Client.Core`.
+2. **Platform services behind interfaces in `Client.Core`, implementations in the head** — file/photo picker, secure secret storage, token-cache location, URI-scheme registration, single-instance, notifications. No view or ViewModel calls a platform API directly.
+3. **Shell content is a `UserControl` (`MainView`), not the `Window`** — `MainWindow` only hosts `MainView`. Mobile uses `ISingleViewApplicationLifetime` and hosts the same `MainView`; desktop-only chrome (title bar, docked AI pane) lives in the window layer or behind an adaptive-layout switch.
+4. **ViewModels are layout-neutral** — no width/height, pane-placement or window-state logic in VMs. Adaptive layout (SplitView pane vs. bottom nav, docked chat vs. full-screen page) is a view concern.
+5. **Touch-safe by default** — interactive targets ≥ 44×44 effective pixels on new controls; no hover-only affordances (every hover action has a click/tap equivalent).
+6. **No new desktop-only dependencies without a mobile note** — any new `PackageReference` in `Client.App` records in its PR whether it supports `net10.0-ios` / `net10.0-android`.
+
+**Target topology (Phase 10):**
+
+```
+src/
+├── Client.App/        # shared views + styles (desktop + mobile); MainView root
+├── Client.Core/       # unchanged — ViewModels, services, auth abstractions
+├── Client.Desktop/    # (split out of Client.App in 10a) desktop entry, MainWindow, desktop services
+├── Client.iOS/        # net10.0-ios head — AppDelegate, iOS services (Keychain, PHPicker, APNs)
+└── Client.Android/    # net10.0-android head — MainActivity, Android services (Keystore, photo picker, FCM)
+```
+
+**What mobile does NOT get (Phase 10 scope):** estate planning, beneficiary editing, real-estate analysis, Admin, statement upload with client-side redaction (the `Anonymize.Engine.Runtime.{rid}` sidecar ships desktop RIDs only — see §11). These stay desktop-only or read-only on phones.
+
 ---
 
 ## 7. Phasing (vertical-slice, AGENTS.md compliant)
@@ -701,9 +737,42 @@ Internal first. Then opt-in external beta. Telemetry parity check vs React: dash
 
 Native client released as opt-in download. SPA continues. **Minimum 6-month parallel-run.** No forced migration. SPA retired only when criteria in §6.6 are met.
 
+### Phase 10 — Mobile companion: iOS + Android (~10-15 weeks, post-GA)
+
+**Start condition:** Phase 7 complete (packaging, signing, observability pipeline proven) **and** Phase 8 beta underway. May overlap Phase 8/9. Not a v1-GA criterion. Same AGENTS.md rules as every other phase: Reqnroll `.feature` files first, born-instrumented, no magic strings, WCAG 2.1 AA.
+
+**Phase 10.0 — Mobile spike + UX prototype (~1-2 wk). Gate before 10a.**
+- Hello-world `Client.iOS` + `Client.Android` heads hosting the real `MainView` and one real ViewModel from `Client.Core`.
+- **Screen-reader spike on real devices:** VoiceOver (iOS) + TalkBack (Android) against the Dashboard and Settings views. Avalonia lists iOS/Android accessibility as "Supported" (vs. "Full" on Win/macOS) — if a WCAG 2.1 AA blocker is found, it is escalated before 10a, not worked around.
+- **Auth spike:** MSAL.NET interactive sign-in against the dev Entra External ID tenant via system browser (`ASWebAuthenticationSession` / Custom Tabs); evaluate broker support for the CIAM tenant; confirm token-cache storage on each OS.
+- **Size + startup:** measure .NET 10 iOS (AOT) and Android (trimmed) app size and cold start; set a budget.
+- **UX prototype (optional input, not code):** a throwaway, mock-data phone prototype (e.g., Lovable mobile / Figma) may be used to explore phone IA and interaction design. Its source is **not** carried into the product — no Supabase, no auth, no data layer; output is screens + flows captured in `docs/RAJ_FINANCIAL_UI.md`.
+- **Exit:** ADR `docs/adr/00xx-mobile-heads.md` recording go/no-go, auth path, a11y findings, size budget.
+
+**Phase 10a — Heads, auth, shell (~3-4 wk).**
+- Split desktop entry into `Client.Desktop`; add `Client.iOS` / `Client.Android` to `RajFinancial.sln` (topology §6.8).
+- Platform service implementations: secure storage, token cache, photo/file picker, deep links (`rajfinancial://app/<route>` parity with §6.3; universal links / app links evaluated).
+- Entra: native redirect URIs for iOS bundle ID + Android package/signature hash added via `scripts/infra/register-entra-apps.ps1` (script-everything rule — no portal steps).
+- Adaptive shell: bottom navigation on phones; AI Ask as a full-screen page instead of the docked pane.
+- CI: iOS build/sign on a **macOS** runner, Android on existing runners; signing material in pipeline secure storage (per §10 / repo runner policy).
+
+**Phase 10b — Phone verticals (~4-6 wk).** Each a vertical sub-slice with its own `.feature` file.
+- **Dashboard (read-only):** net worth summary, accounts, activity feed; charts with the §3.5 data-table fallback.
+- **AI Ask:** existing `/api/ai/ask` vertical, phone layout; camera/photo as multimodal input.
+- **Alerts / notifications:** push via Azure Notification Hubs → APNs / FCM. **New API dependency:** device-registration endpoint + notification fan-out (file as child Task under AB#670 when Phase 10 is scheduled). No sensitive financial values in push payloads — payload carries an event type + deep link only.
+- **Settings (subset):** profile, theme, sign-out, notification preferences.
+- **Contacts / Assets: read-only lists** with drill-down; editing stays desktop.
+
+**Phase 10c — Store release (~2-3 wk).**
+- TestFlight internal → external beta; Google Play internal → closed testing (use an **organization** Play developer account to avoid the personal-account 12-tester / 14-day closed-test requirement).
+- Store listings, privacy nutrition labels / Data safety form aligned with the privacy policy (§13 #13c).
+- Screen-reader smoke (VoiceOver + TalkBack) per shipped vertical; crash-free sessions >99.5% over 4 weeks of beta.
+
+**Phase 10 gate:** both store builds approved; BDD scenarios green; `Client.Core` coverage unchanged (≥90%); a11y smoke passes on VoiceOver + TalkBack; observability parity with desktop (same OTel resource attributes, `client.platform` = `ios` / `android`).
+
 ### Total estimate
 
-**9-12 months minimum** with a small team (1 senior engineer + 1 mid + part-time design + part-time QA). Single-owner estimate is **18+ months** if done seriously. Phase 1 is now split: 1a (walking skeleton, ~2-3 wk) + 1b (ProfileTab, ~2-3 wk) = same elapsed time, cleaner gate.
+**9-12 months minimum** with a small team (1 senior engineer + 1 mid + part-time design + part-time QA). Single-owner estimate is **18+ months** if done seriously. Phase 1 is now split: 1a (walking skeleton, ~2-3 wk) + 1b (ProfileTab, ~2-3 wk) = same elapsed time, cleaner gate. **Phase 10 (mobile, ~10-15 wk) is post-GA and not included in this estimate.**
 
 ---
 
@@ -818,6 +887,9 @@ Plan A adds these capabilities on top of the existing API pipeline:
 | **`Anonymize.Engine.*` NuGets not yet released** (§1.5) — `Anonymize.Engine.Client` + 4 `Anonymize.Engine.Runtime.{rid}` packages need engine `v1.0.0` tag and `nuget-runtime-publish.yml` run. **Gates Phase 4b only (statement-upload UX); Phase 4a (asset CRUD without upload) unblocked.** | Med | Med | License + architecture + API + consuming-phase all locked (Apache-2.0, `net8.0;net10.0`, NDJSON sidecar, nuget.org, Phase 4b). Gate Phase 4b on "5 NuGets on nuget.org at `1.0.0`+"; split Phase 4 into 4a (no-upload asset CRUD) + 4b (statement upload) so Phase 4 can start independently of the engine release. Fallback if engine slips past Phase 4a completion: ship Phase 4 without upload UX and add 4b as a point release. The §8.10 log-field/scrub-helper redaction (text-only) is unaffected by this risk. Risk Med/Med because this row scopes only the NuGet-publishing event; the other `Anonymize.Engine.*` gates (protocol negotiation, Ollama deconfliction, installer-size budget, server-side `Statement-Redacted` API implementation of the §1.4 contract) are tracked in §13 #18, not as separate risk rows. |
 | **Deep-link injection / protocol-handler hijack** — adversary registers `rajfinancial://` on victim machine or crafts malicious URI to trigger unsafe nav | Low | High | Route restricted to `ClientUrls.KnownRoutes` (no ID-bearing routes in v1 — see §6.3); structural URI hygiene enforced (scheme match, no embedded credentials); payload never deserialized as user input; security telemetry event on rejection. Server-side authz is authoritative for any API call the landed view makes — client deep-link gate is UX, not security. |
 | **E2E coverage gap** — Phase 0 E2E tool decision punted or chosen tool can't drive real OS integration (URI scheme, MSAL broker, keychain) | High | Med | E2E tool is a Phase 0 EXIT gate, not a Phase 1 task (§4.4, §9). **Avalonia.Headless is explicitly disqualified for E2E** — too in-process to exercise the integration surfaces Phase 7 needs. If no real-OS driver works on macOS, that is itself a Phase 0 escalation; the plan cannot proceed to executable status with no E2E path. |
+| **Mobile screen-reader maturity** — Avalonia rates iOS/Android accessibility "Supported", not "Full" like Win/macOS; VoiceOver/TalkBack gaps could block WCAG 2.1 AA on phones (Phase 10) | Med | High | Phase 10.0 real-device spike is a hard gate before 10a; custom `AutomationPeer`s where needed; escalate rather than ship below AA. Desktop phases unaffected. |
+| **Client-side redaction unavailable on mobile** — `Anonymize.Engine.Runtime.{rid}` is a desktop sidecar; no iOS/Android runtime, so the §1.5 "original never leaves the device" guarantee can't hold on phones | High | Med | Statement upload is **excluded** from Phase 10 scope (§6.8). Phone document capture is limited to AI Ask image input under the existing `/api/ai/ask` data-handling rules. Revisit only if the engine ships a mobile runtime. |
+| **Desktop-density UX on phones** — dense desktop screens crammed onto small viewports | Med | Med | Phone scope limited to quick-look + capture verticals (§7 Phase 10b); §6.8 guardrails keep VMs layout-neutral so phone views are new views, not squeezed desktop views. |
 
 ---
 
@@ -834,6 +906,7 @@ Plan A adds these capabilities on top of the existing API pipeline:
 - [ ] BDD `.feature` files cover every shipped slice
 - [ ] **Coverage ≥90% on `Client.Core` AND ≥90% on `Client.App`** per AGENTS.md. `Client.App` coverage is achieved via `Avalonia.Headless` + `Avalonia.Headless.XUnit` integration tests for XAML bindings, `ViewLocator`, code-behind, and `DataTemplates` — not unit tests on `.axaml.cs`. **No 80% waiver.** If the chosen Headless test setup cannot reach 90% on `Client.App`, the gap is filled by real-OS E2E tests from the Phase 0 tooling decision counting toward coverage via coverlet's process-attach mode, OR by raising the Phase 7 effort budget. The number does not move; the means of hitting it is the engineering question.
 - [ ] Architecture tests forbid Avalonia refs from `Client.Core`
+- [ ] §6.8 mobile-readiness guardrails hold (`Client.Core` platform-agnostic, platform services behind interfaces, `MainView` hosted by `MainWindow`). Mobile itself is **not** a v1-GA criterion — see §7 Phase 10.
 - [ ] DTO version handshake working; wire-version negotiation tested
 - [ ] React SPA continues running; rollback plan tested; 6-month parallel-run window honored
 - [ ] First-run data-reset behavior documented in release notes
@@ -863,6 +936,7 @@ All require sign-off before plan A leaves DRAFT SKELETON status:
 16. **Icon library** — Lucide SVGs imported directly vs. FontAwesome via `Projektanker.Icons.Avalonia`; decision unblocks Phase 1a Assets scaffold
 17. **`GET /api/version` ADO Task** — RESOLVED. Filed as **AB#671** under parent Feature **AB#670** on 2026-05-12 (§1.4).
 18. **`Anonymize.Engine.*` NuGet readiness** (§1.5) — owner-authored. **License, target frameworks, public API shape, NuGet feed, AND consuming phase all RESOLVED** per the `~/repos/anonymize` plan dated 2026-05-13 + owner decision 2026-05-13: Apache-2.0 (relicensed from AGPL-3.0), multi-targets `net8.0;net10.0`, NDJSON protocol with typed C# `IAnonymizeEngine` interface, published to nuget.org as `Anonymize.Engine.Client` + 4 `Anonymize.Engine.Runtime.{rid}` packages, consumed by **Phase 4b statement-upload flow on Assets screens** (Phase 4 splits into 4a no-upload CRUD + 4b upload-with-redaction). **Remaining stakeholder gates:** (a) ETA for engine `v1.0.0` release tag + `nuget-runtime-publish.yml` run (gates Phase 4b only); (b) protocol-version negotiation strategy (mirror §8.9 DTO-version-handshake — min/max protocol version pinned per Avalonia client release); (c) Ollama optional-AI surface deconfliction with Plan A's AI Ask feature (Phase 4b can punt to deterministic-rules-only and revisit when AI Ask unparks); (d) installer-size budget impact (~50 MB per shipped RID for sidecar + bundled Tesseract — Phase-0 deliverable to set the hard budget); (e) server-side `Statement-Redacted: true` API implementation — the request-header / metadata contract is **locked in §1.4**; only the implementation task remains, to be filed as a child Task of AB#670 (API track) once Phase 4b is scheduled. Parent Feature **AB#TBD** (consumer-side) to be filed once engine release ETA exists.
+19. **Mobile companion (Phase 10)** — strategy RESOLVED 2026-12-18 (desktop-first; Avalonia iOS/Android heads post-GA). Open before Phase 10 starts: (a) push provider — Azure Notification Hubs (recommended) vs. direct APNs/FCM; (b) store accounts — Apple Developer Program ($99/yr, shared with §13 #12 notarization) and an **organization** Google Play account ($25 one-time); (c) macOS build runner for iOS signing — reconcile with §10 and the repo's self-hosted runner policy; (d) CIAM sign-in on mobile — system browser vs. broker (Phase 10.0 spike); (e) device-registration API endpoint — file as child Task of AB#670 once Phase 10 is scheduled.
 
 
 **Note:** AI Keys tab Phase 1 question is resolved — tab ships as placeholder in Phase 1b with no key-storage code (§7 Phase 1b). Removed from open questions.
