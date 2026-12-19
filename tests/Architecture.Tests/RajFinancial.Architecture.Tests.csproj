@@ -26,7 +26,6 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\Api\RajFinancial.Api.csproj" />
     <ProjectReference Include="..\..\src\Shared\RajFinancial.Shared.csproj" />
-    <ProjectReference Include="..\..\src\Client.Core\RajFinancial.Client.Core.csproj" />
   </ItemGroup>
 
 </Project>
