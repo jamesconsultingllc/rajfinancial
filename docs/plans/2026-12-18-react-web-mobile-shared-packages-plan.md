@@ -78,7 +78,7 @@ src/
 
 ## 5. Phasing
 
-Same AGENTS.md rules as before: BDD-first, born-instrumented, no magic strings, vertical slices, WCAG 2.1 AA, GitFlow from `develop`.
+Same AGENTS.md rules as before: BDD-first, born-instrumented, no magic strings, vertical slices, WCAG 2.2 AA, GitFlow from `develop`.
 
 ### R0 — Decision record (~1 wk)
 - Avalonia removal, archive tags and superseded banners: **done** in ADR 0004 / #151.
