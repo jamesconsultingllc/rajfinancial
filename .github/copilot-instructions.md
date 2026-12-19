@@ -17,15 +17,11 @@ applyTo: '**'
 
 ---
 
-## GitHub Copilot: required rubber-duck review
+## GitHub Copilot: PR review gate
 
-Before **every push** (including follow-up fixes) and **before creating any PR** (including drafts), GitHub Copilot must run a fresh, read-only `rubber-duck` subagent review with `reasoning_effort: "max"`. This applies regardless of the GitHub PR review budget.
+There is no pre-push hook. Before creating any PR (including drafts), run the separate local `review.cjs pr` review where the Copilot CLI is available. After every push to a PR, request a GitHub Copilot review (`gh pr edit <PR> --add-reviewer @copilot`) and merge only once it covers the exact head commit and its comments are resolved. Until January 2027 the Copilot review budget is used up, so do not request Copilot reviews: the gate meanwhile is a rubber-duck review by an independent, fresh reviewer subagent that gets the diff, the work item and the repository rules but not the author's conclusions, with its rounds recorded in a "Review" section of the PR body.
 
-1. For a push, review all outgoing changes. For a PR, review the full diff against the intended base branch. Give the reviewer the acceptance criteria and ask it to check correctness, regressions, edge cases, and missing tests.
-2. Fix actionable findings, rerun affected checks, and repeat the max-reasoning review until the exact revision to publish has no outstanding actionable findings.
-3. If the subagent or maximum reasoning is unavailable, stop and report the blocker. Do not silently lower the reasoning effort or substitute a self-review.
-
-This review supplements the [repository test and PR review requirements](../AGENTS.md). It does not replace the Code Reviewer or the GitHub Copilot review requested after opening or updating a PR.
+Fix actionable findings and rerun affected checks before publishing. This supplements the [repository test and PR review requirements](../AGENTS.md); it does not replace the Code Reviewer.
 
 ---
 
