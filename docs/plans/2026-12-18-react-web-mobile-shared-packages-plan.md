@@ -69,7 +69,7 @@ src/
 ## 4. Shareability guardrails (enforced)
 
 1. **No platform imports in `packages/*`.** ESLint `no-restricted-imports` blocks `react-dom`, `react-native`, `expo-*`, `@azure/msal-*`, `react-router*`, `@radix-ui/*`. CI fails on violation.
-2. **No DOM or Node globals.** `packages/*/tsconfig.json` sets `"lib": ["ES2023"]` (no `DOM`), so `window`, `document`, `localStorage` don't type-check. Platform capabilities arrive through the injected seams in §3.
+2. **No DOM or Node globals; only a small portable set.** `packages/*/tsconfig.json` sets `"lib": ["ES2023"]` (no `DOM`) and `"types": []` (no ambient `@types/node`), so `window`, `document`, `localStorage`, `process` and `Buffer` don't type-check. The few runtime globals the packages genuinely need, and that exist on browsers and Hermes alike, are declared in one hand-written `packages/platform-globals.d.ts`: `fetch` / `Request` / `Response` / `Headers`, `AbortController` / `AbortSignal`, `URL` / `URLSearchParams`, and `TextEncoder` / `TextDecoder` (for the MemoryPack codec). Anything beyond that list arrives through the injected seams in §3; `@raj/api` also accepts an injected `fetch` so tests and platforms can swap transports. ESLint `import/no-nodejs-modules` and `no-restricted-globals` reject `node:*` built-ins and Node globals, and a typecheck fixture that uses `window`, `process` or `Buffer` must fail in CI (proving the guardrail works). The R5.0 spike confirms every declared global exists on Hermes.
 3. **No `import.meta.env` / `process.env` in packages.** Config is passed in by each app's composition root.
 4. **React is a peer dependency, one version.** Packages that ship hooks declare `react` as a peer. **Web must upgrade to React 19** (R1) to match Expo's React 19.x.
 5. **Tokens are the only styling export.** No className strings or components leave `@raj/tokens`.
@@ -109,6 +109,7 @@ Implement the §6 contract in TypeScript:
 - **Web UI**: docked Ask pane (side on wide screens, bottom drawer below `md`) so the data stays visible; "Ask about this" via context menu + keyboard shortcut on cards, rows and chart points; mention links scroll to and highlight items; focus management and an `aria-live` answer region.
 - Every existing data page (Dashboard, Assets, Contacts) registers its Ask context.
 - **Exit:** BDD scenarios for chips, ask-about-this, mention navigation, and the ids-only request shape (asserted in an API contract test); axe + keyboard pass.
+- **Exit (server side):** Reqnroll API integration tests for `/api/ai/ask` context resolution with (a) ids the caller may not read, (b) a mix of permitted and forbidden ids, and (c) ids from another household/entity. With a fake chat client that captures the prompt, they assert that no protected value reaches the model, that forbidden ids are not echoed back as mentions, and that the response does not reveal whether a forbidden id exists (same result as an unknown id).
 
 ### R4 — Web verticals continue (ongoing)
 The existing SPA roadmap resumes (Assets CRUD on AB#672, Dashboard, Admin, statement uploads, see §7). Each vertical's data, hooks and validation land in `@raj/api` / `@raj/core` first, then its web UI, so mobile inherits it.
@@ -185,7 +186,7 @@ R0–R3: ~7–10 weeks (single owner, part-time review). R4: per existing SPA ro
 - [ ] Web on React 19 with all existing tests green.
 - [ ] `@raj/api`, `@raj/core`, `@raj/i18n` and `@raj/tokens` published inside the workspace; the web app consumes them; guardrails §4.1–§4.3 fail CI on violation.
 - [ ] Coverage ≥ 90 % on `@raj/api` and `@raj/core`, tested in a non-DOM environment.
-- [ ] In-context Ask live on Dashboard, Assets and Contacts; ids-only request verified by a contract test; axe + keyboard pass.
+- [ ] In-context Ask live on Dashboard, Assets and Contacts; ids-only request verified by a contract test; unauthorized and mixed-scope context ids proven not to reach the model or returned mentions (API integration tests); axe + keyboard pass.
 
 ## 11. References
 
