@@ -56,47 +56,61 @@ static string Normalize(string path) => path.Replace('\\', '/');
 // results of the first run; none when the SARIF has no runs or no results.
 static IEnumerable<JsonElement> Results(JsonElement root)
 {
-    if (!root.TryGetProperty("runs", out var runs) || runs.ValueKind != JsonValueKind.Array || runs.GetArrayLength() == 0)
+    if (root.ValueKind != JsonValueKind.Object ||
+        !root.TryGetProperty("runs", out var runs) ||
+        runs.ValueKind != JsonValueKind.Array ||
+        runs.GetArrayLength() == 0 ||
+        runs[0].ValueKind != JsonValueKind.Object ||
+        !runs[0].TryGetProperty("results", out var results) ||
+        results.ValueKind != JsonValueKind.Array)
     {
         return [];
     }
 
-    return runs[0].TryGetProperty("results", out var results) && results.ValueKind == JsonValueKind.Array
-        ? results.EnumerateArray()
-        : [];
+    return results.EnumerateArray().Where(result => result.ValueKind == JsonValueKind.Object);
 }
 
-// The first location's physical file, or null when the result has none.
-static string? FileOf(JsonElement result)
-{
-    if (!result.TryGetProperty("locations", out var locations) ||
-        locations.ValueKind != JsonValueKind.Array ||
-        locations.GetArrayLength() == 0 ||
-        !locations[0].TryGetProperty("physicalLocation", out var physical) ||
-        !physical.TryGetProperty("artifactLocation", out var artifact) ||
-        !artifact.TryGetProperty("uri", out var uri))
-    {
-        return null;
-    }
+// The named child when it is a string; null when missing, null or another kind.
+static string? Text(JsonElement? parent, string name) =>
+    parent is { ValueKind: JsonValueKind.Object } p && p.TryGetProperty(name, out var child) && child.ValueKind == JsonValueKind.String
+        ? child.GetString()
+        : null;
 
-    return uri.GetString() is { Length: > 0 } path ? Normalize(path) : null;
-}
+// The named child when it is a JSON object; null when missing, null or another kind.
+static JsonElement? Child(JsonElement? parent, string name) =>
+    parent is { ValueKind: JsonValueKind.Object } p && p.TryGetProperty(name, out var child) && child.ValueKind == JsonValueKind.Object
+        ? child
+        : null;
 
-static int LineOf(JsonElement result)
-{
-    var physical = result.GetProperty("locations")[0].GetProperty("physicalLocation");
-    return physical.TryGetProperty("region", out var region) && region.TryGetProperty("startLine", out var start)
-        ? start.GetInt32()
+// The first location's physicalLocation object, or null when the result has none.
+static JsonElement? PhysicalLocation(JsonElement result) =>
+    result.TryGetProperty("locations", out var locations) &&
+    locations.ValueKind == JsonValueKind.Array &&
+    locations.GetArrayLength() > 0
+        ? Child(locations[0], "physicalLocation")
+        : null;
+
+// The physical file of the result, or null when it has none.
+static string? FileOf(JsonElement result) =>
+    Text(Child(PhysicalLocation(result), "artifactLocation"), "uri") is { Length: > 0 } path
+        ? Normalize(path)
+        : null;
+
+static int LineOf(JsonElement result) =>
+    Child(PhysicalLocation(result), "region") is { } region &&
+    region.TryGetProperty("startLine", out var start) &&
+    start.ValueKind == JsonValueKind.Number &&
+    start.TryGetInt32(out var line)
+        ? line
         : 1;
-}
 
 // The result as a blocking issue, or null when it is not a warning, its rule is
 // ignored, or it is not in a changed file.
 static Issue? ToBlockingIssue(JsonElement result, HashSet<string> ignored, HashSet<string> changed)
 {
-    var level = result.TryGetProperty("level", out var l) ? l.GetString() : null;
+    var level = Text(result, "level");
     // A missing ruleId is never ignored (PowerShell compared $null, which matches no entry).
-    var rule = result.TryGetProperty("ruleId", out var r) ? r.GetString() : null;
+    var rule = Text(result, "ruleId");
     if (!string.Equals(level, "warning", StringComparison.OrdinalIgnoreCase) || (rule is not null && ignored.Contains(rule)))
     {
         return null;
@@ -108,9 +122,7 @@ static Issue? ToBlockingIssue(JsonElement result, HashSet<string> ignored, HashS
         return null;
     }
 
-    var message = result.TryGetProperty("message", out var m) && m.TryGetProperty("text", out var t)
-        ? t.GetString() ?? string.Empty
-        : string.Empty;
+    var message = Text(Child(result, "message"), "text") ?? string.Empty;
     return new Issue(file, LineOf(result), rule ?? string.Empty, message);
 }
 

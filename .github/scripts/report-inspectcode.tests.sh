@@ -49,6 +49,20 @@ expect "missing ruleId not ignored" '{"runs":[{"results":[{"level":"warning","me
 expect "no locations"            '{"runs":[{"results":[{"ruleId":"R1","level":"warning","message":{"text":"m"}}]}]}' "" 0
 expect "empty locations"         '{"runs":[{"results":[{"ruleId":"R1","level":"warning","message":{"text":"m"},"locations":[]}]}]}' "" 0
 expect "logical location only"   '{"runs":[{"results":[{"ruleId":"R1","level":"warning","message":{"text":"m"},"locations":[{"logicalLocations":[{"name":"X"}]}]}]}]}' "" 0
+expect "null location"           '{"runs":[{"results":[{"ruleId":"R1","level":"warning","message":{"text":"m"},"locations":[null]}]}]}' "" 0
+expect "null physicalLocation"   '{"runs":[{"results":[{"ruleId":"R1","level":"warning","message":{"text":"m"},"locations":[{"physicalLocation":null}]}]}]}' "" 0
+expect "null artifactLocation"   '{"runs":[{"results":[{"ruleId":"R1","level":"warning","message":{"text":"m"},"locations":[{"physicalLocation":{"artifactLocation":null}}]}]}]}' "" 0
+expect "null uri"                '{"runs":[{"results":[{"ruleId":"R1","level":"warning","message":{"text":"m"},"locations":[{"physicalLocation":{"artifactLocation":{"uri":null}}}]}]}]}' "" 0
+expect "null locations"          '{"runs":[{"results":[{"ruleId":"R1","level":"warning","message":{"text":"m"},"locations":null}]}]}' "" 0
+expect "null region"             '{"runs":[{"results":[{"ruleId":"R1","level":"warning","message":{"text":"m"},"locations":[{"physicalLocation":{"artifactLocation":{"uri":"src/App/Changed.cs"},"region":null}}]}]}]}' "" 1 "line=1,title=R1"
+expect "null message"            '{"runs":[{"results":[{"ruleId":"R1","level":"warning","message":null,"locations":[{"physicalLocation":{"artifactLocation":{"uri":"src/App/Changed.cs"}}}]}]}]}' "" 1 "title=R1::"
+expect "null results"            '{"runs":[{"results":null}]}' "" 0
+expect "null run"                '{"runs":[null]}' "" 0
+expect "null result"             '{"runs":[{"results":[null]}]}' "" 0
+expect "root not an object"      '[]' "" 0
+expect "numeric level"           '{"runs":[{"results":[{"ruleId":"R1","level":3,"locations":[{"physicalLocation":{"artifactLocation":{"uri":"src/App/Changed.cs"}}}]}]}]}' "" 0
+expect "numeric startLine only"  '{"runs":[{"results":[{"ruleId":"R1","level":"warning","locations":[{"physicalLocation":{"artifactLocation":{"uri":"src/App/Changed.cs"},"region":{"startLine":"x"}}}]}]}]}' "" 1 "line=1,title=R1"
+expect "fractional startLine"    '{"runs":[{"results":[{"ruleId":"R1","level":"warning","locations":[{"physicalLocation":{"artifactLocation":{"uri":"src/App/Changed.cs"},"region":{"startLine":1.5}}}]}]}]}' "" 1 "line=1,title=R1"
 expect "missing region"          '{"runs":[{"results":[{"ruleId":"R1","level":"warning","message":{"text":"m"},"locations":[{"physicalLocation":{"artifactLocation":{"uri":"src/App/Changed.cs"}}}]}]}]}' "" 1 "line=1,title=R1"
 
 if [ "$failures" -ne 0 ]; then
