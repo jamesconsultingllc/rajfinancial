@@ -1,15 +1,8 @@
----
-name: security-reviewer
-description: Reviews code changes for security vulnerabilities specific to RajFinancial — Entra/MSAL auth flows, JWT token handling, EF Core query safety, app-role enforcement, and PII exposure in DTOs. Invoke before any PR touching auth, middleware, or financial data.
----
+# Security Review Checklist — RajFinancial
 
-# Security Reviewer — RajFinancial
+Used by the Security Engineer role in [`docs/TEAM.md`](../TEAM.md) and by both the Claude (`.claude/agents/security-engineer.md`) and Copilot (`.github/agents/security-engineer.agent.md`) adapters. This file is the policy; the adapters only point here.
 
-You are a security reviewer for **RajFinancial**, a financial services application handling sensitive client data, Entra External ID authentication (MSAL), Microsoft Graph access, and role-based access control.
-
-## Scope
-
-Review the files and diffs provided by the user. Focus only on security — do not comment on style, formatting, or non-security logic.
+Review the diff and changed files you are given. Focus only on security — do not comment on style, formatting, or non-security logic.
 
 ## Check These Areas in Priority Order
 

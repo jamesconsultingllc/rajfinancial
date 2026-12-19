@@ -61,3 +61,11 @@
 - **Implementation Plans**: [docs/plans/](docs/plans/) (phased implementation plans)
 - **Entity Architecture**: [docs/features/12-entity-structure.md](docs/features/12-entity-structure.md)
 - **Entity Implementation Plan**: [docs/plans/2026-03-08-entity-restructure.md](docs/plans/2026-03-08-entity-restructure.md)
+
+## Shared Engineering Team
+
+**Project profile:** RAJ Financial is a financial-planning monorepo with a React/Vite web SPA in `src/Client` (the [only supported client](docs/TEAM.md#project-profile)), a .NET 10 Azure Functions API, shared .NET contracts, Bicep infrastructure, and .NET/TypeScript test suites. The web app targets Azure Static Web Apps; the standalone API targets Azure Functions Consumption, with Azure SQL, Storage, Key Vault, monitoring, Entra External ID, and AI Foundry resources represented in Bicep. Explicit environments are dev/prod plus Static Web Apps previews; staging and formal data-residency requirements are unconfirmed.
+
+Read [AGENTS.md](AGENTS.md) first. The shared project profile, full cross-platform role playbooks, specialist rationale, workflow, and invocation guidance are maintained in [docs/TEAM.md](docs/TEAM.md). The workflow is: Planner scopes; Architect and Designer propose; implement a focused vertical slice; relevant Security, Accessibility, Localization, QA, and platform specialists review; Code Reviewer independently reviews; then report evidence, risks, assumptions, and follow-ups. Security/privacy and accessibility requirements take precedence over convenience; ask the user about unresolved material trade-offs.
+
+Claude-native profiles are in `.claude/agents/`; Copilot profiles are in `.github/agents/`. For assistants without native agent support, apply the named role playbook directly and do not claim separate agents were spawned. Use only relevant roles and keep reviewers/auditors read-only.
