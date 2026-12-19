@@ -22,6 +22,7 @@ Each ADR follows a short template adapted from [MADR](https://adr.github.io/madr
 | [0001](0001-idor-returns-404.md) | Owner-scoped reads return 404 on deny (IDOR) | Accepted |
 | [0002](0002-activity-naming-convention.md) | Activity naming convention (`<Domain>.<Op>` / `<Domain>.<Op>.Service`) | Accepted |
 | [0003](0003-layered-exception-recording.md) | Layered exception recording on per-layer activities | Accepted |
+| [0004](0004-stay-on-react-archive-avalonia.md) | Stay on the React SPA; archive the Avalonia client | Accepted |
 
 ## Relationship to the pattern doc
 
