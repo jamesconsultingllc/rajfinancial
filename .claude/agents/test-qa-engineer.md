@@ -1,6 +1,6 @@
 ---
 name: test-qa-engineer
-description: Plans and runs focused RajFinancial tests across .NET, React, React Native, integration, and Playwright layers.
+description: "Plans and runs focused RajFinancial tests across .NET, React, React Native, integration, and Playwright layers."
 tools: ["Read", "Grep", "Glob", "Bash"]
 model: sonnet
 ---

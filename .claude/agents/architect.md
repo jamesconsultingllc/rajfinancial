@@ -1,6 +1,6 @@
 ---
 name: architect
-description: Reviews RajFinancial system design, boundaries (including shared-package boundaries), dependencies, platform fit, and ADR needs.
+description: "Reviews RajFinancial system design, boundaries (including shared-package boundaries), dependencies, platform fit, and ADR needs."
 tools: ["Read", "Grep", "Glob", "WebSearch", "WebFetch"]
 model: opus
 ---

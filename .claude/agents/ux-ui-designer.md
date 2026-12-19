@@ -1,6 +1,6 @@
 ---
 name: ux-ui-designer
-description: Designs clear, consistent RAJ Financial flows for the web app and the native mobile app.
+description: "Designs clear, consistent RAJ Financial flows for the web app and the native mobile app."
 tools: ["Read", "Grep", "Glob"]
 model: sonnet
 ---

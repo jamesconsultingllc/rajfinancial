@@ -1,6 +1,6 @@
 ---
 name: azure-platform-specialist
-description: Reviews RajFinancial Azure architecture, Bicep, IAM, limits, cost, deployment, and rollback.
+description: "Reviews RajFinancial Azure architecture, Bicep, IAM, limits, cost, deployment, and rollback."
 tools: ["read", "search", "web"]
 ---
 

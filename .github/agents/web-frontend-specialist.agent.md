@@ -1,6 +1,6 @@
 ---
 name: web-frontend-specialist
-description: Reviews the React SPA and the shared workspace packages for performance, browser compatibility, build health, and responsive behavior.
+description: "Reviews the React SPA and the shared workspace packages for performance, browser compatibility, build health, and responsive behavior."
 tools: ["read", "search", "execute"]
 ---
 

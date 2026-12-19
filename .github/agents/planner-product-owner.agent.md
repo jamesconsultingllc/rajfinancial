@@ -1,6 +1,6 @@
 ---
 name: planner-product-owner
-description: Scopes RajFinancial work into sequenced tasks, acceptance criteria, dependencies, and risks.
+description: "Scopes RajFinancial work into sequenced tasks, acceptance criteria, dependencies, and risks."
 tools: ["read", "search"]
 ---
 

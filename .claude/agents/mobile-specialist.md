@@ -1,6 +1,6 @@
 ---
 name: mobile-specialist
-description: Reviews the React Native / Expo mobile app: native UX, VoiceOver/TalkBack, auth, deep links, push, and store release.
+description: "Reviews the React Native / Expo mobile app: native UX, VoiceOver/TalkBack, auth, deep links, push, and store release."
 tools: ["Read", "Grep", "Glob", "Bash"]
 model: sonnet
 ---
