@@ -53,7 +53,7 @@ UI Component → API Client / Hook → API Endpoint → Service Layer → Data A
 
 1. **BDD/TDD** - Tests first, always
 2. **Security First** - Designed into every feature from the start
-3. **Accessibility** - WCAG 2.1 AA minimum, semantic HTML
+3. **Accessibility** - WCAG 2.2 AA minimum, semantic HTML
 4. **Localization** - All user-facing text localizable
 5. **Mobile Responsiveness** - Mobile-first CSS approach
 6. **Documentation** - Document all public APIs
@@ -670,7 +670,7 @@ cd tests/e2e && npm run test:chromium            # Chromium only
 
 ## Accessibility Requirements (a11y)
 
-**WCAG 2.1 AA minimum** for all UI components.
+**WCAG 2.2 AA minimum** for all UI components.
 
 ### Rules
 
@@ -1287,9 +1287,9 @@ When asked to create a new API endpoint (any phrasing: "add endpoint", "create f
 
 ### Subagent (Claude Code — `.claude/agents/`)
 
-#### `security-reviewer`
+#### `security-engineer`
 
-**Full definition:** `.claude/agents/security-reviewer.md`
+**Profile:** `.claude/agents/security-engineer.md` (Copilot: `.github/agents/security-engineer.agent.md`). **Checklist (the policy):** [`docs/team/security-checklist.md`](docs/team/security-checklist.md).
 
 Invoke this agent before any PR that touches auth, middleware, financial data services, or DTOs. It checks:
 
@@ -1299,7 +1299,7 @@ Invoke this agent before any PR that touches auth, middleware, financial data se
 - DTO PII exposure and error response safety
 - Frontend token handling and XSS patterns
 
-**Copilot:** Run a security review by asking "review this code for security issues using the security-reviewer checklist in `.claude/agents/security-reviewer.md`".
+**Copilot:** Select the `security-engineer` profile, or ask "review this code for security issues using `docs/team/security-checklist.md`". Pass the full diff: read-only reviewers can't run git.
 
 ### MCP Server (Claude Code — `.mcp.json`)
 
@@ -1391,3 +1391,16 @@ Required sequence on the branch you're about to commit/merge:
 - **Validate all input** - Server-side validation is mandatory
 - **Log structured data** - Use structured logging for observability
 - **Never hardcode secrets** - Use environment variables or secret managers
+
+---
+
+## Cross-Platform Engineering Agent Team
+
+[`docs/TEAM.md`](docs/TEAM.md) is the shared project profile and role handbook for Claude, ChatGPT, GitHub Copilot, and human contributors. Read it when planning work or selecting specialist reviews; it supplements this file and never overrides its rules.
+
+The eight always-available core roles are Planner / Product Owner, Architect, UX/UI Designer, Accessibility Specialist, Localization / i18n Specialist, Security Engineer, Test / QA Engineer, and Code Reviewer. Select only applicable specialists using the routing table in the team handbook: Azure Platform, Web Frontend, Mobile (once `src/Mobile` exists), API Design, Database / Data Modeling, Financial Domain, Reliability / Observability (SRE), Privacy / Compliance, and AI Safety.
+
+- Use the native role profiles in `.claude/agents/` or `.github/agents/` when the host supports them. For assistants that only load repository instructions, apply the corresponding role playbook in `docs/TEAM.md` directly; do not imply that separate agents were spawned.
+- For changes with independent concerns, the coordinator may run Security, Accessibility, Localization, QA, and relevant platform reviews in parallel when delegation is available. Keep reviewers and auditors read-only; the coordinator owns edits and validation unless the user explicitly delegates them.
+- Follow the workflow and conflict-resolution order in `docs/TEAM.md`. Security, privacy, accessibility, and data-integrity requirements are not traded away for convenience. Ask the user when a material product, legal/compliance, cost, residency, or security decision is unresolved.
+- Every role must report its evidence and limitations. Do not claim a review, scan, test, or current platform-documentation check that was not actually performed.

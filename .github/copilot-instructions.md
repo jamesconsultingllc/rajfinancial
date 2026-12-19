@@ -17,6 +17,18 @@ applyTo: '**'
 
 ---
 
+## GitHub Copilot: required rubber-duck review
+
+Before **every push** (including follow-up fixes) and **before creating any PR** (including drafts), GitHub Copilot must run a fresh, read-only `rubber-duck` subagent review with `reasoning_effort: "max"`. This applies regardless of the GitHub PR review budget.
+
+1. For a push, review all outgoing changes. For a PR, review the full diff against the intended base branch. Give the reviewer the acceptance criteria and ask it to check correctness, regressions, edge cases, and missing tests.
+2. Fix actionable findings, rerun affected checks, and repeat the max-reasoning review until the exact revision to publish has no outstanding actionable findings.
+3. If the subagent or maximum reasoning is unavailable, stop and report the blocker. Do not silently lower the reasoning effort or substitute a self-review.
+
+This review supplements the [repository test and PR review requirements](../AGENTS.md). It does not replace the Code Reviewer or the GitHub Copilot review requested after opening or updating a PR.
+
+---
+
 ## Scrum Project Structure
 - This Scrum project uses an **Epic > Feature > Task** hierarchy.
 - Child work items under Features should be created as **Tasks** (not Product Backlog Items).
@@ -103,7 +115,7 @@ Register in `src/Api/Configuration/ApplicationServicesRegistration.cs`. BDD test
 
 **When asked to:** "security review", "check for vulnerabilities", or before any PR touching auth/middleware/financial data.
 
-Full checklist: [`.claude/agents/security-reviewer.md`](../.claude/agents/security-reviewer.md)
+Full checklist: [`docs/team/security-checklist.md`](../docs/team/security-checklist.md) (profile: `.github/agents/security-engineer.agent.md`)
 
 Review priority order:
 1. JWT/OIDC validation parameters (`ValidateIssuer`, `ValidateAudience`, `ValidateLifetime`, `ValidateIssuerSigningKey` all `true`)
@@ -121,3 +133,7 @@ Review priority order:
 - **Feature Docs**: [docs/features/](../docs/features/)
 - **Implementation Plans**: [docs/plans/](../docs/plans/)
 - **Entity Architecture**: [docs/features/12-entity-structure.md](../docs/features/12-entity-structure.md)
+
+## Shared Engineering Team
+
+Read [AGENTS.md](../AGENTS.md) first, then use the cross-platform role playbooks and project profile in [docs/TEAM.md](../docs/TEAM.md). Copilot-native invocation profiles are in `.github/agents/`; apply the playbook directly when the active Copilot surface does not support custom agents. Only invoke specialists relevant to the task. Reviewers and auditors are read-only, and the coordinator reports exactly which reviews and checks ran.
