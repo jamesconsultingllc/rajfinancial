@@ -12,6 +12,7 @@ on:
       - '.editorconfig'
       - '.github/workflows/code-inspection.yml'
       - 'scripts/precommit-inspect.ps1'
+      - '.github/scripts/report-inspectcode.cs'
 
 permissions:
   contents: read
@@ -93,33 +94,10 @@ jobs:
 
       - name: Report issues
         if: steps.changed.outputs.count != '0'
-        shell: pwsh
-        run: |
-          $ignored = '${{ env.IGNORED_RULES }}' -split ','
-          $staged = @(Get-Content .changed-files.txt) | ForEach-Object { $_ -replace '\\','/' }
-          $stagedSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-          $staged | ForEach-Object { [void]$stagedSet.Add($_) }
-
-          $sarif = Get-Content inspectcode.sarif -Raw | ConvertFrom-Json
-          $failures = @($sarif.runs[0].results | Where-Object {
-              $_.level -eq 'warning' -and
-              $_.ruleId -notin $ignored -and
-              $stagedSet.Contains(($_.locations[0].physicalLocation.artifactLocation.uri -replace '\\','/'))
-          })
-
-          if ($failures.Count -eq 0) {
-            Write-Host "::notice::No blocking inspection issues in changed files."
-            exit 0
-          }
-
-          Write-Host "::error::$($failures.Count) blocking inspection issue(s) in changed files:"
-          foreach ($f in $failures) {
-            $loc = $f.locations[0].physicalLocation
-            $file = $loc.artifactLocation.uri
-            $line = $loc.region.startLine
-            Write-Host ("::error file={0},line={1},title={2}::{3}" -f $file, $line, $f.ruleId, $f.message.text)
-          }
-          exit 1
+        # A .NET file-based app, so the job needs nothing beyond the .NET SDK
+        # (the self-hosted Linux runner has no PowerShell).
+        shell: bash
+        run: dotnet run .github/scripts/report-inspectcode.cs -- inspectcode.sarif .changed-files.txt "${{ env.IGNORED_RULES }}"
 
       - name: Upload SARIF report
         if: always() && steps.changed.outputs.count != '0'
