@@ -95,8 +95,9 @@ static int LineOf(JsonElement result)
 static Issue? ToBlockingIssue(JsonElement result, HashSet<string> ignored, HashSet<string> changed)
 {
     var level = result.TryGetProperty("level", out var l) ? l.GetString() : null;
-    var rule = result.TryGetProperty("ruleId", out var r) ? r.GetString() ?? string.Empty : string.Empty;
-    if (!string.Equals(level, "warning", StringComparison.OrdinalIgnoreCase) || ignored.Contains(rule))
+    // A missing ruleId is never ignored (PowerShell compared $null, which matches no entry).
+    var rule = result.TryGetProperty("ruleId", out var r) ? r.GetString() : null;
+    if (!string.Equals(level, "warning", StringComparison.OrdinalIgnoreCase) || (rule is not null && ignored.Contains(rule)))
     {
         return null;
     }
@@ -110,7 +111,7 @@ static Issue? ToBlockingIssue(JsonElement result, HashSet<string> ignored, HashS
     var message = result.TryGetProperty("message", out var m) && m.TryGetProperty("text", out var t)
         ? t.GetString() ?? string.Empty
         : string.Empty;
-    return new Issue(file, LineOf(result), rule, message);
+    return new Issue(file, LineOf(result), rule ?? string.Empty, message);
 }
 
 namespace RajFinancial.Ci

@@ -45,6 +45,7 @@ expect "unchanged file"          "{\"runs\":[{\"results\":[$(result warning R1 s
 expect "ignored rule"            "{\"runs\":[{\"results\":[$(result warning R1 src/App/Changed.cs)]}]}" "R0,R1" 0
 expect "ignored rule any case"   "{\"runs\":[{\"results\":[$(result warning R1 src/App/Changed.cs)]}]}" "r1" 0
 expect "ignore list not trimmed" "{\"runs\":[{\"results\":[$(result warning R1 src/App/Changed.cs)]}]}" "R0, R1" 1 "title=R1"
+expect "missing ruleId not ignored" '{"runs":[{"results":[{"level":"warning","message":{"text":"m"},"locations":[{"physicalLocation":{"artifactLocation":{"uri":"src/App/Changed.cs"}}}]}]}]}' "" 1 "file=src/App/Changed.cs"
 expect "no locations"            '{"runs":[{"results":[{"ruleId":"R1","level":"warning","message":{"text":"m"}}]}]}' "" 0
 expect "empty locations"         '{"runs":[{"results":[{"ruleId":"R1","level":"warning","message":{"text":"m"},"locations":[]}]}]}' "" 0
 expect "logical location only"   '{"runs":[{"results":[{"ruleId":"R1","level":"warning","message":{"text":"m"},"locations":[{"logicalLocations":[{"name":"X"}]}]}]}]}' "" 0
