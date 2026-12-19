@@ -1,6 +1,6 @@
 # Plan R — React Web + React Native Mobile on Shared Packages
 
-**Status:** DRAFT v1 (2026-12-18)
+**Status:** DRAFT v1.1 (2026-12-18). v1.1 records the answer to §9 Q1 (server-side statement redaction) and its effects on §6, §7 and §8.
 **Builds on:** [ADR 0004 — Stay on the React SPA; archive the Avalonia client](../adr/0004-stay-on-react-archive-avalonia.md). That ADR settled the client choice and removed Avalonia from `develop`. This plan covers what comes next: shared packages and a React Native mobile app.
 **Owner:** _TBD_
 **Carries forward from the archived Avalonia plans:** in-context Ask, written out in full in §6 (it was drafted for Plan A §8.11 but never merged), the ids-not-data privacy rule, observability privacy rules ([Plan A](2026-05-11-avalonia-replacement-plan-a.md) §8.10), API dependencies under AB#670, and the mobile scope from the Plan A v10 draft (tag `archive/avalonia-mobile-plan-2026-12`, §6.8 and §7 Phase 10), retargeted from Avalonia to Expo.
@@ -109,7 +109,7 @@ Implement the §6 contract in TypeScript:
 - **Web UI**: docked Ask pane (side on wide screens, bottom drawer below `md`) so the data stays visible; "Ask about this" via context menu + keyboard shortcut on cards, rows and chart points; mention links scroll to and highlight items; focus management and an `aria-live` answer region.
 - Every existing data page (Dashboard, Assets, Contacts) registers its Ask context.
 - **Exit:** BDD scenarios for chips, ask-about-this, mention navigation, and the ids-only request shape (asserted in an API contract test); axe + keyboard pass.
-- **Exit (server side):** Reqnroll API integration tests for `/api/ai/ask` context resolution with (a) ids the caller may not read, (b) a mix of permitted and forbidden ids, and (c) ids from another household/entity. With a fake chat client that captures the prompt, they assert that no protected value reaches the model, that forbidden ids are not echoed back as mentions, and that the response does not reveal whether a forbidden id exists (same result as an unknown id).
+- **Exit (server side):** Reqnroll API integration tests for `/api/ai/ask` context resolution with (a) ids the caller may not read, (b) a mix of permitted and forbidden ids, and (c) ids from another household/entity. With a fake chat client that captures the prompt, they assert that no value from an id the caller may not read reaches the model, that forbidden ids are not echoed back as mentions, and that the response does not reveal whether a forbidden id exists (same result as an unknown id). These authorization tests gate R3 unconditionally. The redaction tests (permitted protected fields such as names and account numbers are withheld, permitted amounts pass) belong to AB#1138; they gate R3 only if AB#1128 decides that R3 waits for it.
 
 ### R4 — Web verticals continue (ongoing)
 The existing SPA roadmap resumes (Assets CRUD on AB#672, Dashboard, Admin, statement uploads, see §7). Each vertical's data, hooks and validation land in `@raj/api` / `@raj/core` first, then its web UI, so mobile inherits it.
@@ -147,12 +147,13 @@ R0–R3: ~7–10 weeks (single owner, part-time review). R4: per existing SPA ro
 - **"Ask about this"** on every card, list row and chart point. Web: context menu + keyboard shortcut. Mobile: long-press **and** an accessibility action / "…" menu, so it never depends on a gesture.
 - **Accessibility:** the pane/sheet has an accessible name and a close button; full-height mobile sheet is modal and traps focus; closing returns focus to the invoking element; new answers are announced.
 - **API dependency:** `/api/ai/ask` accepts an `AskContext` and resolves it server-side (the endpoint exists from the Avalonia work; context resolution is the addition).
+- **Resolved values are server-added prompt content.** Redaction in the client cannot reach them. Server-side PII tokenization covers them before the model provider ([Anonymize engine integration](2026-12-17-anonymize-engine-integration.md) section 6, AB#1125). Until it ships, resolved values reach the provider as they are; AB#1128 decides whether R3 waits for it.
 
 ## 7. Consequences of leaving Avalonia
 
 | Avalonia-era item | Status under Plan R |
 |---|---|
-| `Anonymize.Engine.*` client-side statement redaction (Plan A §1.5, Phase 4b) | **Breaks.** The engine is a .NET + PyInstaller sidecar, so it can't run in a browser or on a phone. The "original never leaves the device" guarantee is lost. Options in §9 Q1. |
+| `Anonymize.Engine.*` client-side statement redaction (Plan A §1.5, Phase 4b) | **Breaks on the client.** The engine is a `net11.0` .NET library with native PDF and OCR code (in-process by default, with an optional sidecar, a CLI and a hosted HTTP API), so it can't run in a browser or on a phone. The "original never leaves the device" guarantee is lost. Resolved in §9 Q1: redaction moves to the server. |
 | MSAL.NET + WAM broker | Replaced by `@azure/msal-browser` (web, unchanged) and `expo-auth-session` (mobile). |
 | Installer, signing, log-purge scheduler, file logs (Plan A §6.7, §8.10 file-log rules) | Dropped (no desktop binary). Browser/telemetry privacy rules still apply. |
 | Observability privacy (Plan A §8.10 field policy, breadcrumb scrubbing, trace-tag allowlist) | **Kept.** It becomes a shared redacting `Logger` seam in `@raj/core`, with Sentry `beforeSend` / `beforeBreadcrumb` hooks per app. |
@@ -168,11 +169,12 @@ R0–R3: ~7–10 weeks (single owner, part-time review). R4: per existing SPA ro
 | `GET /api/version` (AB#671) | R5 |
 | Receipt upload + extraction + transaction match | R5b |
 | Device registration + notification fan-out | R5b |
-| Statement redaction path (depends on §9 Q1) | R4 statement uploads |
+| Statement upload with server-side redaction (§9 Q1; [Anonymize engine integration](2026-12-17-anonymize-engine-integration.md), AB#1124) | R4 statement uploads |
+| Server-side PII tokenization of AI prompts, including resolved `AskContext` values ([Anonymize engine integration](2026-12-17-anonymize-engine-integration.md) section 6, AB#1125) | R3 (sequencing open in AB#1128) |
 
 ## 9. Open questions
 
-1. **Statement redaction without a desktop client.** Choose one: (a) run `Anonymize.Engine` **server-side** (container job; the original reaches our server briefly, so the privacy claim changes to "redacted at rest"); (b) a **browser-side** redaction path (WASM OCR + rules, smaller and less capable); (c) defer statement uploads. Recommendation: (a) for v1, with the original never persisted and the claim worded honestly.
+1. **Statement redaction without a desktop client.** Choose one: (a) run `Anonymize.Engine` **server-side** (container job; the original reaches our server briefly, so the privacy claim changes to "redacted at rest"); (b) a **browser-side** redaction path (WASM OCR + rules, smaller and less capable); (c) defer statement uploads. Recommendation: (a) for v1, with the original not kept after the request and the claim worded honestly. **Answered 2026-12-18 (owner decision): (a), server-side,** as a synchronous HTTP call to a hosted engine container rather than a queued job. The original is staged temporarily: the engine's spool is normally cleared when the request ends, and a crash can leave files on the temporary volume until the container's startup sweep or a replica replacement removes them. The design's cleanup, crash and zero-redaction rules are what keep it from being kept. The design is in [Anonymize engine integration](2026-12-17-anonymize-engine-integration.md).
 2. **iOS build runner.** The repo rule is self-hosted GitHub runners only. iOS builds need macOS: a self-hosted Mac runner, or EAS Build (a hosted service). **Needs an owner decision. Do not default to EAS.**
 3. **React 19 upgrade blast radius.** Audit Radix, react-hook-form, react-helmet-async (replace with React 19 metadata support), react-day-picker and vaul before R1.
 4. **Receipt data-handling policy** (retention, extraction provider, PII) before R5b.
@@ -192,6 +194,7 @@ R0–R3: ~7–10 weeks (single owner, part-time review). R4: per existing SPA ro
 
 - [ADR 0004](../adr/0004-stay-on-react-archive-avalonia.md): stay on React, archive Avalonia
 - [Plan A (superseded)](2026-05-11-avalonia-replacement-plan-a.md): §8.10 observability privacy
+- [Anonymize engine integration (server-side)](2026-12-17-anonymize-engine-integration.md): answer to §9 Q1, AB#1124 and AB#1125
 - Tag `archive/avalonia-mobile-plan-2026-12`: Plan A v10 draft, §6.8 mobile guardrails and §7 Phase 10 mobile scope
 - Prototype: `jamesconsultingllc/raj-financial-mobile`, branch `feature/ask-sheet` (commit `7d5a274`), `expo/lib/ask.ts` and `expo/components/ask/`
 - [AGENTS.md](../../AGENTS.md)

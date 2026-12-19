@@ -40,8 +40,8 @@
 | [395](https://dev.azure.com/jamesconsulting/c21b4869-5c21-461b-9a0b-ab984e08a088/_workitems/edit/395) | Strategy Sources & RAG | New |
 | [396](https://dev.azure.com/jamesconsulting/c21b4869-5c21-461b-9a0b-ab984e08a088/_workitems/edit/396) | AI Provider Integration (Microsoft.Extensions.AI) | New |
 | [528](https://dev.azure.com/jamesconsulting/c21b4869-5c21-461b-9a0b-ab984e08a088/_workitems/edit/528) | Document Processing & Statement Parsing (under Epic #309) | New |
-| [1124](https://dev.azure.com/jamesconsulting/c21b4869-5c21-461b-9a0b-ab984e08a088/_workitems/edit/1124) | Statement redaction with Anonymize engine, Avalonia Phase 4b (under Epic #309) | New |
-| [1125](https://dev.azure.com/jamesconsulting/c21b4869-5c21-461b-9a0b-ab984e08a088/_workitems/edit/1125) | Client-side PII redaction for AI prompts and attachments | New |
+| [1124](https://dev.azure.com/jamesconsulting/c21b4869-5c21-461b-9a0b-ab984e08a088/_workitems/edit/1124) | Server-side statement redaction with the Anonymize engine (under Epic #309) | New |
+| [1125](https://dev.azure.com/jamesconsulting/c21b4869-5c21-461b-9a0b-ab984e08a088/_workitems/edit/1125) | Server-side PII redaction for AI prompts and attachments | New |
 
 ---
 
@@ -893,15 +893,15 @@ public static class AiPrompts
 
 ### Privacy Safeguards in Prompts
 
-> **Current as of 2026-12-17.** The paragraphs and list in this subsection, down to the code sample, are current and are not covered by the historical banner at the top of this document. The code sample below them is historical.
+> **Current as of 2026-12-18.** The paragraphs and list in this subsection, down to the code sample, are current and are not covered by the historical banner at the top of this document. The code sample below them is historical.
 
-PII redaction with the Anonymize engine is the planned direction. It is not implemented yet: today the Avalonia client sends the AI Ask question unchanged. The plan is to redact on the device in the Avalonia client for the surfaces below. Redaction covers only what the redaction policy or profile detects. Anything it does not cover is sent unchanged, so this reduces exposure and is not a guarantee that no PII reaches the API or the model provider.
+PII redaction with the Anonymize engine is the planned direction. It is not implemented yet: no client uploads statements or calls AI Ask today, and the API sends AI Ask questions to the provider unchanged. The plan is to redact on the server ([ADR 0004](../adr/0004-stay-on-react-archive-avalonia.md) made the React SPA the only client, and the engine cannot run in a browser or on a phone). Redaction covers only what the redaction profile detects. Anything it does not cover passes through unchanged, so this reduces exposure and is not a guarantee that no PII reaches storage or the model provider.
 
-- **Statement uploads (planned, AB#1124):** statements are redacted and verified on the device, and only the redacted file is uploaded. The redaction promise is client-attested, not enforced by the server.
-- **AI Ask prompts (planned, AB#1125):** the client replaces the PII that its redaction policy covers in the user's question with session-scoped tokens and restores them in the reply. Text the policy does not cover is sent unchanged.
-- **AI Ask attachments (not covered yet, AB#1125):** `POST /api/ai/ask/multimodal` sends image and PDF attachments to the provider unredacted. No client calls it yet. Until AB#1128 decides otherwise, only verified redacted statements may be attached, and images must not carry statements.
+- **Statement uploads (planned, AB#1124):** the API redacts each statement with the engine before storing the statement and saves only the redacted copy. The original is processed on our servers and is not kept: it is staged temporarily in memory and in the engine's spool, and the spool is deleted when the request ends. If the engine cannot delete it, an alert fires and the replica that holds it is replaced; a container that crashes mid-request empties its spool when it restarts. A file with nothing to redact is refused rather than stored unchanged. Redaction status is attested by the server.
+- **AI Ask prompts (planned, AB#1125, AB#1138):** a tokenizing chat client next to the provider replaces PII the profile lists with session-scoped tokens in every message sent to the model, including the user's question, values resolved from the Ask context and tool results, and restores the tokens in the reply. The engine's rules decide each replacement (a city on its own, for example, is replaced only after a residence phrase), so the request is refused if a protected tool-result or Ask-context value, or a value already replaced in the request, still appears anywhere in what would be sent. Amounts, dates and server-defined category values are not protected and are sent unchanged so the model can cite them; user-defined labels are tokenized like other text. Text the profile does not list is sent unchanged.
+- **AI Ask attachments (not covered yet, AB#1125, AB#1137):** `POST /api/ai/ask/multimodal` accepts image and PDF attachments from Advisor and Administrator callers and sends them to the provider unredacted. No client calls it yet. The plan adds a server setting, off by default, that refuses attachments until the handling AB#1128 chooses is implemented and verified with a direct request from an authorized caller. The engine cannot redact a standalone image.
 
-Design, engine constraints and the open coverage gap for content the server adds to a prompt are in [Anonymize engine integration](../plans/2026-12-17-anonymize-engine-integration.md).
+Design, engine constraints and hosting options are in [Anonymize engine integration](../plans/2026-12-17-anonymize-engine-integration.md).
 
 The field-level filter below is a documentation sample. `AiDataSanitizer` was never implemented in this repository. It would drop identifier fields, but it cannot scrub names or account numbers inside free text or documents, so it is not sufficient on its own. References to Claude are superseded by the banner at the top of this document.
 

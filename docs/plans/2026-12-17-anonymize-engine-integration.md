@@ -1,220 +1,259 @@
-# Anonymize Engine Integration for the Avalonia Client
+# Anonymize Engine Integration (Server-Side, Plan R)
 
-**Status:** DRAFT v2.1
-**Date:** 2026-12-17 (v2 revised the same day after review; v2.1 records the owner's license decision)
-**Owner:** TBD (a named owner is required before approval, as in Plan A)
-**Parent plan:** [Plan A, Avalonia desktop client](2026-05-11-avalonia-replacement-plan-a.md), section 1.5
-**ADO:** Feature AB#1124 (statement redaction), Feature AB#1125 (AI prompt redaction), spikes AB#1126 and AB#1128, tasks AB#1127, AB#1129 and AB#1130
-**Engine source read:** `jamesconsultingllc/anonymize` `origin/develop` at commit `e742ecc7` (2026-12-17). Re-check these facts before acting on them; the engine changes often.
+**Status:** DRAFT v3
+**Date:** 2026-12-18. v3 replaces the v2.1 on-device (Avalonia) design after [ADR 0004](../adr/0004-stay-on-react-archive-avalonia.md) archived the Avalonia client.
+**Owner:** TBD (a named owner is required before approval)
+**Answers:** [Plan R](2026-12-18-react-web-mobile-shared-packages-plan.md) section 9, question 1, with option (a): run the engine server-side. Owner decision, 2026-12-18.
+**ADO:** Feature AB#1124 (statement redaction), Feature AB#1125 (AI prompt redaction), spikes AB#1126 and AB#1128, tasks AB#1127, AB#1129, AB#1130, AB#1137 and AB#1138
+**Engine source read:** `jamesconsultingllc/anonymize` `origin/develop` at commit `9f25c689` (2026-12-18): `README.md`, `LICENSE`, `docs/api.md`, `docs/sdk-dotnet.md`, `docs/entity-sections.md` and the `Anonymize.Engine.Api` source and Dockerfile. Nothing was built or run for this document. Re-check these facts before acting on them; the engine changes often.
+**RAJ Financial source read:** `develop` at commit `8d82f7c`.
 
 ## 1. Decision
 
-Keep anonymization on the device, in the Avalonia desktop client, as Plan A decided on 2026-05-13. Do not move it to a React web client.
+Run the Anonymize engine on our servers, for statement uploads and for AI Ask prompts.
 
 Reasons:
 
-- The engine is a .NET library. Its managed assemblies target `net11.0` only and there is no JavaScript or WebAssembly client today. A React web client would have to send the original to a server that runs the engine, or wait for a new browser build of the engine. The first removes the guarantee Plan A section 1.5 documents (the original never leaves the device). The second does not exist.
-- Keeping React while running the engine on the device means wrapping React in a desktop shell. Plan A section 2 rejected Electron. A Tauri shell would still need the .NET engine as a bundled process, so it would add a second stack with no benefit over Avalonia.
-- The Avalonia client and the engine share the .NET stack, and the engine expects the host to supply salts from an OS credential store (Windows Credential Manager, macOS Keychain). That is natural in a desktop app.
-- The React SPA stays running as the rollback path during the parallel run (Plan A section 6.6). This decision does not change that.
+- The React SPA (ADR 0004) and the planned Expo app (Plan R phase R5) cannot run the engine. It is a .NET library that targets `net11.0` only, it ships native PDF and OCR code, and it has no JavaScript or WebAssembly build. Plan R's option (b), a browser path, would be a new engine. Option (c) defers statement uploads.
+- Server-side redaction also covers content the server itself adds to AI prompts: the values it resolves from an `AskContext` (Plan R section 6) and the results of tools that read user data (AB#648). Redaction in a client could never cover those.
+- One server path serves the web app and the mobile app alike.
+- The engine's owner also owns RAJ Financial and has decided to license this use (section 3, License).
 
-If a web-only product is ever required, redaction would have to run on a server that sees the originals, or on a new browser build of the engine. The first is a different trust model that needs its own decision record. It must also solve the framework gap (the API is `net10.0` and the engine is `net11.0` only). The engine license is not an obstacle: see the owner decision in section 3.
+What changes from the v2.1 (Avalonia) design:
+
+- **Privacy claim.** "The original never leaves your device" no longer holds. The new claim is in section 5.4.
+- **Who attests redaction.** The server runs the redaction itself, so redaction status is server-attested. The client-sent `Statement-Redacted` header planned in v2.1 is dropped.
+- **Salts and profiles.** Document salts move from OS credential stores to Azure Key Vault; AI Ask token sessions generate their own. Redaction profiles are built for each request from data the server already holds and are not stored. For documents, the hosted engine stages each profile in its temporary spool while the request runs (section 5.1); AI Ask text and its session profile stay in memory.
 
 ## 2. Scope
 
-| Surface | What is redacted | Boundary | ADO |
+| Surface | What is redacted | Where | ADO |
 |---|---|---|---|
-| A. Statement uploads | PDF, CSV and XLSX statement content that the redaction profile covers | On the device, before upload | AB#1124 |
-| B. AI prompts | Text the user types into AI Ask, for the values the redaction policy covers | On the device, before the request | AB#1125 |
-| C. AI Ask attachments | Images and PDFs sent to `POST /api/ai/ask/multimodal` | Not redacted today; see section 6 | AB#1125 |
+| A. Statement uploads | Statement content (PDF, CSV, XLSX and the other supported types) for the values the redaction profile covers | On the server, before anything is stored | AB#1124 |
+| B. AI Ask prompts | The user's question, values resolved from the `AskContext`, and tool results | On the server, before the model provider; tokens restored in the reply | AB#1125 |
+| C. AI Ask attachments | PDF and image attachments to `POST /api/ai/ask/multimodal` | On the server. PDFs can be redacted; images cannot (section 6.3) | AB#1125 |
 
-Surface C exists on the server today: `AiAskMultimodalFunction` (`src/Api/Functions/Ai/AiAskMultimodalFunction.cs`) accepts `image/png`, `image/jpeg`, `image/gif`, `image/webp` and `application/pdf` attachments and sends them to the vision deployment unredacted. No client in this repository calls it yet. Until AB#1128 decides otherwise, the rule is: a client must not attach a statement or any user document to that endpoint unless it is the verified output of the Surface A pipeline. The engine has no standalone image format, so image attachments cannot be redacted and must not carry statements.
+State today: no client uploads statements or calls AI Ask (no such calls exist under `src/Client/src`). `AiAskMultimodalFunction` (`src/Api/Functions/Ai/AiAskMultimodalFunction.cs`) accepts `image/png`, `image/jpeg`, `image/gif`, `image/webp` and `application/pdf` attachments from callers with the Advisor or Administrator role and sends them to the vision deployment unredacted. Not calling it from a client does not enforce anything, so section 6.3 adds a server-side gate.
 
 Out of scope:
 
-- Share-with-advisor exports (Plan A, Phase 5 and later).
-- Server-side re-redaction or DLP scanning. It could limit what the server stores or forwards, but the original has already reached the server by then, so it cannot enforce the device boundary. Plan A section 1.5 keeps the redaction promise client-attested. A hard device-boundary guarantee would need a different control and its own decision record.
 - Masking database rows for development or test data. The engine works on documents and text, not on database tables.
+- Share-with-advisor exports.
+- Mobile receipt images (Plan R phase R5b). The engine cannot redact a standalone image (section 6.3), so receipts belong to Plan R section 9, question 4 (receipt data-handling policy).
 
 ## 3. What the engine provides today
 
-These facts come from reading the engine repository at the commit named in the header (`README.md`, `LICENSE`, `docs/sdk-dotnet.md`, the `Anonymize.Extensions.AI` README and `DefaultTextExtensions.cs`). Nothing was built or run for this document.
-
 | Topic | Fact |
 |---|---|
-| Target framework | Managed engine and client packages target `net11.0` only. Runtime packages carry native OCR and PDF assets for `win-x64`, `osx-x64`, `osx-arm64` and `linux-x64`. |
-| Hosting model | In-process by default through `AnonymizeEngine.Create()`. The sidecar adapter (`Anonymize.Engine.Client`, `SidecarAnonymizeEngine.Auto()`) is optional and also `net11.0`. The self-contained CLI emits NDJSON protocol v2.0 on stdout; the version is negotiated with `--ui-json-version`. |
-| File types | PDF (with OCR); plain text and markup through the built-in text extensions; DOCX; XLSX; RTF; JSON and JSON Lines; CSV, TSV and PSV; email; ZIP and GZIP. CSV, TSV and PSV are a structured delimited-record format, not built-in text extensions (engine issue #215): `apply` and `verify` work, `rehydrate` does not, and a file that is not UTF-8 (or UTF-16/32 with a byte order mark) is refused with `E_FORMAT_MISMATCH` unless its code page is declared (`--delimited-encoding`). Email needs the optional `Anonymize.Engine.Formats.Email` package in an in-process host. There is no standalone image format, and legacy `.doc` and `.xls` are not supported. |
-| Output filenames | Effective content replacements are applied to filename stems by default. Directory names and extensions are unchanged. The engine does not separately discover values that appear only in a filename. |
-| Verification | Apply verifies the output after writing and fails closed. A separate `verify` command also exists. Verification covers what the engine scans. Its text scan does not detect pixel-only (raster) text in a PDF, and PII that the profile does not cover is not found. |
-| Salts | Profiles hold a `saltRef`, not the salt. The host supplies `IProfileSaltProvider`. The default provider is unavailable, so a missing or locked credential fails with `E_PROFILE_SALT_UNAVAILABLE` before any output. |
-| Conversations | In-process sessions issue session-scoped opaque tokens and restore only allow-listed identifiers. |
-| AI middleware | `Anonymize.Extensions.AI` wraps any `IChatClient`. It is text-only in v1, uses a fail-closed allow-list and rejects tools, non-text content and non-empty `AdditionalProperties` by default. It is not published without separate approval, so it is not available to consume today. |
-| Local AI | Optional detection through a caller-provided local Ollama server for documents. The in-process text engine used for prompts rejects it (`E_TEXT_LOCAL_AI_UNSUPPORTED`). |
-| Distribution | Stable releases from verified merges to `main` go to a private BaGetter feed on the James Consulting LAN, served over plain HTTP, so NuGet needs `allowInsecureConnections` for that source. Dev previews are published only from a manual `develop` build. The `JamesConsulting.Facets` dependency still comes from the private Azure Artifacts `anonymize` feed, which needs a credential. See "Configure the package feeds" in the engine's `docs/sdk-dotnet.md` for the exact sources. The README says the `develop` source is not ready for production distribution, and the `engine-v0.4.0` tag predates the .NET 11 engine. |
-| License | The `LICENSE` file is the proprietary Anonymize Engine Commercial License, adopted on 2026-11-28 (engine commit `b266233a`). Use requires a separate written commercial license. Section 4(a) forbids redistribution and section 4(b) forbids hosted or software-as-a-service use unless the commercial license expressly allows them. Section 8 states that the software does not guarantee all personal data is found or removed. The README license badge still says Apache 2.0, which contradicts the license text. **Owner decision (2026-12-17):** the engine's owner, who also owns RAJ Financial, will change the license so RAJ Financial can use the engine wherever it needs to, in the client and on the server. The license is therefore not a constraint for this plan. |
-| Diagnostics | Treat every diagnostic as potentially sensitive unless its contract says otherwise. |
+| Target framework | The managed engine targets `net11.0` only. PDFium natives ship with the engine. The OCR runtime for image-only pages comes from the separate `Anonymize.Engine.Runtime.<rid>` packages (`win-x64`, `osx-x64`, `osx-arm64`, `linux-x64`). |
+| Hosting models | In-process (`AnonymizeEngine.Create()`); an optional sidecar (`Anonymize.Engine.Client`); a self-contained CLI that emits NDJSON protocol v2.0; and a hosted HTTP API, `Anonymize.Engine.Api`. |
+| Hosted HTTP API (v1) | An ASP.NET Core host (`net11.0`, not shipped as a package) that adds transport, authentication and limits and no engine logic. Endpoints: `GET /health`, `GET /ready`, `GET /v1/capabilities`, `GET /openapi/v1.json`, `POST /v1/documents/anonymize` and `POST /v1/json/anonymize`. Every route except the two health probes needs an `X-Api-Key` header; the host stores only SHA-256 digests of keys. Both anonymize endpoints need at least one rule source (`profile` or `replacements`), each limited to 4 MiB, inside a 50 MiB request limit. Other defaults: 1 to 4 concurrent jobs, a queue of 8, and 120 seconds per request. Refusals are `E_*` problem responses and are never partial results. Not in v1: chat sessions and reply restoration, verify, review, attachment endpoints and OCR options. |
+| Document endpoint | Multipart parts in order: optional `profile`, optional `replacements`, then `file` last. The upload streams into an owner-only spool directory, and the engine writes the profile there too; the directory is deleted when the request ends. If it cannot be deleted, the host logs the count (EventId 2706) but still returns success with no warning to the caller. Success is `200` with the redacted bytes, `X-Anonymize-Redactions` and an optional `X-Anonymize-Warnings` list of `W_*` codes. The JSON endpoint returns the count and warnings in its response body instead. |
+| A `200` is not proof | The host's own documentation says to check the warnings: a warning such as `W_PDF_IMAGE_CONTENT_NOT_SCANNED` means personal data may remain. The host passes only the profile and replacements to the engine, so the strict OCR policies that the CLI offers (`--ocr always`, `--ocr-image-content error`) are not available through it. Without the OCR runtime, an image-only page is refused (`422` `E_PDF_IMAGE_PAGE_NO_OCR`) and never written unredacted. |
+| Host deployment guidance | Terminate TLS in front of the host. Keep the spool on `tmpfs` or an `emptyDir`. Scale with replicas, because PDF work is serialized within a process. The shipped Dockerfile (non-root `aspnet:11.0` image) "has not been built in CI" and is "a starting point, not a verified deployment". The host treats tenants as trusted: job slots are shared by every tenant and file output size is not bounded, so the documentation advises a container memory limit and a low `MaxConcurrentJobs`. |
+| File types | PDF; plain text and markup; DOCX; XLSX; RTF; JSON and JSON Lines; CSV, TSV and PSV as a structured delimited format (engine issue #215); email; ZIP and GZIP. There is no standalone image format, and legacy `.doc` and `.xls` are not supported. A delimited file that is not UTF-8 (or UTF-16/32 with a byte order mark) is refused with `E_FORMAT_MISMATCH` unless its code page is declared, and the hosted API v1 has no way to declare it. |
+| Detection model | Rule-driven. A profile lists entities (people, organizations, addresses, identifiers), and the engine expands each into a recall-first set of match variants ([entity sections](https://github.com/jamesconsultingllc/anonymize/blob/develop/docs/entity-sections.md)). Declared values skip discovery's allocation and checksum checks, but typed profile fields still have shape rules (section 5.1). A separate, opt-in discovery path can find undeclared identifiers with validation rules (for example US SSN shape and allocation checks, and checksums for Luhn card numbers, ABA routing numbers and IBANs); this integration relies on declared values. Values the profile does not list are not found. Optional local-AI detection through a caller-provided Ollama server exists for documents; the hosted API does not enable it, and the text engine rejects it (`E_TEXT_LOCAL_AI_UNSUPPORTED`). |
+| Conversation text | In-process only: `AnonymizeEngine.CreateTextEngine()` tokenizes one chat message per call (`AnonymizeTextAsync`) and restores a reply with `RehydrateText(session, reply, allowedTokens)`, which restores only tokens on the allow-list (a null allow-list fails with `E_TEXT_ALLOW_LIST_REQUIRED`) and reports each occurrence it could not restore. There is no CLI or sidecar mode for it. A session defaults to `ReplacementStyle.Realistic` (fake values); chat needs `ReplacementStyle.Token`, which emits opaque tokens such as `[[ANON_PERSON_...]]`. Tokens are stable within a conversation, and a new conversation gets a fresh namespace. |
+| Attachment text | In-process only: `AnonymizeEngine.CreateAttachmentTextExtractor()` reads an attachment's text in memory so a session can tokenize it before it is sent. |
+| AI middleware | `Anonymize.Extensions.AI` wraps any `IChatClient`. It is text-only in v1 and by default rejects tools, non-text content and non-empty `AdditionalProperties`. It is not published; publishing it is the engine owner's call. |
+| Salts | For documents, a profile names a salt by `saltRef` and never carries the salt itself. In-process hosts supply `IProfileSaltProvider`. The hosted API resolves each `saltRef` from its caller's tenant configuration (salts of at least 16 characters) and refuses a profile that carries a plaintext salt (`E_PROFILE_SALT_MIGRATION_REQUIRED`). An unresolvable reference fails with `E_PROFILE_SALT_UNAVAILABLE` before any output. A text token session instead generates a random salt of its own and resolves no `saltRef`. |
+| Distribution | Stable packages go to a private BaGetter feed on the James Consulting LAN, served over plain HTTP (`allowInsecureConnections`). The `JamesConsulting.Facets` dependency comes from the private Azure Artifacts `anonymize` feed, which needs a credential; the Dockerfile passes it as a BuildKit secret. The README says the `develop` source is not ready for production distribution. |
+| Diagnostics | The hosted API's error contract: no error response or log the host writes carries document content, rules, file names, keys or salts. A successful response carries the redacted document, which can still contain personal information, so treat it as sensitive. Logs use EventIds 2700 to 2799 and carry codes, sizes and counts. Treat any other engine diagnostic as sensitive unless its contract says otherwise. |
+| License | The `LICENSE` file is the proprietary Anonymize Engine Commercial License, adopted on 2026-11-28 (engine commit `b266233a`). Section 4(a) forbids redistribution and section 4(b) forbids hosted or software-as-a-service use unless a commercial license allows them. Section 8 says the software does not guarantee that all personal data is found or removed. The README license badge still says Apache 2.0. **Owner decision (2026-12-17):** the engine's owner, who also owns RAJ Financial, will change the license so RAJ Financial can use the engine where it needs to, including on the server. The license is not a constraint for this plan. Housekeeping: land that change before the first production release that uses the engine. |
 
-## 4. Drift from Plan A
+## 4. Hosting the engine (AB#1126)
 
-Plan A section 1.5 records the engine as it was planned on 2026-05-13. The engine has moved since.
+Facts that constrain the choice:
 
-| Topic | Plan A assumes | Engine today | Consequence |
+- The API is Azure Functions v4, isolated worker, `net10.0`, on a Windows Consumption (`Y1`) plan (`infra/modules/functions.bicep`). That plan has no virtual network integration.
+- .NET 11 is supported in the Functions isolated worker model on runtime 4.x. Projects that target it need `Azure.Functions.Sdk` 1.0.1 or later as the project SDK ([Microsoft Learn: isolated worker guide](https://learn.microsoft.com/azure/azure-functions/dotnet-isolated-process-guide)). .NET 11 is a Standard Term Support release and .NET 10 is Long Term Support; both reach end of support in November 2028.
+- `RajFinancial.Shared` targets `net9.0;net10.0`, which a `net11.0` project can reference.
+
+| Option | How | Benefit | Cost |
 |---|---|---|---|
-| Target framework | `net8.0` and `net10.0` | `net11.0` only | The client is `net10.0` today (`Client.App`, `Client.Core`). It cannot reference the engine without a change. |
-| License | Apache-2.0 (relicensed from AGPL-3.0), "all bundled dependencies are permissive" | Proprietary commercial license since 2026-11-28 that restricts redistribution and hosted use | Not a constraint: the owner will change the engine license to allow RAJ Financial use in the client and on the server (section 3). Housekeeping only: land that change in the engine repository before the first release that ships the engine. Plan A sections 4.2 and 13 (items 13 and 18) are updated to match. |
-| Architecture | Python PyInstaller sidecar | .NET engine, in-process by default | The typed `IAnonymizeEngine` API is richer, but the process-isolation story changes (see below). |
-| Wire protocol | NDJSON protocol v1 (`engine-protocol-v1.schema.json`), `GetProtocolVersionAsync` | NDJSON protocol v2.0, negotiated with `--ui-json-version`; in-process hosts use the event model directly | Plan A's protocol-negotiation question (section 1.5 open question 1) must be re-answered for the chosen hosting model. |
-| Feed | nuget.org, public | Private LAN BaGetter feed over plain HTTP, plus Azure Artifacts for `JamesConsulting.Facets` | Restore needs network access to the LAN feed. GitHub-hosted runners cannot reach it, so CI needs a self-hosted runner on that network or a mirrored feed. The Azure Artifacts credential is a CI secret and is never committed. Plain HTTP gives no transport integrity, so the committed `packages.lock.json` hashes are the integrity control. |
-| Release | `v1.0.0` pending | `develop` marked not production-ready | Phase 4b stays gated on a usable, versioned release. |
-| Installer size | About 50 MB per RID | Runtime packages carry OCR and PDF natives, and the sidecar if used | Re-measure per RID. |
-| Salts | Not covered | Host-supplied `IProfileSaltProvider` | New client work (AB#1130). |
+| H1. Hosted engine API in Azure Container Apps | The Functions API calls `POST /v1/documents/anonymize` over HTTPS with an API key | Untrusted files are parsed in a separate container that holds no application secrets (no SQL, Entra or model-provider credentials), only the key digest and the salts. The engine owner maintains the host. Scales with replicas. | Documents and JSON only: no prompt sessions or reply restoration. New Azure resources (Container Apps environment, registry, Bicep). We must build and scan the image ourselves, because the shipped Dockerfile is not built in CI. With `Y1` the container app needs a public endpoint, and IP restrictions cannot reliably admit only our app, because Consumption apps can use outbound addresses outside their listed set when they scale. Limiting access to our app needs a Functions plan with virtual network integration (for example Flex Consumption) and an internal Container Apps environment (AB#1126). Container Apps documents no memory-backed volume for the spool (section 5.1). Scale-to-zero adds a cold start to the first upload. |
+| H2. In-process engine in the Functions API | Move the API to `net11.0` and reference the engine | Typed API, including text sessions and restoration. No extra service. | Native PDF and OCR parsers of untrusted files run in the process that holds SQL, Entra and model-provider credentials, and a native crash ends the worker. The whole API and its test projects move to `net11.0`. PDFium and OCR natives inside the Consumption sandbox are untested. |
+| H3. Self-contained CLI spawned by the Functions worker | Run the CLI per file and read its NDJSON events | A separate process | Same host and same identity, so it is not a sandbox. We would own the protocol client. Consumption sandbox limits on child processes. Documents only. Not recommended. |
+| H4. Engine also targets `net10.0` | The engine owner adds a target | No framework move for the API | Engine work, the owner's call. Same isolation concern as H2 for documents. |
 
-AB#1126 decides these and updates Plan A.
+**Recommendation: split by surface.**
 
-### Options for the framework gap
+- **Documents (Surface A, and Surface C PDFs if routed this way): H1.** Parsing untrusted files stays out of the process that holds application secrets.
+- **Prompt text (Surface B): the in-process text engine, through H2 or H4.** The text engine reads no files, its session state must live in the request's memory, and the hosted API has no session or restore endpoint. A hosted session endpoint is an alternative only if the engine owner adds one; it would have to keep session state between the tokenize call and the restore call.
 
-| Option | Benefit | Cost |
-|---|---|---|
-| 1. Move `Client.App` and `Client.Core` to `net11.0` and use the in-process engine | Typed API, no extra process, simplest code | Client moves ahead of the API and `Shared`. Confirm Avalonia and every client dependency support `net11.0`. `Shared` targets `net9.0;net10.0`, which a `net11.0` project can reference. No process isolation (see below). |
-| 2. Keep the client on `net10.0` and run the self-contained CLI, reading its NDJSON events directly | No framework coupling; parsing runs in a separate process (memory and crash separation, not a sandbox) | We own the protocol client, cancellation and version negotiation that `Anonymize.Engine.Client` would otherwise provide. Covers documents only (see below). |
-| 3. Hybrid: client on `net11.0`, in-process text engine for prompts, CLI or sidecar process for documents | Moves untrusted file parsing out of the client process, keeps the typed in-process API for prompts | Two integration paths to build, test and version. |
-| 4. Wait for a `net10.0`-compatible engine | No client change | Blocks Phase 4b on an engine change that is not planned. |
+AB#1126 proves the choice and records:
 
-Decision criteria for AB#1126, with a working proof on `win-x64`:
-
-- **Process isolation.** Statements are untrusted input, and the engine parses them with native PDF and OCR libraries. In process (option 1), those parsers share the client's address space with the MSAL token cache, the profile salts and the prompt reverse maps, and a native crash takes down the client. A separate process (options 2 and 3) separates memory and lets the client report a crash instead of dying, but it is not a sandbox. The child runs as the same user, so an exploited parser could still read anything that user can read, and the sidecar client deliberately passes the profile salt to the child on stdin (`ProfileSaltTransport`). Containing a parser exploit would need OS-level confinement of the child, for example a Windows AppContainer, the macOS App Sandbox, or a Linux namespace or seccomp sandbox. AB#1126 decides whether to require it.
-- **Prompt support.** The engine documents conversation sessions (used for Surface B) as an in-process API, so option 2 alone would need a separate answer for prompts.
-- **Code size.** The typed in-process API removes the most client code.
-- **Support window.** .NET 11 is a Standard Term Support release and .NET 10 is Long Term Support. Under the current .NET support policy both reach end of support in November 2028, so moving the client to `net11.0` does not shorten its support window, but the client must move to .NET 12 or later before then.
-
-The recommendation is option 3 if Avalonia supports `net11.0`, because it moves document parsing out of the client process and keeps the in-process API for prompts. Option 2 is the fallback if the client cannot move to `net11.0`. Option 1 is acceptable only if AB#1126 records why in-process parsing of untrusted statements is an acceptable risk.
+- The network path from the Functions API to the container app. The recommended production path is a Functions plan with virtual network integration that calls an internal Container Apps environment (no public endpoint), where the engine app's ingress is set to external so that it is published on the environment's internal load balancer. App-level internal ingress would not work: it admits only apps in the same Container Apps environment ([Microsoft Learn: ingress](https://learn.microsoft.com/azure/container-apps/ingress-overview)). Virtual network reachability alone admits more than our app, so also restrict ingress to the Functions integration subnet. Prove that the Functions API connects and that another caller in the virtual network is refused. A public endpoint with only an API key is acceptable for development.
+- Request body handling. `ContentNegotiationMiddleware` copies every request body into memory before the function runs, so the upload route must be exempt from that capture. The endpoint reads the raw body as a stream with a read-time size limit that includes multipart overhead; ASP.NET Core form binding (`IFormFile`) would buffer large files to temporary files instead. Verify on the deployed plan that neither the Functions host nor the worker writes the body to disk.
+- The image pipeline: build from a pinned engine commit, supply the Azure Artifacts credential as a CI secret, push to the registry, scan the image, and deploy it by immutable digest. Package integrity is not in place today: at `9f25c689` the engine commits no `packages.lock.json`, its Dockerfile does not restore in locked mode, and its `NuGet.Config` maps `Anonymize.*` packages to the LAN feed over plain HTTP. Before an image or an in-process engine reference ships, restore only over HTTPS (mirror any `Anonymize.*` package the build needs into an authenticated feed) and enforce locked restore against committed lockfiles in CI. Ask the engine owner to commit lockfiles.
+- The spool's storage (section 5.1).
+- Partial identifiers: which labeled or masked profile forms the engine matches for a stored last four digits without also matching an amount cell (section 5.1, step 4).
+- Egress: the engine needs no outbound network access. Deny it where the platform allows, or record why it is accepted.
+- The cost of H2 (API to `net11.0`) against H4 (engine targets `net10.0`) for Surface B.
+- Cold start and cost of the container app.
 
 ## 5. Surface A: statement uploads (AB#1124)
 
-Flow on the device:
+### 5.1 Flow
 
-1. The user picks a statement file on an Assets screen.
-2. `IStatementRedactionService` (in `Client.Core`) runs the engine with the user's redaction profile. Use the strict OCR policies (the CLI flags are `--ocr always`, `--ocr-empty-page error` and `--ocr-image-content error`; use the SDK equivalents) so a page that was not scanned is an error, not a silent pass.
-3. Engine events drive a progress view model. Cancellation is honored.
-4. The engine verifies the redacted output. Treat any warning about unscanned or skipped content as a failure.
-5. Only if verification succeeds with no warnings, the client uploads the redacted artifact with the `Statement-Redacted: true` header (AB#1127). Read success from the per-file events (a `FileCompleteEvent` with no `FileErrorEvent`, `VerifyErrorEvent` or `FileSkippedEvent`), not from reaching the end of the stream: the engine emits `RunCompleteEvent` as the last event of every run, including a failed one.
-6. The client deletes the temporary redacted file and never keeps the original.
+1. The client (web now, mobile later) uploads a statement to a new API endpoint over TLS with the user's Entra token. Client-side checks are a usability aid, not the control.
+2. The API enforces `[RequireRole]`, scopes the request to the caller's object ID, applies rate limiting, and validates the extension allow-list, a size cap, and the file signature for formats that have one. A CSV without a byte-order mark has no signature, so the engine validates its decoding and structure; a test uploads a valid one. The cap leaves room for the profile and multipart overhead inside the engine's request limit. The route is exempt from request body capture (section 4).
+3. The API names the file with a random identifier plus the original extension. The engine picks the format from the extension. The original file name is never sent to the engine, stored or logged, because the engine does not discover values that appear only in a file name.
+4. The API builds a redaction profile for this request from data it already holds and the caller may read: names from the user profile, contact and entity names, addresses, and account and card identifiers. A partial identifier, such as a stored last four digits, is declared only in a labeled or masked form that the engine matches next to an account or card label; AB#1126 confirms which forms exist. It is never declared as a bare digits value, because a bare value can also match an amount cell and silently change a transaction. Until AB#1126 confirms a labeled form, an upload whose profile would need a partial identifier is refused. A test puts the same four digits in an account reference and in an amount cell; only the reference may change. A full identifier is never invented from a partial one, because typed fields have shape rules (a declared card number must have 12 to 19 digits) and a value that breaks them fails the whole request. The profile names the environment's `saltRef`. The API never stores or logs it.
+5. The API streams the profile and then the file to the engine's document endpoint without buffering the file.
+6. Success is a `200` with no warnings. Treat every `W_*` warning as a failure unless AB#1126 records that warning as safe. `W_PDF_IMAGE_CONTENT_NOT_SCANNED` is never safe, because the hosted API cannot enforce the strict OCR policies (section 3).
+7. A warning-free `200` with zero redactions can return the file unchanged (the delimited adapter copies unchanged bytes verbatim), and storing it would store the original. The API refuses it by default with a stable code and stores nothing. AB#1124 may allow it only with a notice to the user that the file was stored unchanged, and section 5.4's claim must then say so.
+8. Otherwise the API stores only the redacted bytes, plus the redaction count, the engine version and the time. The document response carries no engine version, and a separate `GET /v1/capabilities` call can reach a different revision during a rollout. Ask the engine owner to return the version on the document response; until then, deploy the engine image by immutable digest and send the document and capabilities calls to the same revision-specific address. The record attests that redaction ran with this engine version. It does not attest that no PII remains.
+9. Any engine refusal or failure stores nothing and returns a stable error code that the client localizes. The API does not retry: the upload stream is consumed once it is forwarded, and buffering it to allow a retry would hold the original longer. Retryable codes (`E_API_BUSY`, a transient `E_IO`) go back to the client as retryable, and the client uploads again.
 
-Upload under a generated, non-identifying filename, for example a random identifier plus the original extension. The engine rewrites a filename stem only for values the profile already knows, and it does not discover values that appear only in the filename. Neither the original name nor the engine's output name is safe to send on its own.
+During processing the original exists in the API's memory as it streams through, and in the engine's spool, where the engine also writes the profile. The engine deletes the spool directory when the request ends. If deletion fails, the host logs EventId 2706 but still reports success.
 
-CSV statements exported from banks are often in a Windows code page, not UTF-8. The engine never guesses an encoding and refuses such a file (`E_FORMAT_MISMATCH`). The client must either let the user declare the encoding or show a localized refusal; it must not re-encode the file silently.
+Spool requirements:
 
-### Temporary files and profiles
+- The spool must be memory-backed, so neither a deleted nor a leftover original ever reaches a disk. That is the engine's own guidance (`tmpfs` or an `emptyDir`).
+- Container Apps documents no memory-backed volume. Its container file system and its `EmptyDir` volumes are ephemeral storage on the replica's host, and an `EmptyDir` volume survives a container restart ([Microsoft Learn: storage mounts](https://learn.microsoft.com/azure/container-apps/storage-mounts)). AB#1126 checks the actual mount. If it is not memory-backed, choose between a host that offers one (for example AKS with an `emptyDir` volume of `medium: Memory`) and an owner-approved exception for ephemeral disk, recorded with its residual risk. The default is the memory-backed host.
+- Alert on EventId 2706. The remediation must destroy the storage that holds the leftover files: replace the replica, because restarting a container does not clear an `EmptyDir` volume. Ask the engine owner to make a leftover spool fail the request or the readiness probe.
+- A crash leaves files behind with no alert. The engine deletes the spool in a `finally` block, which does not run when the process is killed, and no EventId 2706 is logged. Both a Container Apps `EmptyDir` volume and a Kubernetes memory-backed `emptyDir` survive a container restart. So the spool must start empty every time the container starts: our image's entrypoint empties the spool directory before the host starts, until the engine owner adds the same sweep to the host. Test it by killing the container during an upload and confirming that the restarted container's spool is empty.
 
-- Use two separate app-private, per-user directories that only the current user can read (for example under the user's local application data folder), never the system temp folder or the original's folder: a disposable job directory for engine output and scratch files, and a persistent profile directory.
-- Delete partial and final output in the job directory on success, cancellation, failure and verification failure. Because a crash skips that cleanup, sweep the job directory (and only that directory) at startup and delete anything left over.
-- A redaction profile built from the user's own literal values (names, account numbers, addresses) is itself PII at rest. Store profiles only in the profile directory, which the sweep never touches, protect them with the OS data-protection API, and never log, sync or upload them.
+The flow is synchronous on purpose. An asynchronous job would have to hold the original in a queue or a blob until a worker picks it up, which breaks the "not kept" claim in section 5.4. If uploads outgrow the request timeout (120 seconds in the engine; the Functions HTTP limit is longer), an asynchronous design needs its own decision: a quarantine container with a short lifecycle rule, explicit deletion on every outcome, and exclusion from backups.
 
-### Limits of detection
+### 5.2 Profiles and salts
 
-- The engine's text scan and verification do not detect pixel-only (raster) text in a PDF. Scanned pages rely on OCR, and OCR can miss text.
-- A profile only covers the values and patterns it contains. PII the profile does not describe is not removed, and verification cannot find it.
+- Profiles are built per request from server-held data, so there is nothing to store. If users can add their own extra values to redact (an employer, a relative's name), those values are PII at rest: store them encrypted and decide the design in AB#1129.
+- The hosted API reads tenant salts and key digests from configuration. Supply them as container app secrets that reference Key Vault through a managed identity. The Functions API reads the raw API key from Key Vault. Salts and keys never appear in Bicep parameter files, source, arguments or logs.
+- Replacements are seeded from the salt, the entity id and the field path. With one salt per environment, two users' redacted statements can be linked through a shared counterparty only if both profiles give it the same entity id. AB#1130 first defines stable, owner-scoped entity ids, then decides whether separate salts are needed; per-user salt derivation would need engine work, because the hosted API v1 does not offer it.
+- A new salt changes every replacement, so earlier redacted statements no longer line up with new ones. Treat salt rotation as a data migration, not a routine secret rotation.
+
+### 5.3 Limits of detection
+
+- Only values in the profile, and their variants, are replaced. A payee, employer or counterparty the server does not know passes through.
+- The text scan does not see pixel-only text in a PDF. Image-only pages need the OCR runtime in the image; without it they are refused. OCR can miss text.
+- CSV files from banks are often in a Windows code page. The hosted API cannot declare an encoding, so such files are refused. Show a localized refusal; never re-encode the file silently.
 - The engine license says the software does not guarantee that all personal data is found or removed. Product copy must not promise complete removal.
 
-### Failure behavior
+### 5.4 Privacy claim
 
-| Failure | Behavior |
-|---|---|
-| Engine or runtime missing for this RID | Show a localized message, offer manual asset entry, upload nothing. |
-| Engine process crash or non-zero exit mid-run (CLI or sidecar hosting) | Cancel, show an error, delete partial output, upload nothing. With in-process hosting a native crash ends the client itself; the startup sweep then removes partial output. This is one reason isolation is a decision criterion in section 4. |
-| Verification fails, the engine refuses a part of the file, or it warns that content was not scanned | Upload nothing, delete partial output, and say why in plain language. |
-| User cancels | Stop the engine, delete partial output, upload nothing. |
-| Salt unavailable (`E_PROFILE_SALT_UNAVAILABLE`) | Ask the user to unlock the credential store, upload nothing. Offer to create a new salt only with a warning: the salt drives the profile's deterministic replacements and hashes, so after a new salt the same value gets a different replacement and earlier redacted output and review decisions no longer match. |
+Product copy, store listings and privacy labels must keep two claims apart:
 
-The rule for every row: never fall back to uploading the original.
+1. **"Your original statement is processed on our servers and is not kept. We save only the redacted copy."** During processing the original is staged temporarily in memory and in the engine's spool, and the spool is deleted when the request ends (section 5.1). A failed deletion raises an alert, and the replica that holds the leftover files is replaced. A container that crashes mid-request empties its spool when it restarts. A result with zero redactions is refused rather than stored unchanged. The claim holds while that flow is followed. Tests assert that no original bytes reach durable storage, the database, queues or logs.
+2. **"The redacted copy can still contain personal information."** Redaction covers only what the profile and OCR detect.
 
-### Trust boundary
+"Never leaves your device" must not appear anywhere.
 
-Two separate claims apply, and product copy must keep them apart:
+### 5.5 Open product question
 
-1. **The original is never uploaded.** The client uploads only the redacted output. This holds for an unmodified client.
-2. **The uploaded file can still contain PII.** Redaction covers only what the profile and OCR detect, so the redacted file is not guaranteed to be free of personal data.
+The user can no longer preview redaction before upload. Decide in AB#1124 whether the client shows the redacted result afterwards and lets the user keep or discard it. Either way, only the redacted copy is stored.
 
-The redaction promise is client-attested. A modified or buggy client can still upload an unredacted file. The server validates structure (extension allow-list, magic-byte check, size cap) and records the `Statement-Redacted` flag for audit, as Plan A section 1.5 states. Server-side re-redaction would limit what the server stores or forwards, but the original would already have reached the server, so it cannot enforce the device boundary. If a requirement needs a hard guarantee that originals never leave the device, it needs a different control (for example a controlled client with attestation) and its own decision record.
+## 6. Surfaces B and C: AI Ask (AB#1125)
 
-### Open product question
+### 6.1 What reaches the model today
 
-Detection is not perfect, and the engine's own guidance is to review output before sharing. Decide whether the client shows the redacted result and asks the user to confirm before upload. The limits listed above make this step more important, not less.
+`AiAskService` sends a fixed system prompt (which asks the model to echo the question) and the user's question with a plain `ChatOptions` and no tools. The provider configured in infrastructure is Azure AI Foundry in our own subscription. Two planned changes add server-side content to prompts: AB#648 adds tools that read user data, and Plan R phase R3 resolves `AskContext` ids into values. Redaction limits what reaches any model provider, including providers added later.
 
-## 6. Surface B: AI prompts (AB#1125)
+`ChatClientFactory` builds this pipeline, outermost first: deployment tagging, capability enforcement, citation validation (AB#649), function invocation (only when tools are registered), then the provider client. Clients are cached per provider and capability profile.
 
-Today `AiAskService` sends a fixed system prompt and the user's question to the provider resolved by `IChatClientFactory`, using a plain `ChatOptions` with no tools. The user's typed text is the only user-supplied content in that request. The factory installs tool-invocation middleware when an `IAiToolRegistry` has registered tools, but tool results only reach the conversation if a caller also populates `ChatOptions.Tools`, which `AiAskService` does not do today. AB#648 is expected to change that, and it matters below.
+### 6.2 Design: a tokenizing client next to the provider
 
-### Options
+- Add an anonymizing `DelegatingChatClient` as the innermost layer, between function invocation and the provider client. For every call it builds a provider-bound copy of the request from an explicit allow-list and sends only that copy:
+  - message text (`TextContent`), tokenized;
+  - function calls (`FunctionCallContent`). Function invocation replays earlier calls on the next round trip of a tool loop, with the arguments restored for the tool. Tokenizing those restored arguments again could expose a value the engine replaced only in context (a city after a residence phrase, but not on its own). So the tokenizer keeps the provider's own form of each assistant message that contains function calls (its text and its tokenized arguments), keyed by call id, and replays that form. A replayed message with an unknown call id, or with text or arguments that differ from the ones restored for it, fails closed. The call id and function name pass unchanged. Argument names, including nested property names, must match the tool's declared parameter schema, or the call fails;
+  - function results (`FunctionResultContent`). The call id passes unchanged. The result is serialized to JSON. Its string values are tokenized, except fields the contract types as amounts, dates or server-defined category values (enums), which pass unchanged so the model can compare and cite them: token sessions also tokenize unrelated occurrences of an account's last four digits, so tokenizing an amount could silently change it. User-defined labels, such as a custom asset category, are free text and are tokenized like any other string. If a typed amount matches a declared identifier's digits (an amount of `1881` on an account ending in `1881`), the call is refused, because the amount cannot be sent without also exposing the identifier. Tool result types use fixed property names, never keys built from user data, and return identifiers as strings; a test enforces both for every registered tool. Tokenizing a string is not enough on its own, because the engine replaces only values its profile lists, and a tool can return an identifier that is in neither the statement profile nor the `AskContext`. Each tool's result contract marks its protected fields (names, account and card numbers, addresses). Every protected value is added to the session's profile before the result is tokenized, or the field is omitted. AB#1128 confirms whether a session accepts values added after it is created;
+  - `ChatOptions.Instructions`, tokenized;
+  - settings that come from our own code, unchanged: the `ChatOptions.Tools` declarations from the tool registry (names, descriptions and schemas), `ToolMode`, `ResponseFormat`, `ModelId` and sampling settings.
 
-| Option | Behavior | Assessment |
-|---|---|---|
-| A. Client-side tokenize and restore | The client replaces the PII that its policy covers in the question with session-scoped tokens, sends tokens to the API, and restores them in the reply. | Preferred. Needs no .NET 11 on the Functions host and keeps the covered originals on the device. Needs the in-process text engine in the client, so it depends on framework option 1 or 3 in section 4. Text the policy does not cover is sent unchanged. |
-| B. Server-side `IChatClient` middleware | `Anonymize.Extensions.AI` wraps the client in the API. | Not available today: the package is not published, and publishing it is the engine owner's call. Also blocked by the framework gap (API is `net10.0`) unless the API moves or a `net11.0` worker is added. The license is not an obstacle (section 3). The server sees the original question, so this protects only what reaches the model provider. |
-| C. No redaction | Rely on the field-dropping `AiDataSanitizer` shown in `09-ai-insights.md`. | Rejected. That class is a documentation sample that was never implemented, and the approach cannot scrub names or account numbers inside free text. |
+  A profile entry does not guarantee replacement: in token mode the engine replaces a city on its own only after a residence phrase, and an omitted field's value can also appear in another field. So the tokenizer keeps a protected-value set for the request: the values of protected fields, in tool results and in values resolved from the `AskContext`, and every value the session has replaced so far in the request. Resolved values use the same field contracts as tool results; amounts, dates and server-defined category values are not protected and reach the model unchanged, so it can compare and cite them. After building each copy, it scans the whole copy, skipping exact spans that are tokens this session issued; if any protected value still appears outside them (compared case-insensitively), the call is refused. Without the skip, a business named `Business` would match the `BUSINESS` label inside its own token. This can refuse a question that repeats a value outside the context where the engine replaces it; AB#1128 measures how often. Tests check the serialized provider request for these cases:
+  - an identifier that first appears in a tool result;
+  - a protected city on its own;
+  - a protected value repeated in an unmarked field;
+  - a bare city that only the first call of a tool loop tokenized, in its arguments or its text;
+  - a resolved context that holds both an amount and a protected account identifier (the amount is sent, the identifier is not);
+  - an amount whose digits equal a declared account's last four (the call is refused, and the amount is never changed);
+  - a profile-listed name that appears only in a user-defined category label (it is tokenized);
+  - an issued token that contains a protected value's text (it passes).
 
-Tokenization replaces only what the policy covers: literal pairs or a configuration profile. The engine documents that "anonymized with your profile" does not mean free of personal information: an unconfigured name passes through unchanged. The client must provision the policy (for example from the user's own known names, account numbers and addresses), show a preview, and let the user review it before sending. The feature must not promise that all PII is removed. Optional local-model detection is not available for prompt sessions (`E_TEXT_LOCAL_AI_UNSUPPORTED`), so treat it as separate future work.
+  The copy is rebuilt from these fields only. Raw representations and content-level additional properties on incoming messages are dropped, not forwarded: the OpenAI adapter sends a message's raw representation in place of its fields, and it attaches one to every function call it returns, which function invocation then replays. Any other content type, a non-empty `ChatOptions.AdditionalProperties`, a `ChatOptions.RawRepresentationFactory`, or a `ConversationId` (history held by the provider) makes the call fail closed. Tests assert what the provider receives on both calls of a tool loop, with adapter-populated raw representations on the replayed messages, and that the tool runs with the original arguments.
+- Replies are restored with `RehydrateText`, using as the allow-list the union of tokens emitted for the copy actually sent in that call. The restored reply is rebuilt from the same approved fields, without raw representations. Each part is restored on its own:
+  - function calls in the reply: restore inside the decoded argument values, then validate them against the tool's schema before function invocation runs the tool;
+  - final text, when the per-request AI context marks the reply contract as JSON (AI Ask asks for JSON in its prompt and sends no `ResponseFormat`, so `ResponseFormat` alone cannot select this): strip a code fence with `CitationResponseParser.StripCodeFence`, the parser the citation validator uses, then parse, restore inside decoded string values and serialize again. Substituting into raw JSON text breaks the reply if an original contains a quote, backslash or newline;
+  - final text that does not parse: return it unrestored, without throwing. The citation validator then rejects it as malformed. Its bounded retry runs only when the request is eligible today (a retry budget above zero, no tools, and a retry-eligible output mode); otherwise the request fails. The corrective prompt carries only the failure kind, never the response text;
+  - a reply that contains function calls is not final: its text is restored as plain text, and a turn with only function calls has no final text to parse.
 
-### Coverage gap
+  With tools, the response that reaches the citation validator and `AiAskService` holds every assistant message of the loop, and `ChatResponse.Text` joins their text, so prose sent with a function call breaks the JSON parse of an otherwise valid answer. Restoration, citation validation and AI Ask deserialization must all read the same terminal assistant message, chosen the same way. This change ships with AB#1138, before AB#648 registers tools.
 
-Client-side redaction only covers text the client sends. If the server adds context or tool results to a prompt (the AI Tool Calling Host, AB#648), that content reaches the provider without passing through the client. Decide in AB#1128 whether the server must also redact that content, and with what.
+  Restored values must not count as uncited numbers. The citation validator treats every bare number in the answer as a claim that needs a citation, so a restored address such as a house number would fail validation. Exempting them needs the exact restored spans in the decoded `answer` value, and the engine does not provide them: `RehydrateTextResult`   reports positions only for occurrences it did not restore. Ask the engine owner to return restored ranges with each value's profile field; the token text does not say, because an address is tokenized under its owner's kind. The tokenizer stores the spans in the per-request AI context with the restored `answer` string they belong to, replacing them on every reply attempt. The validator uses them only when its decoded `answer` equals that string, and it applies them at offsets in that string, before its own normalization shifts them. A number inside a span is exempt only when the field the span restores is an address, the restored text contains a letter, and the validator's own classifier, reading the whole answer, finds a plain count rather than an amount. That classifier is authoritative: it looks inside and around the span for a currency symbol, scale suffix or percent sign, and it carries currency into the second number of a range, so in `$5 to 12 Oak Street` the `12` stays currency and needs a citation. Any number the validator reads as an amount is validated normally. So none of these is exempt: an address's bare ZIP code (digits only), an unrelated occurrence of an account's last four digits (token sessions tokenize those too), a unit number such as `12B` (read as 12 billion), and a business name such as `3M` after a dollar sign. Until the engine returns restored ranges, nothing is exempt, and the validator applies its normal rules to restored text.
 
-Running the engine on the server is a real option for this content. The owner's license decision (section 3) removes licensing as a planning constraint, and the trust argument is different from statements: the server already holds this data, so the goal is to limit what reaches the model provider, not to keep anything on the device. It still needs .NET 11 on the server (a `net11.0` worker, or the self-contained CLI), and the same rules apply as on the device: fail closed, no PII in diagnostics, and tokens restored only by exact match.
+    Tests cover fenced JSON, malformed JSON, a turn with only function calls, a function call sent with prose followed by valid JSON, and an answer that contains both a restored address and a cited amount. Five cases must fail: an uncited amount after a restored address that follows an ISO date, a restored ZIP code used as an uncited balance, a restored unit number `12B` used as an uncited balance, an uncited `$3M` restored from a business name, and `$5 to 12 Oak Street` with only `$5` cited.
+- Because the client is innermost, the rest of the API sees original values and only the provider sees tokens. Citation validation and its retries run on restored replies, and tools run with restored arguments.
+- The cached client is shared, so the session must not live in it. Create one session per AI Ask request with `ReplacementStyle.Token` (the default is `Realistic`), keep it in the per-request AI context, and dispose of it when the request ends. Sessions, reverse maps and emitted token sets are never persisted, logged or put in telemetry.
+- The session's profile reuses Surface A's entity-building logic, plus the protected fields of values resolved from the `AskContext`, but carries no `saltRef`: a token session generates its own random salt and does not call `IProfileSaltProvider`. `saltRef`, the Key Vault salts and `E_PROFILE_SALT_UNAVAILABLE` apply to documents only.
+- If threads carry history across requests, tokenize the authorized original history again in each request's new session. Tokens from an earlier request cannot be restored in a later one, because a new session gets a fresh token namespace. The protected-value scan covers history too. Keeping sessions across requests would need encrypted session persistence and its own design.
+- The model can drop, alter or reorder a token. Restore only exact allow-listed tokens, leave anything else as the placeholder, and never guess.
+- The citation validator rejects streaming responses unless a caller bypasses validation, so split-token restoration across chunks is not needed yet. If streaming is enabled later, buffer until a token is complete.
+- `AiAskLimits.MaxQuestionLength` (2,000 characters) applies to the user's input before tokenization, so tokens do not push a question over it.
+- Fail closed: if tokenization fails (any engine error), the request fails with a stable error code and nothing is sent.
+- `Anonymize.Extensions.AI` could replace our middleware if it is published, but in v1 it rejects tools and non-text content by default, so it does not fit tool calling as it is.
 
-### Attachments (Surface C)
+### 6.3 Attachments (Surface C)
 
-`POST /api/ai/ask/multimodal` sends image and PDF attachments to the provider as they are. Client-side text tokenization does not touch them. Section 2 sets the interim rule: only verified Surface A output may be attached, and images must not carry statements because the engine cannot redact a standalone image. AB#1128 decides whether to keep that rule, route attachments through the Surface A pipeline automatically, or block statement attachments entirely.
+- **PDFs.** The options are:
+  - extract the text in process with the attachment text extractor, tokenize it, and send text instead of the PDF (the reply can be restored, but untrusted PDFs are parsed in the API process, the H2 concern);
+  - send the PDF through the hosted document endpoint and attach the redacted PDF (isolated, but the replacements are realistic fakes rather than tokens, so the answer cannot be restored and may mention fake names);
+  - block PDF attachments.
+- **Images.** The engine cannot redact a standalone image. Block images, or allow them only with explicit consent and a disclosure that the image goes to the model provider unredacted. The default is blocked.
+- **Server-side gate (AB#1137).** The endpoint already accepts attachments from Advisor and Administrator callers, so add a server setting, off by default, that refuses every attachment before it reaches the provider. It stays off until the handling AB#1128 chooses is implemented and verified. Test it with a direct request from an authorized caller, not only by the absence of a client call. AB#1137 does not depend on the spike; ship it first.
+- AB#1128 decides PDFs and images.
 
-### Other constraints to settle in AB#1128
+### 6.4 Sequencing with Plan R phase R3
 
-- Citation validation (AB#649) runs on the server against the model's reply, and the system prompt asks the model to echo the question. Confirm both tolerate placeholders.
-- `Anonymize.Extensions.AI` is text-only in v1, so tool calling cannot go through it as is.
-- The reverse map lives in client memory for the session and is never written unencrypted.
-- Restoring tokens that are split across streamed chunks.
-- The model can drop, reorder or alter a token. Restore only exact matches; leave anything else as the placeholder and never guess the original value.
-- Tokens can be longer than the values they replace. The API caps the question at 2,000 characters (`AiAskLimits.MaxQuestionLength`), so a question just under the cap can exceed it after tokenization. The client must check the tokenized length and show a localized error rather than truncate.
+Until the tokenizing client (AB#1138) is deployed, values resolved from an `AskContext` reach the provider as they are. Decide in AB#1128 whether R3 context resolution waits for AB#1138 or ships first with that disclosed.
 
 ## 7. Security and privacy requirements
 
 These apply to every surface.
 
-- Fail closed. Any redaction, verification or salt error blocks the send.
-- No PII in diagnostics. Original paths, original bytes, raw findings and full engine event payloads never reach logs, telemetry, exception messages or crash reports. Plan A section 8.10 scrub rules apply.
-- Salts come from the OS credential store through `IProfileSaltProvider`: Windows Credential Manager, macOS Keychain, and on Linux the Secret Service API (libsecret). The engine ships no store and no fallback. If no store is available, for example on a Linux desktop without a Secret Service provider, redaction is unavailable and fails closed; never fall back to a file or an environment variable. Salts never appear in profile files, command-line arguments, environment variables or logs.
-- Reverse maps, salts and redaction profiles are sensitive data. Do not persist them unencrypted.
-- Temporary files follow section 5: a disposable app-private job directory, deletion on every outcome, and a startup sweep of that directory only; profiles live in a separate persistent directory.
-- Process isolation for parsing untrusted documents is a decision criterion in AB#1126 (section 4). A separate process is not a sandbox.
-- The API validates the structural and input rules the client validates (extension allow-list, magic bytes, size, schema, field limits). The client check is a usability aid, not the control. The API cannot verify that redaction happened; see Trust boundary in section 5.
-- Accessibility to WCAG 2.1 AA, the AGENTS.md minimum used by Plan A section 3.5: keyboard operation, screen-reader announcements for progress and errors, and visible focus.
-- Localization: all new messages go through the resource files.
-- Fictional data only in tests, spikes and examples.
+- **Fail closed.** A failed redaction, an engine error, or a warning that AB#1126 has not recorded as safe (section 5.1) blocks storage or sending; for documents, so does a salt error.
+- **Originals are not kept.** Statement originals are staged temporarily in memory and in the engine's spool while a request runs (section 5.1); AI Ask text and session profiles stay in memory. They never reach durable storage, the database, queues, logs, telemetry or crash dumps, and tests assert it. A spool that could not be deleted raises an alert, and its replica is replaced; a crashed container empties its spool when it restarts. A result with zero redactions is refused rather than stored unchanged (section 5.1).
+- **No PII in diagnostics.** Original file names and bytes, profiles, salts, reverse maps and findings never reach logs, telemetry, exception messages or responses. Log engine codes, sizes and counts only. Ids are hashed in logs (Plan R section 6).
+- **Engine container hardening.** Non-root user, a read-only root file system where the platform allows it, a memory-backed spool (section 5.1), a memory limit and a low `MaxConcurrentJobs`, TLS terminated at ingress, ingress limited to the Functions API (section 4), no application secrets in the container, and outbound traffic denied where the platform allows.
+- **Secrets.** Document salts and the API key live in Key Vault and are read through managed identities.
+- **Authorization.** `[RequireRole]` and ownership scoping on the new upload endpoint, with IDOR tests. Profiles are built only from data the caller may read, the same rule as Plan R's "ids, not data".
+- **Validation.** The API validates everything the client validates.
+- **Observability.** Wrap the engine call in an activity, as an external HTTP boundary. Emit domain counters through `BusinessEventsInterceptor` when the redacted statement row is saved. Register an `ActivitySource`, `Meter` and EventId range for the statement domain in AGENTS.md (AB#1127).
+- **Accessibility.** WCAG 2.2 AA, the Plan R target: upload progress and errors are announced, keyboard operation works, and focus is visible.
+- **Localization.** The API returns stable codes, and the clients translate them through `@raj/i18n`.
+- **Script everything.** The container app, registry, Key Vault secret references and image build live in Bicep and CI.
+- **Fictional data only** in tests, spikes and examples.
 
-## 8. Work items
+## 8. Work items (re-scoped 2026-12-18)
 
 | ID | Type | Title |
 |---|---|---|
-| AB#1124 | Feature (Epic AB#309) | Statement redaction with Anonymize engine (Avalonia Phase 4b) |
-| AB#1126 | Task | Spike: reconcile engine contract with Plan A |
-| AB#1129 | Task | Client: statement redaction service (fail-closed) |
-| AB#1130 | Task | Client: OS credential-store salt provider |
-| AB#1127 | Task (Feature AB#670) | API: `Statement-Redacted` header contract |
-| AB#1125 | Feature (Epic AB#393) | Client-side PII redaction for AI prompts and attachments |
-| AB#1128 | Task | Spike: AI prompt redaction boundary and AI Ask contract impact (includes Surface C) |
+| AB#1124 | Feature (Epic AB#309) | Server-side statement redaction with the Anonymize engine (Plan R) |
+| AB#1126 | Task | Spike: host the Anonymize engine server-side |
+| AB#1130 | Task | Infra: engine container app, Key Vault salts and API key |
+| AB#1129 | Task | API: statement redaction service and engine client (fail closed) |
+| AB#1127 | Task (Feature AB#670) | API: statement upload endpoint with server-side redaction |
+| AB#1125 | Feature (Epic AB#393) | Server-side PII redaction for AI prompts and attachments |
+| AB#1128 | Task | Spike: AI Ask tokenization in the chat pipeline (includes Surface C) |
+| AB#1137 | Task | API: server gate that refuses AI Ask attachments (default off) |
+| AB#1138 | Task | API: tokenizing chat client for AI Ask (provider-bound copy, fail closed) |
 
-Sequencing: AB#1126 first, because it decides how the client consumes the engine. AB#1129 and AB#1130 follow it. AB#1129 also needs the Assets CRUD API (AB#672). AB#1128 can run in parallel with AB#1126.
+Sequencing: AB#1126 first. AB#1130 and AB#1129 follow it, and AB#1127 needs AB#1129. AB#1137 has no dependency and ships first. AB#1128 runs in parallel with AB#1126, and AB#1138 implements its result. AB#648 must not ship tools that read user data until AB#1138 is deployed and verified. AB#670 still carries an Avalonia-era name; Plan R phase R0 re-scopes it.
 
 ## 9. Risks and open questions
 
 | Risk or question | Mitigation or owner |
 |---|---|
-| The engine's current LICENSE text restricts redistribution and hosted use | Not a constraint: the owner decided on 2026-12-17 to change it for RAJ Financial use in the client and on the server. Housekeeping: land the change in the engine repository before the first release that ships the engine. Counsel still reviews the client's overall posture (Plan A section 13 item 13). |
-| Engine is not production-ready and is on a private LAN feed | Gate Phase 4b on a tagged stable release. Decide CI feed access (self-hosted runner or mirror) in AB#1126. Keep Phase 4a independent, as Plan A already does. |
-| Avalonia or a client dependency does not support `net11.0` | AB#1126 proves it, with option 2 as the fallback for documents (prompts need a separate answer). |
-| Native parsers in process with secrets | AB#1126 decides isolation (section 4, options 2 and 3). |
-| Detection misses PII, including text inside scanned images | Evaluate on a fictional corpus that mimics real statements. Use strict OCR policies. Decide on the confirm-before-upload step. |
-| Client-attested guarantee is not enforceable | Documented in Plan A. Server-side re-redaction would not enforce the device boundary; a stronger guarantee needs a different control. |
-| Tool calling bypasses client redaction | AB#1128 decides the server-side policy before AB#648 ships tools that read user data. Running the engine on the server is now an option (section 6, Coverage gap). |
-| Multimodal attachments reach the provider unredacted | Interim rule in section 2; AB#1128 decides the long-term rule before any client sends attachments. |
-| No Linux credential store on some desktops | Fail closed (section 7); Linux stays best-effort per Plan A section 6.7. |
-| Optional local AI (Ollama) overlaps with the AI Ask local model | One local-model story for the client. Phase 4b can use deterministic rules only, and prompt sessions cannot use local AI today. |
+| The engine is not production-ready, and its packages come from a plain-HTTP LAN feed with no committed lockfiles | Gate production use on a tagged stable release. Restore only over HTTPS with locked restore against committed lockfiles (section 4, AB#1126). |
+| The shipped Dockerfile is not built in CI | Build our own image in CI, pin the base image, and scan it (AB#1126, AB#1130). |
+| The hosted API trusts its tenants and does not bound file output | We are its only tenant. Set a memory limit, a low job count and our own size cap. |
+| The original reaches our servers | The honest claim in section 5.4. The original is staged temporarily in memory and the engine's spool, is not kept, and tests assert it. Alert on EventId 2706 (spool not deleted) and replace the replica. Zero-redaction results are refused. |
+| Container Apps offers no memory-backed volume for the spool | AB#1126 checks the mount. Default: a host with a memory-backed volume; ephemeral disk only as an owner-approved exception (section 5.1). |
+| The API buffers request bodies in memory today, and the Functions host may buffer uploads to disk | Exempt the upload route from body capture and stream it (section 4). AB#1126 verifies the deployed plan. Fallback: serve the upload endpoint from a `net11.0` container next to the engine. |
+| A `Y1` plan cannot limit the engine's ingress to our app | Production uses a Functions plan with virtual network integration and a private path to whichever engine host AB#1126 selects. On Container Apps that means an internal environment, with ingress restricted to the Functions integration subnet (section 4). |
+| Detection misses PII the server does not know, or text in images | Evaluate on a fictional corpus that mimics real statements. Fail closed on warnings. Decide the keep-or-discard step (section 5.5). |
+| A shared salt can link redacted output across users when profiles share entity ids | AB#1130 defines owner-scoped entity ids, then decides on salts (section 5.2). |
+| AI tools and `AskContext` values reach the model unredacted until AB#1138 ships | The innermost tokenizing client covers every message (section 6.2). Sequencing in sections 6.4 and 8. |
+| Images cannot be redacted, and the multimodal endpoint already forwards them | AB#1137: a server setting, off by default, refuses attachments until AB#1128's decision is implemented (section 6.3). Receipt images follow Plan R section 9, question 4. |
+| .NET 11 is a Standard Term Support release | Both .NET 10 and .NET 11 reach end of support in November 2028. Plan the move to .NET 12. |
+| The license text still forbids hosted use | Owner decision (section 3). Land the license change before the first production release. |
