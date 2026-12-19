@@ -114,3 +114,6 @@ tags.json
 # Rider HTTP client personal dev config (per-developer URLs/tenant IDs)
 src/Api/api.http
 src/Api/http-client.env.json
+
+# Local AI review reports (copilot-review, PR review exports) - never commit
+.github/reviews/

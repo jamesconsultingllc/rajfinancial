@@ -1,3 +1,5 @@
+> **⛔ SUPERSEDED 2026-12-18 by [ADR 0004](../adr/0004-stay-on-react-archive-avalonia.md).** The React SPA stays the only client; the Avalonia client was removed from `develop` and archived under the `archive/avalonia-2026-12` tag. Kept for the decision record only. Do not implement against this file.
+
 > **ARCHIVED — DO NOT EXECUTE.** This v0 draft was rejected in joint review (user + GPT-5.5, 2026-05-11). Failure modes: AGENTS.md non-compliance (BDD missing, observability deferred, magic strings, en-only locale regression, source-gen logging absent), unrealistic 10-12 week estimate, plugin/BYOK scope bundled with port, AGPL §13 risk under-claimed (network-interaction provision), plugin security overstated (`AssemblyLoadContext` is dependency isolation, not a sandbox), unverified package claims (`Projektanker.Icons.Avalonia.Lucide` does not exist; `Sentry.Avalonia` does not exist), unsafe code in snippets, no rollback plan, no CI/CD plan, no data migration story, no a11y matrix.
 >
 > Superseded by:

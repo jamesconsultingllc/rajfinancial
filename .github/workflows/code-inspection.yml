@@ -12,6 +12,7 @@ on:
       - '.editorconfig'
       - '.github/workflows/code-inspection.yml'
       - 'scripts/precommit-inspect.ps1'
+      - '.github/scripts/report-inspectcode.cs'
 
 permissions:
   contents: read
@@ -31,7 +32,7 @@ env:
 jobs:
   inspect:
     name: JetBrains InspectCode
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, X64]
     steps:
       - name: Checkout
         uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
@@ -55,7 +56,11 @@ jobs:
         run: dotnet restore ${{ env.SOLUTION }}
 
       - name: Install JetBrains InspectCode
-        run: dotnet tool install -g JetBrains.ReSharper.GlobalTools
+        # Self-hosted runners keep global tools between runs: update if present, install otherwise.
+        shell: bash
+        run: |
+          dotnet tool update -g JetBrains.ReSharper.GlobalTools || dotnet tool install -g JetBrains.ReSharper.GlobalTools
+          echo "$HOME/.dotnet/tools" >> "$GITHUB_PATH"
 
       - name: Determine changed .cs files
         id: changed
@@ -64,7 +69,9 @@ jobs:
           set -e
           base="${{ github.event.pull_request.base.sha }}"
           head="${{ github.event.pull_request.head.sha }}"
-          files=$(git diff --name-only --diff-filter=ACMR "$base" "$head" | grep -E '\.cs$' || true)
+          files=$(git diff --name-only --diff-filter=ACMR "$base" "$head" | grep -E '\.cs$' | grep -v '^\.github/' || true)
+          # .github/ scripts (such as report-inspectcode.cs) are not in the solution,
+          # and InspectCode fails with "No files to inspect" when only they change.
           if [ -z "$files" ]; then
             echo "No .cs files changed — skipping inspection."
             echo "count=0" >> "$GITHUB_OUTPUT"
@@ -89,36 +96,15 @@ jobs:
 
       - name: Report issues
         if: steps.changed.outputs.count != '0'
-        shell: pwsh
-        run: |
-          $ignored = '${{ env.IGNORED_RULES }}' -split ','
-          $staged = @(Get-Content .changed-files.txt) | ForEach-Object { $_ -replace '\\','/' }
-          $stagedSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-          $staged | ForEach-Object { [void]$stagedSet.Add($_) }
-
-          $sarif = Get-Content inspectcode.sarif -Raw | ConvertFrom-Json
-          $failures = @($sarif.runs[0].results | Where-Object {
-              $_.level -eq 'warning' -and
-              $_.ruleId -notin $ignored -and
-              $stagedSet.Contains(($_.locations[0].physicalLocation.artifactLocation.uri -replace '\\','/'))
-          })
-
-          if ($failures.Count -eq 0) {
-            Write-Host "::notice::No blocking inspection issues in changed files."
-            exit 0
-          }
-
-          Write-Host "::error::$($failures.Count) blocking inspection issue(s) in changed files:"
-          foreach ($f in $failures) {
-            $loc = $f.locations[0].physicalLocation
-            $file = $loc.artifactLocation.uri
-            $line = $loc.region.startLine
-            Write-Host ("::error file={0},line={1},title={2}::{3}" -f $file, $line, $f.ruleId, $f.message.text)
-          }
-          exit 1
+        # A .NET file-based app, so the job needs nothing beyond the .NET SDK
+        # (the self-hosted Linux runner has no PowerShell).
+        shell: bash
+        run: dotnet run .github/scripts/report-inspectcode.cs -- inspectcode.sarif .changed-files.txt "${{ env.IGNORED_RULES }}"
 
       - name: Upload SARIF report
         if: always() && steps.changed.outputs.count != '0'
+        # Diagnostic report only; don't fail the check if artifact storage is full.
+        continue-on-error: true
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: inspectcode-sarif

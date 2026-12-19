@@ -1,5 +1,7 @@
 # Avalonia Desktop Migration Plan
 
+> **⛔ SUPERSEDED 2026-12-18 by [ADR 0004](../adr/0004-stay-on-react-archive-avalonia.md).** The React SPA stays the only client; the Avalonia client was removed from `develop` and archived under the `archive/avalonia-2026-12` tag. Kept for the decision record only. Do not implement against this file.
+
 > **⚠️ SUPERSEDED — HISTORICAL ARTIFACT.** This document is the early co-existence-style desktop-migration sketch from 2026-05-03 and is **not** the active Avalonia plan. It is preserved here only as a historical reference for the decision trail (it informed the v2 replacement plan, which in turn informed Plan A). The **active, authoritative plan is `2026-05-11-avalonia-replacement-plan-a.md`** (v9, replacement chosen 2026-05-13). Do not implement against this file. Do not file ADO work items against this file. The "pending stakeholder review" status below refers to its 2026-05-03 state and is no longer accurate.
 
 **Status:** SUPERSEDED 2026-05-13 by `2026-05-11-avalonia-replacement-plan-a.md` (v9). Original 2026-05-03 status: Draft — pending stakeholder review.

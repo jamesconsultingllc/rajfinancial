@@ -1,5 +1,7 @@
 # Avalonia AI Ask Vertical (Route A — via API)
 
+> **⛔ SUPERSEDED 2026-12-18 by [ADR 0004](../adr/0004-stay-on-react-archive-avalonia.md).** The React SPA stays the only client; the Avalonia client was removed from `develop` and archived under the `archive/avalonia-2026-12` tag. Kept for the decision record only. Do not implement against this file.
+
 **Date:** 2026-05-25
 **Branch:** `feature/avalonia-ai-ask-vertical`
 **Parent plan:** [`2026-05-11-avalonia-replacement-plan-a.md`](2026-05-11-avalonia-replacement-plan-a.md)

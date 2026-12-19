@@ -1,5 +1,7 @@
 # BYOK Client Agent — Design Doc (PARKED)
 
+> **⛔ SUPERSEDED 2026-12-18 by [ADR 0004](../adr/0004-stay-on-react-archive-avalonia.md).** The React SPA stays the only client; the Avalonia client was removed from `develop` and archived under the `archive/avalonia-2026-12` tag. Kept for the decision record only. Do not implement against this file.
+
 **Status:** PARKED — design intent captured; not approved, not scheduled.
 **Date:** 2026-05-11
 **Owner:** _TBD_
