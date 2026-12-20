@@ -184,6 +184,312 @@ public sealed class EntityRoleServiceTests : IDisposable
         result.BeneficialInterestPercent.Should().Be(50);
     }
 
+    // =========================================================================
+    // Percentage guards: non-finite input, boundaries, totals and ordering
+    // (AB#1191). Direct service callers bypass the HTTP validator.
+    // =========================================================================
+
+    [Theory]
+    [InlineData(double.NaN, false)]
+    [InlineData(double.NaN, true)]
+    [InlineData(double.PositiveInfinity, false)]
+    [InlineData(double.PositiveInfinity, true)]
+    [InlineData(double.NegativeInfinity, false)]
+    [InlineData(double.NegativeInfinity, true)]
+    public async Task AssignRole_BusinessOwnerNonFiniteOwnership_ThrowsOutOfRangeWithoutMutation(
+        double ownershipPercent, bool hasPriorAllocation)
+    {
+        var entity = await SeedEntityAsync(EntityType.Business, "Acme LLC");
+        if (hasPriorAllocation)
+            await SeedAllocationAsync(entity.Id, EntityRoleType.Owner, 40m);
+        var before = await SnapshotRolesAsync(entity.Id);
+
+        var act = () => service.AssignRoleAsync(
+            OwnerId, entity.Id, AllocationRequest(EntityRoleType.Owner, ownershipPercent));
+
+        var ex = await act.Should().ThrowAsync<BusinessRuleException>();
+        ex.Which.ErrorCode.Should().Be(EntityErrorCodes.RoleOwnershipOutOfRange);
+        await AssertRolesUnchangedAsync(entity.Id, before);
+    }
+
+    [Theory]
+    [InlineData(double.NaN, false)]
+    [InlineData(double.NaN, true)]
+    [InlineData(double.PositiveInfinity, false)]
+    [InlineData(double.PositiveInfinity, true)]
+    [InlineData(double.NegativeInfinity, false)]
+    [InlineData(double.NegativeInfinity, true)]
+    public async Task AssignRole_TrustBeneficiaryNonFiniteInterest_ThrowsOutOfRangeWithoutMutation(
+        double beneficialInterestPercent, bool hasPriorAllocation)
+    {
+        var entity = await SeedEntityAsync(EntityType.Trust, "Family Trust");
+        if (hasPriorAllocation)
+            await SeedAllocationAsync(entity.Id, EntityRoleType.Beneficiary, 40m);
+        var before = await SnapshotRolesAsync(entity.Id);
+
+        var act = () => service.AssignRoleAsync(
+            OwnerId, entity.Id, AllocationRequest(EntityRoleType.Beneficiary, beneficialInterestPercent));
+
+        var ex = await act.Should().ThrowAsync<BusinessRuleException>();
+        ex.Which.ErrorCode.Should().Be(EntityErrorCodes.RoleBeneficialInterestOutOfRange);
+        await AssertRolesUnchangedAsync(entity.Id, before);
+    }
+
+    public static TheoryData<EntityRoleType, double, decimal> InclusiveBoundaryCases => new()
+    {
+        { EntityRoleType.Owner, 0d, 0m },
+        { EntityRoleType.Owner, 100d, 100m },
+        { EntityRoleType.Beneficiary, 0d, 0m },
+        { EntityRoleType.Beneficiary, 100d, 100m }
+    };
+
+    [Theory]
+    [MemberData(nameof(InclusiveBoundaryCases))]
+    public async Task AssignRole_AllocationAtInclusiveBoundary_PersistsValue(
+        EntityRoleType roleType, double percent, decimal expectedStored)
+    {
+        var entity = await SeedEntityAsync(EntityTypeFor(roleType), "Boundary Entity");
+
+        var result = await service.AssignRoleAsync(OwnerId, entity.Id, AllocationRequest(roleType, percent));
+
+        AllocationOf(result).Should().Be(percent);
+        var stored = await dbContext.EntityRoles.AsNoTracking().SingleAsync(r => r.Id == result.Id);
+        AllocationOf(stored).Should().Be(expectedStored);
+    }
+
+    [Theory]
+    [InlineData(EntityRoleType.Owner, -0.01, EntityErrorCodes.RoleOwnershipOutOfRange)]
+    [InlineData(EntityRoleType.Owner, 100.01, EntityErrorCodes.RoleOwnershipOutOfRange)]
+    [InlineData(EntityRoleType.Beneficiary, -0.01, EntityErrorCodes.RoleBeneficialInterestOutOfRange)]
+    [InlineData(EntityRoleType.Beneficiary, 100.01, EntityErrorCodes.RoleBeneficialInterestOutOfRange)]
+    public async Task AssignRole_AllocationOutsideFiniteRange_ThrowsFieldOutOfRange(
+        EntityRoleType roleType, double percent, string expectedCode)
+    {
+        var entity = await SeedEntityAsync(EntityTypeFor(roleType), "Range Entity");
+        var before = await SnapshotRolesAsync(entity.Id);
+
+        var act = () => service.AssignRoleAsync(OwnerId, entity.Id, AllocationRequest(roleType, percent));
+
+        var ex = await act.Should().ThrowAsync<BusinessRuleException>();
+        ex.Which.ErrorCode.Should().Be(expectedCode);
+        await AssertRolesUnchangedAsync(entity.Id, before);
+    }
+
+    public static TheoryData<EntityRoleType, decimal, double> ExactTotalCases => new()
+    {
+        { EntityRoleType.Owner, 40m, 60d },
+        { EntityRoleType.Owner, 66.66m, 33.34 },
+        { EntityRoleType.Beneficiary, 40m, 60d },
+        { EntityRoleType.Beneficiary, 66.66m, 33.34 }
+    };
+
+    [Theory]
+    [MemberData(nameof(ExactTotalCases))]
+    public async Task AssignRole_AllocationTotalExactly100OnEntity_PersistsIgnoringOtherEntities(
+        EntityRoleType roleType, decimal priorPercent, double percent)
+    {
+        var entity = await SeedEntityAsync(EntityTypeFor(roleType), "Target Entity");
+        var otherEntity = await SeedEntityAsync(EntityTypeFor(roleType), "Other Entity");
+        await SeedAllocationAsync(entity.Id, roleType, priorPercent);
+        await SeedAllocationAsync(otherEntity.Id, roleType, 90m);
+
+        var result = await service.AssignRoleAsync(OwnerId, entity.Id, AllocationRequest(roleType, percent));
+
+        AllocationOf(result).Should().Be(percent);
+        var rolesOnEntity = await dbContext.EntityRoles.AsNoTracking()
+            .Where(r => r.EntityId == entity.Id)
+            .ToListAsync();
+        rolesOnEntity.Sum(r => AllocationOf(r) ?? 0m).Should().Be(100m);
+    }
+
+    [Theory]
+    [InlineData(EntityRoleType.Owner, 60.01, EntityErrorCodes.RoleOwnershipExceeds100)]
+    [InlineData(EntityRoleType.Owner, 60.0001, EntityErrorCodes.RoleOwnershipExceeds100)]
+    [InlineData(EntityRoleType.Beneficiary, 60.01, EntityErrorCodes.RoleBeneficialInterestExceeds100)]
+    [InlineData(EntityRoleType.Beneficiary, 60.0001, EntityErrorCodes.RoleBeneficialInterestExceeds100)]
+    public async Task AssignRole_AllocationTotalAbove100AcrossExistingRoles_ThrowsFieldExceedsWithoutMutation(
+        EntityRoleType roleType, double percent, string expectedCode)
+    {
+        var entity = await SeedEntityAsync(EntityTypeFor(roleType), "Full Entity");
+        await SeedAllocationAsync(entity.Id, roleType, 20m);
+        await SeedAllocationAsync(entity.Id, roleType, 20m);
+        var before = await SnapshotRolesAsync(entity.Id);
+
+        var act = () => service.AssignRoleAsync(OwnerId, entity.Id, AllocationRequest(roleType, percent));
+
+        var ex = await act.Should().ThrowAsync<BusinessRuleException>();
+        ex.Which.ErrorCode.Should().Be(expectedCode);
+        await AssertRolesUnchangedAsync(entity.Id, before);
+    }
+
+    [Theory]
+    [InlineData(EntityRoleType.Owner)]
+    [InlineData(EntityRoleType.Beneficiary)]
+    public async Task AssignRole_NullAllocation_PersistsNullAndSkipsTotals(EntityRoleType roleType)
+    {
+        var entity = await SeedEntityAsync(EntityTypeFor(roleType), "Null Entity");
+        await SeedAllocationAsync(entity.Id, roleType, 60m);
+        await SeedAllocationAsync(entity.Id, roleType, 60m);
+
+        var result = await service.AssignRoleAsync(OwnerId, entity.Id, AllocationRequest(roleType, null));
+
+        AllocationOf(result).Should().BeNull();
+        var stored = await dbContext.EntityRoles.AsNoTracking().SingleAsync(r => r.Id == result.Id);
+        AllocationOf(stored).Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData(EntityType.Business, EntityRoleType.Owner)]
+    [InlineData(EntityType.Trust, EntityRoleType.Beneficiary)]
+    [InlineData(EntityType.Trust, EntityRoleType.Owner)]
+    public async Task AssignRole_NonFiniteAllocationWhenAuthorizationDenies_ThrowsNotFoundBeforeContactCheck(
+        EntityType entityType, EntityRoleType roleType)
+    {
+        var strictContactMock = new Mock<IContactResolver>(MockBehavior.Strict);
+        var deniedService = CreateServiceDenyingAccess(strictContactMock.Object);
+        var entity = await SeedEntityAsync(entityType, "Denied Entity");
+        var before = await SnapshotRolesAsync(entity.Id);
+
+        var act = () => deniedService.AssignRoleAsync(
+            Guid.NewGuid(), entity.Id, AllocationRequest(roleType, double.NaN));
+
+        var ex = await act.Should().ThrowAsync<NotFoundException>();
+        ex.Which.ErrorCode.Should().Be(EntityErrorCodes.NotFound);
+        ex.Which.Message.Should().Be(Api.Services.EntityService.EntityDbErrors.NotFound(entity.Id).Message);
+        strictContactMock.VerifyNoOtherCalls();
+        await AssertRolesUnchangedAsync(entity.Id, before);
+    }
+
+    [Theory]
+    [InlineData(EntityType.Business, EntityRoleType.Owner)]
+    [InlineData(EntityType.Trust, EntityRoleType.Beneficiary)]
+    [InlineData(EntityType.Trust, EntityRoleType.Owner)]
+    public async Task AssignRole_NonFiniteAllocationWithUnownedContact_ThrowsContactNotFound(
+        EntityType entityType, EntityRoleType roleType)
+    {
+        contactMock.Reset();
+        contactMock
+            .Setup(c => c.EnsureOwnedByAsync(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new NotFoundException(EntityErrorCodes.RoleContactNotFound, "Contact not found."));
+        var entity = await SeedEntityAsync(entityType, "Contact Entity");
+        var before = await SnapshotRolesAsync(entity.Id);
+
+        var act = () => service.AssignRoleAsync(OwnerId, entity.Id, AllocationRequest(roleType, double.NaN));
+
+        var ex = await act.Should().ThrowAsync<NotFoundException>();
+        ex.Which.ErrorCode.Should().Be(EntityErrorCodes.RoleContactNotFound);
+        await AssertRolesUnchangedAsync(entity.Id, before);
+    }
+
+    [Theory]
+    [InlineData(EntityType.Trust, EntityRoleType.Owner, true, EntityErrorCodes.RoleInvalidForEntityType)]
+    [InlineData(EntityType.Business, EntityRoleType.Officer, true, EntityErrorCodes.RoleOwnershipNotAllowed)]
+    [InlineData(EntityType.Trust, EntityRoleType.Trustee, false, EntityErrorCodes.RoleBeneficialInterestNotAllowed)]
+    public async Task AssignRole_NonFinitePercentOnRoleOrFieldMismatch_ThrowsCompatibilityCode(
+        EntityType entityType, EntityRoleType roleType, bool sendOwnership, string expectedCode)
+    {
+        var entity = await SeedEntityAsync(entityType, "Mismatch Entity");
+        var before = await SnapshotRolesAsync(entity.Id);
+        var request = new CreateEntityRoleRequest
+        {
+            ContactId = Guid.NewGuid(),
+            RoleType = roleType,
+            OwnershipPercent = sendOwnership ? double.NaN : null,
+            BeneficialInterestPercent = sendOwnership ? null : double.NaN,
+            IsSignatory = false,
+            IsPrimary = false,
+            SortOrder = 0
+        };
+
+        var act = () => service.AssignRoleAsync(OwnerId, entity.Id, request);
+
+        var ex = await act.Should().ThrowAsync<BusinessRuleException>();
+        ex.Which.ErrorCode.Should().Be(expectedCode);
+        await AssertRolesUnchangedAsync(entity.Id, before);
+    }
+
+    private static EntityType EntityTypeFor(EntityRoleType roleType) =>
+        roleType == EntityRoleType.Owner ? EntityType.Business : EntityType.Trust;
+
+    private static CreateEntityRoleRequest AllocationRequest(EntityRoleType roleType, double? percent) => new()
+    {
+        ContactId = Guid.NewGuid(),
+        RoleType = roleType,
+        OwnershipPercent = roleType == EntityRoleType.Owner ? percent : null,
+        BeneficialInterestPercent = roleType == EntityRoleType.Beneficiary ? percent : null,
+        IsSignatory = false,
+        IsPrimary = false,
+        SortOrder = 1
+    };
+
+    private static double? AllocationOf(EntityRoleDto role) =>
+        role.RoleType == EntityRoleType.Owner ? role.OwnershipPercent : role.BeneficialInterestPercent;
+
+    private static decimal? AllocationOf(EntityRole role) =>
+        role.RoleType == EntityRoleType.Owner ? role.OwnershipPercent : role.BeneficialInterestPercent;
+
+    private async Task SeedAllocationAsync(Guid entityId, EntityRoleType roleType, decimal percent)
+    {
+        dbContext.EntityRoles.Add(new EntityRole
+        {
+            Id = Guid.NewGuid(),
+            EntityId = entityId,
+            ContactId = Guid.NewGuid(),
+            RoleType = roleType,
+            OwnershipPercent = roleType == EntityRoleType.Owner ? percent : null,
+            BeneficialInterestPercent = roleType == EntityRoleType.Beneficiary ? percent : null
+        });
+        await dbContext.SaveChangesAsync();
+    }
+
+    private sealed record PersistedRole(
+        Guid Id,
+        Guid EntityId,
+        Guid ContactId,
+        EntityRoleType RoleType,
+        string? Title,
+        decimal? OwnershipPercent,
+        decimal? BeneficialInterestPercent,
+        bool IsSignatory,
+        bool IsPrimary,
+        int SortOrder,
+        DateTimeOffset? EffectiveDate,
+        DateTimeOffset? EndDate,
+        string? Notes);
+
+    private Task<List<PersistedRole>> SnapshotRolesAsync(Guid entityId) =>
+        dbContext.EntityRoles.AsNoTracking()
+            .Where(r => r.EntityId == entityId)
+            .OrderBy(r => r.Id)
+            .Select(r => new PersistedRole(
+                r.Id, r.EntityId, r.ContactId, r.RoleType, r.Title,
+                r.OwnershipPercent, r.BeneficialInterestPercent,
+                r.IsSignatory, r.IsPrimary, r.SortOrder,
+                r.EffectiveDate, r.EndDate, r.Notes))
+            .ToListAsync();
+
+    private async Task AssertRolesUnchangedAsync(Guid entityId, List<PersistedRole> before)
+    {
+        (await SnapshotRolesAsync(entityId)).Should().Equal(before);
+        dbContext.ChangeTracker.Entries<EntityRole>()
+            .Should().NotContain(e => e.State != EntityState.Unchanged);
+    }
+
+    private Api.Services.EntityService.EntityService CreateServiceDenyingAccess(IContactResolver contactResolver)
+    {
+        var deniedAuth = new Mock<IAuthorizationService>();
+        deniedAuth
+            .Setup(a => a.CheckAccessAsync(
+                It.IsAny<Guid>(), It.IsAny<Guid>(), DataCategories.Entities, It.IsAny<AccessType>()))
+            .ReturnsAsync(AccessDecision.Deny());
+
+        return new Api.Services.EntityService.EntityService(
+            dbContext,
+            deniedAuth.Object,
+            contactResolver,
+            Mock.Of<ILogger<Api.Services.EntityService.EntityService>>());
+    }
+
     [Fact]
     public async Task GetRoles_ReturnsAllRolesForEntity()
     {

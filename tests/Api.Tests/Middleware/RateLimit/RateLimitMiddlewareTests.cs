@@ -217,6 +217,7 @@ public sealed class RateLimitMiddlewareTests
 
     private static async Task<string?> CaptureOutcomeTagAsync(Func<Task> action)
     {
+        using var parent = new System.Diagnostics.Activity(nameof(CaptureOutcomeTagAsync)).Start();
         string? outcome = null;
         using var listener = new System.Diagnostics.ActivityListener
         {
@@ -225,7 +226,7 @@ public sealed class RateLimitMiddlewareTests
                 System.Diagnostics.ActivitySamplingResult.AllDataAndRecorded,
             ActivityStopped = a =>
             {
-                if (a.OperationName == RateLimitTelemetry.ActivityCheck)
+                if (a.OperationName == RateLimitTelemetry.ActivityCheck && ReferenceEquals(a.Parent, parent))
                     outcome = a.GetTagItem(RateLimitTelemetry.OutcomeTag) as string;
             },
         };
