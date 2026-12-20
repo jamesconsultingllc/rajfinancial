@@ -125,7 +125,7 @@ The flow is synchronous on purpose. The shortest deadline on the route governs, 
 
 - Scope profiles to the statement owner or the specific authorized households in the Ask request, then filter by the caller's read permissions. Without a selected household, use only the caller's own records. Never enumerate unrelated grants. Test with an advisor authorized for two households: requesting one must not load the other's data into the profile or protected set. Refuse oversized profiles rather than truncating them.
 - Profiles are built per request from server-held data, so there is nothing to store. If users can add their own extra values to redact (an employer, a relative's name), those values are PII at rest: store them encrypted and decide the design in AB#1129.
-- The hosted API reads tenant salts and key digests from configuration. Supply them as container app secrets that reference Key Vault through a managed identity. The Functions API reads the raw API key from Key Vault. Salts and keys never appear in Bicep parameter files, source, arguments or logs.
+- The hosted API reads tenant salts and key digests from configuration. Supply them through the selected host's managed-identity integration with Key Vault (for H1, Container Apps secret references). The Functions API reads the raw API key from Key Vault. Salts and keys never appear in Bicep parameter files, source, arguments or logs.
 - Replacements are seeded from the salt, the entity id and the field path. AB#1130 and AB#1129 agree on stable, owner-scoped entity ids before the salt decision. AB#1129 implements them in the profile builder and tests that the same counterparty has a stable id for one owner and distinct ids across owners. This limits linkage through deterministic replacements, not through undetected names or distinctive transactions. AB#1130 decides whether separate salts are needed; per-user salt derivation would need engine work, because the hosted API v1 does not offer it.
 - A new salt changes every replacement, so earlier redacted statements no longer line up with new ones. Pin the Key Vault salt secret version and treat salt rotation as a data migration, not a routine secret rotation.
 
@@ -175,7 +175,7 @@ Our subscription does not guarantee local processing or zero retention. The `Glo
 
   Scan the whole provider-bound copy before each send. Skip only exact spans of tokens issued by this session, so a business named `Business` does not match the `BUSINESS` label inside its own token. Compare the remaining decoded text against every protected value and all its supported profile match variants, even where the engine requires context to replace them. On both sides, apply Unicode NFKC normalization, fold case independently of culture and collapse each run of Unicode whitespace to one space. Do this only for comparison; never change the outgoing content. Refuse any remaining match, including substrings.
 
-  This conservative rule can block ordinary questions, even when a short name occurs in fixed instructions (`Mark` in `markdown`). AB#1128 measures false refusals, including short and common names, before rollout; do not silently relax the scan. Before relying on the scan, AB#1128 must demonstrate that the fake provider receives no call when any of the following survives tokenization outside an issued token. AB#1138 repeats these tests:
+  This conservative rule can block ordinary questions, even when a short name occurs in fixed instructions (`Mark` in `markdown`). AB#1128 measures false refusals, including short and common names, before rollout; do not silently relax the scan. Before relying on the scan, AB#1128 must demonstrate that the fake provider receives no call when any of the following survives tokenization outside an issued token. AB#1138 must repeat these tests:
   - a profile city `New York` written as `New\nYork` (a decoded newline), with repeated spaces or with a tab;
   - a protected name with decomposed accents or an identifier containing fullwidth digits;
   - each supported match variant of a protected profile entry without its usual context.
@@ -266,7 +266,11 @@ These apply to every surface.
 
 AB#1137 has no dependency and ships first. The spikes AB#1126 and AB#1128 run in parallel. AB#1130 and AB#1129 follow AB#1126, and AB#1127 needs AB#1129. AB#1138 requires both AB#1128's design and a buildable, supported text-engine target from AB#1126 (H2 or H4). AB#648 must not ship tools that read user data until AB#1138 is deployed and verified. AB#670 still carries an Avalonia-era name; Plan R phase R0 re-scopes it.
 
-Before implementation, reconcile earlier task checklists with section 7. Move domain registration from AB#1127 to AB#1129; AB#1127 reuses it. AB#1130 deployment also waits for the engine owner to release the host-level `/health/live` and `/health/ready` aliases; the existing short paths alone do not meet the repository gate.
+Before starting each spike or implementation task, reconcile the earlier feature and task checklists with this plan:
+
+- AB#1124 and AB#1129: refuse zero-redaction results even with a notice (section 5.1).
+- AB#1125, AB#1128 and AB#1138: use section 6.2's full acceptance criteria, including normalized variant matching, scoped history, streaming refusal and no citation exemptions without verified ranges.
+- AB#1129 registers the domain; AB#1127 reuses it (section 7). AB#1130 deployment waits for the engine owner to release the host-level `/health/live` and `/health/ready` aliases; the existing short paths alone do not meet the repository gate.
 
 ## 9. Risks and open questions
 
