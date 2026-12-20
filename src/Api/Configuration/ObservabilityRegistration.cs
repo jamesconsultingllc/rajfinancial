@@ -61,13 +61,18 @@ internal static class ObservabilityRegistration
 
     private static void ConfigureFileLogging(IServiceCollection services, IHostEnvironment env)
     {
-        if (!env.IsDevelopment())
+        var directory = DevelopmentLogPath.ResolveDirectory(env, File.Exists);
+        if (directory is null)
             return;
 
         services.AddLogging(logging =>
         {
-            logging.AddFile(ObservabilityConstants.FileLogPathTemplate, options =>
+            string CurrentPath() => DevelopmentLogPath.ForDate(directory, DateTime.Now);
+
+            logging.AddFile(CurrentPath(), options =>
             {
+                // NReco evaluates this on each write, including after local midnight.
+                options.FormatLogFileName = _ => CurrentPath();
                 options.MaxRollingFiles = ObservabilityConstants.MaxRollingFiles;
                 options.FileSizeLimitBytes = ObservabilityConstants.FileSizeLimitBytes;
             });
