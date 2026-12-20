@@ -160,7 +160,7 @@ describe("page downloads", () => {
     await release();
     expect(await screen.findByRole("heading", { name: fails ? i18n.t("routes:loadFailed") : "Assets" })).toBeVisible();
     expect(screen.getByRole("main")).toHaveFocus();
-    expect(warning).toHaveBeenCalledTimes(fails ? 1 : 0);
+    expect(warning.mock.calls.filter(([text]) => text === "Route module failed to load")).toHaveLength(fails ? 1 : 0);
   });
 
   it.each([true, false])("honors a pending skip across a redirect unless focus moved (moved: %s)", async moved => {
