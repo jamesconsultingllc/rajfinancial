@@ -1,0 +1,294 @@
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using Anonymize.Engine;
+using Anonymize.Engine.Core.Configuration;
+using Anonymize.Engine.Core.Entities.Variants;
+using Microsoft.Extensions.AI;
+using RajFinancial.Api.Services.Ai.Citation;
+
+namespace AskTokenization;
+
+public sealed class RefusalException : Exception;
+internal sealed record Fields(string Account, decimal Amount, DateOnly Date, string Label);
+internal sealed record Scope(string Caller, string Household, string Entity);
+internal sealed record Protection(string[] Literals, string[] Accounts);
+internal sealed record Turn(Scope Scope, string Question, string Answer, Protection? Protected);
+
+// One request, one static tool schema, at most one call. Not registered in the API.
+internal sealed class Boundary : DelegatingChatClient
+{
+    internal static readonly PostalAddress Address = new(null, null, null, "New York", null, null, "US");
+    internal static readonly PersonName Name = new("Zinnia", null, "Marlow", null);
+    private readonly IAnonymizeTextEngine engine = AnonymizeEngine.CreateTextEngine();
+    private readonly AnonymizationSession session;
+    private readonly HashSet<string> issued = [];
+    private readonly HashSet<string> allowed = [];
+    private readonly HashSet<string> protectedValues = [];
+    private readonly AIFunction lookup;
+    private readonly bool jsonContract;
+    private EntityProfile profile = EntityProfile.Empty with
+    {
+        People = [new("owner", Name, null, null, null, [Address], [], [], []),
+            new("contact", new("Zoë", null, null, null), null, null, null, [], [], [], [])],
+        Businesses = [new("company", "Business", null, [], [], [], [])],
+        Accounts = [new("primary", "87651881", null), new("dated", "68192026", null)]
+    };
+    private (string Id, string Text, string Argument, string RestoredText, string RestoredArgument)? replay;
+    public Fields? Context { get; set; }
+    public IReadOnlySet<string> Emissions => issued;
+    public string? ToolCity { get; private set; }
+    public bool SawAdapterRawCall { get; private set; }
+    public ChatOptions Options => new() { Tools = [lookup], Instructions = "Check Business" };
+
+    public Boundary(IChatClient inner, bool jsonContract = true) : base(inner)
+    {
+        this.jsonContract = jsonContract;
+        session = new(new EngineConfig([], profile), ReplacementStyle.Token);
+        protectedValues.UnionWith(profile.Businesses.Select(b => b.Name));
+        protectedValues.UnionWith(profile.People.SelectMany(p => NameVariants.Generate(p.Name))
+            .Concat(profile.People.SelectMany(p => p.Addresses).SelectMany(AddressVariants.Generate))
+            .Concat(profile.Accounts.SelectMany(a => AccountVariants.Generate(a.Number))).Select(v => v.Text));
+        protectedValues.Add(Address.City!);
+        lookup = AIFunctionFactory.Create((string city) =>
+        {
+            ToolCity = city;
+            return new Fields("98765432", 10, new DateOnly(2025, 1, 1), "Zinnia Marlow");
+        }, "lookup");
+    }
+
+    private static string Fold(string value) =>
+        Regex.Replace(value.Normalize(NormalizationForm.FormKC).ToUpperInvariant(), @"\s+", " ");
+
+    internal ChatMessage[] History(Scope verified, Turn turn, bool stillAuthorized)
+    {
+        if (!stillAuthorized || verified != turn.Scope || turn.Protected is null) return [];
+        protectedValues.UnionWith(turn.Protected.Literals);
+        foreach (var account in turn.Protected.Accounts) ProtectAccount(account);
+        return [new(ChatRole.User, turn.Question), new(ChatRole.Assistant, turn.Answer)];
+    }
+
+    internal static bool ContainsProtected(string text, IEnumerable<string> values)
+    {
+        var folded = Fold(text);
+        return values.Any(v => folded.Contains(Fold(v), StringComparison.Ordinal));
+    }
+
+    private void Scan(string text)
+    {
+        foreach (var token in issued)
+        {
+            if (!text.Contains(token, StringComparison.Ordinal)) continue;
+            text = text.Replace(token, "\0", StringComparison.Ordinal);
+        }
+        if (Regex.IsMatch(text, @"\p{Cf}") || ContainsProtected(text, protectedValues)) throw new RefusalException();
+    }
+
+    private void ScanJson(JsonElement value)
+    {
+        switch (value.ValueKind)
+        {
+            case JsonValueKind.Object:
+                foreach (var field in value.EnumerateObject())
+                {
+                    Scan(field.Name);
+                    ScanJson(field.Value);
+                }
+                break;
+            case JsonValueKind.Array:
+                foreach (var child in value.EnumerateArray()) ScanJson(child);
+                break;
+            default:
+                Scan(value.ToString());
+                break;
+        }
+    }
+
+    private async Task<string> Tokenize(string text, CancellationToken ct)
+    {
+        if (Regex.IsMatch(text, @"\p{Cf}")) throw new RefusalException();
+        foreach (var account in profile.Accounts)
+        {
+            var remainder = Fold(text.Replace(account.Number, "", StringComparison.Ordinal));
+            if (remainder.Contains(account.Number[^4..], StringComparison.Ordinal))
+                throw new RefusalException();
+        }
+        var result = await engine.AnonymizeTextAsync(session, text, ct);
+        issued.UnionWith(result.TokensEmitted);
+        allowed.UnionWith(result.TokensEmitted);
+        foreach (var token in result.TokensEmitted)
+            protectedValues.Add(engine.RehydrateText(session, token, issued).Text);
+        return result.Text;
+    }
+
+    private void ProtectAccount(string number)
+    {
+        if (profile.Accounts.Any(a => a.Number == number)) return;
+        if (!Regex.IsMatch(number, @"\A[0-9]{8}\z")) throw new RefusalException();
+        profile = profile with { Accounts = [..profile.Accounts, new($"fixture-{profile.Accounts.Count}", number, null)] };
+        protectedValues.UnionWith(AccountVariants.Generate(number).Select(v => v.Text));
+        session.ApplyProfile(new EngineConfig([], profile));
+    }
+
+    private async Task<JsonElement> Project(Fields fields, CancellationToken ct)
+    {
+        ProtectAccount(fields.Account);
+        return JsonSerializer.SerializeToElement(new
+        {
+            account = await Tokenize(fields.Account, ct), fields.Amount, fields.Date,
+            category = "Cash", label = await Tokenize(fields.Label, ct)
+        });
+    }
+
+    public override async Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages,
+        ChatOptions? options = null, CancellationToken cancellationToken = default)
+    {
+        if (!jsonContract || options is { ConversationId: not null } or { RawRepresentationFactory: not null }
+            or { AdditionalProperties.Count: > 0 } || options?.Tools is { } tools && !tools.SequenceEqual([lookup]))
+            throw new RefusalException();
+
+        allowed.Clear();
+        var copy = new List<ChatMessage>();
+        var sawCall = false;
+        var sawResult = false;
+        JsonElement? context = Context is null ? null : await Project(Context, cancellationToken);
+        if (context.HasValue) copy.Add(new(ChatRole.User, context.Value.GetRawText()));
+        foreach (var message in messages)
+        {
+            if (sawResult) throw new RefusalException();
+            if (!sawCall && message.Contents.All(c => c is TextContent))
+            {
+                if (message.Role == ChatRole.System) copy.Add(new(ChatRole.System, message.Text));
+                else if (message.Role == ChatRole.User || message.Role == ChatRole.Assistant)
+                    copy.Add(new(message.Role, await Tokenize(message.Text, cancellationToken)));
+                else throw new RefusalException();
+            }
+            else if (sawCall && message.Role == ChatRole.Tool && message.Contents is [FunctionResultContent result] &&
+                replay is { } prior && result.CallId == prior.Id
+                && result.Result is JsonElement data && data.Deserialize<Fields>(JsonSerializerOptions.Web) is { } fields)
+            {
+                sawResult = true;
+                copy.Add(new(ChatRole.Tool, [new FunctionResultContent(result.CallId, await Project(fields, cancellationToken))]));
+            }
+            else if (!sawCall && message.Role == ChatRole.Assistant && replay is { } saved &&
+                message.Contents is [TextContent, FunctionCallContent call] && call.CallId == saved.Id &&
+                message.Text == saved.RestoredText && Argument(call) == saved.RestoredArgument)
+            {
+                sawCall = true;
+                // Only the exact, previously authorized city argument is replayable by this fixture.
+                allowed.Add(saved.Argument);
+                copy.Add(Assistant(saved.Text, saved.Id, saved.Argument));
+            }
+            else throw new RefusalException();
+        }
+        if (replay is not null && !sawResult) throw new RefusalException();
+        var safe = new ChatOptions
+        {
+            Tools = options?.Tools, ModelId = "offline",
+            Instructions = options?.Instructions is null ? null : await Tokenize(options.Instructions, cancellationToken)
+        };
+        Scan(safe.Instructions ?? "");
+        Scan(safe.ModelId);
+        if (context.HasValue) ScanJson(context.Value);
+        if (safe.Tools is not null)
+        {
+            Scan(lookup.Name);
+            Scan(lookup.Description);
+            ScanJson(lookup.JsonSchema);
+        }
+        foreach (var item in copy)
+        {
+            Scan(item.Role.Value);
+            Scan(item.Text);
+            foreach (var part in item.Contents)
+            {
+                if (part is FunctionCallContent call)
+                {
+                    Scan(call.CallId);
+                    Scan(call.Name);
+                    Scan("city");
+                    Scan(Argument(call));
+                }
+                if (part is FunctionResultContent { Result: JsonElement projected }) ScanJson(projected);
+            }
+        }
+        var response = await base.GetResponseAsync(copy, safe, cancellationToken);
+        if (response.Messages is not [var reply] || reply.Role != ChatRole.Assistant) throw new RefusalException();
+        if (reply.Contents.OfType<FunctionCallContent>().SingleOrDefault() is { } invocation)
+        {
+            SawAdapterRawCall = invocation.RawRepresentation is not null;
+            var argument = Argument(invocation);
+            var original = engine.RehydrateText(session, argument, allowed);
+            if (original.UnrestoredOccurrences.Count != 0 || !allowed.Contains(argument) || replay is not null)
+                throw new RefusalException();
+            var text = engine.RehydrateText(session, reply.Text, allowed).Text;
+            replay = (invocation.CallId, reply.Text, argument, text, original.Text);
+            return new(Assistant(text, invocation.CallId, original.Text));
+        }
+        replay = null;
+        return new(new ChatMessage(ChatRole.Assistant, RestoreFinal(reply)));
+    }
+
+    private static ChatMessage Assistant(string text, string id, string city) =>
+        new(ChatRole.Assistant, [new TextContent(text), new FunctionCallContent(id, "lookup",
+            new Dictionary<string, object?> { ["city"] = city })]);
+
+    private static string Argument(FunctionCallContent call)
+    {
+        if (call.Exception is not null || call.Name != "lookup" || call.Arguments is not { Count: 1 } args ||
+            !args.TryGetValue("city", out var value)) throw new RefusalException();
+        return value switch
+        {
+            string s => s,
+            JsonElement { ValueKind: JsonValueKind.String } element => element.GetString()!,
+            _ => throw new RefusalException()
+        };
+    }
+
+    internal string RestoreFinal(ChatMessage reply)
+    {
+        if (reply.Role != ChatRole.Assistant || reply.Contents.Any(c => c is not TextContent))
+            throw new RefusalException();
+        return RestoreJson(reply.Text);
+    }
+
+    internal string RestoreJson(string text)
+    {
+        var payload = CitationResponseParser.StripCodeFence(text);
+        if (!CitationResponseParser.ParseAndValidateShape(payload, out var parsed).IsValid || parsed is null)
+            return text;
+        if (parsed.Citations.Any(c => c is null || c.SourceLabel is null || c.SourceId is null))
+            throw new RefusalException();
+        string Restore(string value) => engine.RehydrateText(session, value, allowed).Text;
+        return JsonSerializer.Serialize(parsed with
+        {
+            Answer = Restore(parsed.Answer), Question = Restore(parsed.Question),
+            Citations = parsed.Citations.Select(c => c with
+            {
+                SourceLabel = Restore(c.SourceLabel), SourceId = Restore(c.SourceId),
+                CurrencyCode = c.CurrencyCode is null ? null : Restore(c.CurrencyCode),
+                Unit = c.Unit is null ? null : Restore(c.Unit)
+            }).ToArray()
+        }, JsonSerializerOptions.Web);
+    }
+
+    public override IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
+        IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default) =>
+        throw new RefusalException();
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            session.Dispose();
+            issued.Clear();
+            allowed.Clear();
+            protectedValues.Clear();
+            replay = null;
+            Context = null;
+            ToolCity = null;
+            profile = EntityProfile.Empty;
+        }
+        base.Dispose(disposing);
+    }
+}
