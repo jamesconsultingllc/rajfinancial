@@ -64,6 +64,8 @@ interface ContactFormSheetProps {
   open: boolean;
   /** Callback to toggle open state. */
   onOpenChange: (open: boolean) => void;
+  /** Restore focus for an external trigger after the sheet closes. */
+  onCloseAutoFocus?: (event: Event) => void;
   /** Contact to edit — null/undefined for create. */
   contact?: ContactDto | null;
   /** Called with form values on submission. */
@@ -164,6 +166,7 @@ function getDefaults(contact?: ContactDto | null): Record<string, any> {
 export function ContactFormSheet({
   open,
   onOpenChange,
+  onCloseAutoFocus,
   contact,
   onSubmit,
   isPending,
@@ -276,6 +279,7 @@ export function ContactFormSheet({
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent
         side="right"
+        onCloseAutoFocus={onCloseAutoFocus}
         className="w-full sm:max-w-lg overflow-y-auto"
       >
         <SheetHeader>
