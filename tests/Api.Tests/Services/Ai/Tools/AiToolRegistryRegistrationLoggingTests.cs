@@ -27,7 +27,7 @@ namespace RajFinancial.Api.Tests.Services.Ai.Tools;
 /// is an alias for <see cref="AiToolTelemetry.Meter"/> and parallel MeterListener
 /// subscriptions would observe each other's measurements.
 /// </summary>
-[Collection("AiToolTelemetry")]
+[Collection(AiTestCollections.ToolTelemetry)]
 public class AiToolRegistryRegistrationLoggingTests
 {
     private const string CounterName = "ai.safety.registration_violation.count";
