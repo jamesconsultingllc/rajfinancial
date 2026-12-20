@@ -55,10 +55,13 @@ function navigate(path: string) {
   });
 }
 
-function holdDownload() {
+function holdDownload(fail = false) {
   let release!: () => void;
   const pending = new Promise<void>(resolve => { release = resolve; });
-  onImport = () => pending;
+  onImport = async () => {
+    await pending;
+    if (fail) throw new Error("Synthetic download failure");
+  };
   return () => act(async () => { release(); });
 }
 
@@ -146,6 +149,18 @@ describe("page downloads", () => {
     expect(await screen.findByRole("heading", { name })).toBeVisible();
     expect(screen.getByRole(target)).toHaveFocus();
     expect(screen.queryByText(i18n.t("routes:loading"))).not.toBeInTheDocument();
+  });
+
+  it.each([false, true])("keeps focus when the page settles while the skip link is focused (fails: %s)", async fails => {
+    const release = holdDownload(fails);
+    const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+    openRoute("/assets", "Client");
+    await userEvent.setup().tab();
+    expect(screen.getByRole("link", { name: i18n.t("routes:skip") })).toHaveFocus();
+    await release();
+    expect(await screen.findByRole("heading", { name: fails ? i18n.t("routes:loadFailed") : "Assets" })).toBeVisible();
+    expect(screen.getByRole("main")).toHaveFocus();
+    expect(warning).toHaveBeenCalledTimes(fails ? 1 : 0);
   });
 
   it.each([true, false])("honors a pending skip across a redirect unless focus moved (moved: %s)", async moved => {

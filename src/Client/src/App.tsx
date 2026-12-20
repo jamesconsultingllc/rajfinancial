@@ -37,13 +37,17 @@ function continueSkip(parent: HTMLElement) {
 
 function RouteFallback({ children, loading }: PropsWithChildren<{ loading?: boolean }>) {
   const { t } = useTranslation("routes");
+  const skip = useRef<HTMLAnchorElement>(null);
   const main = useRef<HTMLElement>(null);
   const mainId = useId();
 
   useLayoutEffect(() => {
+    const link = skip.current;
     const pending = main.current;
     return () => {
-      if (loading && pending?.parentElement && document.activeElement === pending) {
+      // Replacing a focused skip link or main must not drop keyboard focus to the document.
+      const focused = document.activeElement;
+      if (loading && pending?.parentElement && (focused === pending || focused === link)) {
         continueSkip(pending.parentElement);
       }
     };
@@ -52,6 +56,7 @@ function RouteFallback({ children, loading }: PropsWithChildren<{ loading?: bool
   return (
     <>
       <a
+        ref={skip}
         href={`#${mainId}`}
         className="sr-only bg-background text-foreground underline focus:not-sr-only focus:fixed focus:start-2 focus:top-2 focus:p-3"
         onClick={event => {
