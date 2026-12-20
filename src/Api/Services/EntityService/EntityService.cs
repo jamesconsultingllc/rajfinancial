@@ -6,6 +6,7 @@ using RajFinancial.Api.Middleware.Exception;
 using RajFinancial.Api.Observability;
 using RajFinancial.Api.Services.Authorization;
 using RajFinancial.Api.Services.Contacts;
+using RajFinancial.Api.Validators.Entities;
 using RajFinancial.Shared.Contracts.Entities;
 using RajFinancial.Shared.Entities;
 using RajFinancial.Shared.Entities.Access;
@@ -269,6 +270,9 @@ public partial class EntityService(
                 throw new BusinessRuleException(
                     EntityErrorCodes.PersonalNameImmutable,
                     "Personal entity name cannot be changed.");
+
+            if (entity.Type == EntityType.Trust && request.Trust is not null)
+                TrustMetadataValidator.Instance.ValidateUpdate(request.Trust);
 
             entity.Name = request.Name;
             if (request.IsActive.HasValue)
