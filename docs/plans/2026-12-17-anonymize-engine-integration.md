@@ -29,7 +29,7 @@ What changes from the v2.1 (Avalonia) design:
 
 | Surface | What is redacted | Where | ADO |
 |---|---|---|---|
-| A. Statement uploads | Statement content (PDF, CSV, XLSX and the other supported types) for the values the redaction profile covers | On the server, before anything is stored | AB#1124 |
+| A. Statement uploads | Statement content for the values the redaction profile covers. Only explicitly verified formats, not the engine's entire format list (section 5.1). | On the server, before anything is stored | AB#1124 |
 | B. AI Ask prompts | The user's question, values resolved from the `AskContext`, and tool results | On the server, before the model provider; tokens restored in the reply | AB#1125 |
 | C. AI Ask attachments | PDF and image attachments to `POST /api/ai/ask/multimodal` | On the server. PDFs can be redacted; images cannot (section 6.3) | AB#1125 |
 
@@ -39,6 +39,7 @@ Out of scope:
 
 - Masking database rows for development or test data. The engine works on documents and text, not on database tables.
 - Share-with-advisor exports.
+- Sending stored statements to a model for parsing (AB#528). Even a redacted copy needs a separate provider disclosure review under section 6.1.
 - Mobile receipt images (Plan R phase R5b). The engine cannot redact a standalone image (section 6.3), so receipts belong to Plan R section 9, question 4 (receipt data-handling policy).
 
 ## 3. What the engine provides today
@@ -97,6 +98,8 @@ AB#1126 proves the choice and records:
 
 ### 5.1 Flow
 
+AB#1126 verifies the upload allow-list before enabling any format. Start with PDF, CSV and XLSX candidates only. Require bounded processing, including expansion and embedded content, and fail closed on unscanned content. Test that a mismatched signature (for example a PDF named as CSV), an unsupported archive and oversized output all save nothing. Email and general archive uploads are out of scope.
+
 1. The client (web now, mobile later) uploads a statement to a new API endpoint over TLS with the user's Entra token. Client-side checks are a usability aid, not the control.
 2. The API enforces `[RequireRole]`, scopes the request to the caller's object ID, applies rate limiting, and validates the extension allow-list, a size cap, and the file signature for formats that have one. A CSV without a byte-order mark has no signature, so the engine validates its decoding and structure; a test uploads a valid one. The cap must fit both the upload route (including multipart overhead) and the engine's request limit (including the profile and multipart overhead). The route is exempt from request body capture (section 4).
 3. The API names the file with a random identifier plus the original extension. The engine picks the format from the extension. The original file name is never sent to the engine, stored or logged, because the engine does not discover values that appear only in a file name.
@@ -111,7 +114,7 @@ During processing the original exists in the API's memory as it streams through,
 
 Spool requirements:
 
-- The spool must be memory-backed, so neither a deleted nor a leftover original ever reaches a disk. That is the engine's own guidance (`tmpfs` or an `emptyDir`).
+- Our default requires a memory-backed spool. The engine's `emptyDir` suggestion alone does not guarantee that.
 - Container Apps documents no memory-backed volume. Its container file system and its `EmptyDir` volumes are ephemeral storage on the replica's host, and an `EmptyDir` volume survives a container restart ([Microsoft Learn: storage mounts](https://learn.microsoft.com/azure/container-apps/storage-mounts)). AB#1126 checks the actual mount. If it is not memory-backed, choose between a host that offers one (for example AKS with an `emptyDir` volume of `medium: Memory`) and an owner-approved exception for ephemeral disk, recorded with its residual risk. The default is the memory-backed host.
 - Verify that engine logs preserve EventId 2706 and alert on it within the engine resource, not across unrelated services. The remediation must destroy the storage that holds the leftover files: replace the replica, because restarting a container does not clear an `EmptyDir` volume. Ask the engine owner to make a leftover spool fail the request or the readiness probe.
 - A crash leaves files behind with no alert. The engine deletes the spool in a `finally` block, which does not run when the process is killed, and no EventId 2706 is logged. Both a Container Apps `EmptyDir` volume and a Kubernetes memory-backed `emptyDir` survive a container restart. Our image's entrypoint must empty the dedicated spool before starting the host and refuse startup if it cannot verify an empty directory. Test both cleanup failure and a restart after killing the container during an upload.
@@ -178,13 +181,13 @@ Our subscription does not guarantee local processing or zero retention. The `Glo
   - an issued token that contains a protected value's text (it passes).
 
   The copy is rebuilt from these fields only. Raw representations and content-level additional properties on incoming messages are dropped, not forwarded: the OpenAI adapter sends a message's raw representation in place of its fields, and it attaches one to every function call it returns, which function invocation then replays. Any other content type, a non-empty `ChatOptions.AdditionalProperties`, a `ChatOptions.RawRepresentationFactory`, or a `ConversationId` (history held by the provider) makes the call fail closed. Tests assert what the provider receives on both calls of a tool loop, with adapter-populated raw representations on the replayed messages, and that the tool runs with the original arguments.
-- Replies are restored with `RehydrateText`, using as the allow-list the union of tokens emitted for the copy actually sent in that call. The restored reply is rebuilt from the same approved fields, without raw representations. Each part is restored on its own:
-  - function calls in the reply: restore inside the decoded argument values, then validate them against the tool's schema. Reject the call before invocation if any token is unresolved, altered or not allow-listed, even in a valid string argument. Test that the tool is never called in these cases;
+- Require an explicit per-request reply contract (JSON for AI Ask); test that a missing contract fails before any provider call. Restore with `RehydrateText` using only tokens emitted for the copy sent in that call. Rebuild the reply without raw representations. Join `TextContent` parts in order within each assistant message before parsing or restoring, never across messages. Test JSON with a token split between parts.
+  - function calls in the reply: reject argument parse errors (`FunctionCallContent.Exception`) before rebuilding calls, even for a tool with all optional parameters. Restore inside decoded argument values, then validate them against the tool's schema. Reject the call before invocation if any token is unresolved, altered or not allow-listed, even in a valid string argument. Test that the tool is never called in these cases;
   - final text, when the per-request AI context marks the reply contract as JSON (AI Ask asks for JSON in its prompt and sends no `ResponseFormat`, so `ResponseFormat` alone cannot select this): strip a code fence with `CitationResponseParser.StripCodeFence`, the parser the citation validator uses, then parse, restore inside decoded string values and serialize again. Substituting into raw JSON text breaks the reply if an original contains a quote, backslash or newline;
   - final text that does not parse: return it unrestored, without throwing. The citation validator then rejects it as malformed. Its bounded retry runs only when the request is eligible today (a retry budget above zero, no tools, and a retry-eligible output mode); otherwise the request fails. The corrective prompt carries only the failure kind, never the response text;
   - a reply that contains function calls is not final: its text is restored as plain text, and a turn with only function calls has no final text to parse.
 
-  With tools, the response that reaches the citation validator and `AiAskService` holds every assistant message of the loop, and `ChatResponse.Text` joins their text, so prose sent with a function call breaks the JSON parse of an otherwise valid answer. Restoration, citation validation and AI Ask deserialization must all read the same terminal assistant message, chosen the same way. This change ships with AB#1138, before AB#648 registers tools.
+  With tools, `ChatResponse.Text` joins text across messages, so prose sent with a function call can break the JSON parse of an otherwise valid answer. Restoration of the final answer, citation validation and AI Ask deserialization must all use the last assistant message. If the loop ends without one or with calls still pending, fail with a stable code rather than parsing intermediate prose. AB#1138 tests both cases before AB#648 registers tools.
 
   Numeric citation checks do not prove that a cited source supports a claim. AB#1128 evaluates answers against authorized fictional source data, including two swapped account names with unchanged amounts and citations. Count that as a grounding failure even if numeric validation passes.
 
@@ -197,7 +200,7 @@ Our subscription does not guarantee local processing or zero retention. The `Glo
 - Surface A's labeled-form rule is for documents. For AI Ask, include the known last four in the protected set even when the engine cannot accept a partial identifier in its profile. AB#1128 must prove how to declare it safely. Until then omit it from the engine profile and refuse matches in the copy. Refuse ambiguous numeric replacements in free text rather than silently changing a year or amount; measure these collisions in AB#1128 and test them in AB#1138.
 - If threads carry history across requests, tokenize the authorized original history again in each request's new session. Tokens from an earlier request cannot be restored in a later one, because a new session gets a fresh token namespace. The protected-value scan covers history too. Keeping sessions across requests would need encrypted session persistence and its own design.
 - The model can drop, alter or reorder a token. Restore only exact allow-listed tokens; leave unknown placeholders in display text, never in executable arguments.
-- The citation validator rejects streaming responses unless a caller bypasses validation, so split-token restoration across chunks is not needed yet. If streaming is enabled later, buffer until a token is complete.
+- Override `GetStreamingResponseAsync` in the tokenizer itself. Reject streaming with a stable code before invoking the inner client, even if citation validation is bypassed. AB#1138 tests that the fake provider receives no call. Streaming needs its own redaction, restoration and validation design before it can be enabled.
 - `AiAskLimits.MaxQuestionLength` (2,000 characters) applies to the user's input before tokenization, so tokens do not push a question over it.
 - Fail closed: if tokenization fails (any engine error), the request fails with a stable error code and nothing is sent.
 - `Anonymize.Extensions.AI` could replace our middleware if it is published, but in v1 it rejects tools and non-text content by default, so it does not fit tool calling as it is.
