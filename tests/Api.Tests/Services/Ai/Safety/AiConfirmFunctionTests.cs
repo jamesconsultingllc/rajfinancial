@@ -32,7 +32,7 @@ namespace RajFinancial.Api.Tests.Services.Ai.Safety;
 /// is fail-loud on null.
 /// </para>
 /// </remarks>
-[Collection("AiToolTelemetry")]
+[Collection(AiTestCollections.ToolTelemetry)]
 public class AiConfirmFunctionTests
 {
     private const string CallerSubjectHash = "test-caller-hash-32-chars-1234567";

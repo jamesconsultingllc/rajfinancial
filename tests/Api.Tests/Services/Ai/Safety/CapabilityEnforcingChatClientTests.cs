@@ -31,7 +31,7 @@ namespace RajFinancial.Api.Tests.Services.Ai.Safety;
 ///   11. Ctor guard [Theory] for null/empty/whitespace configuredDefaultModel
 ///   12. DI smoke test through AddRajFinancialAi(...)
 /// </summary>
-[Collection("AiToolTelemetry")]
+[Collection(AiTestCollections.ToolTelemetry)]
 public class CapabilityEnforcingChatClientTests
 {
     // ---- Test doubles ----

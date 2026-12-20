@@ -21,7 +21,7 @@ namespace RajFinancial.Api.Tests.Services.Ai.Safety.Synthetic;
 /// row persists → model returns to Confirm tool → AiConfirmFunction claims
 /// the row → either invokes the inner write or rejects.
 /// </remarks>
-[Collection("AiToolTelemetry")]
+[Collection(AiTestCollections.ToolTelemetry)]
 public class ConfirmExecutorEndToEndTests
 {
     private const string CallerHash = "synthetic-caller-hash-32-chars-12345";
