@@ -488,7 +488,9 @@ public partial class EntityService(
         if (!ownershipPercent.HasValue)
             return;
 
-        if (ownershipPercent < 0 || ownershipPercent > 100)
+        if (!double.IsFinite(ownershipPercent.Value)
+            || ownershipPercent < 0
+            || ownershipPercent > 100)
             throw new BusinessRuleException(
                 EntityErrorCodes.RoleOwnershipOutOfRange,
                 "Ownership percent must be between 0 and 100.");
@@ -516,7 +518,9 @@ public partial class EntityService(
         if (!beneficialInterestPercent.HasValue)
             return;
 
-        if (beneficialInterestPercent < 0 || beneficialInterestPercent > 100)
+        if (!double.IsFinite(beneficialInterestPercent.Value)
+            || beneficialInterestPercent < 0
+            || beneficialInterestPercent > 100)
             throw new BusinessRuleException(
                 EntityErrorCodes.RoleBeneficialInterestOutOfRange,
                 "Beneficial interest percent must be between 0 and 100.");
