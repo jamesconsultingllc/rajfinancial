@@ -49,6 +49,14 @@ namespace RajFinancial.Api.Tests.Functions.Assets;
 public class AssetMemoryPackValidationPipelineTests
 {
     private const string BODY_REQUIRED_MESSAGE = "Request body is required";
+
+    // The client-facing messages of the Asset create/update validator rules these fixtures break.
+    // Pinned here so a generic validator message fails the test instead of being echoed back.
+    private const string NAME_REQUIRED_MESSAGE = "Asset name is required";
+    private const string INVALID_TYPE_MESSAGE = "Invalid asset type";
+    private const string NEGATIVE_CURRENT_VALUE_MESSAGE = "Current value must be greater than or equal to zero";
+    private const string USEFUL_LIFE_REQUIRED_MESSAGE = "Useful life is required when a depreciation method is specified";
+
     private const string SYNTHETIC_VIN = "SYNTHETIC00000483";
     private const string SYNTHETIC_LICENSE_PLATE = "SYN-483";
     private const string CREATE_ACCOUNT_NUMBER = "SYN-0483";
@@ -81,8 +89,27 @@ public class AssetMemoryPackValidationPipelineTests
     private static readonly DateTime UpdateValuationDate = new(2026, 6, 30, 0, 0, 0, DateTimeKind.Utc);
     private static readonly DateTime SyntheticCreatedAt = new(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
 
-    private static readonly string[] NameAndCurrentValueFields =
-        [nameof(CreateAssetRequest.Name), nameof(CreateAssetRequest.CurrentValue)];
+    // Expected field errors, keyed by property name. Create and update requests share these property names.
+    private static readonly IReadOnlyDictionary<string, string[]> NameAndCurrentValueErrors = new Dictionary<string, string[]>
+    {
+        [nameof(CreateAssetRequest.Name)] = [NAME_REQUIRED_MESSAGE],
+        [nameof(CreateAssetRequest.CurrentValue)] = [NEGATIVE_CURRENT_VALUE_MESSAGE]
+    };
+
+    private static readonly IReadOnlyDictionary<string, string[]> UsefulLifeRequiredErrors = new Dictionary<string, string[]>
+    {
+        [nameof(CreateAssetRequest.UsefulLifeMonths)] = [USEFUL_LIFE_REQUIRED_MESSAGE]
+    };
+
+    private static readonly IReadOnlyDictionary<string, string[]> InvalidTypeErrors = new Dictionary<string, string[]>
+    {
+        [nameof(CreateAssetRequest.Type)] = [INVALID_TYPE_MESSAGE]
+    };
+
+    private static readonly IReadOnlyDictionary<string, string[]> NegativeCurrentValueErrors = new Dictionary<string, string[]>
+    {
+        [nameof(CreateAssetRequest.CurrentValue)] = [NEGATIVE_CURRENT_VALUE_MESSAGE]
+    };
 
     private static readonly JsonSerializerOptions WireJsonOptions = new()
     {
@@ -104,36 +131,36 @@ public class AssetMemoryPackValidationPipelineTests
     };
 
     // Single-rule cases sent as MemoryPack. NaN cannot be expressed in JSON, so only a binary body can carry that one.
-    public static TheoryData<CreateAssetRequest, string[]> InvalidMemoryPackCreateRequests => new()
+    public static TheoryData<CreateAssetRequest, IReadOnlyDictionary<string, string[]>> InvalidMemoryPackCreateRequests => new()
     {
         {
             new CreateAssetRequest { Name = MISSING_USEFUL_LIFE_ASSET_NAME, Type = AssetType.Vehicle, CurrentValue = VALID_CURRENT_VALUE, DepreciationMethod = DepreciationMethod.StraightLine },
-            [nameof(CreateAssetRequest.UsefulLifeMonths)]
+            UsefulLifeRequiredErrors
         },
         {
             new CreateAssetRequest { Name = UNDEFINED_TYPE_ASSET_NAME, Type = (AssetType)UNDEFINED_ASSET_TYPE_VALUE, CurrentValue = VALID_CURRENT_VALUE },
-            [nameof(CreateAssetRequest.Type)]
+            InvalidTypeErrors
         },
         {
             new CreateAssetRequest { Name = NAN_VALUE_ASSET_NAME, Type = AssetType.BankAccount, CurrentValue = double.NaN },
-            [nameof(CreateAssetRequest.CurrentValue)]
+            NegativeCurrentValueErrors
         }
     };
 
     // UpdateAssetRequestValidator is a separate class with the same rules, so it gets the same cases.
-    public static TheoryData<UpdateAssetRequest, string[]> InvalidMemoryPackUpdateRequests => new()
+    public static TheoryData<UpdateAssetRequest, IReadOnlyDictionary<string, string[]>> InvalidMemoryPackUpdateRequests => new()
     {
         {
             new UpdateAssetRequest { Name = MISSING_USEFUL_LIFE_ASSET_NAME, Type = AssetType.Vehicle, CurrentValue = VALID_CURRENT_VALUE, DepreciationMethod = DepreciationMethod.StraightLine },
-            [nameof(UpdateAssetRequest.UsefulLifeMonths)]
+            UsefulLifeRequiredErrors
         },
         {
             new UpdateAssetRequest { Name = UNDEFINED_TYPE_ASSET_NAME, Type = (AssetType)UNDEFINED_ASSET_TYPE_VALUE, CurrentValue = VALID_CURRENT_VALUE },
-            [nameof(UpdateAssetRequest.Type)]
+            InvalidTypeErrors
         },
         {
             new UpdateAssetRequest { Name = NAN_VALUE_ASSET_NAME, Type = AssetType.BankAccount, CurrentValue = double.NaN },
-            [nameof(UpdateAssetRequest.CurrentValue)]
+            NegativeCurrentValueErrors
         }
     };
 
@@ -166,6 +193,8 @@ public class AssetMemoryPackValidationPipelineTests
 
         var validated = AssertRegisteredValidatorAccepted(original);
         received.Should().BeSameAs(validated, "the service must get the instance the validator approved");
+        assetService.Verify(s => s.CreateAssetAsync(TestUserId, It.IsAny<CreateAssetRequest>()), Times.Once);
+        assetService.VerifyNoOtherCalls();
         received!.Metadata.Should().BeOfType<VehicleMetadata>().Which.Should().Be(original.Metadata);
         AssertUtcDates(received.PurchaseDate, received.InServiceDate, received.LastValuationDate);
         context.Items.Should().NotContainKey(FunctionContextKeys.RequestBody,
@@ -183,14 +212,14 @@ public class AssetMemoryPackValidationPipelineTests
         var act = () => RunPipelineAsync(context, (sut, ctx) => sut.CreateAsset(request, ctx));
 
         var rejection = await act.Should().ThrowAsync<ValidationException>();
-        AssertRejectedByRegisteredValidator(rejection.Which, invalid, NameAndCurrentValueFields);
+        AssertRejectedByRegisteredValidator(rejection.Which, invalid, NameAndCurrentValueErrors);
         assetService.Verify(s => s.CreateAssetAsync(It.IsAny<Guid>(), It.IsAny<CreateAssetRequest>()), Times.Never);
     }
 
     [Theory]
     [MemberData(nameof(InvalidMemoryPackCreateRequests))]
     public async Task CreateAsset_MemoryPack_body_breaking_a_rule_reports_only_that_field(
-        CreateAssetRequest invalid, string[] expectedFields)
+        CreateAssetRequest invalid, IReadOnlyDictionary<string, string[]> expectedErrors)
     {
         var (context, request) = CreatePipelineContext(
             MemoryPackSerializer.Serialize(invalid), SerializationFactory.MemoryPackContentType);
@@ -198,7 +227,7 @@ public class AssetMemoryPackValidationPipelineTests
         var act = () => RunPipelineAsync(context, (sut, ctx) => sut.CreateAsset(request, ctx));
 
         var rejection = await act.Should().ThrowAsync<ValidationException>();
-        AssertRejectedByRegisteredValidator(rejection.Which, invalid, expectedFields);
+        AssertRejectedByRegisteredValidator(rejection.Which, invalid, expectedErrors);
         assetService.Verify(s => s.CreateAssetAsync(It.IsAny<Guid>(), It.IsAny<CreateAssetRequest>()), Times.Never);
     }
 
@@ -237,6 +266,8 @@ public class AssetMemoryPackValidationPipelineTests
 
         var validated = AssertRegisteredValidatorAccepted(original);
         received.Should().BeSameAs(validated, "the service must get the instance the validator approved");
+        assetService.Verify(s => s.UpdateAssetAsync(TestUserId, TestAssetId, It.IsAny<UpdateAssetRequest>()), Times.Once);
+        assetService.VerifyNoOtherCalls();
         received!.Metadata.Should().BeOfType<VehicleMetadata>().Which.Should().Be(original.Metadata);
         AssertUtcDates(received.PurchaseDate, received.InServiceDate, received.LastValuationDate);
         context.Items.Should().NotContainKey(FunctionContextKeys.RequestBody);
@@ -253,7 +284,7 @@ public class AssetMemoryPackValidationPipelineTests
         var act = () => RunPipelineAsync(context, (sut, ctx) => sut.UpdateAsset(request, ctx, TestAssetId.ToString()));
 
         var rejection = await act.Should().ThrowAsync<ValidationException>();
-        AssertRejectedByRegisteredValidator(rejection.Which, invalid, NameAndCurrentValueFields);
+        AssertRejectedByRegisteredValidator(rejection.Which, invalid, NameAndCurrentValueErrors);
         assetService.Verify(
             s => s.UpdateAssetAsync(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<UpdateAssetRequest>()),
             Times.Never);
@@ -262,7 +293,7 @@ public class AssetMemoryPackValidationPipelineTests
     [Theory]
     [MemberData(nameof(InvalidMemoryPackUpdateRequests))]
     public async Task UpdateAsset_MemoryPack_body_breaking_a_rule_reports_only_that_field(
-        UpdateAssetRequest invalid, string[] expectedFields)
+        UpdateAssetRequest invalid, IReadOnlyDictionary<string, string[]> expectedErrors)
     {
         var (context, request) = CreatePipelineContext(
             MemoryPackSerializer.Serialize(invalid), SerializationFactory.MemoryPackContentType);
@@ -270,7 +301,7 @@ public class AssetMemoryPackValidationPipelineTests
         var act = () => RunPipelineAsync(context, (sut, ctx) => sut.UpdateAsset(request, ctx, TestAssetId.ToString()));
 
         var rejection = await act.Should().ThrowAsync<ValidationException>();
-        AssertRejectedByRegisteredValidator(rejection.Which, invalid, expectedFields);
+        AssertRejectedByRegisteredValidator(rejection.Which, invalid, expectedErrors);
         assetService.Verify(
             s => s.UpdateAssetAsync(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<UpdateAssetRequest>()),
             Times.Never);
@@ -310,28 +341,27 @@ public class AssetMemoryPackValidationPipelineTests
 
     /// <summary>
     ///     Asserts the pipeline ran the registered validator exactly once, on a request equal to
-    ///     <paramref name="request"/>, and rejected the request with exactly what that validator
-    ///     reported: the expected fields, each field's non-blank messages in order, and the first
-    ///     message as the exception message (never the generic missing-body message).
+    ///     <paramref name="request"/>, that the validator reported exactly <paramref name="expectedErrors"/>
+    ///     (field names and messages, in order), and that the rejection carries those same errors with the
+    ///     validator's first message as the exception message (never the generic missing-body message).
     /// </summary>
     private void AssertRejectedByRegisteredValidator<T>(
-        ValidationException rejection, T request, IReadOnlyCollection<string> expectedFields)
+        ValidationException rejection, T request, IReadOnlyDictionary<string, string[]> expectedErrors)
     {
         var recorded = validations.Should().ContainSingle("the registered validator must run exactly once").Subject;
         recorded.Request.Should().BeOfType<T>().Which.Should().Be(request);
         var reported = recorded.Result.Errors
             .GroupBy(error => error.PropertyName)
-            .ToDictionary(group => group.Key, group => group.Select(error => error.ErrorMessage).ToList());
-        reported.Keys.Should().BeEquivalentTo(expectedFields, "the fixture must break exactly the intended rules");
+            .ToDictionary(group => group.Key, group => group.Select(error => error.ErrorMessage).ToArray());
+        reported.Should().BeEquivalentTo(expectedErrors, options => options.WithStrictOrdering(),
+            "the fixture must break exactly the intended rules, each with its own message");
 
         rejection.Message.Should().Be(recorded.Result.Errors[0].ErrorMessage).And.NotBe(BODY_REQUIRED_MESSAGE);
         rejection.Errors.Should().NotBeNull();
-        rejection.Errors!.Keys.Should().BeEquivalentTo(expectedFields);
+        rejection.Errors!.Keys.Should().BeEquivalentTo(expectedErrors.Keys);
         foreach (var (field, messages) in rejection.Errors)
         {
-            messages.Should().BeAssignableTo<IEnumerable<string>>()
-                .Which.Should().Equal(reported[field])
-                .And.OnlyContain(message => !string.IsNullOrWhiteSpace(message), $"field '{field}' needs real messages");
+            messages.Should().BeAssignableTo<IEnumerable<string>>().Which.Should().Equal(expectedErrors[field]);
         }
     }
 
