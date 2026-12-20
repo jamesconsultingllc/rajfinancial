@@ -133,6 +133,9 @@ internal sealed class Boundary : DelegatingChatClient
 
     private async Task<JsonElement> Project(Fields fields, CancellationToken ct)
     {
+        // The fixture accepts plain memos only, not nested documents or escape sequences.
+        if (fields.Memo is { } memo && !Regex.IsMatch(memo, @"\A[\p{L}\p{M}\p{N}\s.,:;!?'-]{0,256}\z"))
+            throw new RefusalException();
         ProtectAccount(fields.Account);
         if (string.IsNullOrWhiteSpace(fields.Label)) throw new RefusalException();
         protectedValues.Add(fields.Label);

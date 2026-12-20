@@ -32,9 +32,9 @@ public sealed class BoundaryTests
         engine.RehydrateText(session, after.Text, after.TokensEmitted).Text.Should().Be(number);
     }
 
-    private static ChatMessage ToolResult(string label = "Zinnia Marlow")
+    private static ChatMessage ToolResult(string label = "Zinnia Marlow", string? memo = null)
     {
-        var fields = new Fields("98765432", 10, new DateOnly(2025, 1, 1), label);
+        var fields = new Fields("98765432", 10, new DateOnly(2025, 1, 1), label, memo);
         return new(ChatRole.Tool, [new FunctionResultContent("call_one", JsonSerializer.SerializeToElement(fields))]);
     }
 
@@ -73,7 +73,7 @@ public sealed class BoundaryTests
     {
         using var provider = new OfflineProvider();
         using var request = new Boundary(provider.Client);
-        request.Context = new("87651881", 345.67m, new DateOnly(2025, 4, 11), "Business");
+        request.Context = new("87651881", 345.67m, new DateOnly(2025, 4, 11), "Business", "Quarterly review");
         using var loop = new ChatClientBuilder(request).UseFunctionInvocation().Build();
         var question = new ChatMessage(ChatRole.User,
             [new TextContent("I live in New York. Check 8765"), new TextContent("1881")])
@@ -100,6 +100,7 @@ public sealed class BoundaryTests
                 Boundary.ContainsProtected(residual, forbidden).Should().BeFalse();
             }
             body.Should().Contain("[[ANON_").And.Contain("345.67").And.Contain("2025-04-11").And.Contain("Cash");
+            values.Should().Contain("Quarterly review");
         }
         request.SawAdapterRawCall.Should().BeTrue();
         provider.CityToken.Should().NotBeEmpty();
@@ -144,6 +145,19 @@ public sealed class BoundaryTests
         using var restored = JsonDocument.Parse(request.RestoreJson(payload));
         restored.RootElement.GetProperty("answer").GetString().Should().Be("Business");
         restored.RootElement.GetProperty("question").GetString().Should().Be(account);
+    }
+
+    [Fact]
+    public async Task Embedded_json_in_a_tool_memo_stops_replay()
+    {
+        using var provider = new OfflineProvider();
+        using var request = new Boundary(provider.Client);
+        var first = await request.GetResponseAsync([new(ChatRole.User, "I live in New York")], request.Options);
+        var tool = ToolResult(memo: """{"city":"New\u0020York"}""");
+        var send = () => request.GetResponseAsync([first.Messages.Single(), tool], request.Options);
+
+        await send.Should().ThrowAsync<RefusalException>();
+        provider.Bodies.Should().ContainSingle();
     }
 
     [Fact]
@@ -390,6 +404,7 @@ public sealed class BoundaryTests
     [InlineData(42, 2025, "memo: New York")]
     [InlineData(42, 2025, "memo: New\nYork")]
     [InlineData(42, 2025, "memo: New\u2060York")]
+    [InlineData(42, 2025, """{"city":"New\u0020York"}""")]
     public async Task Typed_collision_or_unmarked_repeat_stops_the_send(int amount, int year, string memo)
     {
         using var provider = new OfflineProvider();
