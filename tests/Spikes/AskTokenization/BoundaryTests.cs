@@ -32,9 +32,9 @@ public sealed class BoundaryTests
         engine.RehydrateText(session, after.Text, after.TokensEmitted).Text.Should().Be(number);
     }
 
-    private static ChatMessage ToolResult()
+    private static ChatMessage ToolResult(string label = "Zinnia Marlow")
     {
-        var fields = new Fields("98765432", 10, new DateOnly(2025, 1, 1), "Cash");
+        var fields = new Fields("98765432", 10, new DateOnly(2025, 1, 1), label);
         return new(ChatRole.Tool, [new FunctionResultContent("call_one", JsonSerializer.SerializeToElement(fields))]);
     }
 
@@ -124,6 +124,32 @@ public sealed class BoundaryTests
         var cut = split.IndexOf(provider.CityToken, StringComparison.Ordinal) + 8;
         request.RestoreFinal(new(ChatRole.Assistant, [new TextContent(split[..cut]), new TextContent(split[cut..])]))
             .Should().Contain("New York");
+    }
+
+    [Fact]
+    public async Task Unknown_context_label_stops_the_first_send()
+    {
+        using var provider = new OfflineProvider();
+        using var request = new Boundary(provider.Client);
+        request.Context = new("87651881", 10, new DateOnly(2025, 1, 1), "Juniper Reserve");
+        var send = () => request.GetResponseAsync([new(ChatRole.User, "I live in New York")], request.Options);
+
+        await send.Should().ThrowAsync<RefusalException>();
+        provider.Bodies.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("Juniper Reserve")]
+    [InlineData("Zinnia Marlow Juniper Reserve")]
+    public async Task Unknown_or_partially_tokenized_tool_label_stops_replay(string label)
+    {
+        using var provider = new OfflineProvider();
+        using var request = new Boundary(provider.Client);
+        var first = await request.GetResponseAsync([new(ChatRole.User, "I live in New York")], request.Options);
+        var send = () => request.GetResponseAsync([first.Messages.Single(), ToolResult(label)], request.Options);
+
+        await send.Should().ThrowAsync<RefusalException>();
+        provider.Bodies.Should().ContainSingle();
     }
 
     [Fact]
@@ -348,7 +374,7 @@ public sealed class BoundaryTests
     {
         using var provider = new OfflineProvider();
         using var request = new Boundary(provider.Client);
-        request.Context = new("87651881", amount, new DateOnly(year, 4, 11), memo);
+        request.Context = new("87651881", amount, new DateOnly(year, 4, 11), "Business", memo);
         var send = () => request.GetResponseAsync([new(ChatRole.User, "Check")]);
 
         await send.Should().ThrowAsync<RefusalException>();

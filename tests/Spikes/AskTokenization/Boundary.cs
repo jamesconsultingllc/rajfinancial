@@ -10,7 +10,7 @@ using RajFinancial.Api.Services.Ai.Citation;
 namespace AskTokenization;
 
 public sealed class RefusalException : Exception;
-internal sealed record Fields(string Account, decimal Amount, DateOnly Date, string Label);
+internal sealed record Fields(string Account, decimal Amount, DateOnly Date, string Label, string? Memo = null);
 internal sealed record Scope(string Caller, string Household, string Entity);
 internal sealed record Protection(string[] Literals, string[] Accounts);
 internal sealed record Turn(Scope Scope, string Question, string Answer, Protection? Protected);
@@ -132,10 +132,15 @@ internal sealed class Boundary : DelegatingChatClient
     private async Task<JsonElement> Project(Fields fields, CancellationToken ct)
     {
         ProtectAccount(fields.Account);
+        if (string.IsNullOrWhiteSpace(fields.Label)) throw new RefusalException();
+        protectedValues.Add(fields.Label);
+        var label = await Tokenize(fields.Label, ct);
+        if (!allowed.Contains(label) || engine.RehydrateText(session, label, allowed).Text != fields.Label)
+            throw new RefusalException();
         return JsonSerializer.SerializeToElement(new
         {
             account = await Tokenize(fields.Account, ct), fields.Amount, fields.Date,
-            category = "Cash", label = await Tokenize(fields.Label, ct)
+            category = "Cash", label, fields.Memo
         });
     }
 
