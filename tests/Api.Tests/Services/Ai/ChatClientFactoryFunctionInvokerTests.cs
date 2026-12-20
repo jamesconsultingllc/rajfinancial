@@ -28,6 +28,7 @@ namespace RajFinancial.Api.Tests.Services.Ai;
 /// (<c>SafetyAIFunction</c> → <c>arguments.Services.GetRequiredService&lt;IAiRequestContextAccessor&gt;()</c>)
 /// is silently broken in production.
 /// </summary>
+[Collection(AiTestCollections.ToolTelemetry)]
 public sealed class ChatClientFactoryFunctionInvokerTests
 {
     private static AiOptions Options() => new()

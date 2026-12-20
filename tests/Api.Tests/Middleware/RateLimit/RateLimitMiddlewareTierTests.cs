@@ -152,14 +152,15 @@ public sealed class RateLimitMiddlewareTierTests
 
     private static async Task<string?> CaptureTierTagAsync(Func<Task> action)
     {
+        using var parent = new Activity(nameof(CaptureTierTagAsync)).Start();
         string? captured = null;
         using var listener = new ActivityListener
         {
-            ShouldListenTo = src => src.Name == "RajFinancial.Api.RateLimit",
+            ShouldListenTo = src => src.Name == RateLimitTelemetry.SourceName,
             Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllData,
             ActivityStopped = a =>
             {
-                if (a.OperationName != RateLimitTelemetry.ActivityCheck) return;
+                if (a.OperationName != RateLimitTelemetry.ActivityCheck || !ReferenceEquals(a.Parent, parent)) return;
                 captured = a.GetTagItem(RateLimitTelemetry.SubscriptionTierTag) as string;
             },
         };
