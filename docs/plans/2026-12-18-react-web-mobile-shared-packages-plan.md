@@ -18,7 +18,7 @@
 | Avalonia (`src/Client.App`, `src/Client.Core`) | **Done:** removed from `develop` by ADR 0004 and tagged `archive/avalonia-2026-12`. Its useful *designs* (Ask contract, platform-service seams, privacy rules) are ported here as TypeScript; its code is not. |
 | Lovable prototype (`jamesconsultingllc/raj-financial-mobile`) | Stays throwaway. Port the Ask design and the `lib/ask.ts` store *logic* into `packages/core`; do not copy screens. |
 
-ADR required: `docs/adr/0005-shared-packages-and-expo-mobile.md`, recording the workspace/shared-packages structure, the rejection of a universal UI kit, and Expo for mobile.
+[ADR 0005 (proposed)](../adr/0005-shared-packages-and-expo-mobile.md) records the workspace and shared packages, the rejection of a universal UI kit, and Expo for mobile.
 
 ## 1. Goals and non-goals
 
@@ -82,7 +82,7 @@ Same AGENTS.md rules as before: BDD-first, born-instrumented, no magic strings, 
 
 ### R0 — Decision record (~1 wk)
 - Avalonia removal, archive tags and superseded banners: **done** in ADR 0004 / #151.
-- ADR 0005 (shared packages + Expo mobile).
+- [ADR 0005 — Shared packages and Expo mobile](../adr/0005-shared-packages-and-expo-mobile.md).
 - Close or re-parent the Avalonia ADO items under the new Feature. Retire any Avalonia-only CI jobs left after #151.
 - Re-scope AB#670 children: `GET /api/version` (still useful for the mobile app), Assets CRUD (still needed), `/api/ai/ask` context resolution (still needed).
 - **Exit:** ADR merged; ADO Feature for Plan R filed with R1–R5 as children.
@@ -181,7 +181,7 @@ R0–R3: ~7–10 weeks (single owner, part-time review). R4: per existing SPA ro
 
 ## 10. Acceptance criteria (Plan R through R3)
 
-- [ ] ADR 0005 merged.
+- [ ] [ADR 0005](../adr/0005-shared-packages-and-expo-mobile.md) merged.
 - [ ] npm workspace builds, lints, typechecks and tests from the root on self-hosted CI.
 - [ ] Web on React 19 with all existing tests green.
 - [ ] `@raj/api`, `@raj/core`, `@raj/i18n` and `@raj/tokens` published inside the workspace; the web app consumes them; guardrails §4.1–§4.3 fail CI on violation.
