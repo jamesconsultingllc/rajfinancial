@@ -1,3 +1,5 @@
+using RajFinancial.Shared.Contracts.Storage;
+
 namespace RajFinancial.Shared.Contracts.Ai;
 
 /// <summary>
@@ -50,11 +52,31 @@ public sealed class AiConfirmStorageOptions
 
     /// <summary>
     /// Name of the connection string to use when <see cref="Type"/> is
-    /// <see cref="AiConfirmTokenStorageType.Azure"/>. Resolved against the
+    /// <see cref="AiConfirmTokenStorageType.Azure"/> and <see cref="Authentication"/> is
+    /// <see cref="TableStorageAuthentication.ConnectionString"/>. Resolved against the
     /// host's configuration; the actual connection string is never stored
-    /// here. Ignored for <see cref="AiConfirmTokenStorageType.InMemory"/>.
+    /// here. Ignored for <see cref="AiConfirmTokenStorageType.InMemory"/>; must be unset
+    /// when <see cref="Authentication"/> is
+    /// <see cref="TableStorageAuthentication.SystemAssignedManagedIdentity"/>.
     /// </summary>
     public string? ConnectionStringName { get; set; }
+
+    /// <summary>
+    /// How the Azure backend authenticates. Default
+    /// <see cref="TableStorageAuthentication.ConnectionString"/> (unchanged behaviour).
+    /// Used only by <see cref="AiConfirmTokenStorageType.Azure"/>, but validated at startup for
+    /// every backend, so a malformed, keyless or half-applied setting is never silently ignored.
+    /// </summary>
+    public TableStorageAuthentication Authentication { get; set; } = TableStorageAuthentication.ConnectionString;
+
+    /// <summary>
+    /// Table service endpoint (<c>https://&lt;account&gt;.table.core.windows.net/</c>, no
+    /// path, query or SAS) used only when <see cref="Authentication"/> is
+    /// <see cref="TableStorageAuthentication.SystemAssignedManagedIdentity"/>; it must be unset in
+    /// connection-string mode. Used only by <see cref="AiConfirmTokenStorageType.Azure"/>, but
+    /// validated with <see cref="Authentication"/> for every backend.
+    /// </summary>
+    public string? TableServiceUri { get; set; }
 
     /// <summary>
     /// Table name for the Azure backend. Default <c>"AiConfirmTokens"</c>.

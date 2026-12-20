@@ -3,6 +3,7 @@ using Azure;
 using Azure.Data.Tables;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using RajFinancial.Api.Services.Storage;
 using RajFinancial.Shared.Contracts.Ai;
 
 namespace RajFinancial.Api.Services.Ai.Safety.ConfirmTokens.Storage;
@@ -29,14 +30,25 @@ internal sealed partial class TableStorageConfirmationTokenStore : IConfirmation
     private readonly IOptionsMonitor<AiOptions> _options;
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<TableStorageConfirmationTokenStore> _logger;
+    private readonly TableProvisioning _provisioning;
     private readonly SemaphoreSlim _initLock = new(1, 1);
     private TableClient? _cachedClient;
 
+    /// <param name="tableServiceClient">Client for the confirm-token storage account.</param>
+    /// <param name="options">AI options (table name, grace window).</param>
+    /// <param name="timeProvider">Clock for issue/expiry timestamps.</param>
+    /// <param name="logger">Store logger.</param>
+    /// <param name="provisioning">
+    /// Whether first use may create the table. Must come from the same options snapshot that
+    /// built <paramref name="tableServiceClient"/>; the keyless identity path passes
+    /// <see cref="TableProvisioning.RequireExisting"/>.
+    /// </param>
     public TableStorageConfirmationTokenStore(
         TableServiceClient tableServiceClient,
         IOptionsMonitor<AiOptions> options,
         TimeProvider timeProvider,
-        ILogger<TableStorageConfirmationTokenStore> logger)
+        ILogger<TableStorageConfirmationTokenStore> logger,
+        TableProvisioning provisioning = TableProvisioning.CreateIfMissing)
     {
         ArgumentNullException.ThrowIfNull(tableServiceClient);
         ArgumentNullException.ThrowIfNull(options);
@@ -47,6 +59,7 @@ internal sealed partial class TableStorageConfirmationTokenStore : IConfirmation
         _options = options;
         _timeProvider = timeProvider;
         _logger = logger;
+        _provisioning = provisioning;
     }
 
     public async Task<string> IssueAsync(
@@ -655,7 +668,11 @@ internal sealed partial class TableStorageConfirmationTokenStore : IConfirmation
             try
             {
                 var client = _tableServiceClient.GetTableClient(tableName);
-                await client.CreateIfNotExistsAsync(ct).ConfigureAwait(false);
+                if (_provisioning == TableProvisioning.CreateIfMissing)
+                {
+                    await client.CreateIfNotExistsAsync(ct).ConfigureAwait(false);
+                }
+
                 _cachedClient = client;
                 return client;
             }

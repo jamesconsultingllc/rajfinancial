@@ -52,7 +52,9 @@ internal static partial class AiServiceCollectionExtensions
         ArgumentNullException.ThrowIfNull(configuration);
 
         services.AddOptions<AiOptions>()
+            .Configure(_ => RejectSectionShapedConfirmStorageEndpoint(configuration))
             .Bind(configuration.GetSection(AiOptions.SectionName))
+            .PostConfigure(options => RejectMalformedConfirmStorageSelector(configuration, options))
             .ValidateOnStart();
 
         services.AddSingleton<IValidateOptions<AiOptions>, AiOptionsValidator>();
@@ -93,6 +95,7 @@ internal static partial class AiServiceCollectionExtensions
         // the appropriate default for production. Mirrors RateLimit's registration
         // pattern (RateLimitServiceCollectionExtensions).
         services.TryAddSingleton(TimeProvider.System);
+        AddConfirmTokenTableStorageCredential(services);
 
         services.AddSingleton<IConfirmationTokenStore>(sp =>
         {
