@@ -1,6 +1,6 @@
 # Plan R — React Web + React Native Mobile on Shared Packages
 
-**Status:** DRAFT v1.1 (2026-12-18). v1.1 records the answer to §9 Q1 (server-side statement redaction) and its effects on §6, §7 and §8.
+**Status:** DRAFT v1.1 (2026-12-18). v1.1 records the answer to §9 Q1 (server-side statement redaction) and its effects on the R3 exit criteria, §6, §7 and §8.
 **Builds on:** [ADR 0004 — Stay on the React SPA; archive the Avalonia client](../adr/0004-stay-on-react-archive-avalonia.md). That ADR settled the client choice and removed Avalonia from `develop`. This plan covers what comes next: shared packages and a React Native mobile app.
 **Owner:** _TBD_
 **Carries forward from the archived Avalonia plans:** in-context Ask, written out in full in §6 (it was drafted for Plan A §8.11 but never merged), the ids-not-data privacy rule, observability privacy rules ([Plan A](2026-05-11-avalonia-replacement-plan-a.md) §8.10), API dependencies under AB#670, and the mobile scope from the Plan A v10 draft (tag `archive/avalonia-mobile-plan-2026-12`, §6.8 and §7 Phase 10), retargeted from Avalonia to Expo.
