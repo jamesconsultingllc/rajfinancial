@@ -1754,7 +1754,7 @@ ai:byok-status:{userId}       → Boolean (has key configured)
 
 ### Data Privacy
 
-- **Never send PII to Claude** — SSN, EIN, full account numbers are stripped
+- **Goal: keep identifiers out of provider requests.** Server-side redaction is planned, not guaranteed. See [Privacy Safeguards in Prompts](#privacy-safeguards-in-prompts).
 - **BYOK keys are write-only** — once stored in Key Vault, the key value cannot be retrieved (only tested)
 - **API keys are never logged** — even in structured logs, the key is excluded
 - **Document content stays in Azure** — Blob Storage is in the same region; no external storage
