@@ -33,6 +33,10 @@ on:
       - 'tests/IntegrationTests/**'
       - '.github/workflows/azure-functions.yml'
       - '.github/actions/functions-warmup/**'
+      # PR-only: changes to the notify script get its tests in the build job,
+      # but on their own must not start a post-merge migrate/deploy run.
+      - '.github/scripts/notify-ci-failure.cjs'
+      - '.github/scripts/notify-ci-failure.tests.cjs'
 
 permissions:
   id-token: write
@@ -54,6 +58,9 @@ concurrency:
 
 env:
   DOTNET_VERSION: '10.0.x'
+  # dotnet-ef must equal the Microsoft.EntityFrameworkCore.Design version in the
+  # API project (keep scripts/dev-up.ps1 in step); the build job fails if they drift.
+  DOTNET_EF_VERSION: '10.0.2'
   API_PROJECT_PATH: 'src/Api/RajFinancial.Api.csproj'
   SHARED_PROJECT_PATH: 'src/Shared/RajFinancial.Shared.csproj'
   UNIT_TEST_PROJECT: 'tests/Api.Tests/RajFinancial.Api.Tests.csproj'
@@ -68,10 +75,31 @@ jobs:
     steps:
       - uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
 
+      # The notify-failure module only runs after a real post-merge failure, so
+      # its tests gate every build. Node 22 is the version this runner pool
+      # already provisions for the SWA workflow; node may not be on PATH.
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+
+      - name: Test CI-failure notify script
+        run: node --test .github/scripts/notify-ci-failure.tests.cjs
+
       - name: Setup .NET
         uses: actions/setup-dotnet@2016bd2012dba4e32de620c46fe006a3ac9f0602 # v5.0.1
         with:
           dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      # Reads the evaluated PackageReference, so comments or formatting in the
+      # project file cannot hide a mismatch.
+      - name: Check dotnet-ef version matches EF Core
+        run: |
+          refs="$RUNNER_TEMP/package-references.json"
+          dotnet msbuild "$API_PROJECT_PATH" -getItem:PackageReference -p:Configuration=Release -getResultOutputFile:"$refs"
+          design=$(node -e "const { Items } = JSON.parse(require('fs').readFileSync(process.argv[1], 'utf8')); console.log(Items.PackageReference.filter((i) => i.Identity === 'Microsoft.EntityFrameworkCore.Design').map((i) => i.Version).join(' '))" "$refs")
+          [ "$design" = "$DOTNET_EF_VERSION" ] \
+            || { echo "::error file=$API_PROJECT_PATH::DOTNET_EF_VERSION ($DOTNET_EF_VERSION) must match the Microsoft.EntityFrameworkCore.Design version in $API_PROJECT_PATH (found: ${design:-none})."; exit 1; }
 
       - name: Cache NuGet packages
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
@@ -98,13 +126,17 @@ jobs:
             migrations:
               - 'src/Api/Data/Migrations/**'
 
+      # Pinned, job-scoped install called by its full path: RUNNER_TEMP is emptied
+      # for every job, so this neither relies on PATH nor leaves a global tool on
+      # the self-hosted runner (a stale global dotnet-ef is ignored).
       - name: Install EF Core tools
         if: steps.changes.outputs.migrations == 'true'
-        run: dotnet tool install --global dotnet-ef
+        run: dotnet tool install dotnet-ef --version "$DOTNET_EF_VERSION" --tool-path "$RUNNER_TEMP/dotnet-tools"
 
       - name: Generate idempotent migration script
         if: steps.changes.outputs.migrations == 'true'
-        run: dotnet ef migrations script --idempotent --project ${{ env.API_PROJECT_PATH }} --configuration Release --no-build --output migrations.sql
+        run: |
+          "$RUNNER_TEMP/dotnet-tools/dotnet-ef" migrations script --idempotent --project "$API_PROJECT_PATH" --configuration Release --no-build --output migrations.sql
 
       # Artifacts are only consumed by the migrate/deploy jobs, which never run on
       # pull requests: skip the uploads there to save artifact storage.
@@ -455,9 +487,19 @@ jobs:
       group: ci-failure-${{ github.ref }}
       cancel-in-progress: false
     steps:
+      # The runner has no gh CLI, so the issue is filed through github-script
+      # (bundled Node, GITHUB_TOKEN) by a tested module from this checkout.
+      - name: Checkout notify script
+        uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
+        with:
+          sparse-checkout: |
+            .github/scripts
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
       - name: Open or update CI-failure issue
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           BRANCH: ${{ github.ref_name }}
           COMMIT: ${{ github.sha }}
@@ -467,87 +509,7 @@ jobs:
           INTEGRATION_DEV: ${{ needs.integration-test-dev.result }}
           MIGRATE_PROD: ${{ needs.migrate-prod.result }}
           DEPLOY_PROD: ${{ needs.deploy-prod.result }}
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          # Build a per-job status table for the issue body.
-          fmt() {
-            local r="$1"
-            case "$r" in
-              success)   echo ":white_check_mark: success" ;;
-              failure)   echo ":x: **failure**" ;;
-              cancelled) echo ":no_entry: cancelled" ;;
-              skipped)   echo ":fast_forward: skipped" ;;
-              "")        echo "—" ;;
-              *)         echo "$r" ;;
-            esac
-          }
-
-          title="CI failure on ${BRANCH} — run ${{ github.run_number }}"
-          body=$(cat <<MD
-          A post-merge **azure-functions** workflow run on \`${BRANCH}\` failed.
-
-          - **Run:** ${RUN_URL}
-          - **Commit:** \`${COMMIT}\`
-          - **Triggered by:** @${{ github.actor }}
-
-          ## Job results
-
-          | Job | Result |
-          |---|---|
-          | Build and Test | $(fmt "${BUILD}") |
-          | Migrate Dev DB | $(fmt "${MIGRATE_DEV}") |
-          | Deploy to Dev | $(fmt "${DEPLOY_DEV}") |
-          | Integration Tests (Dev) | $(fmt "${INTEGRATION_DEV}") |
-          | Migrate Prod DB | $(fmt "${MIGRATE_PROD}") |
-          | Deploy to Prod | $(fmt "${DEPLOY_PROD}") |
-
-          See the workflow run logs for the failing step's output.
-
-          ---
-          *This issue was opened automatically by the \`notify-failure\` job. Close it once the
-          underlying failure is resolved. If multiple runs fail in a row, this job will leave a
-          comment on the existing open issue instead of opening a new one.*
-          MD
-          )
-
-          # Ensure the ci-failure label exists. 'gh issue create --label X'
-          # hard-fails when X doesn't exist yet, which would defeat this
-          # whole job on a fresh repo. 'gh label create' returns non-zero
-          # when the label already exists, so we silence its output and
-          # ignore the exit code — followed by 'gh label list' to confirm
-          # the label is present (real failures still surface there).
-          gh label create ci-failure \
-            --repo "${{ github.repository }}" \
-            --color B60205 \
-            --description "Automated alert from notify-failure job; close when underlying CI failure is resolved." \
-            >/dev/null 2>&1 || true
-          # Exact-match the label name via JSON output to avoid false positives
-          # from prefix matches (e.g., a future "ci-failure-archived" would
-          # incorrectly satisfy 'grep ^ci-failure').
-          gh label list --repo "${{ github.repository }}" --search ci-failure --json name -q '.[].name' \
-            | grep -Fxq ci-failure \
-            || { echo "::error::Could not create or find the 'ci-failure' label; aborting."; exit 1; }
-
-          # If an open issue with the ci-failure label exists, comment on it; otherwise open a new one.
-          # This keeps the issue list clean when the same break recurs across multiple pushes.
-          existing=$(gh issue list \
-            --repo "${{ github.repository }}" \
-            --label ci-failure \
-            --state open \
-            --limit 1 \
-            --json number \
-            -q '.[0].number // empty')
-
-          if [ -n "$existing" ]; then
-            echo "Existing ci-failure issue #$existing open — adding a comment"
-            gh issue comment "$existing" --repo "${{ github.repository }}" --body "$body"
-          else
-            echo "No existing ci-failure issue — opening a new one"
-            gh issue create \
-              --repo "${{ github.repository }}" \
-              --title "$title" \
-              --label ci-failure \
-              --body "$body"
-          fi
+        with:
+          script: |
+            const notify = require('./.github/scripts/notify-ci-failure.cjs');
+            await notify({ github, context, core, env: process.env });

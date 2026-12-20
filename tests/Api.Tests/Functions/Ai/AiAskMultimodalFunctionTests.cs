@@ -2,6 +2,9 @@ using System.Diagnostics;
 using System.Diagnostics.Metrics;
 using System.Net;
 using System.Net.Mime;
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Runtime.Loader;
 using FluentAssertions;
 using Microsoft.Azure.Functions.Worker;
 using Microsoft.Azure.Functions.Worker.Http;
@@ -21,6 +24,7 @@ using RajFinancial.Api.Observability;
 using RajFinancial.Api.Services.Ai.Abstractions;
 using RajFinancial.Api.Services.Ai.Ask;
 using RajFinancial.Api.Services.Ai.Safety;
+using RajFinancial.Api.Services.Ai.Telemetry;
 using RajFinancial.Api.Tests.Middleware;
 using RajFinancial.Shared.Contracts.Ai;
 
@@ -36,6 +40,55 @@ public class AiAskMultimodalFunctionTests
     private const string Marker = "synthetic-attachment-marker";
     private const string AskCanceled = "AI_ASK_CANCELED";
     private const string ExceptionEventName = "exception";
+
+    private static Counter<long> Requests => AiAskMultimodalTelemetry.Requests
+        ?? throw new InvalidOperationException("Ask request counter was not published.");
+    private static ObservableCounter<long> DiagnosticFailures => AiAskMultimodalTelemetry.DiagnosticFailures
+        ?? throw new InvalidOperationException("Ask diagnostic counter was not published.");
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Cold_publication_failure_does_not_poison_Ask_telemetry_or_prevent_the_other_counter(bool failDiagnostics)
+    {
+        // A fresh copy gives this test first use regardless of the order in which xUnit ran the other tests.
+        var isolated = new AssemblyLoadContext(nameof(AiAskMultimodalTelemetry), isCollectible: true);
+        var original = typeof(AiAskMultimodalTelemetry);
+        var diagnostic = DiagnosticFailures.Name;
+        var requests = Requests.Name;
+        var publications = new List<string>();
+        try
+        {
+            var assembly = isolated.LoadFromAssemblyPath(original.Assembly.Location);
+            var type = assembly.GetType(original.FullName!, true)!;
+            var domain = assembly.GetType(typeof(AiToolTelemetry).FullName!, true)!;
+            const BindingFlags flags = BindingFlags.Static | BindingFlags.NonPublic;
+            // Unloading alone does not unregister the isolated copy's process-wide instruments.
+            using var meter = (Meter)domain.GetField(nameof(AiToolTelemetry.Meter), flags)!.GetValue(null)!;
+            using var source = (ActivitySource)domain.GetField(nameof(AiToolTelemetry.ActivitySource), flags)!.GetValue(null)!;
+            using var listener = new MeterListener();
+            listener.InstrumentPublished = (instrument, _) =>
+            {
+                if (instrument.Meter != meter || (instrument.Name != diagnostic && instrument.Name != requests)) return;
+                publications.Add(instrument.Name);
+                if (instrument.Name == (failDiagnostics ? diagnostic : requests))
+                    throw new InvalidOperationException(Marker);
+            };
+            listener.Start();
+
+            Action initialize = () => RuntimeHelpers.RunClassConstructor(type.TypeHandle);
+
+            initialize.Should().NotThrow();
+            publications.Should().BeEquivalentTo(diagnostic, requests);
+            var unaffected = failDiagnostics ? nameof(AiAskMultimodalTelemetry.Requests)
+                : nameof(AiAskMultimodalTelemetry.DiagnosticFailures);
+            type.GetField(unaffected, flags)!.GetValue(null).Should().NotBeNull();
+        }
+        finally
+        {
+            isolated.Unload();
+        }
+    }
 
     [Theory]
     [InlineData(null)]
@@ -307,7 +360,7 @@ public class AiAskMultimodalFunctionTests
         using var listener = new MeterListener();
         listener.SetMeasurementEventCallback<long>((instrument, value, tags, _) =>
         {
-            if (instrument == AiAskMultimodalTelemetry.DiagnosticFailures)
+            if (instrument == DiagnosticFailures)
             {
                 faults.Add(value);
                 return;
@@ -315,8 +368,8 @@ public class AiAskMultimodalFunctionTests
             outcomes.Add(tags.ToArray().ToDictionary()[AiAskMultimodalTelemetry.TagOutcome]);
             if (!failLogger && !failStop) throw new IOException(Marker);
         });
-        listener.EnableMeasurementEvents(AiAskMultimodalTelemetry.Requests);
-        listener.EnableMeasurementEvents(AiAskMultimodalTelemetry.DiagnosticFailures);
+        listener.EnableMeasurementEvents(Requests);
+        listener.EnableMeasurementEvents(DiagnosticFailures);
         listener.Start();
         listener.RecordObservableInstruments();
 
@@ -375,7 +428,7 @@ public class AiAskMultimodalFunctionTests
             currentAtMeasurement = Activity.Current;
             outcomes.Add(tags.ToArray().ToDictionary());
         });
-        meter.EnableMeasurementEvents(AiAskMultimodalTelemetry.Requests);
+        meter.EnableMeasurementEvents(Requests);
         meter.Start();
         var faults = 0;
         using var listener = new ActivityListener
@@ -445,7 +498,7 @@ public class AiAskMultimodalFunctionTests
         using var meter = new MeterListener();
         meter.SetMeasurementEventCallback<long>((instrument, value, tags, _) =>
         {
-            if (instrument == AiAskMultimodalTelemetry.DiagnosticFailures)
+            if (instrument == DiagnosticFailures)
             {
                 faults.Add(value);
                 return;
@@ -453,8 +506,8 @@ public class AiAskMultimodalFunctionTests
             outcomes.Add(tags.ToArray().ToDictionary()[AiAskMultimodalTelemetry.TagOutcome]);
             if (observer == NonIoObserver.Metric) throw new InvalidOperationException(Marker);
         });
-        meter.EnableMeasurementEvents(AiAskMultimodalTelemetry.Requests);
-        meter.EnableMeasurementEvents(AiAskMultimodalTelemetry.DiagnosticFailures);
+        meter.EnableMeasurementEvents(Requests);
+        meter.EnableMeasurementEvents(DiagnosticFailures);
         meter.Start();
         meter.RecordObservableInstruments();
 
@@ -530,7 +583,7 @@ public class AiAskMultimodalFunctionTests
             outcomes.Add(tags.ToArray().ToDictionary());
             if (fail) throw new IOException(Marker);
         });
-        listener.EnableMeasurementEvents(AiAskMultimodalTelemetry.Requests);
+        listener.EnableMeasurementEvents(Requests);
         listener.Start();
         return listener;
     }
@@ -583,7 +636,7 @@ public class AiAskMultimodalFunctionTests
         var outcomes = new List<long>();
         using var meter = new MeterListener();
         meter.SetMeasurementEventCallback<long>((_, value, _, _) => outcomes.Add(value));
-        meter.EnableMeasurementEvents(AiAskMultimodalTelemetry.Requests);
+        meter.EnableMeasurementEvents(Requests);
         meter.Start();
         using var invocation = new Activity(nameof(Ask_failures_preserve_stage_without_exposing_request_data_to_exception_middleware)).Start();
 

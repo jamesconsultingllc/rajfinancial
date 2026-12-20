@@ -3,8 +3,30 @@ import { Drawer as DrawerPrimitive } from "vaul";
 
 import { cn } from "@/lib/utils";
 
-const Drawer = ({ shouldScaleBackground = true, ...props }: React.ComponentProps<typeof DrawerPrimitive.Root>) => (
-  <DrawerPrimitive.Root shouldScaleBackground={shouldScaleBackground} {...props} />
+/**
+ * Bottom-sheet drawer built on vaul. A modal drawer (the default) tries to move focus into
+ * `DrawerContent` when it opens: to the first tabbable non-link element in DOM order, or to the
+ * content itself. It keeps Tab and Shift+Tab inside and, on close, returns focus to
+ * `DrawerTrigger` if it is still focusable. Don't put a destructive action first. To focus another
+ * element, handle `onOpenAutoFocus` on `DrawerContent`: call `event.preventDefault()`, then focus
+ * it; do the same in `onCloseAutoFocus` when there is no focusable `DrawerTrigger` to return to.
+ * Don't set `autoFocus={false}` on a modal drawer unless you move focus inside yourself; it leaves
+ * focus where it was. With vaul 0.9.x, `modal={false}` is not truly non-modal: it removes the
+ * overlay and by default skips the initial focus move, but Radix still marks background content
+ * `aria-hidden` and traps focus once it is inside, so don't use it.
+ */
+const Drawer = ({
+  shouldScaleBackground = true,
+  modal = true,
+  autoFocus = modal,
+  ...props
+}: React.ComponentProps<typeof DrawerPrimitive.Root>) => (
+  <DrawerPrimitive.Root
+    shouldScaleBackground={shouldScaleBackground}
+    modal={modal}
+    autoFocus={autoFocus}
+    {...props}
+  />
 );
 Drawer.displayName = "Drawer";
 

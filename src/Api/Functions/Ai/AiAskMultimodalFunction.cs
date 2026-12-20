@@ -142,7 +142,7 @@ public partial class AiAskMultimodalFunction(
                 { AiAskMultimodalTelemetry.TagOutcome, AiAskMultimodalTelemetry.OutcomeRejected },
                 { AiAskMultimodalTelemetry.TagErrorCode, errorCode },
             };
-            AiAskMultimodalTelemetry.Observe(() => AiAskMultimodalTelemetry.Requests.Add(1, tags));
+            AiAskMultimodalTelemetry.Observe(() => AiAskMultimodalTelemetry.Requests?.Add(1, tags));
         }
     }
 

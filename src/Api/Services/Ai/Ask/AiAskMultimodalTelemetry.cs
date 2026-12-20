@@ -45,13 +45,22 @@ internal sealed partial class AiAskMultimodalTelemetry(ILogger<AiMultimodalAskSe
     internal const string TagErrorCode = "ai.ask.multimodal.error_code";
     internal const string TagFailureStage = "ai.ask.multimodal.failure_stage";
 
-    internal static readonly ActivitySource ActivitySource = AiToolTelemetry.ActivitySource;
-    internal static readonly Meter Meter = AiToolTelemetry.Meter;
+    internal static ActivitySource ActivitySource => AiToolTelemetry.ActivitySource;
+    private static Meter Meter => AiToolTelemetry.Meter;
 
     // Pull rather than push: a broken synchronous listener must not be called recursively.
     private static long diagnosticFailures;
-    internal static readonly ObservableCounter<long> DiagnosticFailures = Meter.CreateObservableCounter<long>(
-        "ai.ask.multimodal.diagnostic.failures.count", () => Interlocked.Read(ref diagnosticFailures));
+    internal static readonly ObservableCounter<long>? DiagnosticFailures = Publish(() =>
+        Meter.CreateObservableCounter<long>("ai.ask.multimodal.diagnostic.failures.count",
+            () => Interlocked.Read(ref diagnosticFailures)));
+
+    // InstrumentPublished runs synchronously. A failed publication must not poison the type initializer.
+    private static T? Publish<T>(Func<T> create) where T : Instrument
+    {
+        T? instrument = null;
+        Observe(() => instrument = create());
+        return instrument;
+    }
 
     internal static void Observe(Action emit)
     {
@@ -135,7 +144,7 @@ internal sealed partial class AiAskMultimodalTelemetry(ILogger<AiMultimodalAskSe
             { TagAttachmentCount, attachments.Count },
             { TagAttachmentKinds, AiMultimodalAskService.ClassifyKinds(attachments) },
         };
-        Requests.Add(1, tags);
+        Requests?.Add(1, tags);
     }
 
     /// <summary>
@@ -156,7 +165,7 @@ internal sealed partial class AiAskMultimodalTelemetry(ILogger<AiMultimodalAskSe
     /// double-counted here.
     /// </para>
     /// </summary>
-    internal static readonly Counter<long> Requests = Meter.CreateCounter<long>(
+    internal static readonly Counter<long>? Requests = Publish(() => Meter.CreateCounter<long>(
         "ai.ask.multimodal.requests.count",
-        description: "Multimodal Ask requests. Always tagged with outcome; success adds capability_profile/attachment.count/attachment.kinds, rejected adds error_code.");
+        description: "Multimodal Ask requests. Always tagged with outcome; success adds capability_profile/attachment.count/attachment.kinds, rejected adds error_code."));
 }
