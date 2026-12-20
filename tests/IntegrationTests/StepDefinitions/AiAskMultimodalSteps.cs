@@ -30,6 +30,8 @@ public class AiAskMultimodalSteps
     private const string QuestionField = "question";
     private const string AttachmentField = "attachment";
     private const string StubPortSetting = "RAJFIN_ASK_STUB_PORT";
+    private const string StubRejectionsHeader = "X-Ask-Stub-Rejections";
+    private const string OmittedHeader = "omitted";
     private const string StubAnswer = "A plan for income and spending.";
     private const string MarkedQuestion = "Describe the sample file.";
     private const string MarkedFileName = "sample-marker.bin";
@@ -42,6 +44,8 @@ public class AiAskMultimodalSteps
     private HttpResponseMessage? response;
     private string? responseBody;
     private string? authToken;
+    private string? accept = MediaTypeNames.Application.Json;
+    private long? initialStubRejections;
 
     public AiAskMultimodalSteps(FunctionsHostFixture fixture, TestAuthHelper authHelper)
     {
@@ -65,12 +69,22 @@ public class AiAskMultimodalSteps
     {
         client.BaseAddress.Should().Be(new Uri("https://localhost:7071"),
             "the text-only scenario requires the HTTPS Functions host started by ask-chat-stub.cjs");
+        initialStubRejections = await ReadStubRejectionsAsync();
+    }
+
+    private async Task<long> ReadStubRejectionsAsync()
+    {
         ushort.TryParse(fixture.Configuration[StubPortSetting], out var port).Should().BeTrue(
             "start the Functions host with ask-chat-stub.cjs and set {0} in this terminal", StubPortSetting);
         using var probe = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false });
         using var ready = await probe.GetAsync($"http://127.0.0.1:{port}/ask-stub/ready");
         ready.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        long.TryParse(ready.Headers.GetValues(StubRejectionsHeader).Single(), out var count).Should().BeTrue();
+        return count;
     }
+
+    [Given(@"the multimodal Ask Accept header is ""(.*)""")]
+    public void GivenTheAcceptHeaderIs(string value) => accept = value == OmittedHeader ? null : value;
 
     [Given("I am not authenticated")]
     public void GivenIAmNotAuthenticated()
@@ -122,6 +136,15 @@ public class AiAskMultimodalSteps
             $"--{boundary}\r\nContent-Disposition: form-data; name=\"{AttachmentField}\"\r\n" +
             $"{MarkedFileName}\r\n\r\n{MarkedContent}\r\n--{boundary}--\r\n");
         content.Headers.ContentType = MediaTypeHeaderValue.Parse($"{MediaTypeNames.Multipart.FormData}; boundary={boundary}");
+        await SendMultimodalAsync(content);
+    }
+
+    [When("I send a multimodal Ask question with invalid UTF-8")]
+    public async Task WhenISendInvalidQuestionBytes()
+    {
+        var content = new MultipartFormDataContent();
+        byte[] bytes = [.. Encoding.UTF8.GetBytes(MarkedQuestion), 0xC3];
+        content.Add(BuildBinaryPart(bytes, MediaTypeNames.Text.Plain), QuestionField);
         await SendMultimodalAsync(content);
     }
 
@@ -193,6 +216,13 @@ public class AiAskMultimodalSteps
             .And.NotContain(MarkedContent).And.NotContain(Convert.ToBase64String(Encoding.UTF8.GetBytes(MarkedContent)));
     }
 
+    [Then("the local chat stub rejected the text-only fixture")]
+    public async Task ThenTheStubRejectedTheFixture()
+    {
+        initialStubRejections.Should().NotBeNull();
+        (await ReadStubRejectionsAsync()).Should().BeGreaterThan(initialStubRejections!.Value);
+    }
+
     [Then(@"the multimodal answer addresses ""(.*)""")]
     public void ThenTheMultimodalAnswerAddresses(string question)
     {
@@ -237,7 +267,8 @@ public class AiAskMultimodalSteps
 
     private void SetAuthHeader(HttpRequestMessage request)
     {
-        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue(MediaTypeNames.Application.Json));
+        if (accept is not null)
+            request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue(accept));
         if (!string.IsNullOrEmpty(authToken))
         {
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", authToken);

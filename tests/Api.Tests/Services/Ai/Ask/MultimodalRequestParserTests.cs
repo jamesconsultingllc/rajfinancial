@@ -106,6 +106,48 @@ public class MultimodalRequestParserTests
     }
 
     [Theory]
+    [InlineData("89504E47")]
+    [InlineData("C3")]
+    [InlineData("00")]
+    [InlineData("1B")]
+    [InlineData("C29F")]
+    public async Task ParseAsync_refuses_non_text_question_bytes_without_echoing_the_field(string hex)
+    {
+        byte[] bytes = [.. "synthetic-marker"u8, .. Convert.FromHexString(hex)];
+        var body = BuildMultipart(Boundary, (QuestionFieldName, null, MediaTypeNames.Text.Plain, bytes));
+        var (req, ctx) = BuildMultipartRequest(body);
+
+        var result = await CreateParser().ParseAsync(req, ctx, CancellationToken.None);
+
+        result.FailureStatus.Should().Be(HttpStatusCode.BadRequest);
+        result.FailureCode.Should().Be(AiSafetyErrorCodes.AskMultimodalMalformedRequest);
+        result.FailureMessage.Should().NotContain("synthetic-marker");
+        result.Request.Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData("utf-8")]
+    [InlineData("utf-16")]
+    [InlineData("utf-16BE")]
+    [InlineData("utf-32")]
+    [InlineData("utf-32BE")]
+    public async Task ParseAsync_preserves_valid_unicode_and_rejects_truncated_BOM_text(string charset)
+    {
+        const string question = " \u20ac\t\r\n\u6b8b\u9ad8\u0085\v\f\U0001F4B0";
+        var encoding = Encoding.GetEncoding(charset);
+        byte[] bytes = [.. encoding.GetPreamble(), .. encoding.GetBytes(question)];
+        var valid = BuildMultipartRequest(BuildMultipart(Boundary, (QuestionFieldName, null, null, bytes)));
+        var truncated = BuildMultipartRequest(BuildMultipart(Boundary, (QuestionFieldName, null, null, bytes[..^1])));
+
+        var result = await CreateParser().ParseAsync(valid.Request, valid.Context, CancellationToken.None);
+        var malformed = await CreateParser().ParseAsync(truncated.Request, truncated.Context, CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        result.Request!.Question.Should().Be(question);
+        malformed.FailureCode.Should().Be(AiSafetyErrorCodes.AskMultimodalMalformedRequest);
+    }
+
+    [Theory]
     [InlineData("file.txt", MediaTypeNames.Text.Plain)]
     [InlineData("", null)]
     [InlineData(null, MediaTypeNames.Application.Pdf)]
@@ -298,6 +340,23 @@ public class MultimodalRequestParserTests
         result.IsSuccess.Should().BeFalse();
         result.FailureStatus.Should().Be(HttpStatusCode.BadRequest);
         result.FailureCode.Should().Be(AiSafetyErrorCodes.AskMultimodalMalformedRequest);
+    }
+
+    [Fact]
+    public async Task ParseAsync_allows_the_largest_BOM_encoded_text_but_rejects_an_extra_character()
+    {
+        var question = new string('a', MaxQuestionLength);
+        var encoding = Encoding.UTF32;
+        byte[] bytes = [.. encoding.GetPreamble(), .. encoding.GetBytes(question)];
+        byte[] oversized = [.. bytes, .. encoding.GetBytes("b")];
+        var valid = BuildMultipartRequest(BuildMultipart(Boundary, (QuestionFieldName, null, null, bytes)));
+        var longer = BuildMultipartRequest(BuildMultipart(Boundary, (QuestionFieldName, null, null, oversized)));
+
+        var result = await CreateParser().ParseAsync(valid.Request, valid.Context, CancellationToken.None);
+        var rejected = await CreateParser().ParseAsync(longer.Request, longer.Context, CancellationToken.None);
+
+        result.Request!.Question.Should().Be(question);
+        rejected.FailureCode.Should().Be(AiSafetyErrorCodes.AskQuestionTooLong);
     }
 
     [Fact]

@@ -5,6 +5,7 @@ using RajFinancial.Api.Middleware.Exception;
 using RajFinancial.Api.Observability;
 using RajFinancial.Api.Services.Ai.Safety;
 using RajFinancial.Api.Services.Ai.Telemetry;
+using RajFinancial.Shared.Contracts.Ai;
 
 namespace RajFinancial.Api.Services.Ai.Ask;
 
@@ -22,6 +23,7 @@ internal sealed partial class AiAskMultimodalTelemetry(ILogger<AiMultimodalAskSe
 
     internal const string Parsing = "parsing";
     internal const string RejectionResponse = "rejection_response";
+    internal const string AnswerResponse = "answer_response";
     internal const string Routing = "routing";
     internal const string ClientResolution = "client_resolution";
     internal const string RequestPreparation = "request_preparation";
@@ -70,15 +72,19 @@ internal sealed partial class AiAskMultimodalTelemetry(ILogger<AiMultimodalAskSe
         Message = "AI multimodal ask failed at {FailureKind} (errorType={ErrorType}).")]
     private partial void LogAskFailed(string failureKind, string? errorType);
 
-    internal static void RecordSuccess(Activity? activity, string profile, int attachmentCount, string kinds)
+    internal static void CompleteActivity(Activity? activity)
     {
         if (activity is not null) CrossCuttingActivityEnricher.EnrichActivity(activity);
+    }
+
+    internal static void RecordSuccess(IReadOnlyCollection<AiMultimodalAttachment> attachments)
+    {
         var tags = new TagList
         {
             { TagOutcome, OutcomeSuccess },
-            { TagCapabilityProfile, profile },
-            { TagAttachmentCount, attachmentCount },
-            { TagAttachmentKinds, kinds },
+            { TagCapabilityProfile, AttachmentVisionRoutingPredicate.ProfileForCount(attachments.Count).ToString() },
+            { TagAttachmentCount, attachments.Count },
+            { TagAttachmentKinds, AiMultimodalAskService.ClassifyKinds(attachments) },
         };
         Requests.Add(1, tags);
     }
@@ -89,7 +95,9 @@ internal sealed partial class AiAskMultimodalTelemetry(ILogger<AiMultimodalAskSe
     /// Success increments add <see cref="TagCapabilityProfile"/>,
     /// <see cref="TagAttachmentCount"/>, and <see cref="TagAttachmentKinds"/>;
     /// rejected increments add <see cref="TagErrorCode"/> (covering parser
-    /// rejections and downstream service/citation/exception failures).
+    /// rejections, downstream failures and function response write failures).
+    /// The function counts success after writing the answer. A typed refusal is
+    /// counted when thrown; delivery of the error belongs to ExceptionMiddleware.
     /// <para>
     /// NOT counted here: 401 (Authentication) and 403 (Authorization) — those
     /// are short-circuited by <c>AuthorizationMiddleware</c> via

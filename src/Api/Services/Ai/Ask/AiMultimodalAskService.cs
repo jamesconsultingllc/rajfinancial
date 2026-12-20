@@ -71,11 +71,9 @@ internal sealed partial class AiMultimodalAskService(
         var telemetry = new AiAskMultimodalTelemetry(logger);
         try
         {
-            var kinds = ClassifyKinds(attachments);
-            activity?.SetTag(AiAskMultimodalTelemetry.TagAttachmentKinds, kinds);
+            activity?.SetTag(AiAskMultimodalTelemetry.TagAttachmentKinds, ClassifyKinds(attachments));
             var profile = routingPredicate.Decide(attachments);
-            var profileTag = profile.ToString();
-            activity?.SetTag(AiAskMultimodalTelemetry.TagCapabilityProfile, profileTag);
+            activity?.SetTag(AiAskMultimodalTelemetry.TagCapabilityProfile, profile.ToString());
 
             telemetry.Stage = AiAskMultimodalTelemetry.ClientResolution;
             var client = chatClientFactory.GetClient(profile);
@@ -102,7 +100,7 @@ internal sealed partial class AiMultimodalAskService(
 
             telemetry.Stage = AiAskMultimodalTelemetry.ResponseProcessing;
             var answer = Deserialize(response.Text);
-            AiAskMultimodalTelemetry.RecordSuccess(activity, profileTag, attachments.Length, kinds);
+            AiAskMultimodalTelemetry.CompleteActivity(activity);
             return answer;
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)

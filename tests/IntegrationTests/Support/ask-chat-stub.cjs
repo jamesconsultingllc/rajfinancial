@@ -5,10 +5,12 @@ const { resolve } = require('node:path');
 const { createInterface } = require('node:readline');
 
 const question = 'What is a budget?';
+const rejectedQuestion = 'Describe the sample file.';
+let fixtureRejections = 0;
 let ready = false;
 const server = createServer(async (request, response) => {
     if (request.method === 'GET' && request.url === '/ask-stub/ready') {
-        response.writeHead(ready ? 204 : 503).end();
+        response.writeHead(ready ? 204 : 503, { 'X-Ask-Stub-Rejections': fixtureRejections }).end();
         return;
     }
     if (request.method !== 'POST' || request.url !== '/api/chat') {
@@ -29,6 +31,9 @@ const server = createServer(async (request, response) => {
         const { model, messages } = JSON.parse(body);
         const user = messages.at(-1);
         if (user.role !== 'user' || user.content !== question || user.images?.length) {
+            if (user.role === 'user' && user.content === rejectedQuestion && !user.images?.length) {
+                fixtureRejections++;
+            }
             response.writeHead(400).end();
             return;
         }

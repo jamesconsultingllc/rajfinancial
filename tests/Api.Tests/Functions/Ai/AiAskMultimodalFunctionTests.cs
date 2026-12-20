@@ -126,14 +126,14 @@ public class AiAskMultimodalFunctionTests
         var (function, request, context) = await CreateAskAsync(factory.Object);
         var token = new CancellationToken(canceled: true);
         context.SetCancellationToken(token);
-        var codes = new List<string>();
-        using var meter = CaptureRejections(codes);
+        var outcomes = new List<Dictionary<string, object?>>();
+        using var meter = CaptureOutcomes(outcomes);
 
         var act = () => function.Ask(request, context);
 
         var error = (await act.Should().ThrowAsync<OperationCanceledException>()).Which;
         error.CancellationToken.Should().Be(token);
-        codes.Should().Equal("AI_ASK_CANCELED");
+        outcomes.Should().ContainSingle().Which[AiAskMultimodalTelemetry.TagErrorCode].Should().Be("AI_ASK_CANCELED");
         factory.VerifyNoOtherCalls();
     }
 
@@ -178,8 +178,8 @@ public class AiAskMultimodalFunctionTests
         var factory = new Mock<IChatClientFactory>();
         factory.Setup(f => f.GetClient(AiCapabilityProfile.Vision)).Throws(failure);
         var (function, request, context) = await CreateAskAsync(factory.Object, allowAttachments: true);
-        var codes = new List<string>();
-        using var meter = CaptureRejections(codes);
+        var outcomes = new List<Dictionary<string, object?>>();
+        using var meter = CaptureOutcomes(outcomes);
         using var listener = CaptureMiddlewareSpans();
         using var invocation = new Activity(nameof(Mapped_errors_keep_status_and_safe_codes_but_discard_untrusted_data)).Start();
         var logger = new Mock<ILogger<ExceptionMiddleware>>();
@@ -195,7 +195,7 @@ public class AiAskMultimodalFunctionTests
         });
 
         span!.GetTagItem(MiddlewareTelemetry.HttpStatusCodeTag).Should().Be((int)status);
-        codes.Should().Equal(expectedCode);
+        outcomes.Should().ContainSingle().Which[AiAskMultimodalTelemetry.TagErrorCode].Should().Be(expectedCode);
         var log = logger.Invocations.Should().ContainSingle(i => i.Method.Name == nameof(ILogger.Log)).Which;
         log.Arguments[2].ToString().Should().NotContain(Marker);
         var safe = log.Arguments[3].Should().BeAssignableTo<Exception>().Which;
@@ -208,14 +208,80 @@ public class AiAskMultimodalFunctionTests
             t => t.Value != null && t.Value.ToString()!.Contains(Marker));
     }
 
-    private static MeterListener CaptureRejections(List<string> codes)
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Answer_response_failure_is_sanitized_and_counted_once_as_rejected(bool failCreation)
+    {
+        var logger = new Mock<ILogger<AiAskMultimodalFunction>>();
+        logger.Setup(l => l.IsEnabled(It.IsAny<LogLevel>())).Returns(true);
+        var (function, request, context) = await CreateAskAsync(AnsweringFactory(), allowAttachments: true,
+            functionLogger: logger.Object);
+        var failure = new IOException(Marker);
+        var create = Mock.Get(request).Setup(r => r.CreateResponse());
+        if (failCreation) create.Throws(failure);
+        else
+        {
+            var stream = new Mock<Stream>();
+            stream.Setup(s => s.WriteAsync(It.IsAny<ReadOnlyMemory<byte>>(), It.IsAny<CancellationToken>()))
+                .ThrowsAsync(failure);
+            stream.Setup(s => s.WriteAsync(It.IsAny<byte[]>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                .ThrowsAsync(failure);
+            create.Returns(new TestHttpResponseData(context, HttpStatusCode.OK) { Body = stream.Object });
+        }
+        var outcomes = new List<Dictionary<string, object?>>();
+        using var meter = CaptureOutcomes(outcomes);
+
+        var act = () => function.Ask(request, context);
+
+        var error = (await act.Should().ThrowAsync<InvalidOperationException>()).Which;
+        error.ToString().Should().NotContain(Marker);
+        var tags = outcomes.Should().ContainSingle().Which;
+        tags[AiAskMultimodalTelemetry.TagOutcome].Should().Be(AiAskMultimodalTelemetry.OutcomeRejected);
+        tags[AiAskMultimodalTelemetry.TagErrorCode].Should().Be(MiddlewareErrorCodes.InternalError);
+        var diagnostic = logger.Invocations.Should().ContainSingle(call => call.Method.Name == nameof(ILogger.Log)).Which;
+        diagnostic.Arguments[3].Should().BeNull();
+        var fields = diagnostic.Arguments[2].Should().BeAssignableTo<IEnumerable<KeyValuePair<string, object?>>>().Which;
+        fields.Where(f => f.Key != "{OriginalFormat}").Should().BeEquivalentTo(
+            new Dictionary<string, object?>
+            {
+                ["FailureKind"] = AiAskMultimodalTelemetry.AnswerResponse, ["ErrorType"] = failure.GetType().FullName,
+            });
+    }
+
+    [Fact]
+    public async Task Written_answer_counts_one_success_with_routing_and_attachment_tags()
+    {
+        var (function, request, context) = await CreateAskAsync(AnsweringFactory(), allowAttachments: true);
+        var outcomes = new List<Dictionary<string, object?>>();
+        using var meter = CaptureOutcomes(outcomes);
+
+        var response = await function.Ask(request, context);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        response.Body.Length.Should().BePositive();
+        var tags = outcomes.Should().ContainSingle().Which;
+        tags[AiAskMultimodalTelemetry.TagOutcome].Should().Be(AiAskMultimodalTelemetry.OutcomeSuccess);
+        tags[AiAskMultimodalTelemetry.TagCapabilityProfile].Should().Be(nameof(AiCapabilityProfile.Vision));
+        tags[AiAskMultimodalTelemetry.TagAttachmentCount].Should().Be(1);
+        tags[AiAskMultimodalTelemetry.TagAttachmentKinds].Should().Be("image");
+    }
+
+    private static IChatClientFactory AnsweringFactory()
+    {
+        var client = new Mock<IChatClient>();
+        client.Setup(c => c.GetResponseAsync(It.IsAny<IEnumerable<ChatMessage>>(), It.IsAny<ChatOptions>(),
+            It.IsAny<CancellationToken>())).ReturnsAsync(new ChatResponse(new ChatMessage(ChatRole.Assistant,
+            """{"answer":"ok","question":"Describe the file.","citations":[]}""")));
+        var factory = new Mock<IChatClientFactory>();
+        factory.Setup(f => f.GetClient(AiCapabilityProfile.Vision)).Returns(client.Object);
+        return factory.Object;
+    }
+
+    private static MeterListener CaptureOutcomes(List<Dictionary<string, object?>> outcomes)
     {
         var listener = new MeterListener();
-        listener.SetMeasurementEventCallback<long>((_, _, tags, _) =>
-        {
-            foreach (var tag in tags)
-                if (tag.Key == AiAskMultimodalTelemetry.TagErrorCode) codes.Add((string)tag.Value!);
-        });
+        listener.SetMeasurementEventCallback<long>((_, _, tags, _) => outcomes.Add(tags.ToArray().ToDictionary()));
         listener.EnableMeasurementEvents(AiAskMultimodalTelemetry.Requests);
         listener.Start();
         return listener;
@@ -240,14 +306,14 @@ public class AiAskMultimodalFunctionTests
         {
             Mock.Get(request).SetupGet(r => r.Body).Throws(failure);
         }
-        var codes = new List<string>();
-        using var meter = CaptureRejections(codes);
+        var outcomes = new List<Dictionary<string, object?>>();
+        using var meter = CaptureOutcomes(outcomes);
 
         var act = () => function.Ask(request, context);
 
         var error = (await act.Should().ThrowAsync<InvalidOperationException>()).Which;
         error.ToString().Should().NotContain(Marker);
-        codes.Should().Equal(MiddlewareErrorCodes.InternalError);
+        outcomes.Should().ContainSingle().Which[AiAskMultimodalTelemetry.TagErrorCode].Should().Be(MiddlewareErrorCodes.InternalError);
         var diagnostic = logger.Invocations.Should().ContainSingle(call => call.Method.Name == nameof(ILogger.Log)).Which;
         diagnostic.Arguments[3].Should().BeNull();
         var fields = diagnostic.Arguments[2].Should().BeAssignableTo<IEnumerable<KeyValuePair<string, object?>>>().Which;

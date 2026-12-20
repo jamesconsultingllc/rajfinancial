@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Net;
+using System.Text;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Azure.Functions.Worker;
 using Microsoft.Azure.Functions.Worker.Http;
@@ -62,8 +63,9 @@ internal sealed record MultimodalRequestParseResult
 /// </para>
 /// <para>
 /// Form-part name conventions: <c>question</c> for the text part (required, exactly
-/// one), <c>attachment</c> for each binary part (zero or more, ordered). While the
-/// gate is off, count and validate the parts but discard their file names and bytes.
+/// one; UTF-8 or BOM-marked UTF-16/32), <c>attachment</c> for each binary part
+/// (zero or more, ordered). While the gate is off, count and validate the parts
+/// but discard their file names and bytes.
 /// </para>
 /// </remarks>
 public sealed class MultimodalRequestParser(IOptions<AiAskMultimodalOptions> options)
@@ -114,9 +116,9 @@ public sealed class MultimodalRequestParser(IOptions<AiAskMultimodalOptions> opt
         {
             return await ReadMultipartAsync(bodyStream, boundary, cancellationToken).ConfigureAwait(false);
         }
-        catch (InvalidDataException)
+        catch (Exception ex) when (ex is InvalidDataException or DecoderFallbackException)
         {
-            // MultipartReader exceptions can include raw header lines. Never propagate those to telemetry.
+            // Multipart and decoder errors can include raw headers or bytes.
             return MultimodalRequestParseResult.Failure(
                 HttpStatusCode.BadRequest,
                 AiSafetyErrorCodes.AskMultimodalMalformedRequest,
@@ -263,6 +265,12 @@ public sealed class MultimodalRequestParser(IOptions<AiAskMultimodalOptions> opt
         string? QuestionAfter,
         long TotalBytesAfter);
 
+    private static SectionOutcome InvalidQuestion(string? question, long totalBytes) =>
+        new(MultimodalRequestParseResult.Failure(
+            HttpStatusCode.BadRequest,
+            AiSafetyErrorCodes.AskMultimodalMalformedRequest,
+            "The 'question' part must be a plain text field."), question, totalBytes);
+
     private static bool TryReadFormData(
         MultipartSection section,
         out ContentDispositionHeaderValue? disposition,
@@ -298,12 +306,7 @@ public sealed class MultimodalRequestParser(IOptions<AiAskMultimodalOptions> opt
             // A file submitted under "question" must not become provider-bound text.
             if (!IsTextQuestion(section, disposition))
             {
-                return new SectionOutcome(
-                    MultimodalRequestParseResult.Failure(
-                        HttpStatusCode.BadRequest,
-                        AiSafetyErrorCodes.AskMultimodalMalformedRequest,
-                        "The 'question' part must be a plain text field."),
-                    question, totalBytes);
+                return InvalidQuestion(question, totalBytes);
             }
 
             if (question is not null)
@@ -317,23 +320,8 @@ public sealed class MultimodalRequestParser(IOptions<AiAskMultimodalOptions> opt
                     totalBytes);
             }
 
-            using var reader = new StreamReader(section.Body);
-            // Bound the read to MaxQuestionLength + 1 chars: the +1 slot is the
-            // overflow sentinel — if it ever gets filled, the question is too long.
-            // AiAskRequestValidator enforces the same cap on the JSON endpoint via
-            // FluentValidation; multipart bypasses the validator, so the parser
-            // owns this rule.
-            var buffer = new char[MaxQuestionLength + 1];
-            var totalRead = 0;
-            while (totalRead < buffer.Length)
-            {
-                var n = await reader.ReadAsync(
-                    buffer.AsMemory(totalRead, buffer.Length - totalRead), cancellationToken)
-                    .ConfigureAwait(false);
-                if (n == 0) break;
-                totalRead += n;
-            }
-            if (totalRead > MaxQuestionLength)
+            var text = await MultimodalQuestionReader.ReadAsync(section.Body, cancellationToken).ConfigureAwait(false);
+            if (text is null || text.Length > MaxQuestionLength)
             {
                 return new SectionOutcome(
                     MultimodalRequestParseResult.Failure(
@@ -343,8 +331,11 @@ public sealed class MultimodalRequestParser(IOptions<AiAskMultimodalOptions> opt
                     question,
                     totalBytes);
             }
-            var read = new string(buffer, 0, totalRead);
-            return new SectionOutcome(null, read, totalBytes);
+            if (text.Any(c => char.IsControl(c) && !char.IsWhiteSpace(c)))
+            {
+                return InvalidQuestion(question, totalBytes);
+            }
+            return new SectionOutcome(null, text, totalBytes);
         }
 
         if (!string.Equals(fieldName, AttachmentFieldName, StringComparison.OrdinalIgnoreCase))
@@ -464,6 +455,40 @@ public sealed class MultimodalRequestParser(IOptions<AiAskMultimodalOptions> opt
         }
         var mt = parsed.MediaType.ToString();
         return string.IsNullOrEmpty(mt) ? null : mt.ToLowerInvariant();
+    }
+}
+
+/// <summary>Preserve StreamReader's BOM support without silently replacing invalid bytes.</summary>
+internal static class MultimodalQuestionReader
+{
+    // UTF-32 is the widest supported encoding; allow one extra code point for the BOM.
+    private const int MaxBytes = (MultimodalRequestParser.MaxQuestionLength + 1) * sizeof(uint);
+    private static readonly UTF8Encoding Utf8 = new(encoderShouldEmitUTF8Identifier: true, throwOnInvalidBytes: true);
+    private static readonly Encoding[] Encodings =
+    [
+        // Check UTF-32 first: the little-endian BOM starts with the UTF-16LE BOM.
+        new UTF32Encoding(bigEndian: false, byteOrderMark: true, throwOnInvalidCharacters: true),
+        new UTF32Encoding(bigEndian: true, byteOrderMark: true, throwOnInvalidCharacters: true),
+        new UnicodeEncoding(bigEndian: false, byteOrderMark: true, throwOnInvalidBytes: true),
+        new UnicodeEncoding(bigEndian: true, byteOrderMark: true, throwOnInvalidBytes: true),
+        Utf8,
+    ];
+
+    /// <returns>The decoded field, or null if the encoded size exceeds the question limit.</returns>
+    internal static async Task<string?> ReadAsync(Stream body, CancellationToken cancellationToken)
+    {
+        var buffer = new byte[MaxBytes + 1];
+        var count = await body.ReadAtLeastAsync(buffer, buffer.Length, throwOnEndOfStream: false, cancellationToken)
+            .ConfigureAwait(false);
+        if (count > MaxBytes) return null;
+
+        var bytes = buffer.AsSpan(0, count);
+        foreach (var encoding in Encodings)
+        {
+            if (bytes.StartsWith(encoding.Preamble))
+                return encoding.GetString(bytes[encoding.Preamble.Length..]);
+        }
+        return Utf8.GetString(bytes);
     }
 }
 

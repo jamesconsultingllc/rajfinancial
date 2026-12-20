@@ -81,7 +81,7 @@ public partial class AiAskMultimodalFunction(
         }
 
         MultimodalRequestParseResult? parseResult = null;
-        AiAnsweredQuestion answer;
+        AiAnsweredQuestion? answer = null;
         try
         {
             parseResult = await parser.ParseAsync(req, context, context.CancellationToken);
@@ -98,6 +98,16 @@ public partial class AiAskMultimodalFunction(
             }
 
             answer = await askService.AskAsync(parseResult.Request!, context.CancellationToken);
+            var citationCount = answer.Citations.Count;
+            var response = req.CreateResponse(HttpStatusCode.OK);
+            response.Headers.Add(HttpHeaderNames.ContentType, FunctionHelpers.JsonContentType);
+            await response.WriteStringAsync(
+                JsonSerializer.Serialize(answer, FunctionHelpers.JsonOptions), context.CancellationToken);
+
+            var attachments = parseResult.Request!.Attachments;
+            LogAskAnswered(callerSubjectHash, attachments.Count, citationCount);
+            AiAskMultimodalTelemetry.RecordSuccess(attachments);
+            return response;
         }
         catch (OperationCanceledException) when (context.CancellationToken.IsCancellationRequested)
         {
@@ -106,24 +116,16 @@ public partial class AiAskMultimodalFunction(
         }
         catch (Exception ex)
         {
-            if (parseResult?.IsSuccess != true)
-            {
-                var stage = parseResult is null ? AiAskMultimodalTelemetry.Parsing : AiAskMultimodalTelemetry.RejectionResponse;
-                LogRequestFailed(stage, ex.GetType().FullName);
-            }
+            if (answer is not null)
+                LogRequestFailed(AiAskMultimodalTelemetry.AnswerResponse, ex.GetType().FullName);
+            else if (parseResult?.IsSuccess != true)
+                LogRequestFailed(parseResult is null ? AiAskMultimodalTelemetry.Parsing : AiAskMultimodalTelemetry.RejectionResponse,
+                    ex.GetType().FullName);
             var safe = MultimodalAskFailure.Sanitize(ex);
             var code = ExceptionClassification.MapToResponseErrorCode(safe);
             RecordRejected(code ?? MiddlewareErrorCodes.InternalError);
             throw safe;
         }
-
-        LogAskAnswered(callerSubjectHash, parseResult.Request!.Attachments.Count, answer.Citations.Count);
-
-        var response = req.CreateResponse(HttpStatusCode.OK);
-        response.Headers.Add(HttpHeaderNames.ContentType, FunctionHelpers.JsonContentType);
-        await response.WriteStringAsync(
-            JsonSerializer.Serialize(answer, FunctionHelpers.JsonOptions));
-        return response;
 
         static void RecordRejected(string errorCode)
         {
