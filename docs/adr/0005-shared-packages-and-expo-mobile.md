@@ -38,9 +38,9 @@ as the packages are extracted:
 - Compile with `lib: ["ES2023"]` and `types: []`, without ambient DOM or Node types.
   Declare only the portable globals listed in §4 in `packages/platform-globals.d.ts`.
   CI must verify that fixtures using `window`, `process` or `Buffer` fail type checking.
-- Hoist one copy of React and pin the exact version the chosen Expo SDK supports, because
-  React Native expects a matching React version. Upgrade web to React 19 in R1 and declare
-  React as a peer dependency in packages that export hooks.
+- Hoist one copy of React. Upgrade web to React 19 in R1, and declare React as a peer
+  dependency in packages that export hooks. React Native expects a matching React version,
+  so R5.0 re-aligns the pin with the Expo SDK chosen then.
 - Share styling only through tokens, never class strings, components or screens.
   Run colocated Vitest tests without a DOM and require at least 90% coverage for
   `@raj/api` and `@raj/core`.
@@ -56,9 +56,9 @@ React Native for the proposed iOS and Android companion so it can consume the sa
 TypeScript packages while using native controls. The mobile prototype is a reference
 for Ask interactions and store logic only; do not copy its screens or adopt its tooling.
 
-Each app owns its UI and localizes labels, errors and formatting. Preserve WCAG 2.2 AA
-and keyboard access on the web. On mobile, support text scaling, VoiceOver, TalkBack
-and alternatives to gesture-only actions.
+Each app owns its UI and localizes labels, errors and formatting. Both apps must meet
+WCAG 2.2 AA. On the web that includes keyboard access; on mobile it includes text
+scaling, VoiceOver, TalkBack and alternatives to gesture-only actions.
 
 Mobile owns Entra External ID sign-in via the system browser with PKCE
 (`expo-auth-session`). Persist tokens only in `expo-secure-store`. Keep secrets,
@@ -73,22 +73,27 @@ an event type and a deep link; opening a link never grants access.
   and translations would drift as financial features evolve.
 - **A progressive web app instead of a native companion.** Plan R keeps each app's UI
   native to its platform, and the mobile scope relies on native sign-in, secure token
-  storage and push. A PWA install stays a later option for desktop users (Plan R §9 Q6).
+  storage and receipt capture. A PWA install stays a later option for desktop users
+  (Plan R §9 Q6).
 
 ## Consequences
 
 - The web app can validate each extraction before mobile depends on it. This requires
   retargeting the DTO generator output (`MemoryPackGenerator_TypeScriptOutputDirectory`
-  in `src/Shared/RajFinancial.Shared.csproj`) to `packages/api`, coordinating React
-  upgrades and extending CI.
+  in `src/Shared/RajFinancial.Shared.csproj`) to `packages/api/src/generated/memorypack`,
+  coordinating React upgrades and extending CI.
 - Both apps need their own UI tests and accessibility checks. A shared package passing
   in Node does not prove that it works on a phone.
+- The shared Tailwind/NativeWind preset must work in both toolchains. Moving the web to
+  a new Tailwind major version before R5.0 confirms NativeWind support would break it,
+  so treat that upgrade as a separate decision.
 - Before building the mobile shell, R5.0 must verify the portable globals and MemoryPack
   round trips on Hermes on both platforms, including `TextDecoder` with `utf-16` and
-  `fatal` decoding, which `src/Client/src/generated/memorypack/MemoryPackReader.ts` uses.
-  It must also confirm that the NativeWind release supports the web's Tailwind major
-  version (`tailwindcss` ^3.4 today), and verify native sign-in and secure storage,
-  screen reader flows, app size and cold start. Record the go/no-go in a separate ADR.
-  This proposal does not select a build host, push provider or receipt retention policy.
+  `fatal` decoding, which the generated `MemoryPackReader.ts` uses (today in
+  `src/Client/src/generated/memorypack/`). It must also confirm that the NativeWind
+  release supports the web's Tailwind major version (`tailwindcss` ^3.4 today), and
+  verify native sign-in and secure storage, screen reader flows, app size and cold
+  start. Record the go/no-go in a separate ADR. This proposal does not select a build
+  host, push provider or receipt retention policy.
 - Merging this document does not accept the decision. Acceptance is a separate owner
   decision, recorded by changing Status, Date and Deciders.
