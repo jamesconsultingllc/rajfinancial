@@ -94,7 +94,7 @@ test('opens a labelled issue with the run summary when none is open', async () =
   const { result, core } = await run(gh);
 
   assert.deepEqual(result, { action: 'created', issueNumber: 7, url: ISSUE_URL });
-  assert.ok(core.notices.some((n) => n.includes(ISSUE_URL)), 'alert URL is surfaced on the run');
+  assert.deepEqual(core.notices, [`CI-failure alert: ${ISSUE_URL}`], 'alert URL is surfaced on the run');
   assert.equal(gh.named('createComment').length, 0);
   const [{ params }] = gh.named('create');
   assert.equal(params.owner, 'octo');
@@ -131,7 +131,7 @@ test('comments on the newest open issue instead of opening another', async () =>
   const { result, core } = await run(gh, { BUILD: 'success', DEPLOY_DEV: 'failure' });
 
   assert.deepEqual(result, { action: 'commented', issueNumber: 12, url: COMMENT_URL });
-  assert.ok(core.notices.some((n) => n.includes(COMMENT_URL)), 'alert URL is surfaced on the run');
+  assert.deepEqual(core.notices, [`CI-failure alert: ${COMMENT_URL}`], 'alert URL is surfaced on the run');
   assert.equal(gh.named('create').length, 0);
   const [{ params }] = gh.named('createComment');
   assert.equal(params.issue_number, 12);
