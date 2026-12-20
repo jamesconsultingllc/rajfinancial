@@ -6,26 +6,28 @@
 //   ContentNegotiationMiddleware -> ValidationMiddleware -> AssetFunctions
 //   -> GetValidatedBodyAsync<T>() -> registered FluentValidation validator
 // with the real SerializationFactory and the production validator registration
-// (AddApplicationValidators). Proves that MemoryPack bodies are deserialized
-// from the raw request bytes and validated exactly like JSON bodies, instead of
-// being misread as a UTF-8 string and rejected as "Request body is required".
+// (AddApplicationValidators). Each registered Asset validator is wrapped so the
+// tests see exactly which request the pipeline asked it to validate and what it
+// reported. Proves that MemoryPack bodies are deserialized from the raw request
+// bytes and validated exactly like JSON bodies, instead of being misread as a
+// UTF-8 string and rejected as "Request body is required".
+// Response shape, status codes and content negotiation belong to the BDD
+// integration tier (tests/Api.Tests/AGENTS.md) and are not asserted here.
 // All fixtures are synthetic.
 // ============================================================================
 
 using System.Collections.Immutable;
-using System.Net;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using FluentAssertions;
 using FluentValidation;
+using FluentValidation.Results;
 using MemoryPack;
 using Microsoft.Azure.Functions.Worker;
 using Microsoft.Azure.Functions.Worker.Http;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
-using Microsoft.Net.Http.Headers;
 using Moq;
 using RajFinancial.Api.Configuration;
 using RajFinancial.Api.Functions.Assets;
@@ -46,13 +48,14 @@ namespace RajFinancial.Api.Tests.Functions.Assets;
 /// </summary>
 public class AssetMemoryPackValidationPipelineTests
 {
-    // SerializationFactory reads this key as a literal; production exposes no shared constant for it.
-    private const string ENVIRONMENT_SETTING = "AZURE_FUNCTIONS_ENVIRONMENT";
     private const string BODY_REQUIRED_MESSAGE = "Request body is required";
     private const string SYNTHETIC_VIN = "SYNTHETIC00000483";
     private const string SYNTHETIC_LICENSE_PLATE = "SYN-483";
     private const string CREATE_ACCOUNT_NUMBER = "SYN-0483";
     private const string UPDATE_ACCOUNT_NUMBER = "SYN-0483-U";
+    private const string MISSING_USEFUL_LIFE_ASSET_NAME = "Synthetic Vehicle";
+    private const string UNDEFINED_TYPE_ASSET_NAME = "Synthetic Unknown Type";
+    private const string NAN_VALUE_ASSET_NAME = "Synthetic NaN Value";
     private const int UNDEFINED_ASSET_TYPE_VALUE = 999;
     private const double SYNTHETIC_PURCHASE_PRICE = 42_000d;
     private const string SYNTHETIC_INSTITUTION_NAME = "Synthetic Credit Union";
@@ -87,31 +90,50 @@ public class AssetMemoryPackValidationPipelineTests
         Converters = { new JsonStringEnumConverter() }
     };
 
-    private static readonly SerializationFactory DevelopmentSerialization = CreateSerializationFactory(Environments.Development);
+    // Request deserialization does not depend on the hosting environment, so the factory keeps its defaults.
+    private static readonly SerializationFactory Serialization = new(
+        new ConfigurationBuilder().Build(), NullLogger<SerializationFactory>.Instance);
 
     private readonly Mock<IAssetService> assetService = new();
+    private readonly List<RecordedValidation> validations = [];
 
-    // Used both for request bodies and for the response formats a client can accept.
-    public static TheoryData<string> WireContentTypes => new()
+    public static TheoryData<string> RequestContentTypes => new()
     {
         SerializationFactory.MemoryPackContentType,
         SerializationFactory.JsonContentType
     };
 
+    // Single-rule cases sent as MemoryPack. NaN cannot be expressed in JSON, so only a binary body can carry that one.
     public static TheoryData<CreateAssetRequest, string[]> InvalidMemoryPackCreateRequests => new()
     {
         {
-            new CreateAssetRequest { Name = "Synthetic Vehicle", Type = AssetType.Vehicle, CurrentValue = VALID_CURRENT_VALUE, DepreciationMethod = DepreciationMethod.StraightLine },
+            new CreateAssetRequest { Name = MISSING_USEFUL_LIFE_ASSET_NAME, Type = AssetType.Vehicle, CurrentValue = VALID_CURRENT_VALUE, DepreciationMethod = DepreciationMethod.StraightLine },
             [nameof(CreateAssetRequest.UsefulLifeMonths)]
         },
         {
-            new CreateAssetRequest { Name = "Synthetic Unknown Type", Type = (AssetType)UNDEFINED_ASSET_TYPE_VALUE, CurrentValue = VALID_CURRENT_VALUE },
+            new CreateAssetRequest { Name = UNDEFINED_TYPE_ASSET_NAME, Type = (AssetType)UNDEFINED_ASSET_TYPE_VALUE, CurrentValue = VALID_CURRENT_VALUE },
             [nameof(CreateAssetRequest.Type)]
         },
         {
-            // NaN cannot be expressed in JSON; only a binary body can carry it.
-            new CreateAssetRequest { Name = "Synthetic NaN Value", Type = AssetType.BankAccount, CurrentValue = double.NaN },
+            new CreateAssetRequest { Name = NAN_VALUE_ASSET_NAME, Type = AssetType.BankAccount, CurrentValue = double.NaN },
             [nameof(CreateAssetRequest.CurrentValue)]
+        }
+    };
+
+    // UpdateAssetRequestValidator is a separate class with the same rules, so it gets the same cases.
+    public static TheoryData<UpdateAssetRequest, string[]> InvalidMemoryPackUpdateRequests => new()
+    {
+        {
+            new UpdateAssetRequest { Name = MISSING_USEFUL_LIFE_ASSET_NAME, Type = AssetType.Vehicle, CurrentValue = VALID_CURRENT_VALUE, DepreciationMethod = DepreciationMethod.StraightLine },
+            [nameof(UpdateAssetRequest.UsefulLifeMonths)]
+        },
+        {
+            new UpdateAssetRequest { Name = UNDEFINED_TYPE_ASSET_NAME, Type = (AssetType)UNDEFINED_ASSET_TYPE_VALUE, CurrentValue = VALID_CURRENT_VALUE },
+            [nameof(UpdateAssetRequest.Type)]
+        },
+        {
+            new UpdateAssetRequest { Name = NAN_VALUE_ASSET_NAME, Type = AssetType.BankAccount, CurrentValue = double.NaN },
+            [nameof(UpdateAssetRequest.CurrentValue)]
         }
     };
 
@@ -129,7 +151,7 @@ public class AssetMemoryPackValidationPipelineTests
     // =========================================================================
 
     [Fact]
-    public async Task CreateAsset_valid_MemoryPack_body_reaches_service_with_every_field_intact()
+    public async Task CreateAsset_valid_MemoryPack_body_is_validated_and_reaches_service_with_every_field_intact()
     {
         var original = FullyPopulatedCreateRequest();
         CreateAssetRequest? received = null;
@@ -140,20 +162,19 @@ public class AssetMemoryPackValidationPipelineTests
         var (context, request) = CreatePipelineContext(
             MemoryPackSerializer.Serialize(original), SerializationFactory.MemoryPackContentType);
 
-        var response = await RunPipelineAsync(context, (sut, ctx) => sut.CreateAsset(request, ctx));
+        await RunPipelineAsync(context, (sut, ctx) => sut.CreateAsset(request, ctx));
 
-        received.Should().Be(original);
+        var validated = AssertRegisteredValidatorAccepted(original);
+        received.Should().BeSameAs(validated, "the service must get the instance the validator approved");
         received!.Metadata.Should().BeOfType<VehicleMetadata>().Which.Should().Be(original.Metadata);
         AssertUtcDates(received.PurchaseDate, received.InServiceDate, received.LastValuationDate);
-        response.StatusCode.Should().Be(HttpStatusCode.Created);
-        response.Headers.GetValues(HttpHeaderNames.ContentType).Should().Equal(SerializationFactory.JsonContentType);
         context.Items.Should().NotContainKey(FunctionContextKeys.RequestBody,
             "binary MemoryPack bytes must not be decoded into the JSON-only UTF-8 body string");
         context.Items[FunctionContextKeys.RequestContentType].Should().Be(SerializationFactory.MemoryPackContentType);
     }
 
     [Theory]
-    [MemberData(nameof(WireContentTypes))]
+    [MemberData(nameof(RequestContentTypes))]
     public async Task CreateAsset_invalid_body_is_rejected_by_registered_validator_with_field_errors(string contentType)
     {
         var invalid = new CreateAssetRequest { Name = MISSING_ASSET_NAME, Type = AssetType.BankAccount, CurrentValue = NEGATIVE_CURRENT_VALUE };
@@ -162,7 +183,7 @@ public class AssetMemoryPackValidationPipelineTests
         var act = () => RunPipelineAsync(context, (sut, ctx) => sut.CreateAsset(request, ctx));
 
         var rejection = await act.Should().ThrowAsync<ValidationException>();
-        await AssertRejectedWithRegisteredValidatorErrorsAsync(rejection.Which, context, invalid, NameAndCurrentValueFields);
+        AssertRejectedByRegisteredValidator(rejection.Which, invalid, NameAndCurrentValueFields);
         assetService.Verify(s => s.CreateAssetAsync(It.IsAny<Guid>(), It.IsAny<CreateAssetRequest>()), Times.Never);
     }
 
@@ -177,7 +198,7 @@ public class AssetMemoryPackValidationPipelineTests
         var act = () => RunPipelineAsync(context, (sut, ctx) => sut.CreateAsset(request, ctx));
 
         var rejection = await act.Should().ThrowAsync<ValidationException>();
-        await AssertRejectedWithRegisteredValidatorErrorsAsync(rejection.Which, context, invalid, expectedFields);
+        AssertRejectedByRegisteredValidator(rejection.Which, invalid, expectedFields);
         assetService.Verify(s => s.CreateAssetAsync(It.IsAny<Guid>(), It.IsAny<CreateAssetRequest>()), Times.Never);
     }
 
@@ -192,33 +213,8 @@ public class AssetMemoryPackValidationPipelineTests
 
         (await act.Should().ThrowAsync<ValidationException>($"a {payload} must not reach the service"))
             .WithMessage(BODY_REQUIRED_MESSAGE);
+        validations.Should().BeEmpty("a missing body is rejected before validation");
         assetService.Verify(s => s.CreateAssetAsync(It.IsAny<Guid>(), It.IsAny<CreateAssetRequest>()), Times.Never);
-    }
-
-    // In production the negotiated format is the only thing that makes the response MemoryPack: without
-    // it the response helper falls back to JSON. Contrasting both accepted formats proves negotiation ran.
-    [Theory]
-    [MemberData(nameof(WireContentTypes))]
-    public async Task CreateAsset_MemoryPack_request_in_production_gets_the_response_format_it_accepts(string accept)
-    {
-        var production = CreateSerializationFactory(Environments.Production);
-        var created = SyntheticAssetDto("Synthetic Production Asset");
-        assetService
-            .Setup(s => s.CreateAssetAsync(TestUserId, It.IsAny<CreateAssetRequest>()))
-            .ReturnsAsync(created);
-        var body = new CreateAssetRequest { Name = created.Name, Type = created.Type, CurrentValue = created.CurrentValue };
-        var (context, request) = CreatePipelineContext(
-            MemoryPackSerializer.Serialize(body), SerializationFactory.MemoryPackContentType, accept, production);
-
-        var response = await RunPipelineAsync(context, (sut, ctx) => sut.CreateAsset(request, ctx), production);
-
-        response.StatusCode.Should().Be(HttpStatusCode.Created);
-        response.Headers.GetValues(HttpHeaderNames.ContentType).Should().Equal(accept);
-        response.Body.Position = 0;
-        using var buffer = new MemoryStream();
-        await response.Body.CopyToAsync(buffer);
-        // Decoded with MemoryPack / System.Text.Json directly, not the SerializationFactory under test.
-        Deserialize<AssetDto>(buffer.ToArray(), accept).Should().Be(created);
     }
 
     // =========================================================================
@@ -226,7 +222,7 @@ public class AssetMemoryPackValidationPipelineTests
     // =========================================================================
 
     [Fact]
-    public async Task UpdateAsset_valid_MemoryPack_body_reaches_service_with_every_field_intact()
+    public async Task UpdateAsset_valid_MemoryPack_body_is_validated_and_reaches_service_with_every_field_intact()
     {
         var original = FullyPopulatedUpdateRequest();
         UpdateAssetRequest? received = null;
@@ -237,19 +233,18 @@ public class AssetMemoryPackValidationPipelineTests
         var (context, request) = CreatePipelineContext(
             MemoryPackSerializer.Serialize(original), SerializationFactory.MemoryPackContentType);
 
-        var response = await RunPipelineAsync(
-            context, (sut, ctx) => sut.UpdateAsset(request, ctx, TestAssetId.ToString()));
+        await RunPipelineAsync(context, (sut, ctx) => sut.UpdateAsset(request, ctx, TestAssetId.ToString()));
 
-        received.Should().Be(original);
+        var validated = AssertRegisteredValidatorAccepted(original);
+        received.Should().BeSameAs(validated, "the service must get the instance the validator approved");
         received!.Metadata.Should().BeOfType<VehicleMetadata>().Which.Should().Be(original.Metadata);
         AssertUtcDates(received.PurchaseDate, received.InServiceDate, received.LastValuationDate);
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
-        response.Headers.GetValues(HttpHeaderNames.ContentType).Should().Equal(SerializationFactory.JsonContentType);
         context.Items.Should().NotContainKey(FunctionContextKeys.RequestBody);
+        context.Items[FunctionContextKeys.RequestContentType].Should().Be(SerializationFactory.MemoryPackContentType);
     }
 
     [Theory]
-    [MemberData(nameof(WireContentTypes))]
+    [MemberData(nameof(RequestContentTypes))]
     public async Task UpdateAsset_invalid_body_is_rejected_by_registered_validator_with_field_errors(string contentType)
     {
         var invalid = new UpdateAssetRequest { Name = MISSING_ASSET_NAME, Type = AssetType.RealEstate, CurrentValue = NEGATIVE_CURRENT_VALUE };
@@ -258,7 +253,24 @@ public class AssetMemoryPackValidationPipelineTests
         var act = () => RunPipelineAsync(context, (sut, ctx) => sut.UpdateAsset(request, ctx, TestAssetId.ToString()));
 
         var rejection = await act.Should().ThrowAsync<ValidationException>();
-        await AssertRejectedWithRegisteredValidatorErrorsAsync(rejection.Which, context, invalid, NameAndCurrentValueFields);
+        AssertRejectedByRegisteredValidator(rejection.Which, invalid, NameAndCurrentValueFields);
+        assetService.Verify(
+            s => s.UpdateAssetAsync(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<UpdateAssetRequest>()),
+            Times.Never);
+    }
+
+    [Theory]
+    [MemberData(nameof(InvalidMemoryPackUpdateRequests))]
+    public async Task UpdateAsset_MemoryPack_body_breaking_a_rule_reports_only_that_field(
+        UpdateAssetRequest invalid, string[] expectedFields)
+    {
+        var (context, request) = CreatePipelineContext(
+            MemoryPackSerializer.Serialize(invalid), SerializationFactory.MemoryPackContentType);
+
+        var act = () => RunPipelineAsync(context, (sut, ctx) => sut.UpdateAsset(request, ctx, TestAssetId.ToString()));
+
+        var rejection = await act.Should().ThrowAsync<ValidationException>();
+        AssertRejectedByRegisteredValidator(rejection.Which, invalid, expectedFields);
         assetService.Verify(
             s => s.UpdateAssetAsync(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<UpdateAssetRequest>()),
             Times.Never);
@@ -275,6 +287,7 @@ public class AssetMemoryPackValidationPipelineTests
 
         (await act.Should().ThrowAsync<ValidationException>($"a {payload} must not reach the service"))
             .WithMessage(BODY_REQUIRED_MESSAGE);
+        validations.Should().BeEmpty("a missing body is rejected before validation");
         assetService.Verify(
             s => s.UpdateAssetAsync(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<UpdateAssetRequest>()),
             Times.Never);
@@ -285,26 +298,39 @@ public class AssetMemoryPackValidationPipelineTests
     // =========================================================================
 
     /// <summary>
-    ///     Asserts the pipeline rejected <paramref name="request"/> with exactly what the registered
-    ///     validator reports for it: the expected fields, each field's non-blank messages in order, and
-    ///     the first message as the exception message (never the generic missing-body message).
+    ///     Asserts the pipeline ran the registered validator exactly once, on a request equal to
+    ///     <paramref name="expected"/>, and that it passed. Returns the instance that was validated.
     /// </summary>
-    private static async Task AssertRejectedWithRegisteredValidatorErrorsAsync<T>(
-        ValidationException rejection, FunctionContext context, T request, IReadOnlyCollection<string> expectedFields)
+    private T AssertRegisteredValidatorAccepted<T>(T expected)
     {
-        var validation = await context.InstanceServices.GetRequiredService<IValidator<T>>().ValidateAsync(request);
-        var expectedMessages = validation.Errors
+        var recorded = validations.Should().ContainSingle("the registered validator must run exactly once").Subject;
+        recorded.Result.IsValid.Should().BeTrue();
+        return recorded.Request.Should().BeOfType<T>().Which.Should().Be(expected).And.Subject.As<T>();
+    }
+
+    /// <summary>
+    ///     Asserts the pipeline ran the registered validator exactly once, on a request equal to
+    ///     <paramref name="request"/>, and rejected the request with exactly what that validator
+    ///     reported: the expected fields, each field's non-blank messages in order, and the first
+    ///     message as the exception message (never the generic missing-body message).
+    /// </summary>
+    private void AssertRejectedByRegisteredValidator<T>(
+        ValidationException rejection, T request, IReadOnlyCollection<string> expectedFields)
+    {
+        var recorded = validations.Should().ContainSingle("the registered validator must run exactly once").Subject;
+        recorded.Request.Should().BeOfType<T>().Which.Should().Be(request);
+        var reported = recorded.Result.Errors
             .GroupBy(error => error.PropertyName)
             .ToDictionary(group => group.Key, group => group.Select(error => error.ErrorMessage).ToList());
-        expectedMessages.Keys.Should().BeEquivalentTo(expectedFields, "the fixture must break exactly the intended rules");
+        reported.Keys.Should().BeEquivalentTo(expectedFields, "the fixture must break exactly the intended rules");
 
-        rejection.Message.Should().Be(validation.Errors[0].ErrorMessage).And.NotBe(BODY_REQUIRED_MESSAGE);
+        rejection.Message.Should().Be(recorded.Result.Errors[0].ErrorMessage).And.NotBe(BODY_REQUIRED_MESSAGE);
         rejection.Errors.Should().NotBeNull();
         rejection.Errors!.Keys.Should().BeEquivalentTo(expectedFields);
         foreach (var (field, messages) in rejection.Errors)
         {
             messages.Should().BeAssignableTo<IEnumerable<string>>()
-                .Which.Should().Equal(expectedMessages[field])
+                .Which.Should().Equal(reported[field])
                 .And.OnlyContain(message => !string.IsNullOrWhiteSpace(message), $"field '{field}' needs real messages");
         }
     }
@@ -312,66 +338,71 @@ public class AssetMemoryPackValidationPipelineTests
     private static void AssertUtcDates(params DateTime?[] dates) =>
         dates.Should().AllSatisfy(date => date.Should().NotBeNull().And.Subject!.Value.Kind.Should().Be(DateTimeKind.Utc));
 
-    private static (TestFunctionContext Context, HttpRequestData Request) CreatePipelineContext(
-        byte[] body,
-        string contentType,
-        string accept = SerializationFactory.JsonContentType,
-        SerializationFactory? serialization = null)
+    private (TestFunctionContext Context, HttpRequestData Request) CreatePipelineContext(byte[] body, string contentType)
     {
-        var factory = serialization ?? DevelopmentSerialization;
         var context = new TestFunctionContext { FunctionDefinitionValue = new StubFunctionDefinition() }
             .WithAuthentication(TestUserId)
             .WithServices(services =>
             {
-                services.AddSingleton<ISerializationFactory>(factory);
+                services.AddSingleton<ISerializationFactory>(Serialization);
                 services.AddApplicationValidators();
+                RecordRegisteredValidator<CreateAssetRequest>(services);
+                RecordRegisteredValidator<UpdateAssetRequest>(services);
             });
 
         var request = context.CreateMockHttpRequest();
-        request.SetupGet(r => r.Headers).Returns(new HttpHeadersCollection
-        {
-            { HttpHeaderNames.ContentType, contentType },
-            { HeaderNames.Accept, accept }
-        });
+        request.SetupGet(r => r.Headers).Returns(new HttpHeadersCollection { { HttpHeaderNames.ContentType, contentType } });
         request.SetupGet(r => r.Body).Returns(new MemoryStream(body));
 
         return (context, request.Object);
     }
 
-    private async Task<HttpResponseData> RunPipelineAsync(
-        FunctionContext context,
-        Func<AssetFunctions, FunctionContext, Task<HttpResponseData>> function,
-        SerializationFactory? serialization = null)
+    /// <summary>
+    ///     Wraps each existing <see cref="IValidator{T}"/> registration so the pipeline still resolves the
+    ///     production validator, and every validation it performs is recorded for the test. A type with no
+    ///     registration stays unregistered.
+    /// </summary>
+    private void RecordRegisteredValidator<T>(IServiceCollection services)
     {
-        var factory = serialization ?? DevelopmentSerialization;
-        var sut = new AssetFunctions(assetService.Object, factory, NullLogger<AssetFunctions>.Instance);
+        foreach (var registration in services.Where(d => d.ServiceType == typeof(IValidator<T>) && !d.IsKeyedService).ToList())
+        {
+            services.Remove(registration);
+            services.Add(new ServiceDescriptor(
+                typeof(IValidator<T>),
+                provider => new RecordingValidator<T>((IValidator<T>)CreateRegisteredInstance(provider, registration), validations),
+                registration.Lifetime));
+        }
+    }
+
+    private static object CreateRegisteredInstance(IServiceProvider provider, ServiceDescriptor registration) =>
+        registration.ImplementationInstance
+        ?? registration.ImplementationFactory?.Invoke(provider)
+        ?? ActivatorUtilities.CreateInstance(provider, registration.ImplementationType!);
+
+    private async Task RunPipelineAsync(
+        FunctionContext context,
+        Func<AssetFunctions, FunctionContext, Task<HttpResponseData>> function)
+    {
+        var sut = new AssetFunctions(assetService.Object, Serialization, NullLogger<AssetFunctions>.Instance);
         HttpResponseData? response = null;
         var contentNegotiation = new ContentNegotiationMiddleware(
-            NullLogger<ContentNegotiationMiddleware>.Instance, factory);
+            NullLogger<ContentNegotiationMiddleware>.Instance, Serialization);
         var validation = new ValidationMiddleware(NullLogger<ValidationMiddleware>.Instance);
 
         await contentNegotiation.Invoke(
             context,
             negotiated => validation.Invoke(negotiated, async validated => response = await function(sut, validated)));
 
-        return response ?? throw new InvalidOperationException("The function did not produce a response.");
+        if (response is null)
+        {
+            throw new InvalidOperationException("The function did not produce a response.");
+        }
     }
 
     private static byte[] Serialize<T>(T body, string contentType) =>
         contentType == SerializationFactory.MemoryPackContentType
             ? MemoryPackSerializer.Serialize(body)
             : JsonSerializer.SerializeToUtf8Bytes(body, WireJsonOptions);
-
-    private static T? Deserialize<T>(byte[] bytes, string contentType) =>
-        contentType == SerializationFactory.MemoryPackContentType
-            ? MemoryPackSerializer.Deserialize<T>(bytes)
-            : JsonSerializer.Deserialize<T>(bytes, WireJsonOptions);
-
-    private static SerializationFactory CreateSerializationFactory(string environment) => new(
-        new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?> { [ENVIRONMENT_SETTING] = environment })
-            .Build(),
-        NullLogger<SerializationFactory>.Instance);
 
     // =========================================================================
     // Synthetic fixtures
@@ -440,12 +471,39 @@ public class AssetMemoryPackValidationPipelineTests
         CreatedAt = SyntheticCreatedAt
     };
 
+    private sealed record RecordedValidation(object Request, ValidationResult Result);
+
+    /// <summary>Forwards to the registered validator and records each request it validated and the result.</summary>
+    private sealed class RecordingValidator<T>(IValidator<T> inner, List<RecordedValidation> validations) : IValidator<T>
+    {
+        public ValidationResult Validate(T instance) => Record(instance!, inner.Validate(instance));
+
+        public async Task<ValidationResult> ValidateAsync(T instance, CancellationToken cancellation = default) =>
+            Record(instance!, await inner.ValidateAsync(instance, cancellation));
+
+        public ValidationResult Validate(IValidationContext context) =>
+            Record(context.InstanceToValidate, inner.Validate(context));
+
+        public async Task<ValidationResult> ValidateAsync(IValidationContext context, CancellationToken cancellation = default) =>
+            Record(context.InstanceToValidate, await inner.ValidateAsync(context, cancellation));
+
+        public IValidatorDescriptor CreateDescriptor() => inner.CreateDescriptor();
+
+        public bool CanValidateInstancesOfType(Type type) => inner.CanValidateInstancesOfType(type);
+
+        private ValidationResult Record(object request, ValidationResult result)
+        {
+            validations.Add(new RecordedValidation(request, result));
+            return result;
+        }
+    }
+
     private sealed class StubFunctionDefinition : FunctionDefinition
     {
         public override string PathToAssembly => string.Empty;
         public override string EntryPoint => string.Empty;
         public override string Id => Name;
-        public override string Name => "AssetMemoryPackValidationPipeline";
+        public override string Name => nameof(AssetMemoryPackValidationPipelineTests);
         public override IImmutableDictionary<string, BindingMetadata> InputBindings { get; } =
             ImmutableDictionary<string, BindingMetadata>.Empty;
         public override IImmutableDictionary<string, BindingMetadata> OutputBindings { get; } =
