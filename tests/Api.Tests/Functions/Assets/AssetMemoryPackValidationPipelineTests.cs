@@ -134,9 +134,11 @@ public sealed class AssetMemoryPackValidationPipelineTests : IDisposable
     private readonly List<RecordedValidation> validations = [];
     private ServiceProvider? rootServices;
     private IServiceScope? invocationScope;
+    private MemoryStream? requestBody;
 
     public void Dispose()
     {
+        requestBody?.Dispose();
         invocationScope?.Dispose();
         rootServices?.Dispose();
     }
@@ -188,7 +190,6 @@ public sealed class AssetMemoryPackValidationPipelineTests : IDisposable
         { "null object", MemoryPackSerializer.Serialize<CreateAssetRequest?>(null) },
         { "empty body", [] }
     };
-
 
     // =========================================================================
     // POST /api/assets
@@ -400,7 +401,8 @@ public sealed class AssetMemoryPackValidationPipelineTests : IDisposable
 
         var request = context.CreateMockHttpRequest();
         request.SetupGet(r => r.Headers).Returns(new HttpHeadersCollection { { HttpHeaderNames.ContentType, contentType } });
-        request.SetupGet(r => r.Body).Returns(new MemoryStream(body));
+        requestBody = new MemoryStream(body);
+        request.SetupGet(r => r.Body).Returns(requestBody);
 
         return (context, request.Object);
     }
