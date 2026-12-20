@@ -35,7 +35,7 @@ namespace RajFinancial.Api.Tests.Services.Ai.Safety.Synthetic;
 /// avoid cross-test bleed of measurement events.
 /// </para>
 /// </remarks>
-[Collection("AiToolTelemetry")]
+[Collection(AiTestCollections.ToolTelemetry)]
 public class EntityScopeEnforcementTests
 {
     private const string ToolName = SyntheticTools.ListHouseholdAssetsName;

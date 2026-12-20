@@ -13,6 +13,7 @@ import {
   waitForEntraLoginPage,
   isEntraHost,
 } from "../support/helpers/entra-auth";
+import { isAppOriginUrl, isAppReturnUrl } from "../support/helpers/app-origin";
 import {
   generateTestEmail,
   getVerificationCodeFromEmail,
@@ -395,13 +396,11 @@ Then(
         "input[value='Accept']",
       ].join(", ")
     );
-    const appUrl = config.baseUrl.replace(/\/$/, "");
 
     const deadline = Date.now() + 20_000;
     while (Date.now() < deadline) {
       // Already redirected — consent was auto-accepted or skipped
-      const url = this.page.url();
-      if (url.includes("localhost") || url.includes(appUrl)) {
+      if (isAppUrl(this.page.url())) {
         return;
       }
 
@@ -521,7 +520,7 @@ When(
     await handleEntraLogin(this.page, email, password);
 
     await this.page.waitForURL(
-      (url) => url.toString().includes(config.baseUrl),
+      (url) => isAppReturnUrl(url.href, config.baseUrl),
       { timeout: 15000 }
     );
     await this.page.waitForLoadState("domcontentloaded");
@@ -638,13 +637,7 @@ function isEntraLoginUrl(urlString: string): boolean {
 }
 
 function isAppUrl(urlString: string): boolean {
-  try {
-    const { hostname } = new URL(urlString);
-    const baseHostname = new URL(config.baseUrl).hostname;
-    return hostname === baseHostname || hostname === "localhost";
-  } catch {
-    return false;
-  }
+  return isAppOriginUrl(urlString, config.baseUrl);
 }
 
 function secureRandomIndex(max: number): number {
