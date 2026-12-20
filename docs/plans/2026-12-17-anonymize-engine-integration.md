@@ -173,8 +173,14 @@ Our subscription does not guarantee local processing or zero retention. The `Glo
 
   A profile entry does not guarantee replacement: in token mode the engine replaces a city on its own only after a residence phrase. Seed the request's protected-value set with all protected values in the session profile **before the first call**. Add every protected context and tool field value (even if omitted from the copy) and every value replaced so far. Typed amounts, dates and server-defined categories are not themselves protected; a collision with a protected value still refuses the call.
 
-  Scan the whole provider-bound copy before each send. Skip only exact spans of tokens issued by this session, so a business named `Business` does not match the `BUSINESS` label inside its own token. Compare decoded values and protected values using NFKC normalization and culture-independent case folding for comparison only, never changing the outgoing content. Refuse any remaining match, including substrings. This conservative rule can block ordinary questions, even when a short name occurs in fixed instructions (`Mark` in `markdown`). AB#1128 measures false refusals, including short and common names, before rollout; do not silently relax the scan. AB#1128's proof and AB#1138 tests check the serialized provider request or refusal for these cases:
-  - protected names with decomposed accents and identifiers containing fullwidth digits;
+  Scan the whole provider-bound copy before each send. Skip only exact spans of tokens issued by this session, so a business named `Business` does not match the `BUSINESS` label inside its own token. Compare the remaining decoded text against every protected value and all its supported profile match variants, even where the engine requires context to replace them. On both sides, apply Unicode NFKC normalization, fold case independently of culture and collapse each run of Unicode whitespace to one space. Do this only for comparison; never change the outgoing content. Refuse any remaining match, including substrings.
+
+  This conservative rule can block ordinary questions, even when a short name occurs in fixed instructions (`Mark` in `markdown`). AB#1128 measures false refusals, including short and common names, before rollout; do not silently relax the scan. Before relying on the scan, AB#1128 must demonstrate that the fake provider receives no call when any of the following survives tokenization outside an issued token. AB#1138 repeats these tests:
+  - a profile city `New York` written as `New\nYork` (a decoded newline), with repeated spaces or with a tab;
+  - a protected name with decomposed accents or an identifier containing fullwidth digits;
+  - each supported match variant of a protected profile entry without its usual context.
+
+  AB#1128's proof and AB#1138 tests also check the serialized provider request or refusal for these cases:
   - an identifier that first appears in a tool result;
   - a profile-listed city on its own in the first question, without tools or context (refuse if not replaced);
   - a protected value repeated in an unmarked field;
