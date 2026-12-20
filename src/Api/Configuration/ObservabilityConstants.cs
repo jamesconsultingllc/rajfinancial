@@ -10,8 +10,8 @@ namespace RajFinancial.Api.Configuration;
 /// </remarks>
 internal static class ObservabilityConstants
 {
-    /// <summary>Rolling file log path template used by NReco.Logging.File in Development.</summary>
-    internal const string FileLogPathTemplate = "logs/rajfinancial-{Date}.log";
+    /// <summary>Daily base name for Development size-based rolling logs.</summary>
+    internal const string FileLogNameFormat = "rajfinancial-{0:yyyy-MM-dd}.log";
 
     /// <summary>Maximum number of rolled log files retained before the oldest is deleted.</summary>
     internal const int MaxRollingFiles = 7;

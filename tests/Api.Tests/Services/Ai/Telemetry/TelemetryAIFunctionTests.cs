@@ -8,7 +8,7 @@ using RajFinancial.Api.Services.Ai.Tools;
 
 namespace RajFinancial.Api.Tests.Services.Ai.Telemetry;
 
-[Collection("AiToolTelemetry")]
+[Collection(AiTestCollections.ToolTelemetry)]
 public class TelemetryAIFunctionTests
 {
     private static IAiTelemetryRedactor Redactor() => new DefaultAiTelemetryRedactor(
