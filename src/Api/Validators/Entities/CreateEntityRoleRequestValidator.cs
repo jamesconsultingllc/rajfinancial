@@ -20,7 +20,7 @@ public class CreateEntityRoleRequestValidator : AbstractValidator<CreateEntityRo
             .WithErrorCode(EntityErrorCodes.RoleTypeRequired)
             .WithMessage("Role type is required")
             .IsInEnum()
-            .When(x => x.RoleType.HasValue)
+            .When(x => x.RoleType.HasValue, ApplyConditionTo.CurrentValidator)
             .WithErrorCode(EntityErrorCodes.RoleTypeRequired)
             .WithMessage("Invalid role type");
 

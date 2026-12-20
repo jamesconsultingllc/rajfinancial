@@ -25,7 +25,7 @@ public class CreateEntityRequestValidator : AbstractValidator<CreateEntityReques
             .WithErrorCode(EntityErrorCodes.TypeRequired)
             .WithMessage("Entity type is required")
             .IsInEnum()
-            .When(x => x.Type.HasValue)
+            .When(x => x.Type.HasValue, ApplyConditionTo.CurrentValidator)
             .WithErrorCode(EntityErrorCodes.TypeInvalid)
             .WithMessage("Invalid entity type");
 
