@@ -50,7 +50,7 @@ namespace RajFinancial.Api.Tests.Services.Ai.Safety.Synthetic;
 /// in-test removes any dependency on the production options binding.
 /// </para>
 /// </remarks>
-[Collection("AiToolTelemetry")]
+[Collection(AiTestCollections.ToolTelemetry)]
 public class CitationRePromptTests
 {
     private const string Model = "test-model";

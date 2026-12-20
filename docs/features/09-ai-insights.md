@@ -32,14 +32,16 @@
 
 > Provider-agnostic AI integration architecture (via `Microsoft.Extensions.AI`), financial statement parsing, AI-powered spending analysis, document upload & processing, and rate limiting per subscription tier.
 
-**ADO Tracking:** [Epic #393 — 09 - AI Insights & Document Processing](https://dev.azure.com/jamesconsulting/c21b4869-5c21-461b-9a0b-ab984e08a088/_workitems/edit/393)
+**ADO Tracking:** [Epic #393, 09 - AI Platform (Providers, Tools, MCP)](https://dev.azure.com/jamesconsulting/c21b4869-5c21-461b-9a0b-ab984e08a088/_workitems/edit/393)
 
 | # | Feature | State |
 |---|---------|-------|
 | [394](https://dev.azure.com/jamesconsulting/c21b4869-5c21-461b-9a0b-ab984e08a088/_workitems/edit/394) | AI Insights UI | New |
 | [395](https://dev.azure.com/jamesconsulting/c21b4869-5c21-461b-9a0b-ab984e08a088/_workitems/edit/395) | Strategy Sources & RAG | New |
-| [396](https://dev.azure.com/jamesconsulting/c21b4869-5c21-461b-9a0b-ab984e08a088/_workitems/edit/396) | Claude AI Integration | New |
-| [528](https://dev.azure.com/jamesconsulting/c21b4869-5c21-461b-9a0b-ab984e08a088/_workitems/edit/528) | Document Processing & Statement Parsing | New |
+| [396](https://dev.azure.com/jamesconsulting/c21b4869-5c21-461b-9a0b-ab984e08a088/_workitems/edit/396) | AI Provider Integration (Microsoft.Extensions.AI) | New |
+| [528](https://dev.azure.com/jamesconsulting/c21b4869-5c21-461b-9a0b-ab984e08a088/_workitems/edit/528) | Document Processing & Statement Parsing (under Epic #309) | New |
+| [1124](https://dev.azure.com/jamesconsulting/c21b4869-5c21-461b-9a0b-ab984e08a088/_workitems/edit/1124) | Server-side statement redaction with the Anonymize engine (under Epic #309) | New |
+| [1125](https://dev.azure.com/jamesconsulting/c21b4869-5c21-461b-9a0b-ab984e08a088/_workitems/edit/1125) | Server-side PII redaction for AI prompts and attachments | New |
 
 ---
 
@@ -76,7 +78,7 @@ The AI architecture follows a **BYOK (Bring Your Own Key)** model on the free ti
 | **BYOK-first** | Free users supply their own API key (any supported provider) — zero AI cost to the platform |
 | **Premium escalation** | Premium users get a platform-managed key with higher limits |
 | **Fail-safe** | AI features degrade gracefully — the platform works fully without AI |
-| **Privacy-conscious** | Minimize PII sent to AI providers; never send SSN/EIN/account numbers |
+| **Privacy-conscious** | Minimize PII sent to AI providers. Goal: never send SSN/EIN/account numbers. Redaction is best-effort and covers only what the redaction policy detects (see Privacy Safeguards in Prompts) |
 | **Observable** | Every AI call is logged with token usage, latency, and outcome |
 
 ---
@@ -891,12 +893,25 @@ public static class AiPrompts
 
 ### Privacy Safeguards in Prompts
 
-Before sending data to Claude, the service **sanitizes** all PII:
+> **Current as of 2026-12-18.** The paragraphs and list in this subsection, down to the code sample, are current and are not covered by the historical banner at the top of this document. The code sample below them is historical.
+
+PII redaction with the Anonymize engine is the planned direction. It is not implemented yet: no client uploads statements or calls AI Ask today, and the API sends AI Ask questions to the provider unchanged. The plan is to redact on the server ([ADR 0004](../adr/0004-stay-on-react-archive-avalonia.md) made the React SPA the only client, and the engine cannot run in a browser or on a phone). Redaction covers only what the redaction profile detects. Anything it does not cover passes through unchanged, so this reduces exposure and is not a guarantee that no PII reaches storage or the model provider.
+
+- **Statement uploads (planned, AB#1124):** the server attests redaction and saves only the redacted copy. It processes the original temporarily in memory and in the engine's spool, normally deleted when the request ends. After a crash, files can remain until the startup sweep or replica replacement removes them. Failed cleanup triggers an alert and replica replacement. A file with zero redactions is refused rather than stored unchanged.
+- **AI Ask prompts (planned, AB#1125, AB#1138):** a tokenizing chat client next to the provider replaces profile-covered PII with session-scoped tokens in the question, resolved Ask context and tool results, and restores allow-listed tokens in the reply. A listed city, for example, may not be replaced without a residence phrase. From the first call, refuse the request if any protected profile, context or tool value or previously replaced value remains outside issued tokens. Typed amounts, dates and server-defined categories pass unchanged unless they collide with protected values, in which case the call is refused. User-defined labels are tokenized like other text. Undetected PII can reach the provider; provider retention and processing locations require separate review.
+- **AI Ask attachments (not covered yet, AB#1125, AB#1137):** `POST /api/ai/ask/multimodal` accepts image and PDF attachments from Advisor and Administrator callers and sends them to the provider unredacted. No client calls it yet. The planned `Ai:Safety:Multimodal:AllowAttachments` setting defaults to `false`, refusing the entire attachment-bearing request before any provider call until the handling AB#1128 chooses is implemented and verified with a direct request from an authorized caller. The engine cannot redact a standalone image.
+
+Design, engine constraints and hosting options are in [Anonymize engine integration](../plans/2026-12-17-anonymize-engine-integration.md).
+
+The field-level filter below is a documentation sample. `AiDataSanitizer` was never implemented in this repository. It would drop identifier fields, but it cannot scrub names or account numbers inside free text or documents, so it is not sufficient on its own. References to Claude are superseded by the banner at the top of this document.
+
+Field-level filtering before data is sent to the provider:
 
 ```csharp
 /// <summary>
 /// Sanitizes transaction data before sending to Claude API.
-/// Removes all PII and sensitive identifiers.
+/// Drops the identifier fields it knows about. It does not remove every
+/// possible piece of PII (for example names inside free text).
 /// </summary>
 public static class AiDataSanitizer
 {
@@ -1739,7 +1754,7 @@ ai:byok-status:{userId}       → Boolean (has key configured)
 
 ### Data Privacy
 
-- **Never send PII to Claude** — SSN, EIN, full account numbers are stripped
+- **Goal: keep identifiers out of provider requests.** Server-side redaction is planned, not guaranteed. See [Privacy Safeguards in Prompts](#privacy-safeguards-in-prompts).
 - **BYOK keys are write-only** — once stored in Key Vault, the key value cannot be retrieved (only tested)
 - **API keys are never logged** — even in structured logs, the key is excluded
 - **Document content stays in Azure** — Blob Storage is in the same region; no external storage

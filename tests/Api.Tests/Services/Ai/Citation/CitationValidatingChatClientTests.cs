@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
 using System.Security.Claims;
@@ -34,7 +35,7 @@ namespace RajFinancial.Api.Tests.Services.Ai.Citation;
 ///   11. Ctor guard — null accessor throws
 ///   12. Ctor guard — null logger throws
 /// </summary>
-[Collection("AiToolTelemetry")]
+[Collection(AiTestCollections.ToolTelemetry)]
 public class CitationValidatingChatClientTests
 {
     // ---- Test doubles ----
@@ -102,7 +103,7 @@ public class CitationValidatingChatClientTests
     private sealed class CapturingMeterListener : IDisposable
     {
         private readonly MeterListener _listener;
-        public List<(string Name, long Value, KeyValuePair<string, object?>[] Tags)> Counters { get; } = [];
+        public ConcurrentQueue<(string Name, long Value, KeyValuePair<string, object?>[] Tags)> Counters { get; } = new();
 
         public CapturingMeterListener()
         {
@@ -117,7 +118,7 @@ public class CitationValidatingChatClientTests
                 },
             };
             _listener.SetMeasurementEventCallback<long>((inst, val, tags, _) =>
-                Counters.Add((inst.Name, val, tags.ToArray())));
+                Counters.Enqueue((inst.Name, val, tags.ToArray())));
             _listener.Start();
         }
 

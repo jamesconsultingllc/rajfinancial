@@ -10,6 +10,7 @@ using RajFinancial.Shared.Contracts.Ai;
 
 namespace RajFinancial.Api.Tests.Services.Ai.Safety;
 
+[Collection(AiTestCollections.ToolTelemetry)]
 public class SafetyAIFunctionTests
 {
     private const string CallerSubjectHash = "test-caller-hash-32-chars-1234567";
