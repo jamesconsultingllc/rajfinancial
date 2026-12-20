@@ -1,6 +1,6 @@
 # Plan R — React Web + React Native Mobile on Shared Packages
 
-**Status:** DRAFT v1.1 (2026-12-18). v1.1 records the answer to §9 Q1 (server-side statement redaction) and its effects on the R3 exit criteria, §6, §7 and §8.
+**Status:** DRAFT v1.1 (2026-12-18). v1.1 records the answer to §9 Q1 (server-side statement redaction) and its effects on the R3 exit criteria, §6–§8 and §10.
 **Builds on:** [ADR 0004 — Stay on the React SPA; archive the Avalonia client](../adr/0004-stay-on-react-archive-avalonia.md). That ADR settled the client choice and removed Avalonia from `develop`. This plan covers what comes next: shared packages and a React Native mobile app.
 **Owner:** _TBD_
 **Carries forward from the archived Avalonia plans:** in-context Ask, written out in full in §6 (it was drafted for Plan A §8.11 but never merged), the ids-not-data privacy rule, observability privacy rules ([Plan A](2026-05-11-avalonia-replacement-plan-a.md) §8.10), API dependencies under AB#670, and the mobile scope from the Plan A v10 draft (tag `archive/avalonia-mobile-plan-2026-12`, §6.8 and §7 Phase 10), retargeted from Avalonia to Expo.
@@ -176,7 +176,7 @@ R0–R3: ~7–10 weeks (single owner, part-time review). R4: per existing SPA ro
 
 ## 9. Open questions
 
-1. **Statement redaction without a desktop client.** Choose one: (a) run `Anonymize.Engine` **server-side** (container job; the original reaches our server briefly, so the privacy claim changes to "redacted at rest"); (b) a **browser-side** redaction path (WASM OCR + rules, smaller and less capable); (c) defer statement uploads. Recommendation: (a) for v1, with the original not kept after the request and the claim worded honestly. **Answered 2026-12-18 (owner decision): (a), server-side,** as a synchronous HTTP call to a hosted engine container rather than a queued job. The original is staged temporarily: the engine's spool is normally cleared when the request ends, and a crash can leave files on the temporary volume until the container's startup sweep or a replica replacement removes them. The design's cleanup, crash and zero-redaction rules are what keep it from being kept. The design is in [Anonymize engine integration](2026-12-17-anonymize-engine-integration.md).
+1. **Statement redaction without a desktop client. Answered 2026-12-18 (owner decision): (a), server-side**, rather than browser-side redaction or deferral. Call the hosted engine synchronously over HTTPS, not through a queued job. The original is staged temporarily: the spool is normally cleared when the request ends, but a crash can leave files until a startup sweep or replica replacement. Refuse zero-redaction results. Use both disclosures in [Anonymize engine integration](2026-12-17-anonymize-engine-integration.md) §5.4: we process the original on our servers and save only the redacted copy, which may still contain personal information.
 2. **iOS build runner.** The repo rule is self-hosted GitHub runners only. iOS builds need macOS: a self-hosted Mac runner, or EAS Build (a hosted service). **Needs an owner decision. Do not default to EAS.**
 3. **React 19 upgrade blast radius.** Audit Radix, react-hook-form, react-helmet-async (replace with React 19 metadata support), react-day-picker and vaul before R1.
 4. **Receipt data-handling policy** (retention, extraction provider, PII) before R5b.
@@ -191,6 +191,8 @@ R0–R3: ~7–10 weeks (single owner, part-time review). R4: per existing SPA ro
 - [ ] `@raj/api`, `@raj/core`, `@raj/i18n` and `@raj/tokens` published inside the workspace; the web app consumes them; guardrails §4.1–§4.3 fail CI on violation.
 - [ ] Coverage ≥ 90 % on `@raj/api` and `@raj/core`, tested in a non-DOM environment.
 - [ ] In-context Ask live on Dashboard, Assets and Contacts; ids-only request verified by a contract test; unauthorized and mixed-scope context ids proven not to reach the model or returned mentions (API integration tests); axe + keyboard pass.
+- [ ] Owner approval of residual provider exposure is recorded and required notice and consent are implemented, explicitly covering unredacted resolved values if R3 ships before AB#1138 (R3 provider disclosure exit).
+- [ ] AB#1128 sequencing decision recorded; if R3 waits for AB#1138, its provider-bound redaction tests pass.
 
 ## 11. References
 
