@@ -111,6 +111,8 @@ Implement the §6 contract in TypeScript:
 - **Exit:** BDD scenarios for chips, ask-about-this, mention navigation, and the ids-only request shape (asserted in an API contract test); axe + keyboard pass.
 - **Exit (server side):** Reqnroll API integration tests for `/api/ai/ask` context resolution with (a) ids the caller may not read, (b) a mix of permitted and forbidden ids, and (c) ids from another household/entity. With a fake chat client that captures the prompt, they assert that no value from an id the caller may not read reaches the model, that forbidden ids are not echoed back as mentions, and that the response does not reveal whether a forbidden id exists (same result as an unknown id). These authorization tests gate R3 unconditionally. The redaction tests (permitted protected fields such as names and account numbers are withheld, permitted amounts pass) belong to AB#1138; they gate R3 only if AB#1128 decides that R3 waits for it.
 
+- **Exit (provider disclosure):** Record owner approval of residual exposure and implement the required notice and consent under [Anonymize engine integration](2026-12-17-anonymize-engine-integration.md) section 6.1. If AB#1128 proposes shipping R3 before AB#1138, explicitly cover unredacted resolved values in the approval and disclosure.
+
 ### R4 — Web verticals continue (ongoing)
 The existing SPA roadmap resumes (Assets CRUD on AB#672, Dashboard, Admin, statement uploads, see §7). Each vertical's data, hooks and validation land in `@raj/api` / `@raj/core` first, then its web UI, so mobile inherits it.
 
