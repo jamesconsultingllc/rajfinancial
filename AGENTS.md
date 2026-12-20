@@ -284,6 +284,7 @@ For every feature, follow this exact sequence:
 - `@testing-library/jest-dom` 6.6.3 - DOM matchers
 - `@testing-library/user-event` 14.6.1 - User interaction simulation
 - `jsdom` 26.1.0 - DOM environment for tests
+- `jest-axe` 11.0.0 - axe accessibility assertions on rendered components (dev-only)
 
 **Testing (.NET — `tests/Api.Tests/` + `tests/IntegrationTests/`):**
 - `xunit` 2.9.3 + `xunit.runner.visualstudio` - Unit test framework
