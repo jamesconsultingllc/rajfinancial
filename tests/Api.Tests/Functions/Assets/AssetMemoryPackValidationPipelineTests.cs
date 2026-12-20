@@ -447,6 +447,8 @@ public sealed class AssetMemoryPackValidationPipelineTests : IDisposable
         {
             throw new InvalidOperationException("The function did not produce a response.");
         }
+
+        await response.Body.DisposeAsync();
     }
 
     private static byte[] Serialize<T>(T body, string contentType) =>
