@@ -25,6 +25,7 @@ internal sealed class OfflineProvider : HttpMessageHandler
     public List<string> Bodies { get; } = [];
     public string CityToken { get; private set; } = "";
     public Func<string, string> Arguments { get; init; } = token => JsonSerializer.Serialize(new { city = token });
+    public bool EchoQuestion { get; init; }
 
     public OfflineProvider()
     {
@@ -43,18 +44,20 @@ internal sealed class OfflineProvider : HttpMessageHandler
         var body = await request.Content!.ReadAsStringAsync(cancellationToken);
         Bodies.Add(body);
         var first = Bodies.Count == 1;
+        var callText = "";
         if (first)
         {
             using var document = JsonDocument.Parse(body);
             var text = document.RootElement.GetProperty("messages").EnumerateArray()
                 .Last(m => m.GetProperty("role").GetString() == "user").GetProperty("content").GetString()!;
             CityToken = Regex.Match(text, @"I live in (\[\[ANON_[^\]]+\]\])").Groups[1].Value;
+            callText = EchoQuestion ? text : CityToken;
         }
 
         object message = first
             ? new
             {
-                role = "assistant", content = CityToken,
+                role = "assistant", content = callText,
                 tool_calls = new[] { new { id = "call_one", type = "function",
                     function = new { name = "lookup", arguments = Arguments(CityToken) } } }
             }

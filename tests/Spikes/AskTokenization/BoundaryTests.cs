@@ -127,6 +127,26 @@ public sealed class BoundaryTests
     }
 
     [Fact]
+    public async Task Replay_authorizes_only_tokens_repeated_in_the_provider_turn_without_the_source_question()
+    {
+        using var provider = new OfflineProvider { EchoQuestion = true };
+        using var request = new Boundary(provider.Client);
+        const string question = "I live in New York. Business";
+        var first = await request.GetResponseAsync([new(ChatRole.User, "87651881"), new(ChatRole.User, question)], request.Options);
+        var account = request.Emissions.Single(t => t.Contains("ACCOUNT", StringComparison.Ordinal));
+        var business = request.Emissions.Single(t => t.Contains("BUSINESS", StringComparison.Ordinal));
+        first.Messages.Single().Text.Should().Be(question);
+
+        await request.GetResponseAsync([first.Messages.Single(), ToolResult()]);
+
+        provider.Bodies[1].Should().Contain(business).And.NotContain(account);
+        var payload = JsonSerializer.Serialize(new { answer = business, question = account, citations = Array.Empty<object>() });
+        using var restored = JsonDocument.Parse(request.RestoreJson(payload));
+        restored.RootElement.GetProperty("answer").GetString().Should().Be("Business");
+        restored.RootElement.GetProperty("question").GetString().Should().Be(account);
+    }
+
+    [Fact]
     public async Task Unknown_context_label_stops_the_first_send()
     {
         using var provider = new OfflineProvider();

@@ -34,7 +34,9 @@ internal sealed class Boundary : DelegatingChatClient
         Businesses = [new("company", "Business", null, [], [], [], [])],
         Accounts = [new("primary", "87651881", null), new("dated", "68192026", null)]
     };
-    private (string Id, string Text, string Argument, string RestoredText, string RestoredArgument)? replay;
+    private sealed record Replay(string Id, string Text, string CityToken, string RestoredText,
+        string RestoredArgument, string[] Tokens);
+    private Replay? replay;
     public Fields? Context { get; set; }
     public IReadOnlySet<string> Emissions => issued;
     public string? ToolCity { get; private set; }
@@ -179,9 +181,8 @@ internal sealed class Boundary : DelegatingChatClient
                 message.Text == saved.RestoredText && Argument(call) == saved.RestoredArgument)
             {
                 sawCall = true;
-                // Only the exact, previously authorized city argument is replayable by this fixture.
-                allowed.Add(saved.Argument);
-                copy.Add(Assistant(saved.Text, saved.Id, saved.Argument));
+                allowed.UnionWith(saved.Tokens);
+                copy.Add(Assistant(saved.Text, saved.Id, saved.CityToken));
             }
             else throw new RefusalException();
         }
@@ -226,7 +227,8 @@ internal sealed class Boundary : DelegatingChatClient
             if (original.UnrestoredOccurrences.Count != 0 || !allowed.Contains(argument) || replay is not null)
                 throw new RefusalException();
             var text = engine.RehydrateText(session, reply.Text, allowed).Text;
-            replay = (invocation.CallId, reply.Text, argument, text, original.Text);
+            var tokens = allowed.Where(t => t == argument || reply.Text.Contains(t, StringComparison.Ordinal)).ToArray();
+            replay = new(invocation.CallId, reply.Text, argument, text, original.Text, tokens);
             return new(Assistant(text, invocation.CallId, original.Text));
         }
         replay = null;
