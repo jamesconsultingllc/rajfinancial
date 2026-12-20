@@ -6,7 +6,7 @@
 - **Related:**
   - [ADR 0004 — Stay on the React SPA; archive the Avalonia client](0004-stay-on-react-archive-avalonia.md)
   - [Plan R — React web and React Native mobile on shared packages](../plans/2026-12-18-react-web-mobile-shared-packages-plan.md)
-  - [AB#1161 — Plan R decision record and Avalonia cleanup](https://dev.azure.com/jamesconsulting/RAJ%20Financial%20Planner/_workitems/edit/1161)
+  - [AB#1161 — Plan R R0 decision record](https://dev.azure.com/jamesconsulting/RAJ%20Financial%20Planner/_workitems/edit/1161)
 
 ## Context
 
@@ -14,6 +14,12 @@ The React SPA in `src/Client` is the only supported client today. Avalonia remai
 archived under ADR 0004. A phone companion needs the same financial rules, API
 contracts and translations as the web app, but a dense desktop dashboard and a
 touch-first phone screen need different layouts, navigation and accessibility controls.
+
+ADR 0004 settled web versus Avalonia, and this ADR neither reopens that decision nor
+reinstates Avalonia. The proposed post-web-GA companion is additive: it knowingly adds
+a second UI codebase, which ADR 0004 named as a cost of two clients. Sharing logic
+instead of UI, and the web GA gate, limit that cost. Whether to amend ADR 0004's "only
+client" wording is decided when this ADR is accepted.
 
 ## Decision
 
@@ -54,7 +60,8 @@ as the packages are extracted:
 Keep shadcn/Radix, Tailwind, routing and browser MSAL in the SPA. Use Expo with
 React Native for the proposed iOS and Android companion so it can consume the same
 TypeScript packages while using native controls. The mobile prototype is a reference
-for Ask interactions and store logic only; do not copy its screens or adopt its tooling.
+for Ask interactions and store logic only; do not copy its screens, configuration or
+lockfile.
 
 Each app owns its UI and localizes labels, errors and formatting. Both apps must meet
 WCAG 2.2 AA. On the web that includes keyboard access; on mobile it includes text
@@ -84,9 +91,9 @@ an event type and a deep link; opening a link never grants access.
   coordinating React upgrades and extending CI.
 - Both apps need their own UI tests and accessibility checks. A shared package passing
   in Node does not prove that it works on a phone.
-- The shared Tailwind/NativeWind preset must work in both toolchains. Moving the web to
-  a new Tailwind major version before R5.0 confirms NativeWind support would break it,
-  so treat that upgrade as a separate decision.
+- The shared Tailwind/NativeWind preset must work in both toolchains. A new Tailwind
+  major version on the web may break it, so validate NativeWind compatibility before
+  moving the web to one, and treat that upgrade as a separate decision.
 - Before building the mobile shell, R5.0 must verify the portable globals and MemoryPack
   round trips on Hermes on both platforms, including `TextDecoder` with `utf-16` and
   `fatal` decoding, which the generated `MemoryPackReader.ts` uses (today in
@@ -96,4 +103,6 @@ an event type and a deep link; opening a link never grants access.
   start. Record the go/no-go in a separate ADR. This proposal does not select a build
   host, push provider or receipt retention policy.
 - Merging this document does not accept the decision. Acceptance is a separate owner
-  decision, recorded by changing Status, Date and Deciders.
+  decision, recorded by changing Status, Date and Deciders. Plan R's later phases (R1
+  onward) build on this proposal, so until it is accepted that work rests on a Proposed
+  decision, and the owner decides whether to amend it or gate those phases on acceptance.
