@@ -46,7 +46,7 @@ namespace RajFinancial.Api.Tests.Functions.Assets;
 ///     Regression tests for AB#483: Asset request bodies sent as MemoryPack must reach the
 ///     registered FluentValidation validators through the shared middleware pipeline.
 /// </summary>
-public class AssetMemoryPackValidationPipelineTests
+public sealed class AssetMemoryPackValidationPipelineTests : IDisposable
 {
     private const string BODY_REQUIRED_MESSAGE = "Request body is required";
 
@@ -67,6 +67,15 @@ public class AssetMemoryPackValidationPipelineTests
     private const int UNDEFINED_ASSET_TYPE_VALUE = 999;
     private const double SYNTHETIC_PURCHASE_PRICE = 42_000d;
     private const string SYNTHETIC_INSTITUTION_NAME = "Synthetic Credit Union";
+    private const string CREATE_ASSET_NAME = "Synthetic Fleet Vehicle";
+    private const string CREATE_DESCRIPTION = "Synthetic AB#483 fixture";
+    private const string CREATE_LOCATION = "Synthetic Garage 1";
+    private const string UPDATE_ASSET_NAME = "Synthetic Fleet Vehicle (Updated)";
+    private const string UPDATE_DESCRIPTION = "Synthetic AB#483 fixture (updated)";
+    private const string UPDATE_LOCATION = "Synthetic Garage 2";
+    private const string SYNTHETIC_VEHICLE_MAKE = "Synthetic Motors";
+    private const string SYNTHETIC_VEHICLE_MODEL = "Test Model";
+    private const string SYNTHETIC_VEHICLE_COLOR = "Grey";
     private const string MISSING_ASSET_NAME = "";
     private const double NEGATIVE_CURRENT_VALUE = -1d;
     private const double VALID_CURRENT_VALUE = 1_000d;
@@ -123,6 +132,14 @@ public class AssetMemoryPackValidationPipelineTests
 
     private readonly Mock<IAssetService> assetService = new();
     private readonly List<RecordedValidation> validations = [];
+    private ServiceProvider? rootServices;
+    private IServiceScope? invocationScope;
+
+    public void Dispose()
+    {
+        invocationScope?.Dispose();
+        rootServices?.Dispose();
+    }
 
     public static TheoryData<string> RequestContentTypes => new()
     {
@@ -367,15 +384,19 @@ public class AssetMemoryPackValidationPipelineTests
 
     private (TestFunctionContext Context, HttpRequestData Request) CreatePipelineContext(byte[] body, string contentType)
     {
+        var services = new ServiceCollection();
+        services.AddSingleton<ISerializationFactory>(Serialization);
+        services.AddApplicationValidators();
+        RecordRegisteredValidator<CreateAssetRequest>(services);
+        RecordRegisteredValidator<UpdateAssetRequest>(services);
+
+        // Like the Functions host, resolve the invocation's services from a scope, with scope validation on.
+        rootServices = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
+        invocationScope = rootServices.CreateScope();
+
         var context = new TestFunctionContext { FunctionDefinitionValue = new StubFunctionDefinition() }
             .WithAuthentication(TestUserId)
-            .WithServices(services =>
-            {
-                services.AddSingleton<ISerializationFactory>(Serialization);
-                services.AddApplicationValidators();
-                RecordRegisteredValidator<CreateAssetRequest>(services);
-                RecordRegisteredValidator<UpdateAssetRequest>(services);
-            });
+            .WithServices(invocationScope.ServiceProvider);
 
         var request = context.CreateMockHttpRequest();
         request.SetupGet(r => r.Headers).Returns(new HttpHeadersCollection { { HttpHeaderNames.ContentType, contentType } });
@@ -437,13 +458,13 @@ public class AssetMemoryPackValidationPipelineTests
 
     private static CreateAssetRequest FullyPopulatedCreateRequest() => new()
     {
-        Name = "Synthetic Fleet Vehicle",
+        Name = CREATE_ASSET_NAME,
         Type = AssetType.Vehicle,
         CurrentValue = CREATE_CURRENT_VALUE,
         PurchasePrice = SYNTHETIC_PURCHASE_PRICE,
         PurchaseDate = SyntheticPurchaseDate,
-        Description = "Synthetic AB#483 fixture",
-        Location = "Synthetic Garage 1",
+        Description = CREATE_DESCRIPTION,
+        Location = CREATE_LOCATION,
         AccountNumber = CREATE_ACCOUNT_NUMBER,
         InstitutionName = SYNTHETIC_INSTITUTION_NAME,
         DepreciationMethod = DepreciationMethod.StraightLine,
@@ -457,13 +478,13 @@ public class AssetMemoryPackValidationPipelineTests
 
     private static UpdateAssetRequest FullyPopulatedUpdateRequest() => new()
     {
-        Name = "Synthetic Fleet Vehicle (Updated)",
+        Name = UPDATE_ASSET_NAME,
         Type = AssetType.Vehicle,
         CurrentValue = UPDATE_CURRENT_VALUE,
         PurchasePrice = SYNTHETIC_PURCHASE_PRICE,
         PurchaseDate = SyntheticPurchaseDate,
-        Description = "Synthetic AB#483 fixture (updated)",
-        Location = "Synthetic Garage 2",
+        Description = UPDATE_DESCRIPTION,
+        Location = UPDATE_LOCATION,
         AccountNumber = UPDATE_ACCOUNT_NUMBER,
         InstitutionName = SYNTHETIC_INSTITUTION_NAME,
         DepreciationMethod = DepreciationMethod.DecliningBalance,
@@ -478,11 +499,11 @@ public class AssetMemoryPackValidationPipelineTests
     private static VehicleMetadata SyntheticVehicleMetadata() => new()
     {
         Vin = SYNTHETIC_VIN,
-        Make = "Synthetic Motors",
-        Model = "Test Model",
+        Make = SYNTHETIC_VEHICLE_MAKE,
+        Model = SYNTHETIC_VEHICLE_MODEL,
         Year = SYNTHETIC_VEHICLE_YEAR,
         Mileage = SYNTHETIC_VEHICLE_MILEAGE,
-        Color = "Grey",
+        Color = SYNTHETIC_VEHICLE_COLOR,
         LicensePlate = SYNTHETIC_LICENSE_PLATE
     };
 
