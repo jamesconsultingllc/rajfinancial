@@ -61,45 +61,77 @@ jobs:
           dotnet tool update -g JetBrains.ReSharper.GlobalTools || dotnet tool install -g JetBrains.ReSharper.GlobalTools
           echo "$HOME/.dotnet/tools" >> "$GITHUB_PATH"
 
-      - name: Determine changed .cs files
-        id: changed
+      - name: Select inspection targets
+        id: targets
         shell: bash
         run: |
           set -e
           base="${{ github.event.pull_request.base.sha }}"
           head="${{ github.event.pull_request.head.sha }}"
-          files=$(git diff --name-only --diff-filter=ACMR "$base" "$head" | grep -E '\.cs$' | grep -v '^\.github/' || true)
-          # .github/ scripts (such as report-inspectcode.cs) are not in the solution,
-          # and InspectCode fails with "No files to inspect" when only they change.
-          if [ -z "$files" ]; then
-            echo "No .cs files changed — skipping inspection."
-            echo "count=0" >> "$GITHUB_OUTPUT"
-            exit 0
+          # Only the PR's own changes determine smoke eligibility, not changes on the base branch.
+          workflow=$(git diff --name-only --diff-filter=ACMR "$base...$head" -- .github/workflows/code-inspection.yml)
+          cs_paths=('*.cs' ':(exclude).github/**')
+          pr_cs=$(git diff --name-only --diff-filter=ACMR "$base...$head" -- "${cs_paths[@]}")
+          if [ -n "$workflow" ] && [ -z "$pr_cs" ]; then
+            files=src/Shared/DtoDateTime.cs
+            file_list=.smoke-files.txt
+            if [ ! -s "$files" ]; then
+              echo "::error::InspectCode smoke sample $files is missing or empty."
+              exit 1
+            fi
+            message="Workflow smoke test: inspecting unchanged $files, not a C# change."
+            echo "::notice::$message"
+            echo "$message" >> "$GITHUB_STEP_SUMMARY"
+          else
+            # Preserve the normal comparison and exclude .github scripts outside the solution.
+            changed=$(git diff --name-only --diff-filter=ACMR "$base" "$head")
+            files=$(grep -E '\.cs$' <<< "$changed" | grep -v '^\.github/' || true)
+            file_list=.changed-files.txt
+            if [ -z "$files" ]; then
+              if [ -n "$workflow" ] && ! git diff --quiet --diff-filter=ACMR "$base" "$head" -- "${cs_paths[@]}"; then
+                echo "::error::Cannot confirm an empty C# diff; no inspection targets were selected."
+                exit 1
+              fi
+              echo "No .cs files changed — skipping inspection."
+              echo "count=0" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
           fi
           count=$(printf '%s\n' "$files" | wc -l | tr -d ' ')
           echo "count=$count" >> "$GITHUB_OUTPUT"
           # Build include mask from file leafs, joined with ';'
           mask=$(printf '%s\n' "$files" | xargs -n1 basename | sort -u | sed 's#^#**/#' | paste -sd ';' -)
           echo "mask=$mask" >> "$GITHUB_OUTPUT"
-          # Persist the full staged file list for the reporter step
-          printf '%s\n' "$files" > .changed-files.txt
+          printf '%s\n' "$files" > "$file_list"
+          echo "file_list=$file_list" >> "$GITHUB_OUTPUT"
 
       - name: Run InspectCode
-        if: steps.changed.outputs.count != '0'
+        if: steps.targets.outputs.count != '0'
+        env:
+          INCLUDE_MASK: ${{ steps.targets.outputs.mask }}
         run: |
           jb inspectcode "${{ env.SOLUTION }}" \
             --output=inspectcode.sarif \
-            --include="${{ steps.changed.outputs.mask }}" \
+            --include="$INCLUDE_MASK" \
             --no-build \
             --verbosity=WARN
 
       - name: Report issues
-        if: steps.changed.outputs.count != '0'
+        if: steps.targets.outputs.count != '0'
         shell: bash
-        run: dotnet run .github/scripts/report-inspectcode.cs -- inspectcode.sarif .changed-files.txt "${{ env.IGNORED_RULES }}"
+        env:
+          FILE_LIST: ${{ steps.targets.outputs.file_list }}
+        run: |
+          if [ "$FILE_LIST" = .smoke-files.txt ]; then
+            jq -e '.runs[0].tool.driver.name | strings | length > 0' inspectcode.sarif > /dev/null || {
+              echo "::error::InspectCode smoke test produced no SARIF tool run."
+              exit 1
+            }
+          fi
+          dotnet run .github/scripts/report-inspectcode.cs -- inspectcode.sarif "$FILE_LIST" "${{ env.IGNORED_RULES }}"
 
       - name: Upload SARIF report
-        if: always() && steps.changed.outputs.count != '0'
+        if: always() && steps.targets.outputs.count != '0'
         # Diagnostic report only; don't fail the check if artifact storage is full.
         continue-on-error: true
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
