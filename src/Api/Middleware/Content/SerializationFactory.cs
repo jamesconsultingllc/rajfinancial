@@ -137,23 +137,23 @@ public partial class SerializationFactory(
         return await JsonSerializer.DeserializeAsync<T>(stream, jsonOptions, cancellationToken);
     }
 
-    [LoggerMessage(EventId = 5101, Level = LogLevel.Debug,
+    [LoggerMessage(EventId = 5511, Level = LogLevel.Debug,
         Message = "Development environment: using JSON serialization")]
     private partial void LogDevelopmentJsonSelected();
 
-    [LoggerMessage(EventId = 5102, Level = LogLevel.Debug,
+    [LoggerMessage(EventId = 5512, Level = LogLevel.Debug,
         Message = "Serializing {TypeName} with MemoryPack")]
     private partial void LogSerializeMemoryPack(string typeName);
 
-    [LoggerMessage(EventId = 5103, Level = LogLevel.Debug,
+    [LoggerMessage(EventId = 5513, Level = LogLevel.Debug,
         Message = "Serializing {TypeName} with JSON")]
     private partial void LogSerializeJson(string typeName);
 
-    [LoggerMessage(EventId = 5104, Level = LogLevel.Debug,
+    [LoggerMessage(EventId = 5514, Level = LogLevel.Debug,
         Message = "Deserializing {TypeName} with MemoryPack")]
     private partial void LogDeserializeMemoryPack(string typeName);
 
-    [LoggerMessage(EventId = 5105, Level = LogLevel.Debug,
+    [LoggerMessage(EventId = 5515, Level = LogLevel.Debug,
         Message = "Deserializing {TypeName} with JSON")]
     private partial void LogDeserializeJson(string typeName);
 }
