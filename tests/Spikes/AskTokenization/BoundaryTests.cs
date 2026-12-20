@@ -148,6 +148,19 @@ public sealed class BoundaryTests
     }
 
     [Fact]
+    public async Task Embedded_json_in_system_text_stops_a_normal_question()
+    {
+        using var provider = new OfflineProvider();
+        using var request = new Boundary(provider.Client);
+        const string document = """{"city":"\u004e\u0065\u0077\u0020\u0059\u006f\u0072\u006b"}""";
+        var send = () => request.GetResponseAsync(
+            [new(ChatRole.System, document), new(ChatRole.User, "I live in New York")], request.Options);
+
+        await send.Should().ThrowAsync<RefusalException>();
+        provider.Bodies.Should().BeEmpty();
+    }
+
+    [Fact]
     public async Task Embedded_json_in_a_tool_memo_stops_replay()
     {
         using var provider = new OfflineProvider();
@@ -357,6 +370,7 @@ public sealed class BoundaryTests
     [InlineData("New\u2003York")]
     [InlineData("New\u200bYork")]
     [InlineData("Zin\u00adnia")]
+    [InlineData("""["New\u0020York"]""")]
     [InlineData("８７６５１８８１")]
     [InlineData("Year 1881")]
     [InlineData("My balance is $1881")]

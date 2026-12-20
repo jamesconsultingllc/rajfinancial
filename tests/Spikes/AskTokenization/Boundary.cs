@@ -82,7 +82,10 @@ internal sealed class Boundary : DelegatingChatClient
         {
             text = text.Replace(token, "\0", StringComparison.Ordinal);
         }
-        if (Regex.IsMatch(text, @"\p{Cf}") || ContainsProtected(text, protectedValues)) throw new RefusalException();
+        // Only the typed projections can contain documents. Never interpret a second encoding in a scalar.
+        if (Fold(text).IndexOfAny(['\\', '{', '}', '[', ']']) >= 0 ||
+            Regex.IsMatch(text, @"\p{Cf}") || ContainsProtected(text, protectedValues))
+            throw new RefusalException();
     }
 
     private void ScanJson(JsonElement value)
@@ -161,7 +164,6 @@ internal sealed class Boundary : DelegatingChatClient
         var sawCall = false;
         var sawResult = false;
         JsonElement? context = Context is null ? null : await Project(Context, cancellationToken);
-        if (context.HasValue) copy.Add(new(ChatRole.User, context.Value.GetRawText()));
         foreach (var message in messages)
         {
             if (sawResult) throw new RefusalException();
@@ -197,7 +199,6 @@ internal sealed class Boundary : DelegatingChatClient
         };
         Scan(safe.Instructions ?? "");
         Scan(safe.ModelId);
-        if (context.HasValue) ScanJson(context.Value);
         if (safe.Tools is not null)
         {
             Scan(lookup.Name);
@@ -219,6 +220,12 @@ internal sealed class Boundary : DelegatingChatClient
                 }
                 if (part is FunctionResultContent { Result: JsonElement projected }) ScanJson(projected);
             }
+        }
+        if (context.HasValue)
+        {
+            Scan(ChatRole.User.Value);
+            ScanJson(context.Value);
+            copy.Insert(0, new(ChatRole.User, context.Value.GetRawText()));
         }
         var response = await base.GetResponseAsync(copy, safe, cancellationToken);
         if (response.Messages is not [var reply] || reply.Role != ChatRole.Assistant) throw new RefusalException();
