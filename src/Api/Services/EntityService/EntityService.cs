@@ -487,12 +487,19 @@ public partial class EntityService(
         }
     }
 
+    // Inclusive bounds for a single role's ownership or beneficial-interest
+    // percent; the upper bound also caps the per-entity total.
+    private const int MIN_ROLE_ALLOCATION_PERCENT = 0;
+    private const int MAX_ROLE_ALLOCATION_PERCENT = 100;
+
     private async Task ValidateOwnershipAsync(Guid entityId, EntityRoleType roleType, double? ownershipPercent)
     {
         if (!ownershipPercent.HasValue)
             return;
 
-        if (ownershipPercent < 0 || ownershipPercent > 100)
+        if (!double.IsFinite(ownershipPercent.Value)
+            || ownershipPercent < MIN_ROLE_ALLOCATION_PERCENT
+            || ownershipPercent > MAX_ROLE_ALLOCATION_PERCENT)
             throw new BusinessRuleException(
                 EntityErrorCodes.RoleOwnershipOutOfRange,
                 "Ownership percent must be between 0 and 100.");
@@ -506,7 +513,7 @@ public partial class EntityService(
                         && r.OwnershipPercent.HasValue)
             .SumAsync(r => r.OwnershipPercent!.Value);
 
-        if (existingOwnership + (decimal)ownershipPercent.Value > 100m)
+        if (existingOwnership + (decimal)ownershipPercent.Value > MAX_ROLE_ALLOCATION_PERCENT)
             throw new BusinessRuleException(
                 EntityErrorCodes.RoleOwnershipExceeds100,
                 "Total ownership across all Owner roles would exceed 100%.");
@@ -520,7 +527,9 @@ public partial class EntityService(
         if (!beneficialInterestPercent.HasValue)
             return;
 
-        if (beneficialInterestPercent < 0 || beneficialInterestPercent > 100)
+        if (!double.IsFinite(beneficialInterestPercent.Value)
+            || beneficialInterestPercent < MIN_ROLE_ALLOCATION_PERCENT
+            || beneficialInterestPercent > MAX_ROLE_ALLOCATION_PERCENT)
             throw new BusinessRuleException(
                 EntityErrorCodes.RoleBeneficialInterestOutOfRange,
                 "Beneficial interest percent must be between 0 and 100.");
@@ -534,7 +543,7 @@ public partial class EntityService(
                         && r.BeneficialInterestPercent.HasValue)
             .SumAsync(r => r.BeneficialInterestPercent!.Value);
 
-        if (existingInterest + (decimal)beneficialInterestPercent.Value > 100m)
+        if (existingInterest + (decimal)beneficialInterestPercent.Value > MAX_ROLE_ALLOCATION_PERCENT)
             throw new BusinessRuleException(
                 EntityErrorCodes.RoleBeneficialInterestExceeds100,
                 "Total beneficial interest across all Beneficiary roles would exceed 100%.");
