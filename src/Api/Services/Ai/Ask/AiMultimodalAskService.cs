@@ -57,11 +57,18 @@ internal sealed partial class AiMultimodalAskService(
         - Use ISO 4217 codes for `currencyCode` when the value is monetary (e.g., "USD"); otherwise omit or set null.
         """;
 
+    public Task<AiAnsweredQuestion> AskAsync(
+        AiMultimodalAskRequest request,
+        CancellationToken cancellationToken) =>
+        AskAsync(request, _ => Task.CompletedTask, cancellationToken);
+
     public async Task<AiAnsweredQuestion> AskAsync(
         AiMultimodalAskRequest request,
+        Func<AiAnsweredQuestion, Task> processAnswer,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(processAnswer);
 
         // IReadOnlyList can wrap a mutable list. Only send the parts checked by the gate.
         AiMultimodalAttachment[] attachments = [.. request.Attachments];
@@ -69,6 +76,7 @@ internal sealed partial class AiMultimodalAskService(
         using var activity = AiAskMultimodalTelemetry.StartActivity(attachments.Length);
 
         var telemetry = new AiAskMultimodalTelemetry(logger);
+        AiAnsweredQuestion answer;
         try
         {
             activity?.SetTag(AiAskMultimodalTelemetry.TagAttachmentKinds, ClassifyKinds(attachments));
@@ -99,15 +107,17 @@ internal sealed partial class AiMultimodalAskService(
                 .ConfigureAwait(false);
 
             telemetry.Stage = AiAskMultimodalTelemetry.ResponseProcessing;
-            var answer = Deserialize(response.Text);
-            AiAskMultimodalTelemetry.CompleteActivity(activity);
-            return answer;
+            answer = Deserialize(response.Text);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
             telemetry.RecordFailure(activity, ex, cancellationToken);
             throw;
         }
+
+        await processAnswer(answer).ConfigureAwait(false);
+        AiAskMultimodalTelemetry.CompleteActivity(activity);
+        return answer;
     }
 
     internal static string ClassifyKinds(IReadOnlyCollection<AiMultimodalAttachment> attachments)

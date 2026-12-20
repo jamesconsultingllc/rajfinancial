@@ -213,12 +213,23 @@ public class AiAskMultimodalFunctionTests
     [InlineData(false)]
     public async Task Answer_response_failure_is_sanitized_and_counted_once_as_rejected(bool failCreation)
     {
+        CrossCuttingActivityEnricher.Register();
+        using var scope = AmbientRequestContext.Push(new AmbientRequestContextValue(Guid.NewGuid(), Guid.NewGuid(), null, null, null));
+        var spans = new List<Activity>();
+        using var listener = CaptureAskSpans(spans);
         var logger = new Mock<ILogger<AiAskMultimodalFunction>>();
         logger.Setup(l => l.IsEnabled(It.IsAny<LogLevel>())).Returns(true);
         var (function, request, context) = await CreateAskAsync(AnsweringFactory(), allowAttachments: true,
             functionLogger: logger.Object);
         var failure = new IOException(Marker);
         var create = Mock.Get(request).Setup(r => r.CreateResponse());
+        create.Callback(() =>
+        {
+            Activity.Current.Should().NotBeNull();
+            Activity.Current!.OperationName.Should().Be(AiAskMultimodalTelemetry.SpanName);
+            Activity.Current.GetTagItem(CrossCuttingActivityEnricher.TagUserId).Should().BeNull();
+            Activity.Current.GetTagItem(CrossCuttingActivityEnricher.TagUserTenantId).Should().BeNull();
+        });
         if (failCreation) create.Throws(failure);
         else
         {
@@ -235,6 +246,9 @@ public class AiAskMultimodalFunctionTests
         var act = () => function.Ask(request, context);
 
         var error = (await act.Should().ThrowAsync<InvalidOperationException>()).Which;
+        var span = spans.Should().ContainSingle().Which;
+        span.GetTagItem(CrossCuttingActivityEnricher.TagUserId).Should().BeNull();
+        span.GetTagItem(CrossCuttingActivityEnricher.TagUserTenantId).Should().BeNull();
         error.ToString().Should().NotContain(Marker);
         var tags = outcomes.Should().ContainSingle().Which;
         tags[AiAskMultimodalTelemetry.TagOutcome].Should().Be(AiAskMultimodalTelemetry.OutcomeRejected);
@@ -252,6 +266,11 @@ public class AiAskMultimodalFunctionTests
     [Fact]
     public async Task Written_answer_counts_one_success_with_routing_and_attachment_tags()
     {
+        CrossCuttingActivityEnricher.Register();
+        var ambient = new AmbientRequestContextValue(Guid.NewGuid(), Guid.NewGuid(), null, null, null);
+        using var scope = AmbientRequestContext.Push(ambient);
+        var spans = new List<Activity>();
+        using var listener = CaptureAskSpans(spans);
         var (function, request, context) = await CreateAskAsync(AnsweringFactory(), allowAttachments: true);
         var outcomes = new List<Dictionary<string, object?>>();
         using var meter = CaptureOutcomes(outcomes);
@@ -260,6 +279,9 @@ public class AiAskMultimodalFunctionTests
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         response.Body.Length.Should().BePositive();
+        var span = spans.Should().ContainSingle().Which;
+        span.GetTagItem(CrossCuttingActivityEnricher.TagUserId).Should().Be(ambient.UserId.ToString());
+        span.GetTagItem(CrossCuttingActivityEnricher.TagUserTenantId).Should().Be(ambient.TenantId.ToString());
         var tags = outcomes.Should().ContainSingle().Which;
         tags[AiAskMultimodalTelemetry.TagOutcome].Should().Be(AiAskMultimodalTelemetry.OutcomeSuccess);
         tags[AiAskMultimodalTelemetry.TagCapabilityProfile].Should().Be(nameof(AiCapabilityProfile.Vision));
@@ -379,6 +401,21 @@ public class AiAskMultimodalFunctionTests
         {
             ShouldListenTo = source => source.Name == MiddlewareTelemetry.SourceName,
             Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllData,
+        };
+        ActivitySource.AddActivityListener(listener);
+        return listener;
+    }
+
+    private static ActivityListener CaptureAskSpans(List<Activity> spans)
+    {
+        var listener = new ActivityListener
+        {
+            ShouldListenTo = source => source == AiAskMultimodalTelemetry.ActivitySource,
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllData,
+            ActivityStopped = activity =>
+            {
+                if (activity.OperationName == AiAskMultimodalTelemetry.SpanName) spans.Add(activity);
+            },
         };
         ActivitySource.AddActivityListener(listener);
         return listener;

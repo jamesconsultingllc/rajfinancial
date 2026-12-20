@@ -97,17 +97,20 @@ public partial class AiAskMultimodalFunction(
                 return failure;
             }
 
-            answer = await askService.AskAsync(parseResult.Request!, context.CancellationToken);
-            var citationCount = answer.Citations.Count;
-            var response = req.CreateResponse(HttpStatusCode.OK);
-            response.Headers.Add(HttpHeaderNames.ContentType, FunctionHelpers.JsonContentType);
-            await response.WriteStringAsync(
-                JsonSerializer.Serialize(answer, FunctionHelpers.JsonOptions), context.CancellationToken);
+            HttpResponseData? response = null;
+            await askService.AskAsync(parseResult.Request!, async result =>
+            {
+                answer = result;
+                response = req.CreateResponse(HttpStatusCode.OK);
+                response.Headers.Add(HttpHeaderNames.ContentType, FunctionHelpers.JsonContentType);
+                await response.WriteStringAsync(
+                    JsonSerializer.Serialize(result, FunctionHelpers.JsonOptions), context.CancellationToken);
+            }, context.CancellationToken);
 
             var attachments = parseResult.Request!.Attachments;
-            LogAskAnswered(callerSubjectHash, attachments.Count, citationCount);
+            LogAskAnswered(callerSubjectHash, attachments.Count, answer!.Citations.Count);
             AiAskMultimodalTelemetry.RecordSuccess(attachments);
-            return response;
+            return response!;
         }
         catch (OperationCanceledException) when (context.CancellationToken.IsCancellationRequested)
         {

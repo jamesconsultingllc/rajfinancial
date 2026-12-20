@@ -21,4 +21,13 @@ public interface IAiMultimodalAskService
     /// <param name="request">Parsed, validated multimodal request.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     Task<AiAnsweredQuestion> AskAsync(AiMultimodalAskRequest request, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Submits a request and processes its answer before completing its telemetry span.
+    /// </summary>
+    /// <param name="request">Parsed, validated multimodal request.</param>
+    /// <param name="processAnswer">Asynchronous answer processing to complete before the span is enriched.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    Task<AiAnsweredQuestion> AskAsync(
+        AiMultimodalAskRequest request, Func<AiAnsweredQuestion, Task> processAnswer, CancellationToken cancellationToken);
 }
