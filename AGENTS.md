@@ -460,13 +460,14 @@ Scoped suppressions apply to `tests/**`, EF migrations, generated code, and `Pro
 ### Required Loop
 
 1. **Open the PR** targeting `develop` (or `main` for release/hotfix per GitFlow).
-2. **Request a Copilot review immediately** — `gh pr edit <num> --add-reviewer Copilot` or use the GitHub UI ("Request review" → Copilot). Do not wait for human review first.
+2. **Request a Copilot review immediately** — `gh pr edit <num> --add-reviewer @copilot` or use the GitHub UI ("Request review" → Copilot). Do not wait for human review first.
+   > **Paused until January 2027:** the Copilot review budget is used up, so do not request Copilot reviews. The gate meanwhile is a rubber-duck review by an independent, fresh reviewer subagent (diff, work item and repo rules, not the author's conclusions), with its rounds recorded in a "Review" section of the PR body.
 3. **Watch for review comments.** Poll with `gh pr view <num> --json reviews,comments` or wait for notifications. Copilot's review typically lands within a few minutes.
 4. **Address every comment.** For each finding:
    - If valid: fix the code, push the commit, and **resolve** the conversation thread.
    - If invalid or out-of-scope: reply with a brief justification, then resolve the thread.
    - Never leave a comment unresolved without an explicit reply.
-5. **Re-request Copilot review** after pushing fixes — `gh pr edit <num> --add-reviewer Copilot` again triggers a fresh pass on the latest commit.
+5. **Re-request Copilot review** after pushing fixes — `gh pr edit <num> --add-reviewer @copilot` again triggers a fresh pass on the latest commit. (Paused until January 2027, see above.)
 6. **Iterate steps 3–5 until Copilot's review returns zero new comments** on the latest commit. A clean pass is the merge gate.
 
 ### Rules
@@ -1200,7 +1201,7 @@ cd tests/e2e && npm run test:chromium             # Chromium only
 cd tests/e2e && npm run playwright:install        # Install browser binaries
 
 # GitHub PR review iteration
-gh pr edit <PR#> --add-reviewer copilot-pull-request-reviewer  # Re-request Copilot review on a PR
+gh pr edit <PR#> --add-reviewer @copilot  # Re-request Copilot review on a PR
 ```
 
 ---
