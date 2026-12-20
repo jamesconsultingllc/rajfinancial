@@ -323,8 +323,8 @@ public sealed class BoundaryTests
             new() { RawRepresentationFactory = _ => new object() }
         })
         {
-            var send = () => request.GetResponseAsync(messages, options);
-            await send.Should().ThrowAsync<RefusalException>();
+            await FluentActions.Awaiting(() => request.GetResponseAsync(messages, options))
+                .Should().ThrowAsync<RefusalException>();
         }
         var binary = () => request.GetResponseAsync([new(ChatRole.User, [new DataContent(new byte[1], "image/png")])]);
         await binary.Should().ThrowAsync<RefusalException>();

@@ -78,7 +78,6 @@ internal sealed class Boundary : DelegatingChatClient
     {
         foreach (var token in issued)
         {
-            if (!text.Contains(token, StringComparison.Ordinal)) continue;
             text = text.Replace(token, "\0", StringComparison.Ordinal);
         }
         if (Regex.IsMatch(text, @"\p{Cf}") || ContainsProtected(text, protectedValues)) throw new RefusalException();
