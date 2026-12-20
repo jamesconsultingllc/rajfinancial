@@ -167,6 +167,25 @@ pwsh ./scripts/dev-down.ps1 -Volumes   # also wipes volumes (clean slate)
 
 ## 4. Run the API
 
+For the **local integration suite**, use the [Ask test launcher](../tests/IntegrationTests/README.md#running-locally)
+from the repository root instead of a standalone host:
+
+```pwsh
+node tests/IntegrationTests/Support/ask-chat-stub.cjs
+```
+
+It starts the same HTTPS Functions host with a loopback-only chat stub. Run the printed
+`RAJFIN_ASK_STUB_PORT` assignment in the test terminal before `dotnet test`. Stop the launcher
+with Ctrl+C when finished.
+
+**Keep `Ai__Safety__Multimodal__AllowAttachments` unset in every environment.** The server
+refuses attachments by default. Explicit `true` emits startup warning 8245 and would send
+allowed files unredacted to the vision provider. Do not enable it until the handling chosen in AB#1128 is implemented and
+verified with a direct request from an authorized caller. This is an operational prerequisite,
+not a second runtime check.
+
+For regular development without the test stub:
+
 ```bash
 cd src/Api
 func start --useHttps
@@ -227,8 +246,12 @@ If MSAL gets stuck in a redirect loop, see
 | ----------------- | ------------------------------------------ | ------------------------ |
 | Unit              | `dotnet test tests/Api.Tests`              | nothing external         |
 | Architecture      | `dotnet test tests/Architecture.Tests`     | nothing external         |
-| **Integration**   | `dotnet test tests/IntegrationTests`       | localhost: full Docker stack + `appsettings.local.json` (unsigned local JWTs); remote/deployed endpoint also requires Entra ROPC test users |
+| **Integration**   | `dotnet test tests/IntegrationTests`       | localhost: Docker stack, local settings and [test launcher](#4-run-the-api) (unsigned local JWTs); remote/deployed endpoint also requires Entra ROPC test users |
 | Acceptance (e2e)  | `cd tests/e2e && npm ci && npm run playwright:install && npm test` | running API + client + Node deps + Playwright browsers |
+
+For a deployed endpoint, run `dotnet test tests/IntegrationTests --filter "Category!=localJwtOnly"`
+to exclude scenarios that require local authentication or the loopback chat stub. The remote
+Advisor fixture must actually have the `Advisor` app role; see [test account requirements](../tests/IntegrationTests/README.md#remote-runs).
 
 **First-time Playwright setup:**
 

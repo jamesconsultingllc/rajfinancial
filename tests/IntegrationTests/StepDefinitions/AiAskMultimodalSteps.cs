@@ -3,13 +3,15 @@
 // ============================================================================
 // Reqnroll step definitions for AiAskMultimodal.feature integration tests.
 // Covers boundary validation: auth/role gates, MIME allow-list, size and
-// count limits, malformed multipart bodies. Happy-path routing is exercised
-// by unit tests under tests/Api.Tests/Services/Ai/Ask/ to avoid coupling
-// integration runs to a live LLM.
+// count limits, malformed multipart bodies, and the default-off attachment
+// gate (AB#1137). The text-only success scenario is local only.
 // ============================================================================
 
+using System.Net;
 using System.Net.Http.Headers;
+using System.Net.Mime;
 using System.Text;
+using System.Text.Json;
 using FluentAssertions;
 using RajFinancial.IntegrationTests.Support;
 using Reqnroll;
@@ -25,6 +27,13 @@ namespace RajFinancial.IntegrationTests.StepDefinitions;
 public class AiAskMultimodalSteps
 {
     private const string MultimodalAskPath = "/api/ai/ask/multimodal";
+    private const string QuestionField = "question";
+    private const string AttachmentField = "attachment";
+    private const string StubPortSetting = "RAJFIN_ASK_STUB_PORT";
+    private const string StubAnswer = "A plan for income and spending.";
+    private const string MarkedQuestion = "Describe the sample file.";
+    private const string MarkedFileName = "sample-marker.bin";
+    private const string MarkedContent = "synthetic-file-marker";
 
     private readonly FunctionsHostFixture fixture;
     private readonly TestAuthHelper authHelper;
@@ -51,6 +60,18 @@ public class AiAskMultimodalSteps
         await fixture.EnsureHostIsRunningAsync();
     }
 
+    [Given("multimodal Ask is running with the local chat stub")]
+    public async Task GivenMultimodalAskUsesLocalStub()
+    {
+        client.BaseAddress.Should().Be(new Uri("https://localhost:7071"),
+            "the text-only scenario requires the HTTPS Functions host started by ask-chat-stub.cjs");
+        ushort.TryParse(fixture.Configuration[StubPortSetting], out var port).Should().BeTrue(
+            "start the Functions host with ask-chat-stub.cjs and set {0} in this terminal", StubPortSetting);
+        using var probe = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false });
+        using var ready = await probe.GetAsync($"http://127.0.0.1:{port}/ask-stub/ready");
+        ready.StatusCode.Should().Be(HttpStatusCode.NoContent);
+    }
+
     [Given("I am not authenticated")]
     public void GivenIAmNotAuthenticated()
     {
@@ -71,7 +92,7 @@ public class AiAskMultimodalSteps
     public async Task WhenISendAMultimodalAskWithQuestionAndNoAttachments(string question)
     {
         var content = new MultipartFormDataContent();
-        content.Add(new StringContent(question), "question");
+        content.Add(new StringContent(question), QuestionField);
         await SendMultimodalAsync(content);
     }
 
@@ -79,8 +100,28 @@ public class AiAskMultimodalSteps
     public async Task WhenISendAMultimodalAskWithSingleAttachment(string question, string mediaType, int bytes)
     {
         var content = new MultipartFormDataContent();
-        content.Add(new StringContent(question), "question");
-        content.Add(BuildBinaryPart(new byte[bytes], mediaType), "attachment", "test.bin");
+        content.Add(new StringContent(question), QuestionField);
+        content.Add(BuildBinaryPart(new byte[bytes], mediaType), AttachmentField, "test.bin");
+        await SendMultimodalAsync(content);
+    }
+
+    [When(@"I send a multimodal Ask request with a marked ""(.*)"" attachment")]
+    public async Task WhenISendAMarkedAttachment(string mediaType)
+    {
+        var content = new MultipartFormDataContent();
+        content.Add(new StringContent(MarkedQuestion), QuestionField);
+        content.Add(BuildBinaryPart(Encoding.UTF8.GetBytes(MarkedContent), mediaType), AttachmentField, MarkedFileName);
+        await SendMultimodalAsync(content);
+    }
+
+    [When("I send a malformed attachment header")]
+    public async Task WhenISendAMalformedAttachmentHeader()
+    {
+        const string boundary = "synthetic-boundary-marker";
+        var content = new StringContent(
+            $"--{boundary}\r\nContent-Disposition: form-data; name=\"{AttachmentField}\"\r\n" +
+            $"{MarkedFileName}\r\n\r\n{MarkedContent}\r\n--{boundary}--\r\n");
+        content.Headers.ContentType = MediaTypeHeaderValue.Parse($"{MediaTypeNames.Multipart.FormData}; boundary={boundary}");
         await SendMultimodalAsync(content);
     }
 
@@ -88,12 +129,12 @@ public class AiAskMultimodalSteps
     public async Task WhenISendAMultimodalAskWithManySmallAttachments(string question, int count, string mediaType)
     {
         var content = new MultipartFormDataContent();
-        content.Add(new StringContent(question), "question");
+        content.Add(new StringContent(question), QuestionField);
         for (var i = 0; i < count; i++)
         {
             content.Add(
                 BuildBinaryPart(new byte[64], mediaType),
-                "attachment",
+                AttachmentField,
                 $"a{i}.bin");
         }
 
@@ -103,7 +144,8 @@ public class AiAskMultimodalSteps
     [When(@"I send a multimodal Ask request with no question and no attachments")]
     public async Task WhenISendAMultimodalAskWithNoQuestionAndNoAttachments()
     {
-        var content = new MultipartFormDataContent();
+        var content = new ByteArrayContent([]);
+        content.Headers.ContentType = MediaTypeHeaderValue.Parse($"{MediaTypeNames.Multipart.FormData}; boundary=empty-test");
         await SendMultimodalAsync(content);
     }
 
@@ -115,7 +157,7 @@ public class AiAskMultimodalSteps
     public async Task WhenISendAJsonPostToWithBody(string path, string body)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, path);
-        request.Content = new StringContent(body, Encoding.UTF8, "application/json");
+        request.Content = new StringContent(body, Encoding.UTF8, MediaTypeNames.Application.Json);
         SetAuthHeader(request);
         response = await client.SendAsync(request);
         responseBody = await response.Content.ReadAsStringAsync();
@@ -137,7 +179,29 @@ public class AiAskMultimodalSteps
     public void ThenTheErrorCodeShouldBe(string expectedCode)
     {
         responseBody.Should().NotBeNullOrEmpty();
-        responseBody.Should().Contain(expectedCode);
+        using var json = JsonDocument.Parse(responseBody!);
+        json.RootElement.GetProperty("code").GetString().Should().Be(expectedCode);
+    }
+
+    [Then("the refusal contains no question, file name or attachment data")]
+    public void ThenTheRefusalContainsNoRequestData()
+    {
+        (response!.Content.Headers.ContentType?.MediaType).Should().Be(MediaTypeNames.Application.Json);
+        using var json = JsonDocument.Parse(responseBody!);
+        json.RootElement.GetProperty("message").GetString().Should().NotBeNullOrWhiteSpace();
+        responseBody.Should().NotContain(MarkedQuestion).And.NotContain(MarkedFileName)
+            .And.NotContain(MarkedContent).And.NotContain(Convert.ToBase64String(Encoding.UTF8.GetBytes(MarkedContent)));
+    }
+
+    [Then(@"the multimodal answer addresses ""(.*)""")]
+    public void ThenTheMultimodalAnswerAddresses(string question)
+    {
+        (response!.Content.Headers.ContentType?.MediaType).Should().Be(MediaTypeNames.Application.Json);
+        using var json = JsonDocument.Parse(responseBody!);
+        var result = json.RootElement;
+        result.GetProperty(QuestionField).GetString().Should().Be(question);
+        result.GetProperty("answer").GetString().Should().Be(StubAnswer);
+        result.GetProperty("citations").GetArrayLength().Should().Be(0);
     }
 
     // =========================================================================
@@ -173,6 +237,7 @@ public class AiAskMultimodalSteps
 
     private void SetAuthHeader(HttpRequestMessage request)
     {
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue(MediaTypeNames.Application.Json));
         if (!string.IsNullOrEmpty(authToken))
         {
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", authToken);

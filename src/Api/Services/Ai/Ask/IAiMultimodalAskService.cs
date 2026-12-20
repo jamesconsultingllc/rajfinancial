@@ -12,6 +12,12 @@ public interface IAiMultimodalAskService
     /// Submits the user's question + attachments to the AI provider chosen by
     /// <see cref="AttachmentVisionRoutingPredicate"/> and returns the validated answer.
     /// </summary>
+    /// <remarks>
+    /// Unless <see cref="AiAskMultimodalOptions.AllowAttachments"/> is explicitly <c>true</c>,
+    /// a request that carries any attachment is refused before anything reaches
+    /// the provider with <c>AI_ASK_ATTACHMENTS_DISABLED</c> (HTTP 422). Text-only requests
+    /// are unaffected. (AB#1137)
+    /// </remarks>
     /// <param name="request">Parsed, validated multimodal request.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     Task<AiAnsweredQuestion> AskAsync(AiMultimodalAskRequest request, CancellationToken cancellationToken);

@@ -1,6 +1,8 @@
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
+using System.Net.Mime;
 using RajFinancial.Api.Configuration;
+using RajFinancial.Api.Middleware.Content;
 
 namespace RajFinancial.Api.Middleware;
 
@@ -23,6 +25,9 @@ internal static class MiddlewareTelemetry
     internal const string CodeFunctionTag = "code.function";
     internal const string ExceptionTypeTag = "exception.type";
     internal const string HttpStatusCodeTag = "http.status_code";
+    internal const string RequestContentTypeTag = "http.request.content_type";
+    internal const string ResponseContentTypeTag = "http.response.content_type";
+    private const string OtherContentType = "other";
 
     // Activity (span) names.
     internal const string ActivityException = "Middleware.Exception";
@@ -41,6 +46,23 @@ internal static class MiddlewareTelemetry
         Meter.CreateHistogram<double>(DurationInstrument);
 
     internal static Activity? StartActivity(string name) => ActivitySource.StartActivity(name);
+
+    // Never emit caller-controlled parameters (e.g. filenames and boundaries) or unknown media types.
+    internal static string? ContentTypeLabel(string? header)
+    {
+        if (header is null) return null;
+        var type = header.AsSpan();
+        var separator = type.IndexOf(';');
+        if (separator >= 0) type = type[..separator];
+        type = type.Trim();
+        if (type.Equals(SerializationFactory.JsonContentType, StringComparison.OrdinalIgnoreCase))
+            return SerializationFactory.JsonContentType;
+        if (type.Equals(SerializationFactory.MemoryPackContentType, StringComparison.OrdinalIgnoreCase))
+            return SerializationFactory.MemoryPackContentType;
+        if (type.Equals(MediaTypeNames.Multipart.FormData, StringComparison.OrdinalIgnoreCase))
+            return MediaTypeNames.Multipart.FormData;
+        return OtherContentType;
+    }
 
     // Uses TagList (struct) to avoid per-call KeyValuePair array allocation on the hot path.
     internal static void RecordException(string middlewareName, string? exceptionType, int statusCode)

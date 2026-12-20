@@ -649,7 +649,7 @@ tests/                             # .NET + E2E tests
 dotnet test tests/Api.Tests                      # API unit tests only
 dotnet test tests/Api.Tests --filter "FullyQualifiedName~EntityService"  # Specific service
 
-# .NET BDD integration tests (requires func start running)
+# .NET BDD integration tests (use the local Ask launcher and printed port assignment below)
 dotnet test tests/IntegrationTests               # All integration scenarios
 dotnet test tests/IntegrationTests --filter "Tag=entities"  # Entity scenarios only
 dotnet test tests/IntegrationTests --filter "Tag=security"  # Security scenarios only
@@ -1366,11 +1366,11 @@ Required sequence on the branch you're about to commit/merge:
    ```
    Required: 0 failures across both projects.
 
-3. **Start the Functions host over HTTPS** (in a second shell, leave running). HTTPS is required because `tests/IntegrationTests` defaults its base URL to `https://localhost:7071`:
+3. **Start the Functions host over HTTPS** (in a second shell, leave running). The [local test launcher](tests/IntegrationTests/README.md#running-locally) runs `func start --useHttps` in `src/Api` on `https://localhost:7071` with a loopback chat stub for text-only Ask:
    ```bash
-   cd src/Api && func start --useHttps
+   node tests/IntegrationTests/Support/ask-chat-stub.cjs
    ```
-   Wait for `Host lock lease acquired` and confirm `curl -k https://localhost:7071/api/health/live` returns 200.
+   Wait for `Host lock lease acquired`, run the printed `RAJFIN_ASK_STUB_PORT` assignment in the test shell, and confirm `curl -k https://localhost:7071/api/health/live` returns 200.
 
 4. **Run BDD integration tests against the live host:**
    ```bash

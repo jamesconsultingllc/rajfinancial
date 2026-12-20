@@ -43,7 +43,7 @@ public void Calculator_Add_ReturnsCorrectSum()
 
 **Purpose**: Test interactions between components, including database access, API calls, and external services.
 
-**Framework**: [Reqnroll](https://reqnroll.net/) BDD on top of the xUnit runner (.NET 10). Scenarios live in `*.feature` files; step definitions are C# under `StepDefinitions/`. The Functions host is **not** auto-started — tests connect to a host you launch separately (`func start --useHttps` after `pwsh ./scripts/dev-up.ps1`).
+**Framework**: [Reqnroll](https://reqnroll.net/) BDD on top of the xUnit runner (.NET 10). Scenarios live in `*.feature` files; step definitions are C# under `StepDefinitions/`. The local suite connects to the HTTPS Functions host and loopback chat stub started by the [integration test launcher](IntegrationTests/README.md#running-locally).
 
 **Characteristics**:
 - Tests multiple components working together against a running Functions host
@@ -120,12 +120,11 @@ dotnet test tests/Api.Tests --filter "FullyQualifiedName~Calculator_Add"
 # 1. Bring up the local stack (SQL + Azurite, applies migrations).
 pwsh ./scripts/dev-up.ps1
 
-# 2. Start the Functions host (HTTPS — fixture defaults to https://localhost:7071).
-#    Requires src/Api/local.settings.json to be configured locally; see
-#    docs/local-development.md.
-cd src/Api; func start --useHttps
+# 2. Start the HTTPS Functions host and local Ask chat stub from the repo root.
+#    Leave Ai__Safety__Multimodal__AllowAttachments unset.
+node tests/IntegrationTests/Support/ask-chat-stub.cjs
 
-# 3. In another shell, run the suite.
+# 3. In another shell, run the printed RAJFIN_ASK_STUB_PORT assignment, then:
 dotnet test tests/IntegrationTests
 
 # Filter by tag or scenario name:

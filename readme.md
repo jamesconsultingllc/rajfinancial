@@ -42,9 +42,10 @@ Quick version once your toolchain is installed:
 ```pwsh
 pwsh ./scripts/check-prereqs.ps1
 pwsh ./scripts/dev-up.ps1
-cd src/Api; func start --useHttps      # in one terminal
-cd src/Client; npm run dev             # in another
-dotnet test tests/IntegrationTests     # in a third
+node tests/IntegrationTests/Support/ask-chat-stub.cjs  # starts the HTTPS API and a loopback chat stub
+cd src/Client; npm run dev                             # in another terminal
+# In a third terminal, set RAJFIN_ASK_STUB_PORT as printed by the launcher, then:
+dotnet test tests/IntegrationTests
 ```
 
 ## Repository layout

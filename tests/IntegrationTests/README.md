@@ -4,6 +4,15 @@ Reqnroll-driven BDD integration tests against a running Azure Functions host (lo
 
 ## Running locally
 
+After `pwsh scripts/dev-up.ps1`, leave `Ai__Safety__Multimodal__AllowAttachments` unset and
+run `node tests/IntegrationTests/Support/ask-chat-stub.cjs` from the repository root **instead
+of starting a separate host**. This starts `func start --useHttps` with file watching disabled
+and Ollama pointed at an ephemeral loopback stub. In the test terminal, run the
+`RAJFIN_ASK_STUB_PORT` assignment printed for your shell after the host acquires its lease. The
+`@localJwtOnly` text-only Ask scenarios check stub readiness, then verify the exact answer
+for the supported question and a generic JSON error when the stub rejects a different question.
+Stop the launcher with Ctrl+C after testing.
+
 Provide the required configuration via `appsettings.local.json` (gitignored) or environment variables, then:
 
 ```powershell
@@ -24,6 +33,14 @@ When supplying the same values via environment variables, .NET configuration req
 - `Entra__TenantId`, `Entra__RopcClientId`, `Entra__ApiScope`
 - `Entra__TestUsers__Administrator`, `Entra__TestUsers__Client`, `Entra__TestUsers__Advisor`
 - `TEST_ADMINISTRATOR_PASSWORD`, `TEST_CLIENT_PASSWORD`, `TEST_ADVISOR_PASSWORD` (consumed directly, not via configuration binding)
+
+## Remote runs
+
+Use `dotnet test tests/IntegrationTests --filter "Category!=localJwtOnly"` against a deployed
+host. `Entra__TestUsers__Advisor` must identify a test account with the **Advisor** app role.
+The default `test-advisor` entry in `scripts/infra/create-test-users.ps1` assigns only `Client`;
+that account cannot demonstrate an authorized refusal. Remote tokens use actual app roles,
+not the role named in the scenario. A 403 is not a successful attachment-gate check.
 
 ## Living Documentation report (Expressium LivingDoc)
 

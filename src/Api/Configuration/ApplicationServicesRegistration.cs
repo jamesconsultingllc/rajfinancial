@@ -42,12 +42,20 @@ internal static class ApplicationServicesRegistration
         services.AddScoped<IAiAskService, AiAskService>();
 
         // AB#688: multimodal AI ask endpoint (image/PDF attachments routed to vision deployment).
+        var multimodal = configuration.GetSection(AiAskMultimodalOptions.SectionName);
         services.AddOptions<AiAskMultimodalOptions>()
-            .Bind(configuration.GetSection(AiAskMultimodalOptions.SectionName))
+            .Bind(multimodal)
+            .Configure(options =>
+            {
+                // A nested override must not inherit an enabled scalar from another source.
+                var setting = multimodal.GetSection(nameof(AiAskMultimodalOptions.AllowAttachments));
+                options.AllowAttachments = setting.GetChildren().Any() ? string.Empty : setting.Value;
+            })
             .ValidateOnStart();
         services.AddSingleton<Microsoft.Extensions.Options.IValidateOptions<AiAskMultimodalOptions>,
             AiAskMultimodalOptionsValidator>();
         services.AddSingleton<AttachmentVisionRoutingPredicate>();
+        services.AddSingleton<AiAskAttachmentGate>();
         services.AddSingleton<MultimodalRequestParser>();
         services.AddScoped<IAiMultimodalAskService, AiMultimodalAskService>();
 

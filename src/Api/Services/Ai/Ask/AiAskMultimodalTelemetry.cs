@@ -1,5 +1,9 @@
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
+using Microsoft.Extensions.Logging;
+using RajFinancial.Api.Middleware.Exception;
+using RajFinancial.Api.Observability;
+using RajFinancial.Api.Services.Ai.Safety;
 using RajFinancial.Api.Services.Ai.Telemetry;
 
 namespace RajFinancial.Api.Services.Ai.Ask;
@@ -12,9 +16,20 @@ namespace RajFinancial.Api.Services.Ai.Ask;
 /// <see cref="AiToolTelemetry"/> and aliased here so callers don't import the
 /// Telemetry namespace directly. (AB#688)
 /// </summary>
-internal static class AiAskMultimodalTelemetry
+internal sealed partial class AiAskMultimodalTelemetry(ILogger<AiMultimodalAskService> logger)
 {
     internal const string SpanName = "Ai.Ask.Multimodal";
+
+    internal const string Parsing = "parsing";
+    internal const string RejectionResponse = "rejection_response";
+    internal const string Routing = "routing";
+    internal const string ClientResolution = "client_resolution";
+    internal const string RequestPreparation = "request_preparation";
+    internal const string ChatPipeline = "chat_pipeline";
+    internal const string ResponseProcessing = "response_processing";
+
+    // Per invocation, independent of whether a trace is sampled.
+    internal string Stage { get; set; } = Routing;
 
     internal const string TagCapabilityProfile = "ai.capability_profile";
     internal const string TagAttachmentCount = "ai.attachment.count";
@@ -25,9 +40,48 @@ internal static class AiAskMultimodalTelemetry
     internal const string OutcomeRejected = "rejected";
 
     internal const string TagErrorCode = "ai.ask.multimodal.error_code";
+    internal const string TagFailureStage = "ai.ask.multimodal.failure_stage";
 
     internal static readonly ActivitySource ActivitySource = AiToolTelemetry.ActivitySource;
     internal static readonly Meter Meter = AiToolTelemetry.Meter;
+
+    internal static Activity? StartActivity(int attachmentCount)
+    {
+        // Defer enrichment of this span until success, without changing child or ancestor spans.
+        using var scope = AmbientRequestContext.Push(AmbientRequestContextValue.Empty);
+        var activity = ActivitySource.StartActivity(SpanName, ActivityKind.Internal);
+        activity?.SetTag(TagAttachmentCount, attachmentCount);
+        return activity;
+    }
+
+    internal void RecordFailure(Activity? activity, Exception exception, CancellationToken callerToken)
+    {
+        // Provider exception messages can include request content.
+        var errorType = exception.GetType().FullName;
+        activity?.SetTag(TagOutcome, OutcomeRejected);
+        activity?.SetTag(TagFailureStage, Stage);
+        activity?.SetTag(AiSafetyTelemetry.TagErrorType, errorType);
+        activity?.RecordExceptionOutcome(exception, redactDetails: true, callerToken: callerToken);
+        if (!ExceptionClassification.IsHandledClientException(exception))
+            LogAskFailed(Stage, errorType);
+    }
+
+    [LoggerMessage(EventId = 8244, Level = LogLevel.Error,
+        Message = "AI multimodal ask failed at {FailureKind} (errorType={ErrorType}).")]
+    private partial void LogAskFailed(string failureKind, string? errorType);
+
+    internal static void RecordSuccess(Activity? activity, string profile, int attachmentCount, string kinds)
+    {
+        if (activity is not null) CrossCuttingActivityEnricher.EnrichActivity(activity);
+        var tags = new TagList
+        {
+            { TagOutcome, OutcomeSuccess },
+            { TagCapabilityProfile, profile },
+            { TagAttachmentCount, attachmentCount },
+            { TagAttachmentKinds, kinds },
+        };
+        Requests.Add(1, tags);
+    }
 
     /// <summary>
     /// Per-request terminal-outcome counter, scoped to requests that pass

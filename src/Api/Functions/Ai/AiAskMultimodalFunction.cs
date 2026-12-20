@@ -6,6 +6,7 @@ using Microsoft.Azure.Functions.Worker.Http;
 using Microsoft.Extensions.Logging;
 using RajFinancial.Api.Middleware;
 using RajFinancial.Api.Middleware.Authorization;
+using RajFinancial.Api.Middleware.Content;
 using RajFinancial.Api.Middleware.Exception;
 using RajFinancial.Api.Observability;
 using RajFinancial.Api.Services.Ai.Ask;
@@ -19,7 +20,9 @@ namespace RajFinancial.Api.Functions.Ai;
 /// Multimodal AI question-answer endpoint. Accepts a <c>multipart/form-data</c> body
 /// with one <c>question</c> text part and zero or more <c>attachment</c> file parts
 /// (image/* or application/pdf). Routes through the chat or vision deployment based
-/// on whether attachments were supplied. (AB#688)
+/// on whether attachments were supplied. (AB#688) Attachments are refused by default:
+/// while <c>Ai:Safety:Multimodal:AllowAttachments</c> is off, the service rejects any
+/// request that carries one before it reaches the provider. (AB#1137)
 /// </summary>
 /// <remarks>
 /// <para>
@@ -29,8 +32,9 @@ namespace RajFinancial.Api.Functions.Ai;
 /// <para>
 /// Status codes: 200 / 400 (malformed multipart, missing question) / 401 / 403 /
 /// 413 (oversize attachment, oversize total, too many attachments) /
-/// 415 (unsupported media type) / 422 (citation validation failure) /
-/// 429 (rate limit).
+/// 415 (unsupported media type) / 422 (citation validation failure, or
+/// <c>AI_ASK_ATTACHMENTS_DISABLED</c> when a valid attachment is sent while the
+/// attachment gate is off) / 429 (rate limit).
 /// </para>
 /// </remarks>
 [RequireRole(ClientManagementTelemetry.RoleAdvisor, ClientManagementTelemetry.RoleAdministrator)]
@@ -39,6 +43,8 @@ public partial class AiAskMultimodalFunction(
     IAiMultimodalAskService askService,
     MultimodalRequestParser parser)
 {
+    private const string ASK_CANCELED = "AI_ASK_CANCELED";
+
     [Function("AiAskMultimodal")]
     [RateLimitPolicy(RateLimitPolicyKind.AiToolCalling)]
     public async Task<HttpResponseData> Ask(
@@ -46,6 +52,9 @@ public partial class AiAskMultimodalFunction(
         HttpRequestData req,
         FunctionContext context)
     {
+        // This endpoint always writes JSON, including errors handled by ExceptionMiddleware.
+        // ApiErrorResponse has no MemoryPack formatter, even when production prefers binary.
+        context.Items[FunctionContextKeys.ResponseContentType] = SerializationFactory.JsonContentType;
         var userIdGuid = context.GetUserIdAsGuid();
 
         // [RequireRole] above causes AuthorizationMiddleware to short-circuit
@@ -71,35 +80,41 @@ public partial class AiAskMultimodalFunction(
                 MiddlewareErrorCodes.AuthForbidden, "Insufficient permissions");
         }
 
-        var parseResult = await parser.ParseAsync(req, context, context.CancellationToken);
-        if (!parseResult.IsSuccess)
-        {
-            RecordRejected(parseResult.FailureCode!);
-            LogAskRejected(callerSubjectHash, parseResult.FailureCode!, (int)parseResult.FailureStatus!.Value);
-            return await FunctionHelpers.WriteErrorResponse(
-                req,
-                parseResult.FailureStatus.Value,
-                parseResult.FailureCode!,
-                parseResult.FailureMessage ?? "Multimodal Ask request was rejected.");
-        }
-
+        MultimodalRequestParseResult? parseResult = null;
         AiAnsweredQuestion answer;
         try
         {
+            parseResult = await parser.ParseAsync(req, context, context.CancellationToken);
+            if (!parseResult.IsSuccess)
+            {
+                LogAskRejected(callerSubjectHash, parseResult.FailureCode!, (int)parseResult.FailureStatus!.Value);
+                var failure = await FunctionHelpers.WriteErrorResponse(
+                    req,
+                    parseResult.FailureStatus.Value,
+                    parseResult.FailureCode!,
+                    parseResult.FailureMessage ?? "Multimodal Ask request was rejected.");
+                RecordRejected(parseResult.FailureCode!);
+                return failure;
+            }
+
             answer = await askService.AskAsync(parseResult.Request!, context.CancellationToken);
+        }
+        catch (OperationCanceledException) when (context.CancellationToken.IsCancellationRequested)
+        {
+            RecordRejected(ASK_CANCELED);
+            throw new OperationCanceledException(context.CancellationToken);
         }
         catch (Exception ex)
         {
-            // Record the terminal-rejected outcome before the exception propagates.
-            // The success-path counter increment lives in AiMultimodalAskService and
-            // runs only after deserialization; any exception path (provider failure,
-            // citation validation, cancellation, etc.) must still be counted so
-            // total request volume is accurate. Note ExceptionMiddleware rethrows
-            // OperationCanceledException without writing a response envelope, so
-            // those calls terminate the request without a status code — they are
-            // still tagged AI_ASK_CANCELED here for visibility.
-            RecordRejected(ClassifyExceptionCode(ex));
-            throw;
+            if (parseResult?.IsSuccess != true)
+            {
+                var stage = parseResult is null ? AiAskMultimodalTelemetry.Parsing : AiAskMultimodalTelemetry.RejectionResponse;
+                LogRequestFailed(stage, ex.GetType().FullName);
+            }
+            var safe = MultimodalAskFailure.Sanitize(ex);
+            var code = ExceptionClassification.MapToResponseErrorCode(safe);
+            RecordRejected(code ?? MiddlewareErrorCodes.InternalError);
+            throw safe;
         }
 
         LogAskAnswered(callerSubjectHash, parseResult.Request!.Attachments.Count, answer.Citations.Count);
@@ -119,18 +134,6 @@ public partial class AiAskMultimodalFunction(
             };
             AiAskMultimodalTelemetry.Requests.Add(1, tags);
         }
-
-        static string ClassifyExceptionCode(Exception ex)
-        {
-            // OperationCanceledException is the only path ExceptionMiddleware does
-            // *not* translate to a response envelope (it re-throws), so it has no
-            // canonical response error code — we tag it locally as AI_ASK_CANCELED
-            // for visibility on the metric. Everything else delegates to the shared
-            // helper so the function and middleware can never drift.
-            if (ex is OperationCanceledException) return "AI_ASK_CANCELED";
-            return ExceptionClassification.MapToResponseErrorCode(ex)
-                ?? MiddlewareErrorCodes.InternalError;
-        }
     }
 
     [LoggerMessage(EventId = 8220, Level = LogLevel.Warning,
@@ -148,4 +151,8 @@ public partial class AiAskMultimodalFunction(
     [LoggerMessage(EventId = 8223, Level = LogLevel.Information,
         Message = "AI multimodal ask: caller {CallerSubjectHash} answered with {AttachmentCount} attachments and {CitationCount} citations.")]
     private partial void LogAskAnswered(string callerSubjectHash, int attachmentCount, int citationCount);
+
+    [LoggerMessage(EventId = 8224, Level = LogLevel.Error,
+        Message = "AI multimodal request failed at {FailureKind} (errorType={ErrorType}).")]
+    private partial void LogRequestFailed(string failureKind, string? errorType);
 }
