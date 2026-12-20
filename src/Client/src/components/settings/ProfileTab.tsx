@@ -150,9 +150,9 @@ export function ProfileTab() {
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div className="space-y-2">
-              <Label>{t("profile.locale")}</Label>
+              <Label htmlFor="settings-locale">{t("profile.locale")}</Label>
               <Select value={locale} onValueChange={setLocale}>
-                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectTrigger id="settings-locale"><SelectValue /></SelectTrigger>
                 <SelectContent>
                   {LOCALES.map(l => (
                     <SelectItem key={l.value} value={l.value}>{l.label}</SelectItem>
@@ -161,9 +161,9 @@ export function ProfileTab() {
               </Select>
             </div>
             <div className="space-y-2">
-              <Label>{t("profile.timezone")}</Label>
+              <Label htmlFor="settings-timezone">{t("profile.timezone")}</Label>
               <Select value={timezone} onValueChange={setTimezone}>
-                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectTrigger id="settings-timezone"><SelectValue /></SelectTrigger>
                 <SelectContent>
                   {TIMEZONES.map(tz => (
                     <SelectItem key={tz} value={tz}>{tz.replace(/_/g, " ")}</SelectItem>
@@ -172,9 +172,9 @@ export function ProfileTab() {
               </Select>
             </div>
             <div className="space-y-2">
-              <Label>{t("profile.currency")}</Label>
+              <Label htmlFor="settings-currency">{t("profile.currency")}</Label>
               <Select value={currency} onValueChange={setCurrency}>
-                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectTrigger id="settings-currency"><SelectValue /></SelectTrigger>
                 <SelectContent>
                   {CURRENCIES.map(c => (
                     <SelectItem key={c} value={c}>{c}</SelectItem>
