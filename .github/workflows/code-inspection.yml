@@ -32,7 +32,7 @@ env:
 jobs:
   inspect:
     name: JetBrains InspectCode
-    runs-on: [self-hosted, Linux, X64]
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
@@ -56,7 +56,6 @@ jobs:
         run: dotnet restore ${{ env.SOLUTION }}
 
       - name: Install JetBrains InspectCode
-        # Self-hosted runners keep global tools between runs: update if present, install otherwise.
         shell: bash
         run: |
           dotnet tool update -g JetBrains.ReSharper.GlobalTools || dotnet tool install -g JetBrains.ReSharper.GlobalTools
@@ -96,8 +95,6 @@ jobs:
 
       - name: Report issues
         if: steps.changed.outputs.count != '0'
-        # A .NET file-based app, so the job needs nothing beyond the .NET SDK
-        # (the self-hosted Linux runner has no PowerShell).
         shell: bash
         run: dotnet run .github/scripts/report-inspectcode.cs -- inspectcode.sarif .changed-files.txt "${{ env.IGNORED_RULES }}"
 

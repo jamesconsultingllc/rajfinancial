@@ -19,7 +19,9 @@ applyTo: '**'
 
 ## GitHub Copilot: PR review gate
 
-There is no pre-push hook. Before creating any PR (including drafts), run the separate local `review.cjs pr` review where the Copilot CLI is available. After every push to a PR, request a GitHub Copilot review (`gh pr edit <PR> --add-reviewer @copilot`) and merge only once it covers the exact head commit and its comments are resolved. Until January 2027 the Copilot review budget is used up, so do not request Copilot reviews: the gate meanwhile is a rubber-duck review by an independent, fresh reviewer subagent that gets the diff, the work item and the repository rules but not the author's conclusions, with its rounds recorded in a "Review" section of the PR body.
+There is no pre-push hook. Follow the [local publishing gates](../docs/TEAM.md#workflow-and-conflict-resolution). Before creating any PR (including drafts), require a `CLEAN` local `review.cjs pr` report against the real base and exact head SHA where the Copilot CLI is available.
+
+Request GitHub Copilot review (`gh pr edit <PR> --add-reviewer @copilot`) on creation and after every push. Verify a completed review of the current head SHA and resolve every thread before merge. A request, stale review or unavailable review does not count.
 
 Fix actionable findings and rerun affected checks before publishing. This supplements the [repository test and PR review requirements](../AGENTS.md); it does not replace the Code Reviewer.
 
