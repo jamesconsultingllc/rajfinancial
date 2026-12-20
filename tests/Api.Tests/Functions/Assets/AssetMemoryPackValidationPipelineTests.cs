@@ -213,7 +213,7 @@ public class AssetMemoryPackValidationPipelineTests
 
         var rejection = await act.Should().ThrowAsync<ValidationException>();
         AssertRejectedByRegisteredValidator(rejection.Which, invalid, NameAndCurrentValueErrors);
-        assetService.Verify(s => s.CreateAssetAsync(It.IsAny<Guid>(), It.IsAny<CreateAssetRequest>()), Times.Never);
+        AssertServiceNeverCalled();
     }
 
     [Theory]
@@ -228,7 +228,7 @@ public class AssetMemoryPackValidationPipelineTests
 
         var rejection = await act.Should().ThrowAsync<ValidationException>();
         AssertRejectedByRegisteredValidator(rejection.Which, invalid, expectedErrors);
-        assetService.Verify(s => s.CreateAssetAsync(It.IsAny<Guid>(), It.IsAny<CreateAssetRequest>()), Times.Never);
+        AssertServiceNeverCalled();
     }
 
     [Theory]
@@ -243,7 +243,7 @@ public class AssetMemoryPackValidationPipelineTests
         (await act.Should().ThrowAsync<ValidationException>($"a {payload} must not reach the service"))
             .WithMessage(BODY_REQUIRED_MESSAGE);
         validations.Should().BeEmpty("a missing body is rejected before validation");
-        assetService.Verify(s => s.CreateAssetAsync(It.IsAny<Guid>(), It.IsAny<CreateAssetRequest>()), Times.Never);
+        AssertServiceNeverCalled();
     }
 
     // =========================================================================
@@ -285,9 +285,7 @@ public class AssetMemoryPackValidationPipelineTests
 
         var rejection = await act.Should().ThrowAsync<ValidationException>();
         AssertRejectedByRegisteredValidator(rejection.Which, invalid, NameAndCurrentValueErrors);
-        assetService.Verify(
-            s => s.UpdateAssetAsync(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<UpdateAssetRequest>()),
-            Times.Never);
+        AssertServiceNeverCalled();
     }
 
     [Theory]
@@ -302,9 +300,7 @@ public class AssetMemoryPackValidationPipelineTests
 
         var rejection = await act.Should().ThrowAsync<ValidationException>();
         AssertRejectedByRegisteredValidator(rejection.Which, invalid, expectedErrors);
-        assetService.Verify(
-            s => s.UpdateAssetAsync(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<UpdateAssetRequest>()),
-            Times.Never);
+        AssertServiceNeverCalled();
     }
 
     [Theory]
@@ -319,9 +315,7 @@ public class AssetMemoryPackValidationPipelineTests
         (await act.Should().ThrowAsync<ValidationException>($"a {payload} must not reach the service"))
             .WithMessage(BODY_REQUIRED_MESSAGE);
         validations.Should().BeEmpty("a missing body is rejected before validation");
-        assetService.Verify(
-            s => s.UpdateAssetAsync(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<UpdateAssetRequest>()),
-            Times.Never);
+        AssertServiceNeverCalled();
     }
 
     // =========================================================================
@@ -364,6 +358,9 @@ public class AssetMemoryPackValidationPipelineTests
             messages.Should().BeAssignableTo<IEnumerable<string>>().Which.Should().Equal(expectedErrors[field]);
         }
     }
+
+    private void AssertServiceNeverCalled() =>
+        assetService.Invocations.Should().BeEmpty("rejected input must never reach any asset service method");
 
     private static void AssertUtcDates(params DateTime?[] dates) =>
         dates.Should().AllSatisfy(date => date.Should().NotBeNull().And.Subject!.Value.Kind.Should().Be(DateTimeKind.Utc));
