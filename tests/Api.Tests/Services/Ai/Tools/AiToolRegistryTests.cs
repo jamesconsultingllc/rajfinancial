@@ -11,6 +11,7 @@ using RajFinancial.Api.Services.Ai.Tools;
 
 namespace RajFinancial.Api.Tests.Services.Ai.Tools;
 
+[Collection(AiTestCollections.ToolTelemetry)]
 public class AiToolRegistryTests
 {
     private static IAiTelemetryRedactor BuildRedactor() => new DefaultAiTelemetryRedactor(

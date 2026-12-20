@@ -32,11 +32,12 @@ internal sealed partial class AiAskAttachmentGate
         allowAttachments = options.Value.AttachmentsEnabled;
         if (allowAttachments)
         {
+            // Do not start forwarding files if publishing the activation warning fails.
             LogAttachmentsEnabled();
         }
         else if (setting is not null && !setting.Equals(bool.FalseString, StringComparison.OrdinalIgnoreCase))
         {
-            LogInvalidSetting();
+            AiAskMultimodalTelemetry.Observe(LogInvalidSetting);
         }
     }
 
@@ -55,12 +56,19 @@ internal sealed partial class AiAskAttachmentGate
             return;
         }
 
-        using var activity = AiAskMultimodalTelemetry.StartActivity(attachmentCount);
         var refusal = CreateRefusal();
-        activity?.SetTag(AiAskMultimodalTelemetry.TagOutcome, AiAskMultimodalTelemetry.OutcomeRejected);
-        activity?.SetTag(AiAskMultimodalTelemetry.TagErrorCode, AiSafetyErrorCodes.AskAttachmentsDisabled);
-        activity?.RecordExceptionOutcome(refusal);
-        LogAttachmentsDisabled(attachmentCount);
+        var activity = AiAskMultimodalTelemetry.StartActivity(attachmentCount);
+        try
+        {
+            activity?.SetTag(AiAskMultimodalTelemetry.TagOutcome, AiAskMultimodalTelemetry.OutcomeRejected);
+            activity?.SetTag(AiAskMultimodalTelemetry.TagErrorCode, AiSafetyErrorCodes.AskAttachmentsDisabled);
+            AiAskMultimodalTelemetry.Observe(() => activity?.RecordExceptionOutcome(refusal));
+            AiAskMultimodalTelemetry.Observe(() => LogAttachmentsDisabled(attachmentCount));
+        }
+        finally
+        {
+            AiAskMultimodalTelemetry.StopActivity(activity);
+        }
         throw refusal;
     }
 

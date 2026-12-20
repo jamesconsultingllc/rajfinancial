@@ -36,6 +36,7 @@ internal sealed partial class AiAskMultimodalTelemetry(ILogger<AiMultimodalAskSe
     internal const string TagCapabilityProfile = "ai.capability_profile";
     internal const string TagAttachmentCount = "ai.attachment.count";
     internal const string TagAttachmentKinds = "ai.attachment.kinds";
+    internal const string ImageKind = "image";
     internal const string TagOutcome = "ai.ask.multimodal.outcome";
 
     internal const string OutcomeSuccess = "success";
@@ -47,13 +48,60 @@ internal sealed partial class AiAskMultimodalTelemetry(ILogger<AiMultimodalAskSe
     internal static readonly ActivitySource ActivitySource = AiToolTelemetry.ActivitySource;
     internal static readonly Meter Meter = AiToolTelemetry.Meter;
 
+    // Pull rather than push: a broken synchronous listener must not be called recursively.
+    private static long diagnosticFailures;
+    internal static readonly ObservableCounter<long> DiagnosticFailures = Meter.CreateObservableCounter<long>(
+        "ai.ask.multimodal.diagnostic.failures.count", () => Interlocked.Read(ref diagnosticFailures));
+
+    internal static void Observe(Action emit)
+    {
+        try
+        {
+            emit();
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            // Diagnostics are best-effort: never let an observer replace an outcome already decided or written.
+            // Count only; never log, retry or rethrow observer data.
+            Interlocked.Increment(ref diagnosticFailures);
+        }
+    }
+
     internal static Activity? StartActivity(int attachmentCount)
     {
         // Defer enrichment of this span until success, without changing child or ancestor spans.
         using var scope = AmbientRequestContext.Push(AmbientRequestContextValue.Empty);
-        var activity = ActivitySource.StartActivity(SpanName, ActivityKind.Internal);
-        activity?.SetTag(TagAttachmentCount, attachmentCount);
-        return activity;
+        Activity? activity = null;
+        try
+        {
+            // Own the span before Start invokes synchronous listeners, even if a sink fails.
+            Observe(() =>
+            {
+                activity = ActivitySource.CreateActivity(SpanName, ActivityKind.Internal);
+                activity?.Start();
+            });
+            activity?.SetTag(TagAttachmentCount, attachmentCount);
+            return activity;
+        }
+        catch
+        {
+            StopActivity(activity);
+            throw;
+        }
+    }
+
+    internal static void StopActivity(Activity? activity)
+    {
+        if (activity is null) return;
+        try
+        {
+            Observe(activity.Dispose);
+        }
+        finally
+        {
+            // A throwing stop listener can interrupt Activity's restoration of its parent.
+            if (Activity.Current == activity) Activity.Current = activity.Parent;
+        }
     }
 
     internal void RecordFailure(Activity? activity, Exception exception, CancellationToken callerToken)
@@ -64,7 +112,8 @@ internal sealed partial class AiAskMultimodalTelemetry(ILogger<AiMultimodalAskSe
         activity?.SetTag(TagFailureStage, Stage);
         activity?.SetTag(AiSafetyTelemetry.TagErrorType, errorType);
         activity?.RecordExceptionOutcome(exception, redactDetails: true, callerToken: callerToken);
-        if (!ExceptionClassification.IsHandledClientException(exception))
+        // The function already logs delivery failures, even when this span is not sampled.
+        if (Stage != AnswerResponse && !ExceptionClassification.IsHandledClientException(exception))
             LogAskFailed(Stage, errorType);
     }
 

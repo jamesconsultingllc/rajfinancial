@@ -73,7 +73,7 @@ internal sealed partial class AiMultimodalAskService(
         // IReadOnlyList can wrap a mutable list. Only send the parts checked by the gate.
         AiMultimodalAttachment[] attachments = [.. request.Attachments];
         attachmentGate.EnsureAllowed(attachments.Length);
-        using var activity = AiAskMultimodalTelemetry.StartActivity(attachments.Length);
+        var activity = AiAskMultimodalTelemetry.StartActivity(attachments.Length);
 
         var telemetry = new AiAskMultimodalTelemetry(logger);
         AiAnsweredQuestion answer;
@@ -108,16 +108,21 @@ internal sealed partial class AiMultimodalAskService(
 
             telemetry.Stage = AiAskMultimodalTelemetry.ResponseProcessing;
             answer = Deserialize(response.Text);
+
+            telemetry.Stage = AiAskMultimodalTelemetry.AnswerResponse;
+            await processAnswer(answer).ConfigureAwait(false);
+            AiAskMultimodalTelemetry.CompleteActivity(activity);
+            return answer;
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
-            telemetry.RecordFailure(activity, ex, cancellationToken);
+            AiAskMultimodalTelemetry.Observe(() => telemetry.RecordFailure(activity, ex, cancellationToken));
             throw;
         }
-
-        await processAnswer(answer).ConfigureAwait(false);
-        AiAskMultimodalTelemetry.CompleteActivity(activity);
-        return answer;
+        finally
+        {
+            AiAskMultimodalTelemetry.StopActivity(activity);
+        }
     }
 
     internal static string ClassifyKinds(IReadOnlyCollection<AiMultimodalAttachment> attachments)
@@ -134,7 +139,7 @@ internal sealed partial class AiMultimodalAskService(
         return (hasImage, hasPdf) switch
         {
             (true, true) => "image+pdf",
-            (true, false) => "image",
+            (true, false) => AiAskMultimodalTelemetry.ImageKind,
             (false, true) => "pdf",
             _ => "none",
         };

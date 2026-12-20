@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
 using System.Text.Json;
@@ -32,7 +33,7 @@ namespace RajFinancial.Api.Tests.Services.Ai.Citation;
 ///   8.  Bypass token short-circuits everything — no validation, no retry,
 ///       no counters, inner called once.
 /// </summary>
-[Collection("AiToolTelemetry")]
+[Collection(AiTestCollections.ToolTelemetry)]
 public class CitationValidatingChatClientRetryTests
 {
     // ---- Test doubles ----
@@ -114,7 +115,7 @@ public class CitationValidatingChatClientRetryTests
     private sealed class CapturingMeterListener : IDisposable
     {
         private readonly MeterListener _listener;
-        public List<(string Name, long Value)> Counters { get; } = [];
+        public ConcurrentQueue<(string Name, long Value)> Counters { get; } = new();
 
         public CapturingMeterListener()
         {
@@ -129,7 +130,7 @@ public class CitationValidatingChatClientRetryTests
                 },
             };
             _listener.SetMeasurementEventCallback<long>((inst, val, _, _) =>
-                Counters.Add((inst.Name, val)));
+                Counters.Enqueue((inst.Name, val)));
             _listener.Start();
         }
 

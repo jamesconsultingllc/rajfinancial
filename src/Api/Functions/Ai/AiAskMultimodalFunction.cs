@@ -12,7 +12,6 @@ using RajFinancial.Api.Observability;
 using RajFinancial.Api.Services.Ai.Ask;
 using RajFinancial.Api.Services.Ai.Safety;
 using RajFinancial.Api.Services.RateLimit;
-using RajFinancial.Shared.Contracts.Ai;
 
 namespace RajFinancial.Api.Functions.Ai;
 
@@ -80,37 +79,46 @@ public partial class AiAskMultimodalFunction(
                 MiddlewareErrorCodes.AuthForbidden, "Insufficient permissions");
         }
 
-        MultimodalRequestParseResult? parseResult = null;
-        AiAnsweredQuestion? answer = null;
+        string? failureStage = AiAskMultimodalTelemetry.Parsing;
+        var responseWritten = false;
         try
         {
-            parseResult = await parser.ParseAsync(req, context, context.CancellationToken);
+            var parseResult = await parser.ParseAsync(req, context, context.CancellationToken);
             if (!parseResult.IsSuccess)
             {
+                failureStage = AiAskMultimodalTelemetry.RejectionResponse;
                 LogAskRejected(callerSubjectHash, parseResult.FailureCode!, (int)parseResult.FailureStatus!.Value);
                 var failure = await FunctionHelpers.WriteErrorResponse(
                     req,
                     parseResult.FailureStatus.Value,
                     parseResult.FailureCode!,
                     parseResult.FailureMessage ?? "Multimodal Ask request was rejected.");
+                responseWritten = true;
                 RecordRejected(parseResult.FailureCode!);
                 return failure;
             }
 
             HttpResponseData? response = null;
-            await askService.AskAsync(parseResult.Request!, async result =>
+            failureStage = null; // Service reports its own failures up to the response callback.
+            var answer = await askService.AskAsync(parseResult.Request!, async result =>
             {
-                answer = result;
+                failureStage = AiAskMultimodalTelemetry.AnswerResponse;
                 response = req.CreateResponse(HttpStatusCode.OK);
                 response.Headers.Add(HttpHeaderNames.ContentType, FunctionHelpers.JsonContentType);
                 await response.WriteStringAsync(
                     JsonSerializer.Serialize(result, FunctionHelpers.JsonOptions), context.CancellationToken);
+                responseWritten = true;
             }, context.CancellationToken);
 
             var attachments = parseResult.Request!.Attachments;
-            LogAskAnswered(callerSubjectHash, attachments.Count, answer!.Citations.Count);
-            AiAskMultimodalTelemetry.RecordSuccess(attachments);
+            AiAskMultimodalTelemetry.Observe(() => AiAskMultimodalTelemetry.RecordSuccess(attachments));
+            AiAskMultimodalTelemetry.Observe(() => LogAskAnswered(callerSubjectHash, attachments.Count, answer.Citations.Count));
             return response!;
+        }
+        catch (Exception ex) when (responseWritten)
+        {
+            // Already counted: never count again. ExceptionMiddleware handles anything escaping after the write.
+            throw MultimodalAskFailure.Sanitize(ex);
         }
         catch (OperationCanceledException) when (context.CancellationToken.IsCancellationRequested)
         {
@@ -119,14 +127,11 @@ public partial class AiAskMultimodalFunction(
         }
         catch (Exception ex)
         {
-            if (answer is not null)
-                LogRequestFailed(AiAskMultimodalTelemetry.AnswerResponse, ex.GetType().FullName);
-            else if (parseResult?.IsSuccess != true)
-                LogRequestFailed(parseResult is null ? AiAskMultimodalTelemetry.Parsing : AiAskMultimodalTelemetry.RejectionResponse,
-                    ex.GetType().FullName);
             var safe = MultimodalAskFailure.Sanitize(ex);
             var code = ExceptionClassification.MapToResponseErrorCode(safe);
             RecordRejected(code ?? MiddlewareErrorCodes.InternalError);
+            if (failureStage is not null)
+                AiAskMultimodalTelemetry.Observe(() => LogRequestFailed(failureStage, ex.GetType().FullName));
             throw safe;
         }
 
@@ -137,7 +142,7 @@ public partial class AiAskMultimodalFunction(
                 { AiAskMultimodalTelemetry.TagOutcome, AiAskMultimodalTelemetry.OutcomeRejected },
                 { AiAskMultimodalTelemetry.TagErrorCode, errorCode },
             };
-            AiAskMultimodalTelemetry.Requests.Add(1, tags);
+            AiAskMultimodalTelemetry.Observe(() => AiAskMultimodalTelemetry.Requests.Add(1, tags));
         }
     }
 

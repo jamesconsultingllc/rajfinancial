@@ -174,7 +174,10 @@ from the repository root instead of a standalone host:
 node tests/IntegrationTests/Support/ask-chat-stub.cjs
 ```
 
-It starts the same HTTPS Functions host with a loopback-only chat stub. Run the printed
+It starts the HTTPS Functions host with a loopback-only chat stub. To override
+`https://localhost:7071`, set `FunctionsHost__BaseUrl` to the same local HTTPS origin with
+an explicit port in **both** terminals before starting (for example `https://127.0.0.1:17071`).
+The stub must confirm that port before any local multimodal Ask scenario probes the API. Run the printed
 `RAJFIN_ASK_STUB_PORT` assignment in the test terminal before `dotnet test`. Stop the launcher
 with Ctrl+C when finished.
 

@@ -12,7 +12,8 @@ Feature: Multimodal AI Ask Endpoint
       valid attachments are refused with 422 before anything reaches the model provider.
 
     The parser still enforces MIME, size and count limits before the gate.
-    The text-only happy path runs locally with a loopback chat stub (see README).
+    All local Ask scenarios require a paired loopback chat stub (see README).
+    Only the text-only scenarios are excluded from deployed runs.
 
     Background:
         Given the API is running
@@ -94,7 +95,7 @@ Feature: Multimodal AI Ask Endpoint
 
     @smoke @localJwtOnly
     Scenario: An authorized Advisor can still ask a text-only question with the attachment gate off
-        Given multimodal Ask is running with the local chat stub
+        Given the ready chat stub confirms the configured local HTTPS Ask port
         And I am authenticated as user "advisor@rajfinancial.com" with role "Advisor"
         When I send a multimodal Ask request with question "What is a budget?" and no attachments
         Then the response status should be 200
@@ -102,7 +103,7 @@ Feature: Multimodal AI Ask Endpoint
 
     @security @A09 @localJwtOnly
     Scenario: A text-only question rejected by the local chat stub gets a generic JSON error
-        Given multimodal Ask is running with the local chat stub
+        Given the ready chat stub confirms the configured local HTTPS Ask port
         And I am authenticated as user "advisor@rajfinancial.com" with role "Advisor"
         When I send a multimodal Ask request with question "Describe the sample file." and no attachments
         Then the response status should be 500
@@ -114,9 +115,10 @@ Feature: Multimodal AI Ask Endpoint
     # Malformed Multipart (validation)
     # =========================================================================
 
-    @security @A05
+    @security @A05 @localJwtOnly
     Scenario: A question with invalid UTF-8 is refused as malformed
-        Given I am authenticated as user "advisor@rajfinancial.com" with role "Advisor"
+        Given the ready chat stub confirms the configured local HTTPS Ask port
+        And I am authenticated as user "advisor@rajfinancial.com" with role "Advisor"
         When I send a multimodal Ask question with invalid UTF-8
         Then the response status should be 400
         And the error code should be "AI_ASK_MULTIMODAL_MALFORMED_REQUEST"
@@ -142,4 +144,5 @@ Feature: Multimodal AI Ask Endpoint
         When I send a JSON POST to "/api/ai/ask/multimodal" with body "{}"
         Then the response status should be 400
         And the error code should be "AI_ASK_MULTIMODAL_MALFORMED_REQUEST"
+        And the refusal contains no question, file name or attachment data
 

@@ -7,7 +7,6 @@
 // gate (AB#1137). The text-only success scenario is local only.
 // ============================================================================
 
-using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Mime;
 using System.Text;
@@ -29,8 +28,6 @@ public class AiAskMultimodalSteps
     private const string MultimodalAskPath = "/api/ai/ask/multimodal";
     private const string QuestionField = "question";
     private const string AttachmentField = "attachment";
-    private const string StubPortSetting = "RAJFIN_ASK_STUB_PORT";
-    private const string StubRejectionsHeader = "X-Ask-Stub-Rejections";
     private const string OmittedHeader = "omitted";
     private const string StubAnswer = "A plan for income and spending.";
     private const string MarkedQuestion = "Describe the sample file.";
@@ -40,6 +37,7 @@ public class AiAskMultimodalSteps
     private readonly FunctionsHostFixture fixture;
     private readonly TestAuthHelper authHelper;
     private readonly HttpClient client;
+    private readonly bool localOnly;
 
     private HttpResponseMessage? response;
     private string? responseBody;
@@ -47,11 +45,12 @@ public class AiAskMultimodalSteps
     private string? accept = MediaTypeNames.Application.Json;
     private long? initialStubRejections;
 
-    public AiAskMultimodalSteps(FunctionsHostFixture fixture, TestAuthHelper authHelper)
+    public AiAskMultimodalSteps(FunctionsHostFixture fixture, TestAuthHelper authHelper, ScenarioContext scenario)
     {
         this.fixture = fixture;
         this.authHelper = authHelper;
         client = fixture.Client;
+        localOnly = scenario.ScenarioInfo.Tags.Contains("localJwtOnly");
     }
 
     // =========================================================================
@@ -61,27 +60,15 @@ public class AiAskMultimodalSteps
     [Given("the API is running")]
     public async Task GivenTheApiIsRunning()
     {
-        await fixture.EnsureHostIsRunningAsync();
+        using var probe = CreateStubProbe();
+        initialStubRejections = await AskStubHost.EnsureReadyAsync(fixture, localOnly, probe);
     }
 
-    [Given("multimodal Ask is running with the local chat stub")]
-    public async Task GivenMultimodalAskUsesLocalStub()
-    {
-        client.BaseAddress.Should().Be(new Uri("https://localhost:7071"),
-            "the text-only scenario requires the HTTPS Functions host started by ask-chat-stub.cjs");
-        initialStubRejections = await ReadStubRejectionsAsync();
-    }
+    [Given("the ready chat stub confirms the configured local HTTPS Ask port")]
+    public void GivenMultimodalAskUsesLocalStub() => initialStubRejections.Should().NotBeNull();
 
-    private async Task<long> ReadStubRejectionsAsync()
-    {
-        ushort.TryParse(fixture.Configuration[StubPortSetting], out var port).Should().BeTrue(
-            "start the Functions host with ask-chat-stub.cjs and set {0} in this terminal", StubPortSetting);
-        using var probe = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false });
-        using var ready = await probe.GetAsync($"http://127.0.0.1:{port}/ask-stub/ready");
-        ready.StatusCode.Should().Be(HttpStatusCode.NoContent);
-        long.TryParse(ready.Headers.GetValues(StubRejectionsHeader).Single(), out var count).Should().BeTrue();
-        return count;
-    }
+    private static HttpClient CreateStubProbe() =>
+        new(new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false });
 
     [Given(@"the multimodal Ask Accept header is ""(.*)""")]
     public void GivenTheAcceptHeaderIs(string value) => accept = value == OmittedHeader ? null : value;
@@ -220,7 +207,9 @@ public class AiAskMultimodalSteps
     public async Task ThenTheStubRejectedTheFixture()
     {
         initialStubRejections.Should().NotBeNull();
-        (await ReadStubRejectionsAsync()).Should().BeGreaterThan(initialStubRejections!.Value);
+        using var probe = CreateStubProbe();
+        var count = await AskStubHost.ReadRejectionsAsync(client.BaseAddress, fixture.Configuration[AskStubHost.PortSetting], probe);
+        count.Should().BeGreaterThan(initialStubRejections!.Value);
     }
 
     [Then(@"the multimodal answer addresses ""(.*)""")]

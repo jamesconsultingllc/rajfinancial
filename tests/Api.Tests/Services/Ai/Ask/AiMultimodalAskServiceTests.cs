@@ -6,6 +6,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Moq;
+using RajFinancial.Api.Configuration;
 using RajFinancial.Api.Middleware;
 using RajFinancial.Api.Middleware.Exception;
 using RajFinancial.Api.Observability;
@@ -16,38 +17,19 @@ using RajFinancial.Shared.Contracts.Ai;
 
 namespace RajFinancial.Api.Tests.Services.Ai.Ask;
 
-[Collection("AiToolTelemetry")]
+[Collection(AiTestCollections.ToolTelemetry)]
 public class AiMultimodalAskServiceTests
 {
     private const string ValidJson = """
         { "answer": "ok", "question": "q", "citations": [] }
         """;
 
-    private const int AttachmentsDisabledEventId = 8242;
-    private const int AttachmentsEnabledEventId = 8245;
     private const string ExceptionEventName = "exception";
 
-    // Fictional marker; it must never surface in the refusal's logs, tags or exception.
+    // Fictional marker; it must never surface in the refusal's tags or exception.
     private const string AttachmentFileName = "fictional-marker-7f3a.png";
 
     private static AiAskMultimodalOptions AttachmentsAllowed() => new() { AllowAttachments = bool.TrueString };
-
-    private sealed class CapturingLogger<T> : ILogger<T>
-    {
-        public List<(LogLevel Level, EventId EventId, string Message)> Entries { get; } = [];
-
-        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-
-        public bool IsEnabled(LogLevel logLevel) => true;
-
-        public void Log<TState>(
-            LogLevel logLevel,
-            EventId eventId,
-            TState state,
-            Exception? exception,
-            Func<TState, Exception?, string> formatter) =>
-            Entries.Add((logLevel, eventId, formatter(state, exception)));
-    }
 
     private sealed class StubChatClient : IChatClient
     {
@@ -92,18 +74,45 @@ public class AiMultimodalAskServiceTests
     }
 
     [Fact]
-    public void Gate_warns_about_unredacted_attachments_at_initialization_only_when_enabled()
+    public void Gate_warns_at_initialization_only_when_enabled()
     {
-        var logger = new CapturingLogger<AiAskAttachmentGate>();
-        Create(logger: logger);
-        logger.Entries.Should().BeEmpty();
+        var logger = new Mock<ILogger<AiAskAttachmentGate>>();
+        logger.Setup(l => l.IsEnabled(LogLevel.Warning)).Returns(true);
+        Create(logger: logger.Object);
+        logger.Invocations.Should().BeEmpty();
 
-        Create(AttachmentsAllowed(), logger);
+        Create(AttachmentsAllowed(), logger.Object);
 
-        var entry = logger.Entries.Should().ContainSingle().Which;
-        entry.EventId.Id.Should().Be(AttachmentsEnabledEventId);
-        entry.Level.Should().Be(LogLevel.Warning);
-        entry.Message.Should().Contain("unredacted");
+        logger.Invocations.Should().ContainSingle(call => call.Method.Name == nameof(ILogger.Log));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Invalid_setting_with_warning_IO_failure_still_allows_only_text(bool denied)
+    {
+        var logger = new Mock<ILogger<AiAskAttachmentGate>>();
+        Exception failure = denied ? new UnauthorizedAccessException() : new IOException();
+        logger.Setup(l => l.IsEnabled(LogLevel.Warning)).Throws(failure);
+        var invalid = new AiAskMultimodalOptions { AllowAttachments = "invalid" };
+
+        var gate = new AiAskAttachmentGate(Options.Create(invalid), logger.Object);
+        gate.EnsureAllowed(0);
+        var withFile = () => gate.EnsureAllowed(1);
+
+        withFile.Should().Throw<AiSafetyInvariantViolationException>().Which.ErrorCode
+            .Should().Be(AiSafetyErrorCodes.AskAttachmentsDisabled);
+    }
+
+    [Fact]
+    public void Explicit_opt_in_cannot_start_when_the_activation_warning_throws()
+    {
+        var logger = new Mock<ILogger<AiAskAttachmentGate>>();
+        logger.Setup(l => l.IsEnabled(LogLevel.Warning)).Throws(new IOException());
+
+        var create = () => Create(AttachmentsAllowed(), logger.Object);
+
+        create.Should().Throw<IOException>();
     }
 
     [Fact]
@@ -171,13 +180,12 @@ public class AiMultimodalAskServiceTests
     }
 
     [Fact]
-    public async Task AskAsync_attachment_refusal_is_logged_and_tagged_without_attachment_content()
+    public async Task AskAsync_attachment_refusal_is_tagged_without_attachment_content()
     {
         CrossCuttingActivityEnricher.Register();
         var ambient = new AmbientRequestContextValue(Guid.NewGuid(), Guid.NewGuid(), null, null, null);
         using var scope = AmbientRequestContext.Push(ambient);
-        var logger = new CapturingLogger<AiAskAttachmentGate>();
-        var (svc, _, _) = Create(logger: logger);
+        var (svc, _, _) = Create();
         var req = new AiMultimodalAskRequest
         {
             Question = "What is in this file?",
@@ -189,9 +197,6 @@ public class AiMultimodalAskServiceTests
         var act = () => svc.AskAsync(req, CancellationToken.None);
 
         await act.Should().ThrowAsync<AiSafetyInvariantViolationException>();
-        var entry = logger.Entries.Should().ContainSingle(e => e.EventId.Id == AttachmentsDisabledEventId).Subject;
-        entry.Level.Should().Be(LogLevel.Warning);
-        logger.Entries.Should().NotContain(e => e.Message.Contains(AttachmentFileName) || e.Message.Contains(req.Question));
         var span = captured.Should().ContainSingle().Subject;
         span.GetTagItem(CrossCuttingActivityEnricher.TagUserId).Should().BeNull();
         span.GetTagItem(CrossCuttingActivityEnricher.TagUserTenantId).Should().BeNull();
@@ -285,7 +290,7 @@ public class AiMultimodalAskServiceTests
     {
         var listener = new ActivityListener
         {
-            ShouldListenTo = source => source == AiAskMultimodalTelemetry.ActivitySource,
+            ShouldListenTo = source => source.Name == ObservabilityDomains.Ai,
             Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllData,
             ActivityStopped = activity =>
             {

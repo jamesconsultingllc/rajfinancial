@@ -13,7 +13,7 @@ namespace RajFinancial.Api.Tests.Services.Ai.Ask;
 /// (<c>Ai:Safety:Multimodal:AllowAttachments</c>) through the production DI
 /// registration: only an explicit <c>true</c> enables attachments.
 /// </summary>
-[Collection("AiToolTelemetry")]
+[Collection(AiTestCollections.ToolTelemetry)]
 public class AiAskMultimodalOptionsTests
 {
     private const string AllowAttachmentsKey =

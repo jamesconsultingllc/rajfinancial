@@ -4,13 +4,23 @@ Reqnroll-driven BDD integration tests against a running Azure Functions host (lo
 
 ## Running locally
 
-After `pwsh scripts/dev-up.ps1`, leave `Ai__Safety__Multimodal__AllowAttachments` unset and
-run `node tests/IntegrationTests/Support/ask-chat-stub.cjs` from the repository root **instead
-of starting a separate host**. This starts `func start --useHttps` with file watching disabled
-and Ollama pointed at an ephemeral loopback stub. In the test terminal, run the
-`RAJFIN_ASK_STUB_PORT` assignment printed for your shell after the host acquires its lease. The
-`@localJwtOnly` text-only Ask scenarios check stub readiness, then verify the exact answer
-for the supported question and a generic JSON error when the stub rejects a different question.
+After `pwsh scripts/dev-up.ps1`, leave `Ai__Safety__Multimodal__AllowAttachments` unset.
+The launcher defaults to `https://localhost:7071`. For a custom local host, set the same
+`FunctionsHost__BaseUrl` in **both** the launcher and test terminals before starting either.
+For example, `$env:FunctionsHost__BaseUrl = 'https://127.0.0.1:17071'`. Use a single HTTPS
+origin with `localhost` or `127.0.0.1` and an explicit port. The Node launcher reads the
+environment, not `appsettings.local.json`.
+
+Run `node tests/IntegrationTests/Support/ask-chat-stub.cjs` from the repository root **instead
+of starting a separate host**. This starts `func start --useHttps` on that loopback port with
+file watching disabled and Ollama pointed at an ephemeral loopback stub. In the test terminal,
+run the `RAJFIN_ASK_STUB_PORT` assignment printed after the host acquires its lease.
+With this setting, the fixture sends local HTTPS traffic to `127.0.0.1` even for `localhost`,
+so a different IPv6 listener on the same port cannot receive the request.
+Every local multimodal Ask scenario requires the ready stub to confirm the configured
+Functions port before probing the API. Leave `RAJFIN_ASK_STUB_PORT` unset for deployed runs.
+The `@localJwtOnly` text-only scenarios verify the exact answer for the supported question,
+a generic JSON error for the rejected question, and a 400 for malformed UTF-8.
 Stop the launcher with Ctrl+C after testing.
 
 Provide the required configuration via `appsettings.local.json` (gitignored) or environment variables, then:
@@ -41,6 +51,9 @@ host. `Entra__TestUsers__Advisor` must identify a test account with the **Adviso
 The default `test-advisor` entry in `scripts/infra/create-test-users.ps1` assigns only `Client`;
 that account cannot demonstrate an authorized refusal. Remote tokens use actual app roles,
 not the role named in the scenario. A 403 is not a successful attachment-gate check.
+
+Keep the malformed UTF-8 text-only scenario local until the strict parser is confirmed
+deployed. An older parser could forward that synthetic question to a live model.
 
 ## Living Documentation report (Expressium LivingDoc)
 

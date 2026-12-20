@@ -13,6 +13,7 @@ namespace RajFinancial.Api.Tests.Services.Ai.Safety;
 /// specific safety invariant fails fast at registry construction with an actionable message,
 /// so misconfigured tool descriptors cannot reach the chat-client pipeline.
 /// </summary>
+[Collection(AiTestCollections.ToolTelemetry)]
 public class AiToolRegistryValidationTests
 {
     private static IAiTelemetryRedactor Redactor() => new DefaultAiTelemetryRedactor(

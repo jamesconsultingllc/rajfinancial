@@ -50,7 +50,7 @@ The Functions API is instrumented per AGENTS.md §Observability. Seven domains r
 | Authorization | `RajFinancial.Api.Authorization` | 7000–7999 |
 | Testing / diagnostics | _(no OTel source/meter — EventId range only)_ | 9000–9999 |
 
-All emit to Application Insights via OpenTelemetry (`Azure.Monitor.OpenTelemetry.Exporter` + `Microsoft.Azure.Functions.Worker.OpenTelemetry`). Local dev writes to `logs/rajfinancial-{Date}.log` instead.
+All emit to Application Insights via OpenTelemetry (`Azure.Monitor.OpenTelemetry.Exporter` + `Microsoft.Azure.Functions.Worker.OpenTelemetry`). In Development, run the worker from a checkout containing `src/RajFinancial.sln`. It writes to the gitignored `logs/rajfinancial-YYYY-MM-DD.log` at the checkout root, outside the Functions watch directory. The date follows local time. NReco rolls up to seven 10 MiB files per date; it does not remove earlier dates.
 
 ---
 
