@@ -25,7 +25,7 @@ This is the shared project profile and role handbook for Claude, ChatGPT, GitHub
 
 Long-lived facts only. Put point-in-time CI or test status in the PR or work item, not here.
 
-- Functions builds, JetBrains inspection, Bicep drift checks and React PR checks use standard GitHub-hosted Linux runners. [Client CI](../.github/workflows/client-ci.yml) tests and builds Client and Shared changes independently of Static Web Apps deployment. Keep PR code off persistent runners and build jobs free of deployment permissions, secrets and environments.
+- While the repository is public, every GitHub Actions job, including builds, PR checks, migrations, deployments and infrastructure releases, runs on standard GitHub-hosted runners. Jobs that connect directly to Azure SQL use `windows-latest`; all others use `ubuntu-latest`. Do not add or keep self-hosted runners registered; they may return only if the owner makes the repository private again (see the [CI runner policy](../AGENTS.md#ci-runners)). [Client CI](../.github/workflows/client-ci.yml) tests and builds Client and Shared changes independently of Static Web Apps deployment. Keep PR code off persistent runners and build jobs free of deployment permissions, secrets and environments.
 - Coverlet is present, but there is no enforced repository-wide coverage gate.
 - Integration tests require a running Functions host and the local SQL/Azurite stack. The documented pre-merge gate requires architecture and integration tests.
 - Some older feature docs conflict with the current README and infrastructure (retired AI provider and caching details). Verify against live project files and deployment configuration.

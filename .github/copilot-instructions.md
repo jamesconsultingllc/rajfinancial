@@ -17,6 +17,12 @@ applyTo: '**'
 
 ---
 
+## CI Runners
+
+While the repository is public, every GitHub Actions job runs on standard GitHub-hosted runners: `windows-latest` for jobs that connect directly to Azure SQL and `ubuntu-latest` for all others. Do not add or keep self-hosted runners registered, and do not add repository-visibility checks or runner-switching logic to workflows. Self-hosted runners may return only if the owner makes the repository private again; see the [CI runner policy](../AGENTS.md#ci-runners).
+
+---
+
 ## GitHub Copilot: PR review gate
 
 There is no pre-push hook. Follow the [local publishing gates](../docs/TEAM.md#workflow-and-conflict-resolution). Before creating any PR (including drafts), require a `CLEAN` local `review.cjs pr` report against the real base and exact head SHA where the Copilot CLI is available.
