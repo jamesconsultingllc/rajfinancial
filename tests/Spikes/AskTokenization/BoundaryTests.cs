@@ -35,7 +35,7 @@ public sealed class BoundaryTests
     private static ChatMessage ToolResult(string label = "Zinnia Marlow", string? memo = null)
     {
         var fields = new Fields("98765432", 10, new DateOnly(2025, 1, 1), label, memo);
-        return new(ChatRole.Tool, [new FunctionResultContent("call_one", JsonSerializer.SerializeToElement(fields))]);
+        return new(ChatRole.Tool, [new FunctionResultContent(LookupContract.CallId, JsonSerializer.SerializeToElement(fields))]);
     }
 
     private static IEnumerable<string> Decoded(JsonElement value)
@@ -109,9 +109,9 @@ public sealed class BoundaryTests
         var assistant = sent.Single(m => m.GetProperty("role").GetString() == "assistant");
         assistant.GetProperty("content").GetString().Should().Be(provider.CityToken);
         var call = assistant.GetProperty("tool_calls")[0];
-        call.GetProperty("id").GetString().Should().Be("call_one");
+        call.GetProperty("id").GetString().Should().Be(LookupContract.CallId);
         var args = JsonSerializer.Deserialize<JsonElement>(call.GetProperty("function").GetProperty("arguments").GetString()!);
-        args.GetProperty("city").GetString().Should().Be(provider.CityToken);
+        args.GetProperty(LookupContract.City).GetString().Should().Be(provider.CityToken);
         var tool = sent.Single(m => m.GetProperty("role").GetString() == "tool");
         var result = JsonSerializer.Deserialize<JsonElement>(tool.GetProperty("content").GetString()!);
         request.Emissions.Should().Contain(result.GetProperty("account").GetString()!);
@@ -223,7 +223,7 @@ public sealed class BoundaryTests
     {
         using var provider = new OfflineProvider
         {
-            Arguments = token => json == "altered" ? JsonSerializer.Serialize(new { city = token.Insert(8, "X") }) : json
+            Arguments = token => json == "altered" ? JsonSerializer.Serialize(LookupContract.Arguments(token.Insert(8, "X"))) : json
         };
         using var request = new Boundary(provider.Client);
         using var loop = new ChatClientBuilder(request).UseFunctionInvocation().Build();
@@ -288,7 +288,7 @@ public sealed class BoundaryTests
         request.RestoreJson(payload.Insert(payload.IndexOf(token, StringComparison.Ordinal) + 8, "X"))
             .Should().NotContain("New York");
         request.RestoreJson("{" + token).Should().Be("{" + token);
-        using var foreignProvider = new OfflineProvider { Arguments = _ => JsonSerializer.Serialize(new { city = token }) };
+        using var foreignProvider = new OfflineProvider { Arguments = _ => JsonSerializer.Serialize(LookupContract.Arguments(token)) };
         using var foreign = new Boundary(foreignProvider.Client);
         using var loop = new ChatClientBuilder(foreign).UseFunctionInvocation().Build();
         var send = () => loop.GetResponseAsync([new ChatMessage(ChatRole.User, "I live in New York")], foreign.Options);
@@ -316,15 +316,15 @@ public sealed class BoundaryTests
 
     [Theory]
     [InlineData("other", "New York", "New York")]
-    [InlineData("call_one", "different", "New York")]
-    [InlineData("call_one", "New York", "different")]
+    [InlineData(LookupContract.CallId, "different", "New York")]
+    [InlineData(LookupContract.CallId, "New York", "different")]
     public async Task Replay_requires_matching_id_text_and_argument(string id, string text, string city)
     {
         using var provider = new OfflineProvider();
         using var request = new Boundary(provider.Client);
         await request.GetResponseAsync([new(ChatRole.User, "I live in New York")], request.Options);
         var replay = () => request.GetResponseAsync([new(ChatRole.Assistant,
-            [new TextContent(text), new FunctionCallContent(id, "lookup", new Dictionary<string, object?> { ["city"] = city })]),
+            [new TextContent(text), new FunctionCallContent(id, LookupContract.Name, LookupContract.Arguments(city))]),
             ToolResult()], request.Options);
 
         await replay.Should().ThrowAsync<RefusalException>();
@@ -402,7 +402,7 @@ public sealed class BoundaryTests
         }
         var binary = () => request.GetResponseAsync([new(ChatRole.User, [new DataContent(new byte[1], "image/png")])]);
         await binary.Should().ThrowAsync<RefusalException>();
-        var replay = () => request.GetResponseAsync([new(ChatRole.Assistant, [new FunctionCallContent("other", "lookup")])]);
+        var replay = () => request.GetResponseAsync([new(ChatRole.Assistant, [new FunctionCallContent("other", LookupContract.Name)])]);
         await replay.Should().ThrowAsync<RefusalException>();
         var stream = async () => await request.GetStreamingResponseAsync(messages).FirstAsync();
         await stream.Should().ThrowAsync<RefusalException>();

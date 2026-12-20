@@ -15,6 +15,16 @@ internal sealed record Scope(string Caller, string Household, string Entity);
 internal sealed record Protection(string[] Literals, string[] Accounts);
 internal sealed record Turn(Scope Scope, string Question, string Answer, Protection? Protected);
 
+internal static class LookupContract
+{
+    public const string Name = "lookup";
+    public const string City = "city";
+    public const string CallId = "call_one";
+    public const string Model = "offline";
+
+    public static Dictionary<string, object?> Arguments(string city) => new() { [City] = city };
+}
+
 // One request, one static tool schema, at most one call. Not registered in the API.
 internal sealed class Boundary : DelegatingChatClient
 {
@@ -56,7 +66,7 @@ internal sealed class Boundary : DelegatingChatClient
         {
             ToolCity = city;
             return new Fields("98765432", 10, new DateOnly(2025, 1, 1), "Zinnia Marlow");
-        }, "lookup");
+        }, LookupContract.Name);
     }
 
     private static string Fold(string value) =>
@@ -194,7 +204,7 @@ internal sealed class Boundary : DelegatingChatClient
         if (replay is not null && !sawResult) throw new RefusalException();
         var safe = new ChatOptions
         {
-            Tools = options?.Tools, ModelId = "offline",
+            Tools = options?.Tools, ModelId = LookupContract.Model,
             Instructions = options?.Instructions is null ? null : await Tokenize(options.Instructions, cancellationToken)
         };
         Scan(safe.Instructions ?? "");
@@ -215,7 +225,7 @@ internal sealed class Boundary : DelegatingChatClient
                 {
                     Scan(call.CallId);
                     Scan(call.Name);
-                    Scan("city");
+                    Scan(LookupContract.City);
                     Scan(Argument(call));
                 }
                 if (part is FunctionResultContent { Result: JsonElement projected }) ScanJson(projected);
@@ -246,13 +256,13 @@ internal sealed class Boundary : DelegatingChatClient
     }
 
     private static ChatMessage Assistant(string text, string id, string city) =>
-        new(ChatRole.Assistant, [new TextContent(text), new FunctionCallContent(id, "lookup",
-            new Dictionary<string, object?> { ["city"] = city })]);
+        new(ChatRole.Assistant, [new TextContent(text),
+            new FunctionCallContent(id, LookupContract.Name, LookupContract.Arguments(city))]);
 
     private static string Argument(FunctionCallContent call)
     {
-        if (call.Exception is not null || call.Name != "lookup" || call.Arguments is not { Count: 1 } args ||
-            !args.TryGetValue("city", out var value)) throw new RefusalException();
+        if (call.Exception is not null || call.Name != LookupContract.Name || call.Arguments is not { Count: 1 } args ||
+            !args.TryGetValue(LookupContract.City, out var value)) throw new RefusalException();
         return value switch
         {
             string s => s,

@@ -24,14 +24,14 @@ internal sealed class OfflineProvider : HttpMessageHandler
     public IChatClient Client { get; }
     public List<string> Bodies { get; } = [];
     public string CityToken { get; private set; } = "";
-    public Func<string, string> Arguments { get; init; } = token => JsonSerializer.Serialize(new { city = token });
+    public Func<string, string> Arguments { get; init; } = token => JsonSerializer.Serialize(LookupContract.Arguments(token));
     public bool EchoQuestion { get; init; }
 
     public OfflineProvider()
     {
         http = new HttpClient(this, disposeHandler: false);
 #pragma warning disable OPENAI001 // Experimental policy overload avoids even a dummy API key.
-        Client = new OpenAI.Chat.ChatClient("offline", new NoAuth(), new OpenAIClientOptions
+        Client = new OpenAI.Chat.ChatClient(LookupContract.Model, new NoAuth(), new OpenAIClientOptions
         {
             Endpoint = new Uri("https://offline.invalid"),
             Transport = new HttpClientPipelineTransport(http)
@@ -58,8 +58,8 @@ internal sealed class OfflineProvider : HttpMessageHandler
             ? new
             {
                 role = "assistant", content = callText,
-                tool_calls = new[] { new { id = "call_one", type = "function",
-                    function = new { name = "lookup", arguments = Arguments(CityToken) } } }
+                tool_calls = new[] { new { id = LookupContract.CallId, type = "function",
+                    function = new { name = LookupContract.Name, arguments = Arguments(CityToken) } } }
             }
             : new { role = "assistant", content = "```json\n" +
                 JsonSerializer.Serialize(new { answer = CityToken, question = "Check", citations = Array.Empty<object>() }) + "\n```" };
@@ -67,7 +67,7 @@ internal sealed class OfflineProvider : HttpMessageHandler
         {
             Content = JsonContent.Create(new
             {
-                id = "synthetic", created = 1, model = "offline", @object = "chat.completion",
+                id = "synthetic", created = 1, model = LookupContract.Model, @object = "chat.completion",
                 choices = new[] { new { index = 0, finish_reason = first ? "tool_calls" : "stop", message } }
             })
         };
