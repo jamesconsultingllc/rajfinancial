@@ -17,9 +17,11 @@ import {
 const TEST_EMAIL_DOMAIN = "rajlegacy.org";
 
 /**
- * How long sign-out may take before the connection is closed instead. A
- * server that never answers LOGOUT would otherwise hold the step until
- * Cucumber's own timeout, which hides the failure being reported.
+ * How long best-effort sign-out, after a failure, may take before the
+ * connection is closed instead. A server that never answers LOGOUT would
+ * otherwise hold the step until Cucumber's own timeout, which hides the
+ * failure being reported. Sign-out after the code was found has no deadline of
+ * its own, as before, so a slow server still passes within the step timeout.
  */
 const SIGN_OUT_DEADLINE_MS = 10_000;
 
@@ -178,12 +180,13 @@ async function pollForVerificationCode(
     throw error;
   } finally {
     if (codeFound && connection.error === undefined) {
-      // The code was found: a sign-out that rejects or runs out of time still
-      // fails the step, under its own stage. A server that refuses LOGOUT,
-      // which ImapFlow resolves as false after closing, does not.
+      // The code was found: sign out as before, with no deadline of its own.
+      // A sign-out that rejects still fails the step, under its own stage. A
+      // server that refuses LOGOUT, which ImapFlow resolves as false after
+      // closing, does not.
       progress.stage = "sign-out";
       try {
-        await logoutWithinDeadline(client);
+        await client.logout();
       } catch (error) {
         failOnConnectionError();
         throw error;

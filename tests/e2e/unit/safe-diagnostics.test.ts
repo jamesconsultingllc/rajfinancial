@@ -405,6 +405,8 @@ interface ImapScript {
    * it checks that the late rejection is still handled.
    */
   logoutHangs?: boolean;
+  /** LOGOUT answers (resolves true) only after this many milliseconds, as a slow server can. */
+  logoutAnswersAfterMs?: number;
   /** The server refuses LOGOUT: ImapFlow closes the connection and resolves false, with no 'error' event. */
   logoutRefused?: boolean;
   deliverOnPoll: number;
@@ -524,6 +526,10 @@ class FakeImapFlow extends EventEmitter {
       return new Promise((_, reject) => {
         this.failPendingLogout = reject;
       });
+    }
+    const answerDelayMs = imapScript.logoutAnswersAfterMs;
+    if (answerDelayMs !== undefined) {
+      return new Promise((resolve) => setTimeout(() => resolve(true), answerDelayMs));
     }
     if (imapScript.logoutRefused) {
       this.closed = true;
@@ -1341,52 +1347,100 @@ describe("email helper", () => {
     }
   });
 
-  it("closes a sign-out that never finishes, failing only when the code was found", async () => {
-    const cases: Array<[string, ImapScript, RegExp]> = [
-      [
-        "code found",
-        { deliverOnPoll: 1, logoutHangs: true },
-        /^Verification email retrieval \(sign-out\) failed \(TimeoutError at support\/helpers\/email-helper\.ts:\d+\)$/,
-      ],
-      [
-        "fetch failure",
-        { deliverOnPoll: 1, logoutHangs: true, fetchError: rawError() },
-        /^Verification email retrieval \(polling\) failed \(Error\)$/,
-      ],
-    ];
-    for (const [name, script, expected] of cases) {
-      await withMockedTimeouts(async (unhandled) => {
-        imapScript = script;
-        const output = captureConsole();
-        let settled = false;
-        const retrieval = emailHelper.getVerificationCodeFromEmail(MARKERS.recipient, 30);
-        retrieval.then(
-          () => {
-            settled = true;
-          },
-          () => {
-            settled = true;
-          }
-        );
-        await settleUntil(() => lastImapClient?.logoutCalls === 1, `${name}: sign-out started`);
-        mock.timers.tick(9_999);
-        for (let turn = 0; turn < 10; turn += 1) {
-          await new Promise((resolve) => setImmediate(resolve));
+  it("closes a best-effort sign-out that never finishes, reporting the failure", async () => {
+    await withMockedTimeouts(async (unhandled) => {
+      imapScript = { deliverOnPoll: 1, logoutHangs: true, fetchError: rawError() };
+      const output = captureConsole();
+      let settled = false;
+      const retrieval = emailHelper.getVerificationCodeFromEmail(MARKERS.recipient, 30);
+      retrieval.then(
+        () => {
+          settled = true;
+        },
+        () => {
+          settled = true;
         }
-        assert.equal(settled, false, `${name}: settled before the deadline`);
-        assert.equal(lastImapClient?.closeCalls, 0, `${name}: closed before the deadline`);
-        mock.timers.tick(1);
-        await settleUntil(() => settled, `${name}: settled after the deadline`);
-        await assert.rejects(retrieval, (error: unknown) => {
-          assert.match((error as Error).message, expected, name);
-          return assertSafeError(error, `${name}: sign-out deadline`);
-        });
-        assert.ok((lastImapClient?.closeCalls ?? 0) >= 1, `${name}: the hung connection was not closed`);
-        assert.deepEqual(unhandled, [], `${name}: the late LOGOUT failure was unhandled`);
-        assertSafeText(output(), `${name}: sign-out deadline output`);
-        mock.restoreAll();
+      );
+      await settleUntil(() => lastImapClient?.logoutCalls === 1, "sign-out started");
+      mock.timers.tick(9_999);
+      for (let turn = 0; turn < 10; turn += 1) {
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+      assert.equal(settled, false, "settled before the deadline");
+      assert.equal(lastImapClient?.closeCalls, 0, "closed before the deadline");
+      mock.timers.tick(1);
+      await settleUntil(() => settled, "settled after the deadline");
+      await assert.rejects(retrieval, (error: unknown) => {
+        assert.equal((error as Error).message, "Verification email retrieval (polling) failed (Error)");
+        return assertSafeError(error, "best-effort sign-out deadline");
       });
-    }
+      assert.ok((lastImapClient?.closeCalls ?? 0) >= 1, "the hung connection was not closed");
+      assert.deepEqual(unhandled, [], "the late LOGOUT failure was unhandled");
+      assertSafeText(output(), "best-effort sign-out deadline output");
+      mock.restoreAll();
+    });
+  });
+
+  it("waits for sign-out after the code was found with no deadline of its own, as before", async () => {
+    await withMockedTimeouts(async (unhandled) => {
+      // A slow server that answers after the cleanup deadline still passes, as it did before.
+      imapScript = { deliverOnPoll: 1, logoutAnswersAfterMs: 15_000 };
+      const output = captureConsole();
+      let settled = false;
+      const retrieval = emailHelper.getVerificationCodeFromEmail(MARKERS.recipient, 30);
+      retrieval.then(
+        () => {
+          settled = true;
+        },
+        () => {
+          settled = true;
+        }
+      );
+      await settleUntil(() => lastImapClient?.logoutCalls === 1, "slow sign-out started");
+      mock.timers.tick(14_999);
+      for (let turn = 0; turn < 10; turn += 1) {
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+      assert.equal(settled, false, "settled before the slow sign-out answered");
+      mock.timers.tick(1);
+      assert.equal(await retrieval, MARKERS.code);
+      assert.equal(lastImapClient?.closeCalls, 0, "the slow sign-out was cut off");
+      assert.deepEqual(unhandled, []);
+      assertSafeText(output(), "slow sign-out output");
+      mock.restoreAll();
+    });
+
+    await withMockedTimeouts(async (unhandled) => {
+      // A sign-out that never answers is left to the step timeout, as before; the helper never closes it.
+      imapScript = { deliverOnPoll: 1, logoutHangs: true };
+      const output = captureConsole();
+      let settled = false;
+      const retrieval = emailHelper.getVerificationCodeFromEmail(MARKERS.recipient, 30);
+      retrieval.then(
+        () => {
+          settled = true;
+        },
+        () => {
+          settled = true;
+        }
+      );
+      await settleUntil(() => lastImapClient?.logoutCalls === 1, "hung sign-out started");
+      mock.timers.tick(600_000);
+      for (let turn = 0; turn < 10; turn += 1) {
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+      assert.equal(settled, false, "the helper gave up on sign-out by itself");
+      assert.equal(lastImapClient?.closeCalls, 0, "the helper closed the connection during sign-out");
+      // Once the connection goes, the LOGOUT failure still fails the step under its own stage.
+      lastImapClient?.close();
+      await assert.rejects(retrieval, (error: unknown) => {
+        assert.match((error as Error).message, /^Verification email retrieval \(sign-out\) failed \(Error: NoConnection\)$/);
+        return assertSafeError(error, "hung sign-out after the code was found");
+      });
+      assert.deepEqual(unhandled, []);
+      assertSafeText(output(), "hung sign-out output");
+      mock.restoreAll();
+    });
   });
 
   it("returns the code without a pending deadline when sign-out answers", async () => {
