@@ -17,9 +17,23 @@ namespace RajFinancial.Api.Middleware.Exception;
 /// <para>
 /// This middleware implements the following OWASP security requirements:
 /// <list type="bullet">
-///   <item>A10:2025 - Mishandling Exceptional Conditions: Never leaks stack traces</item>
+///   <item>A10:2025 - Mishandling Exceptional Conditions: Never leaks stack traces, and fails closed
+///   when no error response can be written</item>
 ///   <item>A09:2025 - Security Logging: Logs all errors with correlation IDs</item>
 /// </list>
+/// </para>
+/// <para>
+/// <b>What the client receives:</b> 401, 403 and 5xx bodies carry fixed messages from
+/// <see cref="ClientErrorMessages"/>. 400, 404, 409, 422, 429 and 503 bodies carry the domain
+/// exception's message, which is client-facing by contract (see <see cref="ClientErrorMessages"/>).
+/// </para>
+/// <para>
+/// <b>When no response is written</b> the original exception is rethrown with its stack, so the
+/// host fails the invocation: for a non-HTTP trigger (queue, timer: the host can then retry or
+/// poison the message), when neither the error response nor the fallback 500 body could be
+/// written, and when the invocation itself was cancelled. An
+/// <see cref="OperationCanceledException"/> raised while the invocation's token is not cancelled
+/// (for example an <c>HttpClient</c> timeout) is a server error and gets the generic 500 body.
 /// </para>
 /// <para>
 /// <b>Extension Points:</b>
@@ -52,9 +66,9 @@ public partial class ExceptionMiddleware(
         {
             await next(context);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (context.CancellationToken.IsCancellationRequested)
         {
-            throw; // Let cancellations propagate to the host
+            throw; // The invocation itself was cancelled: let the cancellation propagate to the host
         }
         catch (System.Exception ex)
         {
@@ -70,7 +84,14 @@ public partial class ExceptionMiddleware(
             activity?.SetTag(MiddlewareTelemetry.HttpStatusCodeTag, statusCode);
             MiddlewareTelemetry.RecordException(MiddlewareName, exceptionType, statusCode);
 
-            await HandleExceptionAsync(context, ex, (HttpStatusCode)statusCode);
+            var body = DescribeAndLog(context, ex);
+            if (!await TryWriteErrorResponseAsync(context, (HttpStatusCode)statusCode, body, ex))
+            {
+                // No response was published (non-HTTP trigger, or every write failed). Rethrow the
+                // original exception with its stack so the host fails the invocation rather than
+                // reporting success.
+                throw;
+            }
         }
         finally
         {
@@ -92,60 +113,133 @@ public partial class ExceptionMiddleware(
         _ => HttpStatusCode.InternalServerError,
     };
 
-    private async Task HandleExceptionAsync(FunctionContext context, System.Exception ex, HttpStatusCode statusCode)
+    /// <summary>The code, client-facing message, details and extra headers of an error response.</summary>
+    private readonly record struct ErrorBody(
+        string Code,
+        string Message,
+        Dictionary<string, object>? Details = null,
+        Dictionary<string, string>? Headers = null);
+
+    /// <summary>
+    /// Logs <paramref name="ex"/> and describes the body the client receives for it.
+    /// </summary>
+    /// <remarks>
+    /// The status code is resolved once by <see cref="Invoke"/> via <see cref="MapStatusCode"/>
+    /// (single source of truth, also used to tag the exception metric). This switch owns logging,
+    /// the error code and the client-facing message only. The exception's own message is always
+    /// logged; it reaches the client only where it is client-facing by contract.
+    /// </remarks>
+    private ErrorBody DescribeAndLog(FunctionContext context, System.Exception ex)
     {
-        // statusCode is resolved once by Invoke via MapStatusCode (single source of truth,
-        // also used to tag the exception metric) and passed in. This switch owns logging +
-        // body shape + the error code only.
         switch (ex)
         {
             case NotFoundException nfe:
                 LogResourceNotFound(nfe, nfe.Message);
-                await WriteErrorResponseAsync(context, statusCode, nfe.ErrorCode, nfe.Message);
-                break;
+                return new ErrorBody(nfe.ErrorCode, nfe.Message);
             case ValidationException vex:
                 LogValidationFailed(vex, vex.Message);
-                await WriteErrorResponseAsync(context, statusCode, MiddlewareErrorCodes.ValidationFailed, vex.Message, vex.Errors);
-                break;
+                return new ErrorBody(MiddlewareErrorCodes.ValidationFailed, vex.Message, vex.Errors);
             case UnauthorizedException uex:
+                // 401 and 403 never say why access was refused.
                 LogUnauthorized(uex, uex.Message);
-                await WriteErrorResponseAsync(context, statusCode, MiddlewareErrorCodes.AuthRequired, uex.Message);
-                break;
+                return new ErrorBody(MiddlewareErrorCodes.AuthRequired, ClientErrorMessages.AuthRequired);
             case ForbiddenException fex:
                 LogForbidden(fex, fex.Message);
-                await WriteErrorResponseAsync(context, statusCode, MiddlewareErrorCodes.AuthForbidden, fex.Message);
-                break;
+                return new ErrorBody(MiddlewareErrorCodes.AuthForbidden, ClientErrorMessages.AuthForbidden);
             case ConflictException cex:
                 LogConflict(cex, cex.ErrorCode, cex.Message);
-                await WriteErrorResponseAsync(context, statusCode, cex.ErrorCode, cex.Message);
-                break;
+                return new ErrorBody(cex.ErrorCode, cex.Message);
             case DbUpdateConcurrencyException dbex:
                 // EF-level optimistic concurrency failure. Translate centrally
                 // so every service that writes via DbContext benefits without
                 // per-service boilerplate. Clients should reload and retry.
                 LogDbConcurrency(dbex, dbex.Message);
-                await WriteErrorResponseAsync(
-                    context,
-                    statusCode,
-                    MiddlewareErrorCodes.DbConcurrencyConflict,
-                    "The resource was modified concurrently. Please reload and retry.");
-                break;
+                return new ErrorBody(MiddlewareErrorCodes.DbConcurrencyConflict, ClientErrorMessages.DbConcurrencyConflict);
             case BusinessRuleException brex:
                 LogBusinessRuleViolation(brex, brex.ErrorCode, brex.Message);
-                await WriteErrorResponseAsync(context, statusCode, brex.ErrorCode, brex.Message);
-                break;
+                return new ErrorBody(brex.ErrorCode, brex.Message);
             case RateLimitedException rlex:
                 LogRateLimited(rlex, rlex.Window.ToString(), rlex.StoreUnavailable, RateLimitResponseHelper.RetryAfterSeconds(rlex));
-                await WriteRateLimitedResponseAsync(context, statusCode, rlex);
-                break;
+                return new ErrorBody(
+                    RateLimitResponseHelper.ErrorCode(rlex),
+                    rlex.Message,
+                    Headers: RateLimitResponseHelper.BuildHeaders(rlex));
             case ConfigurationException confex:
                 LogConfigurationError(confex, confex.Message);
-                await WriteErrorResponseAsync(context, statusCode, MiddlewareErrorCodes.ConfigurationError, "Service configuration error");
-                break;
+                return new ErrorBody(MiddlewareErrorCodes.ConfigurationError, ClientErrorMessages.ConfigurationError);
             default:
                 LogUnhandledException(ex, context.FunctionDefinition.Name, ex.Message);
-                await WriteErrorResponseAsync(context, statusCode, MiddlewareErrorCodes.InternalError, "An unexpected error occurred");
-                break;
+                return new ErrorBody(MiddlewareErrorCodes.InternalError, ClientErrorMessages.InternalError);
+        }
+    }
+
+    /// <summary>
+    /// Publishes the error response as the invocation result. If building or writing it fails,
+    /// publishes the fixed fallback 500 body instead.
+    /// </summary>
+    /// <returns>
+    /// <c>false</c> when nothing was published: the invocation has no HTTP request, or the fallback
+    /// failed too. The caller then rethrows the original exception (fail closed).
+    /// </returns>
+    private async Task<bool> TryWriteErrorResponseAsync(
+        FunctionContext context,
+        HttpStatusCode statusCode,
+        ErrorBody body,
+        System.Exception original)
+    {
+        HttpRequestData? httpRequest = null;
+        string? traceId = null;
+        try
+        {
+            httpRequest = await context.GetHttpRequestDataAsync();
+            if (httpRequest is null)
+            {
+                return false; // Non-HTTP trigger: the host must see the failure.
+            }
+
+            traceId = context.TraceContext.TraceParent;
+            var error = new ApiErrorResponse
+            {
+                Code = body.Code,
+                Message = body.Message,
+                Details = body.Details,
+                TraceId = traceId
+            };
+
+            // Error bodies are always JSON, even when the request negotiated MemoryPack:
+            // ApiErrorResponse has no MemoryPack formatter (see ApiErrorResponseWriter).
+            var response = await ApiErrorResponseWriter.CreateResponseAsync(
+                httpRequest, statusCode, error, serializationFactory, body.Headers, LogErrorResponseHeaderDropped);
+
+            context.GetInvocationResult().Value = response;
+            return true;
+        }
+        catch (System.Exception writeException)
+        {
+            // Log the failure with the original exception's type only: its message stays in the
+            // original log entry and never reaches the client.
+            LogErrorResponseWriteFailed(writeException, original.GetType().Name);
+        }
+
+        return httpRequest is not null && await TryWriteFallbackResponseAsync(context, httpRequest, traceId, original);
+    }
+
+    private async Task<bool> TryWriteFallbackResponseAsync(
+        FunctionContext context,
+        HttpRequestData httpRequest,
+        string? traceId,
+        System.Exception original)
+    {
+        try
+        {
+            var response = await ApiErrorResponseWriter.CreateFallbackResponseAsync(httpRequest, traceId);
+            context.GetInvocationResult().Value = response;
+            return true;
+        }
+        catch (System.Exception fallbackException)
+        {
+            LogFallbackResponseFailed(fallbackException, original.GetType().Name);
+            return false;
         }
     }
 
@@ -180,40 +274,15 @@ public partial class ExceptionMiddleware(
         Message = "Rate limit triggered: window={Window} storeUnavailable={StoreUnavailable} retryAfterSeconds={RetryAfterSeconds}")]
     private partial void LogRateLimited(System.Exception ex, string window, bool storeUnavailable, int retryAfterSeconds);
 
-    private Task WriteRateLimitedResponseAsync(FunctionContext context, HttpStatusCode statusCode, RateLimitedException ex) =>
-        WriteErrorResponseAsync(
-            context,
-            statusCode,
-            RateLimitResponseHelper.ErrorCode(ex),
-            ex.Message,
-            additionalHeaders: RateLimitResponseHelper.BuildHeaders(ex));
+    [LoggerMessage(EventId = 5010, Level = LogLevel.Error,
+        Message = "Failed to write the error response for {ExceptionType}; sending the fallback 500 body")]
+    private partial void LogErrorResponseWriteFailed(System.Exception ex, string exceptionType);
 
-    private async Task WriteErrorResponseAsync(
-        FunctionContext context,
-        HttpStatusCode statusCode,
-        string code,
-        string message,
-        Dictionary<string, object>? details = null,
-        Dictionary<string, string>? additionalHeaders = null)
-    {
-        var httpRequest = await context.GetHttpRequestDataAsync();
-        if (httpRequest == null) return;
+    [LoggerMessage(EventId = 5011, Level = LogLevel.Error,
+        Message = "Failed to write the fallback error response for {ExceptionType}; rethrowing to the host")]
+    private partial void LogFallbackResponseFailed(System.Exception ex, string exceptionType);
 
-        var error = new ApiErrorResponse
-        {
-            Code = code,
-            Message = message,
-            Details = details,
-            TraceId = context.TraceContext.TraceParent
-        };
-
-        // Error bodies are always JSON, even when the request negotiated MemoryPack:
-        // ApiErrorResponse has no MemoryPack formatter (see ApiErrorResponseWriter).
-        var response = await ApiErrorResponseWriter.CreateResponseAsync(
-            httpRequest, statusCode, error, serializationFactory, additionalHeaders);
-
-        // Set the response on the context
-        var invocationResult = context.GetInvocationResult();
-        invocationResult.Value = response;
-    }
+    [LoggerMessage(EventId = 5012, Level = LogLevel.Warning,
+        Message = "Dropped invalid header {HeaderName} from an error response")]
+    private partial void LogErrorResponseHeaderDropped(string headerName);
 }

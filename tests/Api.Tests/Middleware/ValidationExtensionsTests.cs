@@ -1,5 +1,6 @@
 using FluentAssertions;
 using RajFinancial.Api.Middleware;
+using RajFinancial.Api.Middleware.Exception;
 
 namespace RajFinancial.Api.Tests.Middleware;
 
@@ -124,6 +125,25 @@ public class ValidationExtensionsTests
         result.Should().NotBeNull();
         result.Should().ContainKey("key1");
         result.Should().ContainKey("key2");
+    }
+
+    [Fact]
+    public async Task GetValidatedBodyAsync_WhenFieldHasWrongJsonType_ThrowsGenericValidationMessage()
+    {
+        // Arrange - a number where a string is expected makes System.Text.Json throw a
+        // JsonException whose message names CLR types and byte positions.
+        var context = new TestFunctionContext();
+        context.Items[FunctionContextKeys.RequestBody] = """{"name":123,"value":1}""";
+
+        // Act
+        var act = () => context.GetValidatedBodyAsync<TestRequest>();
+
+        // Assert - the field is still attributed, but the framework message never reaches the client
+        var exception = (await act.Should().ThrowAsync<ValidationException>()).Which;
+        exception.Message.Should().Be(ClientErrorMessages.InvalidRequestBody);
+        exception.Message.Should().NotContain("System.").And.NotContain("LineNumber").And.NotContain("Path:");
+        exception.Errors.Should().ContainKey("name");
+        exception.Errors!["name"].Should().BeEquivalentTo(new List<string> { ClientErrorMessages.InvalidRequestBody });
     }
 
     public class TestRequest

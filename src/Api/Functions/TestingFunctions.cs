@@ -38,6 +38,8 @@ public partial class TestingFunctions(
     ILogger<TestingFunctions> logger,
     IContactResolver contactResolver)
 {
+    private const string INVALID_JSON_MESSAGE = "Invalid JSON.";
+
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNameCaseInsensitive = true,
@@ -83,7 +85,8 @@ public partial class TestingFunctions(
         {
             LogInvalidSeedJson(ex);
             var errResp = req.CreateResponse(HttpStatusCode.BadRequest);
-            await errResp.WriteStringAsync($"Invalid JSON: {ex.Message}");
+            // The JsonException is logged above; its message never goes to the caller.
+            await errResp.WriteStringAsync(INVALID_JSON_MESSAGE);
             return errResp;
         }
 

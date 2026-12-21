@@ -115,6 +115,101 @@ public class ApiErrorResponseWriterTests
             .Should().ContainSingle().Which.Should().Be(SerializationFactory.JsonContentType);
     }
 
+    public static TheoryData<string, string> InvalidHeaders() => new()
+    {
+        // CR/LF in the value would split the header and inject a new one (CWE-113).
+        { "X-Error-Detail", "ok\r\nSet-Cookie: session=injected" },
+        { "X-Error-Detail", "ok\nSet-Cookie: session=injected" },
+        { "X-Error-Detail", "ok\rSet-Cookie: session=injected" },
+        // Other control characters are not valid field-value characters either.
+        { "X-Error-Detail", "null\0byte" },
+        { "X-Error-Detail", "delete\u007Fchar" },
+        // Names must be RFC 9110 tokens.
+        { "X-Error-Detail\r\nSet-Cookie", "1" },
+        { "X Error Detail", "1" },
+        { "X-Error-Detail:", "1" },
+        { "", "1" },
+    };
+
+    [Theory]
+    [MemberData(nameof(InvalidHeaders))]
+    public async Task CreateResponseAsync_WithInvalidAdditionalHeader_DropsItAndStillWritesError(string name, string value)
+    {
+        var (request, factory) = CreateRequest();
+        var rejected = new List<string>();
+
+        var response = await ApiErrorResponseWriter.CreateResponseAsync(
+            request,
+            HttpStatusCode.TooManyRequests,
+            CreateError(),
+            factory,
+            new Dictionary<string, string>
+            {
+                { HttpHeaderNames.RetryAfter, RETRY_AFTER_SECONDS },
+                { name, value }
+            },
+            onHeaderRejected: rejected.Add);
+
+        response.StatusCode.Should().Be(HttpStatusCode.TooManyRequests);
+        response.Headers.GetValues(HttpHeaderNames.RetryAfter).Should().ContainSingle().Which.Should().Be(RETRY_AFTER_SECONDS);
+        response.Headers.Select(h => h.Key).Should().BeEquivalentTo(
+            [HttpHeaderNames.ContentType, HttpHeaderNames.RetryAfter], "the invalid header must not be emitted");
+        response.Headers.SelectMany(h => h.Value).Should().NotContain(v => v.Contains("injected"));
+        rejected.Should().ContainSingle("the dropped header is reported so the caller can log it");
+
+        using var json = await ReadJsonBodyAsync(response);
+        json.RootElement.GetProperty("code").GetString().Should().Be(ERROR_CODE);
+    }
+
+    [Fact]
+    public async Task CreateResponseAsync_WithTabInHeaderValue_KeepsHeader()
+    {
+        var (request, factory) = CreateRequest();
+        var rejected = new List<string>();
+
+        var response = await ApiErrorResponseWriter.CreateResponseAsync(
+            request,
+            HttpStatusCode.TooManyRequests,
+            CreateError(),
+            factory,
+            new Dictionary<string, string> { { "X-Error-Detail", "a\tb" } },
+            onHeaderRejected: rejected.Add);
+
+        response.Headers.Contains("X-Error-Detail").Should().BeTrue("horizontal tab is allowed inside a field value");
+        rejected.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task CreateFallbackResponseAsync_WritesMinimalJson500()
+    {
+        var (request, _) = CreateRequest();
+        const string traceId = "00-trace-\"quoted\"-01";
+
+        var response = await ApiErrorResponseWriter.CreateFallbackResponseAsync(request, traceId);
+
+        response.StatusCode.Should().Be(HttpStatusCode.InternalServerError);
+        response.Headers.GetValues(HttpHeaderNames.ContentType)
+            .Should().ContainSingle().Which.Should().Be(SerializationFactory.JsonContentType);
+
+        using var json = await ReadJsonBodyAsync(response);
+        json.RootElement.EnumerateObject().Select(p => p.Name).Should().BeEquivalentTo("code", "message", "traceId");
+        json.RootElement.GetProperty("code").GetString().Should().Be(MiddlewareErrorCodes.InternalError);
+        json.RootElement.GetProperty("message").GetString().Should().Be(ClientErrorMessages.InternalError);
+        json.RootElement.GetProperty("traceId").GetString().Should().Be(traceId, "the trace id is JSON-encoded, not spliced in");
+    }
+
+    [Fact]
+    public async Task CreateFallbackResponseAsync_WithoutTraceId_OmitsTraceId()
+    {
+        var (request, _) = CreateRequest();
+
+        var response = await ApiErrorResponseWriter.CreateFallbackResponseAsync(request, traceId: null);
+
+        using var json = await ReadJsonBodyAsync(response);
+        json.RootElement.GetProperty("code").GetString().Should().Be(MiddlewareErrorCodes.InternalError);
+        json.RootElement.TryGetProperty("traceId", out _).Should().BeFalse("null members are omitted, as in every error body");
+    }
+
     [Fact]
     public async Task MemoryPackSerializationOfApiErrorResponse_Throws()
     {

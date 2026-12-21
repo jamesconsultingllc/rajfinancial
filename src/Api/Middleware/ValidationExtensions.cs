@@ -4,6 +4,7 @@ using FluentValidation;
 using Microsoft.Azure.Functions.Worker;
 using Microsoft.Extensions.DependencyInjection;
 using RajFinancial.Api.Middleware.Content;
+using RajFinancial.Api.Middleware.Exception;
 
 namespace RajFinancial.Api.Middleware;
 
@@ -138,13 +139,15 @@ public static class ValidationExtensions
 
     private static ValidationException ToValidationException(JsonException ex)
     {
+        // JsonException.Message names CLR types and byte positions, so the client gets a fixed
+        // message; the JsonException travels as the inner exception and is logged.
         var field = ExtractFieldFromJsonPath(ex.Path) ?? "body";
-        var message = ex.Message;
+        var message = ClientErrorMessages.InvalidRequestBody;
         var errors = new Dictionary<string, object>
         {
             [field] = new List<string> { message }
         };
-        return new ValidationException(message, errors);
+        return new ValidationException(message, errors, ex);
     }
 
     private static string? ExtractFieldFromJsonPath(string? path)
