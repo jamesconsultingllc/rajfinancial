@@ -8,6 +8,9 @@
     "//AZURE_FUNCTIONS_ENVIRONMENT": "Drives builder.Environment for the Functions host. Program.cs refuses to start the unsigned local validator unless this is Development, so keep it set on local checkouts.",
     "AZURE_FUNCTIONS_ENVIRONMENT": "Development",
 
+    "//Serialization__PreferMemoryPackInDevelopment": "Optional, default false. Development always answers in JSON; set this to true to get application/x-memorypack responses for requests whose Accept header lists application/x-memorypack and not application/json (for example, to inspect MemoryPack payloads). The React client sends Accept: application/x-memorypack on every call, so with this on its responses, including error bodies, become MemoryPack too. Local only: never set it in Azure.",
+    "Serialization__PreferMemoryPackInDevelopment": "false",
+
     "//ConnectionStrings__SqlConnectionString": "Local SQL container brought up by scripts/dev-up.ps1. SA password is stored in your OS secret store under 'rajfinancial-dev-mssql-sa'. On macOS: security find-generic-password -a \"$USER\" -s rajfinancial-dev-mssql-sa -w",
     "ConnectionStrings__SqlConnectionString": "Server=localhost,1433;Database=RajFinancial_Dev;User Id=sa;Password=<dev-sa-password>;TrustServerCertificate=True;Encrypt=True;",
 

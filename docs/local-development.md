@@ -203,6 +203,29 @@ the runtime stay in sync. If you edit `local.settings.json` while
 `func start --useHttps` is already running, stop and restart the host so
 the new settings load.
 
+### MemoryPack responses locally
+
+In Development the API answers in JSON, whatever the `Accept` header
+says. Core Tools always sets `AZURE_FUNCTIONS_ENVIRONMENT=Development`
+and `local.settings.json` can't override it, so to get
+`application/x-memorypack` responses from `func start`, opt in with:
+
+```json
+"Serialization__PreferMemoryPackInDevelopment": "true"
+```
+
+in the `Values` of `src/Api/local.settings.json`, then restart the host.
+With the switch on, a request gets MemoryPack only when its `Accept`
+header lists `application/x-memorypack` and doesn't list
+`application/json`. Every other request, including one with no `Accept`
+header or `*/*`, still gets JSON. The switch has no effect outside
+Development, and infrastructure never sets it.
+
+The React client sends `Accept: application/x-memorypack` on every call,
+so while the switch is on its responses become MemoryPack too, and error
+bodies lose their JSON `code` and `message`. Turn it off again when you
+are working on the client.
+
 ---
 
 ## 5. Run the client
