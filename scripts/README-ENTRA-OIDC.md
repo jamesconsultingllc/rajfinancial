@@ -189,10 +189,12 @@ Your app registration (`rajfinancial-spa-dev`) has **Application.ReadWrite.All**
 
 To narrow it:
 
-- Delete the unused `github-oidc-production` and `github-oidc-development` credentials, so only `preview` can sign in. Running `add-entra-federated-credentials.ps1` again, directly or through `scripts/infra/deploy-environment.ps1`, re-creates them.
+- Delete the unused `github-oidc-production` and `github-oidc-development` credentials, so only `preview` can sign in.
 - Grant **Application.ReadWrite.OwnedBy** instead.
 - Make the service principal an owner of the SPA app registration.
 - Add a branch policy to the `preview` environment.
+
+Running `add-entra-federated-credentials.ps1` again, directly or through `scripts/infra/deploy-environment.ps1`, undoes the first two: it re-creates the deleted credentials, and if Application.ReadWrite.All is missing it adds it back and tries to grant admin consent. After any run, check the app registration's federated credential subjects and its Microsoft Graph application permissions.
 
 ## Additional Resources
 
