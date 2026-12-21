@@ -1,6 +1,7 @@
 using FluentAssertions;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging.Abstractions;
+using OllamaSharp;
 using RajFinancial.Api.Services.Ai.Providers;
 using RajFinancial.Shared.Contracts.Ai;
 
@@ -47,10 +48,13 @@ public class OllamaChatClientProviderTests
     public void CreateClient_with_null_baseUrl_uses_default_endpoint()
     {
         // Defense: provider must default to localhost:11434 when BaseUrl is omitted
-        // from config, matching the documented Ollama daemon default.
+        // from config, matching the documented Ollama daemon default. The expected value
+        // is a literal, not DefaultBaseUrl, so a changed default cannot pass unnoticed.
         var client = CreateSut().CreateClient(ValidOptions(baseUrl: null));
 
-        client.Should().NotBeNull();
+        var ollama = client.GetService<OllamaApiClient>();
+        ollama.Should().NotBeNull();
+        (ollama!.Uri?.AbsoluteUri).Should().Be("http://localhost:11434/");
     }
 
     [Fact]

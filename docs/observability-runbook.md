@@ -159,23 +159,28 @@ traces
 | project timestamp, message, severityLevel, cloud_RoleName, customDimensions
 ```
 
-**Renumbered Middleware EventIds (AB#676).** EventId 5100 used to be shared by rate-limit rejections and profile-provisioning failures, and `SerializationFactory` used 5101–5105. Logs written before that change keep the old numbers, so a query that spans the change should filter on the logger category (`customDimensions["CategoryName"]`) as well as the EventId:
+**Renumbered Middleware EventIds (AB#676).** EventId 5100 used to be shared by rate-limit rejections and profile-provisioning failures, and `SerializationFactory` used 5101–5106. Existing logs retain their original IDs. For Application Insights queries spanning the change, filter on the logger category (`customDimensions["CategoryName"]`) as well as the EventId:
 
-| Logger category | Old EventId | New EventId | Table |
+| Logger category | Old EventId | New EventId | Where to look |
 |---|---|---|---|
 | `RajFinancial.Api.Middleware.UserProfileProvisioningMiddleware` | 5100 | 5200 | `exceptions` (the log carries an exception) |
-| `RajFinancial.Api.Middleware.Content.SerializationFactory` | 5101–5105 | 5511–5515 (same order) | `traces`, only where Debug logging is enabled (see the filters below) |
+| `RajFinancial.Api.Middleware.Content.SerializationFactory` | 5101 | 5511 | JSON is the default in `Development`, even for MemoryPack requests. An unset `AZURE_FUNCTIONS_ENVIRONMENT` always selects JSON. Look for `Development environment: using JSON serialization` in local `logs/` on a Development worker, otherwise in `traces` if Debug is exported. |
+| `RajFinancial.Api.Middleware.Content.SerializationFactory` | 5102–5105 | 5512–5515 (same order) | Serialization and deserialization: local `logs/` in `Development`, otherwise `traces` if Debug is exported. |
+| `RajFinancial.Api.Middleware.Content.SerializationFactory` | 5106 | 5516 | MemoryPack selection requires explicit `Development`, `Serialization:PreferMemoryPackInDevelopment` set to `true`, no App Service site name and a request for MemoryPack without JSON. Check local `logs/` on a Development worker, otherwise `traces` if Debug is exported. |
 
-The field names and tables above come from the pinned exporter, `Azure.Monitor.OpenTelemetry.Exporter` 1.4.0 (`src/Api/RajFinancial.Api.csproj`), not from deployed data. That version copies the logger category, EventId and EventName into `customDimensions["CategoryName"]`, `customDimensions["EventId"]` and `customDimensions["EventName"]` on both `traces` and `exceptions` rows, and sends a log that carries an exception to `exceptions`. Its package `CHANGELOG.md` records both changes (1.4.0-beta.1 for `CategoryName`, 1.0.0-beta.4 for exception telemetry from `ILogger`). After an exporter upgrade, check the new version's `CHANGELOG.md` in the local NuGet cache (`azure.monitor.opentelemetry.exporter/<version>/`) before relying on these queries.
+The lookup uses `Azure.Monitor.OpenTelemetry.Exporter` 1.4.0 (`src/Api/RajFinancial.Api.csproj`), not a deployed schema check. It records `CategoryName`, `EventId` and `EventName` in `customDimensions` on `traces` and `exceptions`. After an upgrade, check the package's local `CHANGELOG.md` for category mapping and exception routing.
 
-Which levels reach Application Insights depends on the environment. The worker loads `appsettings.json` (`RajFinancial`: Warning), then `appsettings.{Environment}.json` (Staging: Information, Production: Warning), then environment variables, so an app setting such as `Logging__LogLevel__RajFinancial` overrides both files. In the `Development` host environment (`AZURE_FUNCTIONS_ENVIRONMENT=Development`, as in `src/Api/local.settings.json.example` for local runs) the worker writes its logs to the local `logs/` file and does not register its Azure Monitor exporter; this is the environment name, not the deployed dev Function App. The Functions host can still export its own telemetry wherever `APPLICATIONINSIGHTS_CONNECTION_STRING` is set. With these defaults, the worker's log filters let the Warning-level 5100 and 5200 through in Staging and Production and drop the Debug-level 5511–5515.
+A `Development` worker writes to the checkout's `logs/` directory instead of registering the Azure Monitor exporter. This refers to the worker environment, not the deployed dev app or the Functions host's own telemetry. Staging and Production filters admit Warning events 5100 and 5200 but suppress Debug by default. Check for overrides such as `Logging__LogLevel__RajFinancial`.
 
-Rate-limit EventIds (5100–5104, 5110–5112, 5150–5152) did not change. For example, over-quota rate-limit rejections only (store-unavailable fail-closed rejections log 5101):
+With `AZURE_FUNCTIONS_ENVIRONMENT` explicitly set to `Staging` or `Production`, the serializer emits neither 5511 nor 5516. If unset, the serializer selects JSON (5511) without changing the worker's log filters.
+
+Rate-limit EventIds (5100–5104, 5110–5112, 5150–5152) did not change. The following query shows requests rejected for exceeding the quota (5100). It excludes requests rejected because the store was unavailable (5101):
 ```kql
 traces
 | where timestamp > ago(30d) and customDimensions["EventId"] == "5100"
 | where customDimensions["CategoryName"] == "RajFinancial.Api.Middleware.RateLimit.RateLimitMiddleware"
-| project timestamp, message, severityLevel, cloud_RoleName
+| project timestamp, severityLevel, EventId = tostring(customDimensions["EventId"]),
+    EventName = tostring(customDimensions["EventName"]), operation_Id
 ```
 
 ---

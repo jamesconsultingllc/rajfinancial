@@ -108,6 +108,10 @@ UI Component → API Client / Hook → API Endpoint → Service Layer → Data A
 ✅ Include verification steps that confirm success
 ```
 
+### CI Runners
+
+While the repository is public, every GitHub Actions job runs on standard GitHub-hosted runners, including builds, PR checks, migrations, deployments and infrastructure releases. Jobs that connect directly to Azure SQL (migrations and integration tests) use `windows-latest`, because [GitHub can place standard Linux runners on AWS](https://docs.github.com/en/actions/concepts/runners/github-hosted-runners#cloud-hosts-used-by-github-hosted-runners), while standard Windows runners stay on Azure, and the SQL firewall's Azure-services rule in `infra/modules/sql.bicep` admits only Azure addresses. That rule controls reachability, not access: it admits any Azure-hosted client, and access is controlled by Entra-only authentication and database permissions. If SQL networking changes, or these jobs fail with SQL error 40615 (client IP address not allowed), revisit this split. All other jobs use `ubuntu-latest`. Do not add self-hosted runners, and do not keep any registered to this repository or shared with it through an organization runner group: in a public repository, pull requests from forks can run code on them. They may return only if the owner makes the repository private again, because the Actions budget for the private repository was the reason for [#150](https://github.com/jamesconsultingllc/rajfinancial/pull/150). Even then, keep PR code off persistent runners. This is a documented policy: do not add repository-visibility checks or runner-switching logic to workflows.
+
 ---
 
 ## Workflow: Plan Before Coding
@@ -1212,11 +1216,10 @@ gh pr edit <PR#> --add-reviewer @copilot  # Re-request Copilot review on a PR
 
 ## Copilot CLI Plugins
 
-This repo standardizes on the following Microsoft-authored plugins from the
-[`awesome-copilot`](https://github.com/github/awesome-copilot) marketplace
-(included with Copilot CLI by default). Plugin contents are **not** vendored
-into this repo — each contributor (and the Copilot cloud agent, via
-`.github/workflows/copilot-setup-steps.yml`) installs them at the user level.
+The [cloud setup workflow](.github/workflows/copilot-setup-steps.yml) requests these plugins from
+[`awesome-copilot`](https://github.com/github/awesome-copilot) unless noted. This does not
+guarantee installation or enablement on any host. Use the [team skill map](docs/TEAM.md#copilot-skill-routing)
+to check availability and choose a skill or fallback.
 
 | Plugin | Purpose |
 |--------|---------|
@@ -1225,9 +1228,9 @@ into this repo — each contributor (and the Copilot cloud agent, via
 | `azure` | Azure MCP / Functions / infra skills |
 | `modernize-dotnet` | .NET modernization workflows |
 | `microsoft-docs` | Microsoft Learn docs lookup |
-| `advanced-security` (from `copilot-plugins`) | Local pre-commit secret scanning |
+| `advanced-security` (from `copilot-plugins`) | Secret scanning via GitHub MCP, not an automatic Git hook |
 
-One-time local install (idempotent; safe to re-run if a transient network error occurs):
+Optional local setup for a contributor who has reviewed and approved these plugins (not an agent setup step):
 
 ```bash
 for plugin in dotnet dotnet-diag azure modernize-dotnet microsoft-docs; do
@@ -1256,7 +1259,7 @@ Hooks run automatically on every AI file edit. They are Node.js scripts in `.cla
 
 ### Skills (Claude Code slash commands + Copilot workflows)
 
-Skills are defined in `.claude/skills/`. Claude Code users invoke them as `/skill-name`. Copilot users ask for the same workflow by name — Copilot follows the same procedure documented below.
+The two procedures below are manual only. On explicit request, use the host's manual command if available or follow the corresponding `.claude/skills/` file. Do not auto-invoke them.
 
 #### `/gen-migration` — Generate EF Core Migration
 

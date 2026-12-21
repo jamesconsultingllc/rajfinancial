@@ -10,7 +10,8 @@
  * it is not a separate entity type. Every contact can be linked to
  * one or more assets with a specific role, designation, and allocation.
  */
-import { useState } from "react";
+import { useRef, useState, type Ref } from "react";
+import { useTranslation } from "react-i18next";
 import { Helmet } from "react-helmet-async";
 import { DashboardLayout } from "@/components/dashboard/DashboardLayout";
 import { Card, CardContent } from "@/components/ui/card";
@@ -159,11 +160,13 @@ function LinkedAssetsBadge({ count }: { count: number }) {
 /** Per-row dropdown with Edit, View Links, Delete. */
 function ActionsMenu({
   contact,
+  triggerRef,
   onEdit,
   onViewLinks,
   onDelete,
 }: {
   contact: ContactDto;
+  triggerRef?: Ref<HTMLButtonElement>;
   onEdit: (c: ContactDto) => void;
   onViewLinks: (c: ContactDto) => void;
   onDelete: (c: ContactDto) => void;
@@ -171,7 +174,7 @@ function ActionsMenu({
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="icon" className="h-8 w-8" aria-label="Contact actions">
+        <Button ref={triggerRef} variant="ghost" size="icon" className="h-8 w-8" aria-label="Contact actions">
           <MoreHorizontal className="w-4 h-4" />
         </Button>
       </DropdownMenuTrigger>
@@ -201,11 +204,15 @@ function ActionsMenu({
 /** Full table visible on lg+ screens. */
 function DesktopTable({
   contacts,
+  editingId,
+  editFallbackRef,
   onEdit,
   onViewLinks,
   onDelete,
 }: {
   contacts: ContactDto[];
+  editingId: ContactDto["id"] | undefined;
+  editFallbackRef: Ref<HTMLButtonElement>;
   onEdit: (c: ContactDto) => void;
   onViewLinks: (c: ContactDto) => void;
   onDelete: (c: ContactDto) => void;
@@ -257,6 +264,7 @@ function DesktopTable({
                 <TableCell onClick={(e) => e.stopPropagation()}>
                   <ActionsMenu
                     contact={contact}
+                    triggerRef={contact.id === editingId ? editFallbackRef : undefined}
                     onEdit={onEdit}
                     onViewLinks={onViewLinks}
                     onDelete={onDelete}
@@ -281,17 +289,26 @@ function MobileCards({
   onEdit,
 }: {
   contacts: ContactDto[];
-  onEdit: (c: ContactDto) => void;
+  onEdit: (contact: ContactDto, trigger: HTMLButtonElement) => void;
 }) {
+  const { t } = useTranslation("common");
+
   return (
     <div className="lg:hidden space-y-3">
       {contacts.map((contact) => (
         <Card
           key={contact.id}
-          className="bg-card border-border/50 cursor-pointer hover:border-primary/30 transition-colors"
-          onClick={() => onEdit(contact)}
+          className="relative bg-card border-border/50 hover:border-primary/30 transition-colors"
         >
-          <CardContent className="p-4">
+          <button
+            type="button"
+            className="absolute inset-0 h-full w-full rounded-lg scroll-mt-20 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-foreground"
+            onClick={(event) => onEdit(contact, event.currentTarget)}
+          >
+            <span className="sr-only">{t("contacts.edit", { name: contact.displayName })}</span>
+          </button>
+          {/* Paint the visible text above the transparent button so contrast checks can see it; clicks pass through to the button. */}
+          <CardContent className="pointer-events-none relative p-4">
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-3 min-w-0">
                 <ContactIcon type={contact.contactType} />
@@ -456,6 +473,8 @@ export default function Contacts() {
   const [activeFilter, setActiveFilter] = useState<ContactType | "All">("All");
   const [sheetOpen, setSheetOpen] = useState(false);
   const [editingContact, setEditingContact] = useState<ContactDto | null>(null);
+  const mobileEditTrigger = useRef<HTMLButtonElement | null>(null);
+  const desktopEditFallback = useRef<HTMLButtonElement | null>(null);
   const [linksDialogContact, setLinksDialogContact] = useState<ContactDto | null>(null);
   const [linksDialogOpen, setLinksDialogOpen] = useState(false);
 
@@ -469,14 +488,27 @@ export default function Contacts() {
 
   /** Opens the form sheet in "add" mode. */
   function handleOpenAdd() {
+    mobileEditTrigger.current = null;
     setEditingContact(null);
     setSheetOpen(true);
   }
 
   /** Opens the form sheet in "edit" mode for a specific contact. */
-  function handleOpenEdit(contact: ContactDto) {
+  function handleOpenEdit(contact: ContactDto, trigger: HTMLButtonElement | null = null) {
+    mobileEditTrigger.current = trigger;
     setEditingContact(contact);
     setSheetOpen(true);
+  }
+
+  function restoreMobileFocus(event: Event) {
+    const trigger = mobileEditTrigger.current;
+    mobileEditTrigger.current = null;
+    if (trigger?.isConnected) {
+      event.preventDefault();
+      trigger.focus();
+      // Crossing the desktop breakpoint hides the mobile button without unmounting it.
+      if (document.activeElement !== trigger) desktopEditFallback.current?.focus();
+    }
   }
 
   /** Opens the linked-assets dialog for a contact. */
@@ -583,6 +615,8 @@ export default function Contacts() {
           <>
             <DesktopTable
               contacts={filteredContacts}
+              editingId={editingContact?.id}
+              editFallbackRef={desktopEditFallback}
               onEdit={handleOpenEdit}
               onViewLinks={handleViewLinks}
               onDelete={handleDelete}
@@ -599,6 +633,7 @@ export default function Contacts() {
       <ContactFormSheet
         open={sheetOpen}
         onOpenChange={setSheetOpen}
+        onCloseAutoFocus={restoreMobileFocus}
         contact={editingContact}
         onSubmit={handleFormSubmit}
         isPending={createContact.isPending || updateContact.isPending}
