@@ -29,6 +29,9 @@ public class FunctionsHostFixture
 
     internal const string ReadyPath = "/api/health/ready";
     internal const string BaseUrlKey = "FunctionsHost:BaseUrl";
+    internal const string ChecksProperty = "checks";
+    internal const string NameProperty = "name";
+    internal const string DataProperty = "data";
     private readonly Lazy<Task>? scenarioReadiness;
 
     public FunctionsHostFixture() : this(new ConfigurationBuilder()
@@ -45,7 +48,8 @@ public class FunctionsHostFixture
         Configuration = configuration;
         BaseUrl = Configuration[BaseUrlKey] ?? "http://localhost:7071";
         if (!Uri.TryCreate(BaseUrl, UriKind.Absolute, out var origin) ||
-            origin.Scheme is not ("http" or "https") || origin.Port == 0 || origin.UserInfo.Length != 0 ||
+            (origin.Scheme != Uri.UriSchemeHttp && origin.Scheme != Uri.UriSchemeHttps) ||
+            origin.Port == 0 || origin.UserInfo.Length != 0 ||
             origin.PathAndQuery != "/" || origin.Fragment.Length != 0)
         {
             throw new InvalidOperationException($"{BaseUrlKey} must be an HTTP or HTTPS origin.");
@@ -111,13 +115,13 @@ public class FunctionsHostFixture
             response = await Client.GetAsync(LivePath);
             if (response.StatusCode != HttpStatusCode.OK)
             {
-                var body = await SafeReadBodyAsync(response);
+                var body = IsLocal ? null : await SafeReadBodyAsync(response);
                 throw new InvalidOperationException(UnreachableMessage(response.StatusCode, body));
             }
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or SocketException)
         {
-            throw new InvalidOperationException(UnreachableMessage(statusCode: null, body: null), ex);
+            throw new InvalidOperationException(UnreachableMessage(statusCode: null, body: null), IsLocal ? null : ex);
         }
         finally
         {
@@ -130,12 +134,12 @@ public class FunctionsHostFixture
     /// <summary>
     ///     Calls <c>/api/health/ready</c> and — when the host runs in Development and exposes
     ///     per-check data — asserts that the configured JWT bearer validator matches the
-    ///     expected mode (<c>unsigned_local</c> locally, <c>jwt</c> remote). Skips the
+    ///     expected mode (<c>unsigned_local</c> locally, <c>jwt</c> remote). Only remote runs skip the
     ///     identity assertion when per-check details aren't present (production payloads
     ///     omit the <c>checks</c> array entirely or omit the <c>data</c> field on each
     ///     check) so that production deployments still run the suite. If the ready
     ///     endpoint is reachable but returns a non-200 status, this method throws
-    ///     <see cref="InvalidOperationException"/> with the response status and body so
+    ///     <see cref="InvalidOperationException"/> with the status (and a remote-only body preview) so
     ///     readiness failures (unhealthy validator, missing config, database probe failure)
     ///     surface immediately instead of being masked by the first authenticated request.
     /// </summary>
@@ -149,8 +153,11 @@ public class FunctionsHostFixture
             statusCode = readyResponse.StatusCode;
             // Read the full body (not the truncated preview) so JsonDocument.Parse
             // succeeds even when the readiness payload grows past MaxBodyPreviewLength.
-            // SafeReadBodyAsync is still used below for error diagnostics only.
-            payload = await SafeReadFullBodyAsync(readyResponse);
+            payload = IsLocal && statusCode != HttpStatusCode.OK ? null : await SafeReadFullBodyAsync(readyResponse);
+        }
+        catch (Exception ex) when (IsLocal && ex is InvalidOperationException or ArgumentException)
+        {
+            throw new InvalidOperationException($"Local readiness response from {ReadyPath} could not be decoded.");
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or SocketException)
         {
@@ -161,7 +168,7 @@ public class FunctionsHostFixture
             throw new InvalidOperationException(
                 $"Functions host at {BaseUrl} was reachable on {LivePath} but {ReadyPath} failed. " +
                 "This usually indicates a routing/proxy/config issue between /live and /ready.",
-                ex);
+                IsLocal ? null : ex);
         }
 
         // /api/health/ready is Anonymous and returns 503 when any registered check
@@ -171,9 +178,8 @@ public class FunctionsHostFixture
         // readiness problem instead of letting the suite blow up on first request.
         if (statusCode != HttpStatusCode.OK)
         {
-            throw new InvalidOperationException(
-                $"Functions host at {BaseUrl} returned {(int)statusCode} from {ReadyPath}. " +
-                $"Body: {TruncateForDiagnostics(payload) ?? "<empty>"}");
+            var status = $"Functions host at {BaseUrl} returned {(int)statusCode} from {ReadyPath}.";
+            throw new InvalidOperationException(IsLocal ? status : $"{status} Body: {TruncateForDiagnostics(payload) ?? "<empty>"}");
         }
 
         if (string.IsNullOrWhiteSpace(payload))
@@ -188,7 +194,7 @@ public class FunctionsHostFixture
         try
         {
             using var doc = JsonDocument.Parse(payload);
-            if (!doc.RootElement.TryGetProperty("checks", out var checks) ||
+            if (!doc.RootElement.TryGetProperty(ChecksProperty, out var checks) ||
                 checks.ValueKind != JsonValueKind.Array)
             {
                 // Local dev is expected to run in Development mode, which always emits
@@ -199,8 +205,7 @@ public class FunctionsHostFixture
                 {
                     throw new InvalidOperationException(
                         $"Functions host at {BaseUrl} returned a 200 readiness payload without a `checks` array. " +
-                        "Local runs are expected to be in Development mode and include per-check details. " +
-                        $"Body (truncated): {TruncateForDiagnostics(payload)}");
+                        "Local runs are expected to be in Development mode and include per-check details.");
                 }
                 return;
             }
@@ -208,14 +213,14 @@ public class FunctionsHostFixture
             validatorName = null;
             foreach (var check in checks.EnumerateArray())
             {
-                if (!check.TryGetProperty("name", out var nameElem) ||
+                if (!check.TryGetProperty(NameProperty, out var nameElem) ||
                     nameElem.GetString() != HealthCheckContract.AuthValidatorCheckName)
                 {
                     continue;
                 }
 
                 foundAuthValidatorCheck = true;
-                if (check.TryGetProperty("data", out var data) &&
+                if (check.TryGetProperty(DataProperty, out var data) &&
                     data.ValueKind == JsonValueKind.Object &&
                     data.TryGetProperty(HealthCheckContract.AuthValidatorDataKey, out var validatorElem))
                 {
@@ -230,10 +235,10 @@ public class FunctionsHostFixture
             // is almost certainly behind a broken proxy or misconfigured. Surface this
             // as a fail-fast so a confusing HTTP 200-but-unusable host doesn't propagate
             // into downstream test failures.
-            throw new InvalidOperationException(
-                $"Functions host at {BaseUrl} returned a non-JSON 200 payload from {ReadyPath}. " +
-                $"Body (truncated): {TruncateForDiagnostics(payload)}",
-                ex);
+            var error = $"Functions host at {BaseUrl} returned a non-JSON 200 payload from {ReadyPath}.";
+            if (IsLocal)
+                throw new InvalidOperationException(error);
+            throw new InvalidOperationException($"{error} Body (truncated): {TruncateForDiagnostics(payload)}", ex);
         }
 
         if (!foundAuthValidatorCheck)
@@ -253,8 +258,9 @@ public class FunctionsHostFixture
         var expected = IsLocal ? HealthCheckContract.AuthValidatorUnsignedLocal : HealthCheckContract.AuthValidatorJwt;
         if (!string.Equals(validatorName, expected, StringComparison.Ordinal))
         {
+            var reported = IsLocal ? "an unexpected local validator" : $"{HealthCheckContract.AuthValidatorDataKey}='{validatorName}'";
             throw new InvalidOperationException(
-                $"Functions host at {BaseUrl} reports {HealthCheckContract.AuthValidatorDataKey}='{validatorName}', " +
+                $"Functions host at {BaseUrl} reports {reported}, " +
                 $"but integration tests expect '{expected}' (IsLocal={IsLocal}). " +
                 (IsLocal
                     ? "Ensure AUTH__USE_UNSIGNED_LOCAL_VALIDATOR=true is set in src/Api/local.settings.json."

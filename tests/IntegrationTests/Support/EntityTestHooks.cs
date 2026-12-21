@@ -10,11 +10,12 @@ namespace RajFinancial.IntegrationTests.Support;
 [Binding]
 public static class EntityTestHooks
 {
-    private const string ROLE_TAG = "entity-roles";
+    internal const string EntityTag = "entities";
+    internal const string RoleTag = "entity-roles";
 
     [BeforeScenario(Order = 10)]
-    [Scope(Tag = "entities")]
-    [Scope(Tag = ROLE_TAG)]
+    [Scope(Tag = EntityTag)]
+    [Scope(Tag = RoleTag)]
     public static async Task CleanupBeforeEntityScenarioAsync(FeatureContext feature, ScenarioContext scenario)
     {
         var fixture = feature.FeatureContainer.Resolve<FunctionsHostFixture>();
@@ -23,10 +24,17 @@ public static class EntityTestHooks
             // Reuse the pre-cleanup probe in this scenario's Background, never across scenarios.
             fixture = fixture.ForEntityScenario();
             scenario.ScenarioContainer.RegisterInstanceAs(fixture);
-            await fixture.EnsureHostIsRunningAsync();
         }
 
-        var seedsContacts = scenario.ScenarioInfo.CombinedTags.Contains(ROLE_TAG, StringComparer.OrdinalIgnoreCase);
+        await CleanupForTagsAsync(fixture, scenario.ScenarioInfo.CombinedTags);
+    }
+
+    internal static async Task CleanupForTagsAsync(FunctionsHostFixture fixture, IEnumerable<string> tags)
+    {
+        if (fixture.IsLocal)
+            await fixture.EnsureHostIsRunningAsync();
+
+        var seedsContacts = tags.Contains(RoleTag, StringComparer.OrdinalIgnoreCase);
         // The transaction ends before authenticated reset/seed requests can sync profiles.
         // No other writer may reuse these identities: exclusive disposable SQL locally,
         // dedicated accounts and per-ref workflow serialization in deployed dev.
@@ -34,7 +42,7 @@ public static class EntityTestHooks
     }
 
     [BeforeScenario(Order = 11)]
-    [Scope(Tag = ROLE_TAG)]
+    [Scope(Tag = RoleTag)]
     public static async Task ResetSeededContactsAsync(FunctionsHostFixture fixture, TestAuthHelper authHelper)
     {
         // The SeedableContactResolver is process-scoped: contacts seeded by a prior

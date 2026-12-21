@@ -23,6 +23,9 @@ internal static class EntityTestDataCleanup
     private const string LOCAL_CATALOG = "RajFinancial_Dev";
     private const string LOCAL_DB = "(localdb)";
     private const string ALLOWED_SQL_HOSTS = "INTEGRATION_TEST_ALLOWED_SQL_HOSTS";
+    internal const string ConnectionName = "SqlConnectionString";
+    internal const string ScratchHostKey = "ENTITY_CLEANUP_SQL_HOSTNAME";
+    internal const int OwnershipConflict = 51000;
     internal const string ProductionSqlHost = "rajfinancial.database.windows.net";
     private static readonly HashSet<string> LocalHosts = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -53,7 +56,7 @@ internal static class EntityTestDataCleanup
     public static async Task CleanupAsync(FunctionsHostFixture fixture, bool seedsContacts)
     {
         var configuration = fixture.Configuration;
-        var connectionString = configuration.GetConnectionString("SqlConnectionString");
+        var connectionString = configuration.GetConnectionString(ConnectionName);
         if (string.IsNullOrWhiteSpace(connectionString))
         {
             throw new InvalidOperationException(
@@ -65,12 +68,15 @@ internal static class EntityTestDataCleanup
         }
 
         ValidateTarget(connectionString, fixture.IsLocal);
+        var scratchHost = configuration[ScratchHostKey];
+        if (scratchHost is not null && !fixture.IsLocal)
+            throw new InvalidOperationException("The disposable SQL regression requires local Functions.");
 
         await using var connection = new SqlConnection(connectionString);
         await connection.OpenAsync();
         if (fixture.IsLocal)
         {
-            await CleanupLocalAsync(connection, seedsContacts ? LocalRoleUsers : LocalOwners);
+            await CleanupLocalAsync(connection, seedsContacts ? LocalRoleUsers : LocalOwners, scratchHost);
             return;
         }
 
@@ -122,14 +128,22 @@ internal static class EntityTestDataCleanup
         }
     }
 
-    private static async Task CleanupLocalAsync(SqlConnection connection, string identities)
+    internal static async Task VerifyScratchHostAsync(SqlConnection connection, string expectedHost, SqlTransaction? transaction = null)
+    {
+        await using var command = new SqlCommand("SELECT SERVERPROPERTY('MachineName');", connection, transaction);
+        if (await command.ExecuteScalarAsync() is not string actual ||
+            !actual.Equals(expectedHost, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("The connected SQL instance is not the disposable container for this run.");
+    }
+
+    private static async Task CleanupLocalAsync(SqlConnection connection, string identities, string? scratchHost)
     {
         // Serializable holds both matched profiles and missing email ranges until the cascade commits.
         // SQL equality finds collation-equivalent competitors; byte equality requires the exact fixture email.
         const string sql = """
-            DECLARE @owners TABLE (Id uniqueidentifier PRIMARY KEY, Email nvarchar(256) NOT NULL, CanDelete bit NOT NULL);
+            DECLARE @owners TABLE (Id uniqueidentifier PRIMARY KEY, Email nvarchar(max) NOT NULL, CanDelete bit NOT NULL);
             INSERT @owners SELECT Id, Email, CanDelete FROM OPENJSON(@pairs)
-            WITH (Id uniqueidentifier, Email nvarchar(256), CanDelete bit);
+            WITH (Id uniqueidentifier, Email nvarchar(max), CanDelete bit);
 
             IF EXISTS (
                 SELECT 1 FROM dbo.UserProfiles p
@@ -137,15 +151,19 @@ internal static class EntityTestDataCleanup
                 WHERE p.Id <> o.Id OR p.Email IS NULL
                    OR CONVERT(varbinary(max), p.Email) <> CONVERT(varbinary(max), o.Email)
             )
-                THROW 51000, 'Refusing entity cleanup: ambiguous synthetic ownership. Check UserProfiles for conflicting test IDs or emails.', 1;
+                THROW @ownershipConflict, 'Refusing entity cleanup: ambiguous synthetic ownership. Check UserProfiles for conflicting test IDs or emails.', 1;
 
             DELETE e FROM dbo.Entities e
             JOIN dbo.UserProfiles p ON p.Id = e.UserId
             JOIN @owners o ON o.Id = p.Id AND o.Email = p.Email AND o.CanDelete = 1;
             """;
         await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(IsolationLevel.Serializable);
+        if (scratchHost is not null)
+            await VerifyScratchHostAsync(connection, scratchHost, transaction);
+
         await using var command = new SqlCommand(sql, connection, transaction);
         command.Parameters.Add("@pairs", SqlDbType.NVarChar, -1).Value = identities;
+        command.Parameters.Add("@ownershipConflict", SqlDbType.Int).Value = OwnershipConflict;
         await command.ExecuteNonQueryAsync();
         await transaction.CommitAsync();
     }

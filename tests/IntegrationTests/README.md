@@ -6,13 +6,43 @@ Reqnroll-driven BDD integration tests against a running Azure Functions host (lo
 
 ### Isolate Entity and Entity Role tests before running
 
-Use a disposable SQL Server instance, Azurite and a matching local Functions host on separate loopback ports for each run. Keep exclusive use of this stack and its synthetic identities until the run ends. Never point the tests at a shared database. A loopback address or database name alone does not prove that the data is disposable.
+Use a disposable SQL Server instance, Azurite and a matching local Functions host. Keep exclusive use of this stack and its synthetic identities until the run ends. The usual local ports work for the ordinary suite only when reserved for your run. Never point the tests at a shared database. A loopback address or database name alone does not prove that the data is disposable.
 
 Set `FunctionsHost__BaseUrl` to the local origin, for example `https://localhost:7071`. Point both the host and the tests at the same `RajFinancial_Dev` database on `localhost` or `127.0.0.1`. The fixture checks readiness and the unsigned local validator before cleanup. It refuses redirects and conflicting profile IDs or emails. If ownership is ambiguous, stop and recreate the disposable stack rather than deleting conflicting profiles.
 
 Cleanup commits before authenticated requests reset or seed contacts. Those requests can update profile claims by ID, so no other writer may use the same identity after cleanup. Reserve exclusive use of the entire stack for the run (the test lease). The fixture cannot enforce exclusivity outside its transaction.
 
 In deployed dev, the [Functions workflow](../../.github/workflows/azure-functions.yml) uses dedicated test accounts, an explicit `INTEGRATION_TEST_ALLOWED_SQL_HOSTS` list, the `Category!=localJwtOnly` filter and a concurrency group per ref. Different refs are not serialized with each other; do not run them against the same identities concurrently.
+
+### Run the disposable SQL cleanup regression
+
+Run this opt-in check **before** the ordinary suite, under the same exclusive lease. Never copy a hostname from an existing instance.
+
+1. Generate a one-run name in PowerShell: `$sqlHostname = 'rf-' + [guid]::NewGuid().ToString('N').Substring(0, 12)`. Set `--hostname $sqlHostname` when creating the new disposable SQL container. Use fresh loopback ports, not SQL port `1433` or Functions ports `7071` and `443`.
+2. Migrate the empty database. Start its matching HTTPS Functions host. Supply `FunctionsHost__BaseUrl` and `ConnectionStrings__SqlConnectionString` as process environment variables, not in a file. The scratch SQL login must be able to see blocked requests in `sys.dm_exec_requests`.
+3. Run the following from the repository root. The tests verify the instance name and empty tables before seeding. A mismatch, a skipped case or fewer than two passing cases fails this command.
+
+```powershell
+if ($sqlHostname -cnotmatch '^rf-[a-f0-9]{12}$') { throw 'Missing run-specific SQL hostname' }
+$report = Join-Path ([IO.Path]::GetTempPath()) "$([guid]::NewGuid()).trx"
+try {
+    $env:ENTITY_CLEANUP_SQL_HOSTNAME = $sqlHostname
+    dotnet test tests\IntegrationTests --nologo -v:q --filter 'FullyQualifiedName~EntityCleanupSqlTests' `
+        --logger "trx;LogFileName=$report" | Out-Null
+    $exitCode = $LASTEXITCODE
+    if (!(Test-Path -LiteralPath $report)) { throw 'No SQL regression report was produced.' }
+    $counts = ([xml](Get-Content -LiteralPath $report -Raw)).TestRun.ResultSummary.Counters
+    "SQL cases: $($counts.passed) passed, $($counts.failed) failed, $($counts.notExecuted) skipped"
+    if ($exitCode -ne 0 -or $counts.total -ne 2 -or $counts.passed -ne 2 -or $counts.notExecuted -ne 0) {
+        throw 'Both Entity cleanup cases must pass. Discard the scratch stack on failure.'
+    }
+} finally {
+    Remove-Item Env:ENTITY_CLEANUP_SQL_HOSTNAME -ErrorAction SilentlyContinue
+    if (Test-Path -LiteralPath $report) { Remove-Item -LiteralPath $report }
+}
+```
+
+Each tag must reject a competing email without partial cleanup, block an ownership change while the delete is pending, preserve unrelated entities and roles, and tolerate a repeated cleanup. The ordinary suite skips this theory without the opt-in variable. Run that suite separately and discard the stack afterwards.
 
 ### Configure and run the suite
 

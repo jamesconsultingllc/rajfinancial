@@ -11,6 +11,9 @@ public sealed class EntityFixtureTests
 {
     private const string SQL_PORT = "1433";
     private const string FUNCTIONS_PORT = "7071";
+    private const string HTTP_PREFIX = "http://";
+    private const string HTTPS_PREFIX = "https://";
+    private const string BEARER_PREFIX = "Authorization: Bearer ";
     private const string LOCAL_SERVER = LocalTestHost.Name + "," + SQL_PORT;
     private const string LOCAL_DATABASE = "Database=RajFinancial_Dev";
     private const string DEV_HOST = "rajfinancial-dev.database.windows.net";
@@ -20,6 +23,8 @@ public sealed class EntityFixtureTests
     private const string ABSOLUTE_LOCALHOST = "localhost.";
     private const string LOCAL_SUBDOMAIN = "fixture.localhost";
     private const string EXPLICIT_ALLOWLIST = DEV_HOST + ";" + EntityTestDataCleanup.ProductionSqlHost + ";" + PROD_LIKE_HOST;
+    private const string PRIVATE_BODY = "private-health-sentinel";
+    private const string AUTH_CHECK = $"\"{FunctionsHostFixture.NameProperty}\":\"{HealthCheckContract.AuthValidatorCheckName}\"";
     private const int EPHEMERAL_PORT = 0;
     private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(5);
 
@@ -92,9 +97,9 @@ public sealed class EntityFixtureTests
     }
 
     [Theory]
-    [InlineData("https://" + LocalTestHost.Name + ":" + FUNCTIONS_PORT, true)]
-    [InlineData("https://" + LocalTestHost.Address + ":" + FUNCTIONS_PORT, true)]
-    [InlineData("https://func-rajfinancial-dev.azurewebsites.net", false)]
+    [InlineData(HTTPS_PREFIX + LocalTestHost.Name + ":" + FUNCTIONS_PORT, true)]
+    [InlineData(HTTPS_PREFIX + LocalTestHost.Address + ":" + FUNCTIONS_PORT, true)]
+    [InlineData(HTTPS_PREFIX + "func-rajfinancial-dev.azurewebsites.net", false)]
     public void StartupRetainsAuthenticationMode(string url, bool local)
     {
         var fixture = Fixture(url);
@@ -110,16 +115,16 @@ public sealed class EntityFixtureTests
     [InlineData(LOCAL_SUBDOMAIN)]
     public void UnsupportedLoopbackCannotSelectRemoteCleanup(string host)
     {
-        var create = () => Fixture($"https://{host}:{FUNCTIONS_PORT}");
+        var create = () => Fixture($"{HTTPS_PREFIX}{host}:{FUNCTIONS_PORT}");
         create.Should().Throw<InvalidOperationException>().WithMessage("*loopback*");
     }
 
     [Theory]
     [InlineData("not-an-origin")]
     [InlineData("ftp://localhost")]
-    [InlineData("http://localhost:0")]
-    [InlineData("http://localhost/path")]
-    [InlineData("https://user@localhost")]
+    [InlineData(HTTP_PREFIX + LocalTestHost.Name + ":0")]
+    [InlineData(HTTP_PREFIX + LocalTestHost.Name + "/path")]
+    [InlineData(HTTPS_PREFIX + "user@" + LocalTestHost.Name)]
     public void StartupRejectsInvalidOrigins(string url)
     {
         var create = () => Fixture(url);
@@ -132,9 +137,9 @@ public sealed class EntityFixtureTests
         using var server = new TcpListener(IPAddress.Loopback, EPHEMERAL_PORT);
         server.Start();
         var port = ((IPEndPoint)server.LocalEndpoint).Port;
-        using var client = Fixture($"http://127.0.0.1:{port}").Client;
+        using var client = Fixture($"{HTTP_PREFIX}{LocalTestHost.Address}:{port}").Client;
         client.Timeout = RequestTimeout;
-        foreach (var url in new[] { $"https://127.0.0.1:{port}", $"http://localhost:{port}", "http://127.0.0.1:0" })
+        foreach (var url in new[] { $"{HTTPS_PREFIX}{LocalTestHost.Address}:{port}", $"{HTTP_PREFIX}{LocalTestHost.Name}:{port}", $"{HTTP_PREFIX}{LocalTestHost.Address}:0" })
         {
             var send = () => client.GetAsync(url);
             await send.Should().ThrowAsync<InvalidOperationException>();
@@ -142,18 +147,110 @@ public sealed class EntityFixtureTests
         server.Pending().Should().BeFalse();
     }
 
-    [Fact]
-    public async Task AuthenticatedContactResetDoesNotFollowRedirects()
+    [Theory]
+    [InlineData(HttpStatusCode.TemporaryRedirect)]
+    [InlineData(HttpStatusCode.Unauthorized)]
+    [InlineData(HttpStatusCode.Forbidden)]
+    [InlineData(HttpStatusCode.NotFound)]
+    [InlineData(HttpStatusCode.NoContent)]
+    public async Task AuthenticatedContactResetRejectsRedirectsAndRetainsStatusHandling(HttpStatusCode status)
     {
         using var server = new TcpListener(IPAddress.Loopback, EPHEMERAL_PORT);
         server.Start();
-        using var client = Fixture($"http://{server.LocalEndpoint}").Client;
+        using var client = Fixture($"{HTTP_PREFIX}{server.LocalEndpoint}").Client;
         using var timeout = new CancellationTokenSource(RequestTimeout);
-        var reset = ContactSeedingHelper.ResetAsync(client, TestClaimsBuilder.JwtForAdmin());
-        await RespondAsync(server, $"POST {ContactSeedingHelper.ResetPath}", HttpStatusCode.TemporaryRedirect, "", timeout.Token);
+        var token = TestClaimsBuilder.JwtForAdmin(TestAuthHelper.LocalAdminEmail);
+        var reset = ContactSeedingHelper.ResetAsync(client, token);
+        await RespondAsync(server, $"POST {ContactSeedingHelper.ResetPath}", status, "", timeout.Token, adminToken: token);
         var finish = () => reset.WaitAsync(timeout.Token);
-        (await finish.Should().ThrowAsync<HttpRequestException>()).Which.StatusCode.Should().Be(HttpStatusCode.TemporaryRedirect);
+        if (status is HttpStatusCode.NotFound or HttpStatusCode.NoContent)
+            await finish.Should().NotThrowAsync();
+        else if (status is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+            (await finish.Should().ThrowAsync<InvalidOperationException>()).Which.Message.Should().Contain($"{(int)status}");
+        else
+        {
+            var error = (await finish.Should().ThrowAsync<HttpRequestException>()).Which;
+            error.StatusCode.Should().Be(status);
+            error.ToString().Should().NotContain(PRIVATE_BODY);
+        }
         server.Pending().Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.TemporaryRedirect)]
+    [InlineData(HttpStatusCode.InternalServerError)]
+    [InlineData(HttpStatusCode.BadRequest)]
+    [InlineData(HttpStatusCode.Unauthorized)]
+    [InlineData(HttpStatusCode.Forbidden)]
+    [InlineData(HttpStatusCode.NotFound)]
+    [InlineData(HttpStatusCode.NoContent)]
+    public async Task LocalContactSeedRetainsStatusHandlingWithoutDisclosingData(HttpStatusCode status)
+    {
+        using var server = new TcpListener(IPAddress.Loopback, EPHEMERAL_PORT);
+        server.Start();
+        using var client = Fixture($"{HTTP_PREFIX}{server.LocalEndpoint}").Client;
+        using var timeout = new CancellationTokenSource(RequestTimeout);
+        var contact = Guid.NewGuid();
+        var owner = Guid.NewGuid();
+        var token = TestClaimsBuilder.JwtForAdmin(TestAuthHelper.LocalAdminEmail);
+        var seed = ContactSeedingHelper.SeedAsync(client, token, contact, owner);
+        await RespondAsync(server, $"POST {ContactSeedingHelper.SeedPath}", status,
+            status == HttpStatusCode.NoContent ? "" : PRIVATE_BODY, timeout.Token, adminToken: token);
+        var finish = () => seed.WaitAsync(timeout.Token);
+        if (status == HttpStatusCode.NoContent)
+        {
+            await finish.Should().NotThrowAsync();
+            return;
+        }
+        var error = (await finish.Should().ThrowAsync<InvalidOperationException>()).Which.ToString();
+        error.Should().Contain($"{(int)status}").And.NotContain(PRIVATE_BODY)
+            .And.NotContain(contact.ToString()).And.NotContain(owner.ToString());
+        server.Pending().Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.OK)]
+    [InlineData(HttpStatusCode.ServiceUnavailable)]
+    public async Task LocalReadinessDoesNotExposeInvalidCharset(HttpStatusCode status)
+    {
+        using var server = new TcpListener(IPAddress.Loopback, EPHEMERAL_PORT);
+        server.Start();
+        var fixture = Fixture($"{HTTP_PREFIX}{server.LocalEndpoint}");
+        using var client = fixture.Client;
+        using var timeout = new CancellationTokenSource(RequestTimeout);
+        var check = fixture.EnsureHostIsRunningAsync();
+        await RespondAsync(server, $"GET {FunctionsHostFixture.LivePath}", HttpStatusCode.OK, "", timeout.Token);
+        await RespondAsync(server, $"GET {FunctionsHostFixture.ReadyPath}", status, "{}", timeout.Token,
+            $"Content-Type: application/json; charset={PRIVATE_BODY}\r\n");
+        var finish = () => check.WaitAsync(timeout.Token);
+        var failure = (await finish.Should().ThrowAsync<InvalidOperationException>()).Which;
+        failure.ToString().Should().NotContain(PRIVATE_BODY);
+        if (status != HttpStatusCode.OK)
+            failure.Message.Should().Contain($"{(int)status}");
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.ServiceUnavailable, HttpStatusCode.OK, PRIVATE_BODY)]
+    [InlineData(HttpStatusCode.OK, HttpStatusCode.ServiceUnavailable, PRIVATE_BODY)]
+    [InlineData(HttpStatusCode.OK, HttpStatusCode.OK, PRIVATE_BODY)]
+    [InlineData(HttpStatusCode.OK, HttpStatusCode.OK, "{\"detail\":\"" + PRIVATE_BODY + "\"}")]
+    [InlineData(HttpStatusCode.OK, HttpStatusCode.OK, "{\"" + FunctionsHostFixture.ChecksProperty + "\":[{" + AUTH_CHECK + "}]}")]
+    [InlineData(HttpStatusCode.OK, HttpStatusCode.OK, "{\"" + FunctionsHostFixture.ChecksProperty + "\":[{" + AUTH_CHECK + ",\"" + FunctionsHostFixture.DataProperty + "\":{}}]}")]
+    public async Task LocalHealthFailuresExcludeResponseData(HttpStatusCode live, HttpStatusCode ready, string body)
+    {
+        using var server = new TcpListener(IPAddress.Loopback, EPHEMERAL_PORT);
+        server.Start();
+        var fixture = Fixture($"{HTTP_PREFIX}{server.LocalEndpoint}");
+        using var client = fixture.Client;
+        using var timeout = new CancellationTokenSource(RequestTimeout);
+        var check = fixture.EnsureHostIsRunningAsync();
+        await RespondAsync(server, $"GET {FunctionsHostFixture.LivePath}", live, body, timeout.Token);
+        if (live == HttpStatusCode.OK)
+            await RespondAsync(server, $"GET {FunctionsHostFixture.ReadyPath}", ready, body, timeout.Token);
+
+        var finish = () => check.WaitAsync(timeout.Token);
+        var failure = (await finish.Should().ThrowAsync<InvalidOperationException>()).Which;
+        failure.ToString().Should().NotContain(PRIVATE_BODY);
     }
 
     [Theory]
@@ -162,13 +259,14 @@ public sealed class EntityFixtureTests
     [InlineData(HttpStatusCode.OK, HttpStatusCode.ServiceUnavailable, HealthCheckContract.AuthValidatorUnsignedLocal)]
     [InlineData(HttpStatusCode.OK, HttpStatusCode.OK, null)]
     [InlineData(HttpStatusCode.OK, HttpStatusCode.OK, HealthCheckContract.AuthValidatorJwt)]
+    [InlineData(HttpStatusCode.OK, HttpStatusCode.OK, PRIVATE_BODY)]
     [InlineData(HttpStatusCode.OK, HttpStatusCode.OK, HealthCheckContract.AuthValidatorUnsignedLocal)]
     public async Task HealthUsesOneLocalRequestPerProbeAndChecksValidator(
         HttpStatusCode live, HttpStatusCode ready, string? validator)
     {
         using var server = new TcpListener(IPAddress.Loopback, EPHEMERAL_PORT);
         server.Start();
-        var fixture = Fixture($"http://{server.LocalEndpoint}").ForEntityScenario();
+        var fixture = Fixture($"{HTTP_PREFIX}{server.LocalEndpoint}").ForEntityScenario();
         using var client = fixture.Client;
         using var timeout = new CancellationTokenSource(RequestTimeout);
         var check = fixture.EnsureHostIsRunningAsync();
@@ -176,7 +274,10 @@ public sealed class EntityFixtureTests
         if (live == HttpStatusCode.OK)
         {
             var payload = validator is null ? "" : $$$"""
-                {"checks":[{"name":"{{{HealthCheckContract.AuthValidatorCheckName}}}","data":{"{{{HealthCheckContract.AuthValidatorDataKey}}}":"{{{validator}}}"}}]}
+                {"{{{FunctionsHostFixture.ChecksProperty}}}":[{
+                  {{{AUTH_CHECK}}},
+                  "{{{FunctionsHostFixture.DataProperty}}}":{"{{{HealthCheckContract.AuthValidatorDataKey}}}":"{{{validator}}}"}
+                }]}
                 """;
             await RespondAsync(server, $"GET {FunctionsHostFixture.ReadyPath}", ready, payload, timeout.Token);
         }
@@ -188,7 +289,7 @@ public sealed class EntityFixtureTests
             await fixture.EnsureHostIsRunningAsync().WaitAsync(timeout.Token);
         }
         else
-            await finish.Should().ThrowAsync<InvalidOperationException>();
+            (await finish.Should().ThrowAsync<InvalidOperationException>()).Which.ToString().Should().NotContain(PRIVATE_BODY);
         server.Pending().Should().BeFalse();
     }
 
@@ -199,17 +300,22 @@ public sealed class EntityFixtureTests
         }).Build());
 
     private static async Task RespondAsync(
-        TcpListener server, string path, HttpStatusCode status, string body, CancellationToken token)
+        TcpListener server, string path, HttpStatusCode status, string body, CancellationToken token,
+        string headers = "", string? adminToken = null)
     {
         using var socket = await server.AcceptTcpClientAsync(token);
         await using var stream = socket.GetStream();
         using var reader = new StreamReader(stream);
         (await reader.ReadLineAsync(token)).Should().StartWith($"{path} ");
-        while (await reader.ReadLineAsync(token) is { Length: > 0 })
-        {
-            // Consume headers before closing the connection without retaining any credentials.
-        }
-        var response = $"HTTP/1.1 {(int)status} Test\r\nLocation: /redirected\r\nConnection: close\r\nContent-Length: {body.Length}\r\n\r\n{body}";
+        var authorized = false;
+        while (await reader.ReadLineAsync(token) is { Length: > 0 } header)
+            authorized |= header == BEARER_PREFIX + adminToken;
+        if (adminToken is not null)
+            authorized.Should().BeTrue("the original request must carry the administrator token");
+        var response = $"HTTP/1.1 {(int)status} {PRIVATE_BODY}\r\n{headers}Location: /redirected\r\nConnection: close\r\nContent-Length: {body.Length}\r\n\r\n{body}";
         await stream.WriteAsync(Encoding.ASCII.GetBytes(response), token);
+        // Drain any remaining POST bytes until the client honors Connection: close.
+        if (adminToken is not null)
+            await stream.CopyToAsync(Stream.Null, token);
     }
 }
