@@ -17,11 +17,11 @@ public partial class SerializationFactoryTests
 {
     private readonly Mock<ILogger<SerializationFactory>> loggerMock = new();
 
-    private const string MemoryPackOnly = "application/x-memorypack";
-    private const string JsonOnly = "application/json";
-    private const string MemoryPackThenJson = "application/x-memorypack, application/json;q=0.9";
-    private const string AnyType = "*/*";
-    private const string JsonThenMemoryPack = "application/json, application/x-memorypack";
+    private const string MEMORYPACK_ONLY = "application/x-memorypack";
+    private const string JSON_ONLY = "application/json";
+    private const string MEMORYPACK_THEN_JSON = "application/x-memorypack, application/json;q=0.9";
+    private const string ANY_TYPE = "*/*";
+    private const string JSON_THEN_MEMORYPACK = "application/json, application/x-memorypack";
 
     /// <summary>
     /// Builds a factory from in-memory configuration. Pass <c>environment: null</c> to leave
@@ -64,10 +64,10 @@ public partial class SerializationFactoryTests
     [Theory]
     [InlineData(null)]
     [InlineData("")]
-    [InlineData(JsonOnly)]
-    [InlineData(MemoryPackOnly)]
-    [InlineData(MemoryPackThenJson)]
-    [InlineData(AnyType)]
+    [InlineData(JSON_ONLY)]
+    [InlineData(MEMORYPACK_ONLY)]
+    [InlineData(MEMORYPACK_THEN_JSON)]
+    [InlineData(ANY_TYPE)]
     public void GetPreferredContentType_InDevelopment_WhenSwitchUnset_AlwaysReturnsJson(string? accept)
     {
         var factory = CreateFactory();
@@ -77,10 +77,10 @@ public partial class SerializationFactoryTests
 
     [Theory]
     [InlineData(null)]
-    [InlineData(JsonOnly)]
-    [InlineData(MemoryPackOnly)]
-    [InlineData(MemoryPackThenJson)]
-    [InlineData(AnyType)]
+    [InlineData(JSON_ONLY)]
+    [InlineData(MEMORYPACK_ONLY)]
+    [InlineData(MEMORYPACK_THEN_JSON)]
+    [InlineData(ANY_TYPE)]
     public void GetPreferredContentType_InDevelopment_WhenSwitchFalse_AlwaysReturnsJson(string? accept)
     {
         var factory = CreateFactory(preferMemoryPackInDevelopment: false);
@@ -89,10 +89,10 @@ public partial class SerializationFactoryTests
     }
 
     [Theory]
-    [InlineData("Development", MemoryPackOnly)]
+    [InlineData("Development", MEMORYPACK_ONLY)]
     [InlineData("Development", "APPLICATION/X-MEMORYPACK")]
-    [InlineData("development", MemoryPackOnly)]
-    [InlineData("DEVELOPMENT", MemoryPackOnly)]
+    [InlineData("development", MEMORYPACK_ONLY)]
+    [InlineData("DEVELOPMENT", MEMORYPACK_ONLY)]
     public void GetPreferredContentType_InDevelopment_WhenSwitchTrue_AndOnlyMemoryPackAccepted_ReturnsMemoryPack(
         string environment, string accept)
     {
@@ -104,10 +104,10 @@ public partial class SerializationFactoryTests
     [Theory]
     [InlineData(null)]
     [InlineData("")]
-    [InlineData(JsonOnly)]
-    [InlineData(MemoryPackThenJson)]
-    [InlineData(JsonThenMemoryPack)]
-    [InlineData(AnyType)]
+    [InlineData(JSON_ONLY)]
+    [InlineData(MEMORYPACK_THEN_JSON)]
+    [InlineData(JSON_THEN_MEMORYPACK)]
+    [InlineData(ANY_TYPE)]
     public void GetPreferredContentType_InDevelopment_WhenSwitchTrue_AndAcceptNotMemoryPackOnly_ReturnsJson(string? accept)
     {
         var factory = CreateFactory(preferMemoryPackInDevelopment: true);
@@ -117,9 +117,9 @@ public partial class SerializationFactoryTests
 
     [Theory]
     [InlineData(null)]
-    [InlineData(JsonOnly)]
-    [InlineData(MemoryPackOnly)]
-    [InlineData(AnyType)]
+    [InlineData(JSON_ONLY)]
+    [InlineData(MEMORYPACK_ONLY)]
+    [InlineData(ANY_TYPE)]
     public void GetPreferredContentType_WhenEnvironmentUnset_AndSwitchUnset_TreatsAsDevelopmentAndReturnsJson(string? accept)
     {
         var factory = CreateFactory(environment: null);
@@ -129,10 +129,10 @@ public partial class SerializationFactoryTests
 
     [Theory]
     [InlineData(null)]
-    [InlineData(JsonOnly)]
-    [InlineData(MemoryPackOnly)]
-    [InlineData(MemoryPackThenJson)]
-    [InlineData(AnyType)]
+    [InlineData(JSON_ONLY)]
+    [InlineData(MEMORYPACK_ONLY)]
+    [InlineData(MEMORYPACK_THEN_JSON)]
+    [InlineData(ANY_TYPE)]
     public void GetPreferredContentType_WhenEnvironmentUnset_AndSwitchTrue_IgnoresSwitchAndReturnsJson(string? accept)
     {
         // The opt-in fails closed: only an explicit Development value enables it, so a deployed
@@ -152,7 +152,7 @@ public partial class SerializationFactoryTests
             preferMemoryPackInDevelopment: true,
             websiteSiteName: "func-rajfinancial-dev");
 
-        factory.GetPreferredContentType(MemoryPackOnly).Should().Be(SerializationFactory.JsonContentType);
+        factory.GetPreferredContentType(MEMORYPACK_ONLY).Should().Be(SerializationFactory.JsonContentType);
     }
 
     [Fact]
@@ -210,13 +210,13 @@ public partial class SerializationFactoryTests
     [Theory]
     [InlineData(null, null)]
     [InlineData("", null)]
-    [InlineData(JsonOnly, null)]
-    [InlineData(MemoryPackOnly, null)]
-    [InlineData(MemoryPackThenJson, null)]
-    [InlineData(AnyType, null)]
-    [InlineData(MemoryPackOnly, true)]
+    [InlineData(JSON_ONLY, null)]
+    [InlineData(MEMORYPACK_ONLY, null)]
+    [InlineData(MEMORYPACK_THEN_JSON, null)]
+    [InlineData(ANY_TYPE, null)]
+    [InlineData(MEMORYPACK_ONLY, true)]
     [InlineData(null, true)]
-    [InlineData(MemoryPackOnly, false)]
+    [InlineData(MEMORYPACK_ONLY, false)]
     public void GetPreferredContentType_InProduction_WhenMemoryPackDisabled_ReturnsJsonForEveryAccept(
         string? accept, bool? preferMemoryPackInDevelopment)
     {
@@ -230,15 +230,15 @@ public partial class SerializationFactoryTests
 
     [Theory]
     [InlineData("Production", null, SerializationFactory.MemoryPackContentType)]
-    [InlineData("Production", JsonOnly, SerializationFactory.JsonContentType)]
-    [InlineData("Production", MemoryPackThenJson, SerializationFactory.MemoryPackContentType)]
-    [InlineData("Production", JsonThenMemoryPack, SerializationFactory.MemoryPackContentType)]
-    [InlineData("Production", MemoryPackOnly, SerializationFactory.MemoryPackContentType)]
+    [InlineData("Production", JSON_ONLY, SerializationFactory.JsonContentType)]
+    [InlineData("Production", MEMORYPACK_THEN_JSON, SerializationFactory.MemoryPackContentType)]
+    [InlineData("Production", JSON_THEN_MEMORYPACK, SerializationFactory.MemoryPackContentType)]
+    [InlineData("Production", MEMORYPACK_ONLY, SerializationFactory.MemoryPackContentType)]
     [InlineData("Production", "", SerializationFactory.MemoryPackContentType)]
-    [InlineData("Production", AnyType, SerializationFactory.MemoryPackContentType)]
+    [InlineData("Production", ANY_TYPE, SerializationFactory.MemoryPackContentType)]
     [InlineData("Production", "application/json;q=0.5", SerializationFactory.JsonContentType)]
     [InlineData("Staging", null, SerializationFactory.MemoryPackContentType)]
-    [InlineData("Staging", JsonOnly, SerializationFactory.JsonContentType)]
+    [InlineData("Staging", JSON_ONLY, SerializationFactory.JsonContentType)]
     public void GetPreferredContentType_OutsideDevelopment_IgnoresDevelopmentSwitch(
         string environment, string? accept, string expected)
     {

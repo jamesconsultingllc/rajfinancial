@@ -2,6 +2,7 @@
 using System.Text.Json.Serialization;
 using MemoryPack;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using RajFinancial.Api.Configuration;
 
@@ -68,7 +69,7 @@ public partial class SerializationFactory(
     /// <summary>
     /// Current environment name. An unset value is treated as Development (tracked in AB#1228).
     /// </summary>
-    private string Environment => ConfiguredEnvironment ?? "Development";
+    private string Environment => ConfiguredEnvironment ?? Environments.Development;
 
     /// <summary>
     /// The Development MemoryPack opt-in fails closed: it applies only when the environment is
@@ -77,7 +78,7 @@ public partial class SerializationFactory(
     /// </summary>
     private bool DevelopmentMemoryPackOptInAllowed =>
         PreferMemoryPackInDevelopment
-        && string.Equals(ConfiguredEnvironment, "Development", StringComparison.OrdinalIgnoreCase)
+        && string.Equals(ConfiguredEnvironment, Environments.Development, StringComparison.OrdinalIgnoreCase)
         && string.IsNullOrEmpty(configuration[EnvironmentVariableNames.WebsiteSiteName]);
 
     /// <inheritdoc />
@@ -87,7 +88,7 @@ public partial class SerializationFactory(
 
         // In development, prefer JSON for debugging unless the developer opted in and the
         // client asked for MemoryPack alone.
-        if (Environment.Equals("Development", StringComparison.OrdinalIgnoreCase))
+        if (Environment.Equals(Environments.Development, StringComparison.OrdinalIgnoreCase))
         {
             if (acceptsMemoryPack && !acceptsJson && DevelopmentMemoryPackOptInAllowed)
             {
@@ -169,10 +170,6 @@ public partial class SerializationFactory(
         Message = "Development environment: using JSON serialization")]
     private partial void LogDevelopmentJsonSelected();
 
-    [LoggerMessage(EventId = 5106, Level = LogLevel.Debug,
-        Message = "Development environment: MemoryPack opt-in enabled and requested, using MemoryPack serialization")]
-    private partial void LogDevelopmentMemoryPackSelected();
-
     [LoggerMessage(EventId = 5102, Level = LogLevel.Debug,
         Message = "Serializing {TypeName} with MemoryPack")]
     private partial void LogSerializeMemoryPack(string typeName);
@@ -188,4 +185,8 @@ public partial class SerializationFactory(
     [LoggerMessage(EventId = 5105, Level = LogLevel.Debug,
         Message = "Deserializing {TypeName} with JSON")]
     private partial void LogDeserializeJson(string typeName);
+
+    [LoggerMessage(EventId = 5106, Level = LogLevel.Debug,
+        Message = "Development environment: MemoryPack opt-in enabled and requested, using MemoryPack serialization")]
+    private partial void LogDevelopmentMemoryPackSelected();
 }
