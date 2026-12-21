@@ -145,11 +145,13 @@ internal sealed partial class AiMultimodalAskService(
         };
     }
 
+    // Like parser event 8222: a failed sink write is only counted, so the citation failure still decides the
+    // outcome; any other logger failure propagates.
     private AiAnsweredQuestion Deserialize(string? text)
     {
         if (string.IsNullOrWhiteSpace(text))
         {
-            LogEmptyResponseAfterValidation();
+            AiAskMultimodalTelemetry.Observe(LogEmptyResponseAfterValidation, sinkWriteFailuresOnly: true);
             throw new AiSafetyInvariantViolationException(
                 AiSafetyErrorCodes.CitationValidationFailed,
                 "AI provider returned an empty response after citation validation.");
@@ -163,7 +165,8 @@ internal sealed partial class AiMultimodalAskService(
             var parsed = JsonSerializer.Deserialize<AiAnsweredQuestion>(payload, DeserializeOptions);
             if (parsed is null)
             {
-                LogPostValidationDeserializeFailed("null_payload");
+                AiAskMultimodalTelemetry.Observe(() => LogPostValidationDeserializeFailed("null_payload"),
+                    sinkWriteFailuresOnly: true);
                 throw new AiSafetyInvariantViolationException(
                     AiSafetyErrorCodes.CitationValidationFailed,
                     "AI response deserialized to null after citation validation.");
@@ -172,7 +175,9 @@ internal sealed partial class AiMultimodalAskService(
         }
         catch (JsonException ex)
         {
-            LogPostValidationDeserializeFailed(ex.GetType().FullName ?? "JsonException");
+            var errorType = ex.GetType().FullName ?? "JsonException";
+            AiAskMultimodalTelemetry.Observe(() => LogPostValidationDeserializeFailed(errorType),
+                sinkWriteFailuresOnly: true);
             throw new AiSafetyInvariantViolationException(
                 AiSafetyErrorCodes.CitationValidationFailed,
                 "Failed to deserialize AI response after citation validation.");

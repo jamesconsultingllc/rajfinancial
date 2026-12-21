@@ -330,12 +330,12 @@ public class AiAskMultimodalFunctionTests
         tags[AiAskMultimodalTelemetry.TagAttachmentKinds].Should().Be(AiAskMultimodalTelemetry.ImageKind);
     }
 
-    private static IChatClientFactory AnsweringFactory()
+    private static IChatClientFactory AnsweringFactory(
+        string reply = """{"answer":"ok","question":"Describe the file.","citations":[]}""")
     {
         var client = new Mock<IChatClient>();
         client.Setup(c => c.GetResponseAsync(It.IsAny<IEnumerable<ChatMessage>>(), It.IsAny<ChatOptions>(),
-            It.IsAny<CancellationToken>())).ReturnsAsync(new ChatResponse(new ChatMessage(ChatRole.Assistant,
-            """{"answer":"ok","question":"Describe the file.","citations":[]}""")));
+            It.IsAny<CancellationToken>())).ReturnsAsync(new ChatResponse(new ChatMessage(ChatRole.Assistant, reply)));
         var factory = new Mock<IChatClientFactory>();
         factory.Setup(f => f.GetClient(AiCapabilityProfile.Vision)).Returns(client.Object);
         return factory.Object;
@@ -662,6 +662,101 @@ public class AiAskMultimodalFunctionTests
         outcomes.Should().ContainSingle().Which[AiAskMultimodalTelemetry.TagErrorCode].Should().Be(MiddlewareErrorCodes.InternalError);
         Mock.Get(request).Verify(r => r.CreateResponse(), Times.Never);
         factory.VerifyNoOtherCalls();
+    }
+
+    public enum CitationReply { Empty, JsonNull, Malformed }
+
+    public enum SinkWriteFailure { Io, Denied, AggregatedIo }
+
+    [Theory]
+    [InlineData(CitationReply.Empty, SinkWriteFailure.Io)]
+    [InlineData(CitationReply.JsonNull, SinkWriteFailure.Io)]
+    [InlineData(CitationReply.Malformed, SinkWriteFailure.Io)]
+    [InlineData(CitationReply.Empty, SinkWriteFailure.Denied)]
+    [InlineData(CitationReply.JsonNull, SinkWriteFailure.Denied)]
+    [InlineData(CitationReply.Malformed, SinkWriteFailure.Denied)]
+    [InlineData(CitationReply.Empty, SinkWriteFailure.AggregatedIo)]
+    [InlineData(CitationReply.JsonNull, SinkWriteFailure.AggregatedIo)]
+    [InlineData(CitationReply.Malformed, SinkWriteFailure.AggregatedIo)]
+    public async Task Citation_warning_sink_write_failure_preserves_the_citation_failure(CitationReply reply,
+        SinkWriteFailure shape)
+    {
+        Exception failure = shape switch
+        {
+            SinkWriteFailure.Io => new IOException(Marker),
+            SinkWriteFailure.Denied => new UnauthorizedAccessException(Marker),
+            SinkWriteFailure.AggregatedIo => new AggregateException(new IOException(Marker)),
+            _ => throw new ArgumentOutOfRangeException(nameof(shape)),
+        };
+
+        var (error, status, outcome, writes, faults) = await AskWithFailingCitationWarningAsync(reply, failure);
+
+        writes.Should().Be(1);
+        error.Should().BeOfType<AiSafetyInvariantViolationException>().Which.ErrorCode
+            .Should().Be(AiSafetyErrorCodes.CitationValidationFailed);
+        status.Should().Be((int)HttpStatusCode.UnprocessableEntity);
+        outcome[AiAskMultimodalTelemetry.TagErrorCode].Should().Be(AiSafetyErrorCodes.CitationValidationFailed);
+        faults.Should().Be(1);
+        error.ToString().Should().NotContain(Marker);
+    }
+
+    [Theory]
+    [InlineData(CitationReply.Empty)]
+    [InlineData(CitationReply.JsonNull)]
+    [InlineData(CitationReply.Malformed)]
+    public async Task Citation_warning_non_write_failure_still_propagates_sanitized(CitationReply reply)
+    {
+        var (error, status, outcome, writes, faults) =
+            await AskWithFailingCitationWarningAsync(reply, new InvalidOperationException(Marker));
+
+        writes.Should().Be(1);
+        error.Should().BeOfType<InvalidOperationException>();
+        status.Should().Be((int)HttpStatusCode.InternalServerError);
+        outcome[AiAskMultimodalTelemetry.TagErrorCode].Should().Be(MiddlewareErrorCodes.InternalError);
+        faults.Should().Be(0);
+        error.ToString().Should().NotContain(Marker);
+    }
+
+    private static async Task<(Exception Error, object? Status, Dictionary<string, object?> Outcome, int Writes, long Faults)>
+        AskWithFailingCitationWarningAsync(CitationReply reply, Exception failure)
+    {
+        var logger = new FailingWarningLogger<AiMultimodalAskService>(failure);
+        var text = reply switch
+        {
+            CitationReply.Empty => string.Empty,
+            CitationReply.JsonNull => "null",
+            CitationReply.Malformed => "{" + Marker,
+            _ => throw new ArgumentOutOfRangeException(nameof(reply)),
+        };
+        var (function, request, context) = await CreateAskAsync(AnsweringFactory(text), allowAttachments: true,
+            serviceLogger: logger);
+        var outcomes = new List<Dictionary<string, object?>>();
+        var faults = new List<long>();
+        using var meter = new MeterListener();
+        meter.SetMeasurementEventCallback<long>((instrument, value, tags, _) =>
+        {
+            if (instrument == DiagnosticFailures) faults.Add(value);
+            else outcomes.Add(tags.ToArray().ToDictionary());
+        });
+        meter.EnableMeasurementEvents(Requests);
+        meter.EnableMeasurementEvents(DiagnosticFailures);
+        meter.Start();
+        meter.RecordObservableInstruments();
+        using var spans = CaptureMiddlewareSpans();
+        using var invocation = new Activity(nameof(AskWithFailingCitationWarningAsync)).Start();
+
+        var (error, span) = await CaptureMiddlewareFailureAsync(() => function.Ask(request, context));
+
+        meter.RecordObservableInstruments();
+        faults.Should().HaveCount(2);
+        var outcome = outcomes.Should().ContainSingle().Which;
+        outcome[AiAskMultimodalTelemetry.TagOutcome].Should().Be(AiAskMultimodalTelemetry.OutcomeRejected);
+        error.InnerException.Should().BeNull();
+        invocation.Events.SelectMany(e => e.Tags).Should().NotContain(
+            t => t.Value != null && t.Value.ToString()!.Contains(Marker));
+        Mock.Get(request).Verify(r => r.CreateResponse(), Times.Never);
+        return (error, span!.GetTagItem(MiddlewareTelemetry.HttpStatusCodeTag), outcome, logger.WriteAttempts,
+            faults[1] - faults[0]);
     }
 
     [Fact]
