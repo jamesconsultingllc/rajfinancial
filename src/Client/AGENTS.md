@@ -409,14 +409,51 @@ function App() {
 ### Testing Pattern
 
 ```tsx
-// Unit test with jest-axe
+// Unit test with jest-axe (Vitest + jsdom), typed by src/test/jest-axe.d.ts.
+// Worked example: src/components/ui/__tests__/field-info.test.tsx
+import { expect, it, vi } from "vitest";
+import { render, screen } from "@testing-library/react";
 import { axe, toHaveNoViolations } from "jest-axe";
-expect.extend(toHaveNoViolations);
+expect.extend(toHaveNoViolations); // per test file, so only files that scan load axe-core
 
-it("should have no a11y violations", async () => {
+// Also fails on scanner errors axe doesn't reject for: a rule that threw is
+// reported as "incomplete" with an error, and a failed asset preload is only
+// logged with console.warn. Any warning during the scan fails it, because
+// axe gives no structured signal for the preload failure.
+async function scan(element: Element) {
+  const warn = vi.spyOn(console, "warn");
+  try {
+    const results = await axe(element); // no rule options: don't disable rules
+    expect(results.incomplete.filter((rule) => rule.error).map((rule) => rule.id)).toEqual([]);
+    expect(warn).not.toHaveBeenCalled();
+    return results;
+  } finally {
+    warn.mockRestore();
+  }
+}
+
+it("has no axe violations", async () => {
   const { container } = render(<OrderList orders={mockOrders} />);
-  expect(await axe(container)).toHaveNoViolations();
+  // An empty render has nothing to violate, so prove the real content is in
+  // the scanned container. Portaled overlays (Dialog, Sheet, Select, Popover)
+  // render outside it and are not covered by this scan.
+  const list = screen.getByRole("list", { name: "Orders" }); // a native <ul>, no role attribute
+  expect(container).toContainElement(list);
+  const results = await scan(container);
+  // Prove axe evaluated that element, using a rule that applies to it: axe's
+  // "list" rule covers native <ul>/<ol> without an explicit role.
+  const evaluated = results.passes.find((rule) => rule.id === "list")?.nodes ?? [];
+  expect(evaluated.some(({ target: [selector] }) =>
+    typeof selector === "string" && document.querySelector(selector) === list)).toBe(true);
+  expect(results).toHaveNoViolations();
 });
+// Await each scan and don't scan in concurrent tests: axe can't run twice at once.
+// Use synthetic data only: a failing scan prints each failing node's HTML to the test output.
+// Only violations, rule errors and warnings fail; other "incomplete" (needs review) results don't.
+// jsdom computes no layout and has no assistive technology: jest-axe turns axe's
+// color rules off because jsdom can't compute them, and geometry, target size,
+// keyboard and speech go unchecked.
+// Keep keyboard tests (e.g. userEvent.tab()) and the Playwright check below.
 
 // E2E test with @axe-core/playwright
 import AxeBuilder from "@axe-core/playwright";
