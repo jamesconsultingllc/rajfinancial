@@ -90,10 +90,17 @@ describe("Mobile contact cards", () => {
       expect(content!.querySelector("button, a, input, select, textarea, [tabindex]")).toBeNull();
     }
 
-    const results = await axe(list!);
-    expect(results.incomplete.filter((check) => check.error)).toEqual([]);
-    expect(results.passes.find((rule) => rule.id === "button-name")?.nodes).toHaveLength(actions.length);
-    expect(results).toHaveNoViolations();
+    // Axe reports asset preload failures only through console.warn.
+    const warn = vi.spyOn(console, "warn");
+    try {
+      const results = await axe(list!);
+      expect(results.incomplete.filter((check) => check.error)).toEqual([]);
+      expect(warn).not.toHaveBeenCalled();
+      expect(results.passes.find((rule) => rule.id === "button-name")?.nodes).toHaveLength(actions.length);
+      expect(results).toHaveNoViolations();
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it("returns to the same desktop row if the mobile trigger can no longer take focus", async () => {
