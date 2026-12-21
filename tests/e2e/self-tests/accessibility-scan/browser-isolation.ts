@@ -68,26 +68,52 @@ export async function launchChromiumReportingFlags(
 }
 
 /**
- * Runs `work` and returns its result, unless it has not finished within
- * `limitMs`. The work is not stopped then; its later outcome is ignored.
+ * Runs `work` and returns its result, unless the limit is reached first: when
+ * the timer fires, for work that stalls, or when a monotonic clock read as
+ * the race resumes is at or past the deadline `limitMs` after the start, since
+ * Node can handle a late reply before the overdue timer. The work is not
+ * stopped; once the limit is reached, its outcome is ignored, `onLimit` is
+ * awaited and the limit's error is thrown. The work's own errors are never
+ * mistaken for the limit, even one with the same message.
  *
  * @param work - The work to wait for; a synchronous throw counts as a rejection.
  * @param limitMs - How long to wait for it.
- * @param message - The message of the error thrown when the time runs out.
+ * @param message - The message of the error thrown when the limit is reached.
+ * @param onLimit - Cleanup awaited before that error is thrown, e.g. closing
+ *   the browser the work is waiting on. It is not called when the work ends
+ *   in time, and has no limit of its own.
  * @returns The work's result.
- * @throws The work's own error when it fails in time, or Error with `message`
- *   when the time runs out first.
+ * @throws The work's own error when it fails in time; otherwise Error with
+ *   `message`, or `onLimit`'s own error if the cleanup fails.
  */
-export async function withinLimit<T>(work: () => Promise<T>, limitMs: number, message: string): Promise<T> {
+export async function withinLimit<T>(
+  work: () => Promise<T>,
+  limitMs: number,
+  message: string,
+  onLimit: () => Promise<unknown> = async () => undefined
+): Promise<T> {
+  const deadline = performance.now() + limitMs;
+  const timerFired = new Error(message);
   let timer: NodeJS.Timeout | undefined;
   const expired = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error(message)), limitMs);
+    timer = setTimeout(() => reject(timerFired), limitMs);
   });
+  let outcome: { result: T } | { error: unknown };
   try {
-    return await Promise.race([Promise.resolve().then(work), expired]);
+    outcome = { result: await Promise.race([Promise.resolve().then(work), expired]) };
+  } catch (error) {
+    outcome = { error };
   } finally {
     clearTimeout(timer);
   }
+  if (("error" in outcome && outcome.error === timerFired) || performance.now() >= deadline) {
+    await onLimit();
+    throw new Error(message);
+  }
+  if ("error" in outcome) {
+    throw outcome.error;
+  }
+  return outcome.result;
 }
 
 /**

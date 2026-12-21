@@ -230,7 +230,7 @@ passes.
 | `serious`, `critical` or unknown-impact violations | **Fail** (best-practice rules included) |
 | A frame the scanner could not test (`frame-tested`, e.g. a sandboxed frame, or one too slow to accept the scanner script) | **Fail** (coverage gap, not a pass) |
 | A rule that errored inside axe-core | **Fail**, listed under "Rules the scanner could not run" (coverage gap, never a review item) |
-| Scanner error, closed page, page that could not be checked for running animations or loading style sheets (including settle checks that have not replied 12 s after the first started, e.g. in a frame that blocks scripts); results missing a result group, the checked nodes or at least one check result on each of them, missing from every group a rule the installed axe-core runs by default, listing as inapplicable a rule with checked nodes or one that also applied, reported by a different axe-core version than the installed one, or in which no rule applied | **Fail** with a fixed message |
+| Scanner error, closed page, page that could not be checked for running animations or loading style sheets (including settle checks that have not replied 12 s after the first started, e.g. in a frame that blocks scripts); results missing a result group, the checked nodes or at least one check result on each of them, listing a rule twice in one group, missing from every group a rule the installed axe-core runs by default, listing as inapplicable a rule with checked nodes or one that also applied, reported by a different axe-core version than the installed one, or in which no rule applied | **Fail** with a fixed message |
 | The page closes; the page or a frame in it navigates (to another document, or to another route, history entry or fragment in the same document); or a frame is added or removed, between the start of the frame wait and the end of the scan | **Fail** with a fixed message (the results could describe another page state; a navigation to another document reported only after the scanner failed shows as a scanner error) |
 | A frame that has not received its first document when the scan ends (e.g. a slow embed, or a `loading="lazy"` frame still far from the viewport), that does not finish parsing its document within 10 s, or that shows Chromium's own error page instead of its document (e.g. a blocked or unreachable embed; Chromium only, see **Engines**) | **Fail** with a fixed message (axe would only have scanned its placeholder, part of its document or the error page) |
 | Any frame in the page when the step runs on Firefox or WebKit (see **Engines**) | **Fail** with a fixed message (the step can confirm that each frame loaded its document only on Chromium) |
@@ -368,8 +368,9 @@ as PDFs; see [Limits to know](#limits-to-know)).
   - **Style sheets:** the same wait covers style sheets the page has started loading, in the
     page, its open shadow roots and every frame that has a document. It covers
     `<link rel="stylesheet">` elements (not disabled, with a loadable type and an address)
-    and `@import`s in style sheets whose rules the page can read (not e.g. cross-origin ones
-    without CORS). A page can look ready before they apply (e.g. a single-page app adds a
+    and `@import`s in style sheets whose rules the page can read. For example, the page
+    cannot read the rules of a cross-origin style sheet served without cross-origin resource
+    sharing (CORS). A page can look ready before they apply (e.g. a single-page app adds a
     route's style sheet on navigation, and neither `DOMContentLoaded` nor a visible heading
     waits for it). axe would then check colours that users never see.
   - **Replaced style sheets:** when a script points a link at another style sheet (e.g. a
@@ -586,11 +587,15 @@ reproduce the launch outside the verifier and keep that output local. The verifi
 
 - unit-tests the helper's classification, sanitizing and fail-closed paths. These are
   specific shape checks, not proof that a result is complete. They cover:
-  - scanner results that fail its shape checks, for example results without the nodes axe
-    always reports or a check result on each of them, without a rule a default scan runs,
-    or with a rule listed as inapplicable that has nodes or also applied (including a
-    genuine scan result with one rule removed, moved or listed twice, or with a node's
-    checks removed);
+  - scanner results that fail its shape checks. For example:
+    - results without the nodes axe always reports, or without a check result on each of
+      them;
+    - results without a rule a default scan runs;
+    - a rule listed twice in one group (axe lists a rule at most once in each group, and
+      may list it in several groups);
+    - a rule listed as inapplicable that has nodes or also applied;
+    - a genuine scan result with one rule removed, moved to inapplicable, also listed as
+      inapplicable, or repeated in its own group, or with a node's checks removed;
   - results from another axe-core version, and rule IDs outside the installed catalog;
   - settle check results other than an explicit "settled": they fail before axe starts,
     showing only non-negative whole-number counts;
@@ -614,13 +619,13 @@ reproduce the launch outside the verifier and keep that output local. The verifi
   - a scan that returns once the 45 s limit has already failed the step, with nothing more
     started on the page;
   - a phase, or the helper's check of the scan's results, that ends at or after that limit
-    but before its timer has fired: the step fails all the same, with no later phase
-    started (not even the two checks that make no browser call: the check that every frame
-    has a document and the check of the results) and no result accepted. An axe run or
-    final frame check that fails or reports a change at that limit reports the limit. So do
-    results that fail their checks then, a last check that finds a frame without a document
-    then, and a read of a frame's element that finds an `<object>` then. Just before the
-    limit, each reports its own failure;
+    but before its timer has fired: the step fails all the same and accepts no result. No
+    later phase starts, not even the two checks that make no browser call: the check that
+    every frame has a document and the check of the results. An axe run or final frame
+    check that fails or reports a change at that limit reports the limit. So do results
+    that fail their checks then, a last check that finds a frame without a document then,
+    and a read of a frame's element that finds an `<object>` then. Just before the limit,
+    each reports its own failure;
 - shows, against a test-owned loopback server only, that the isolated browser refuses
   `127.0.0.1` and `localhost` navigations that routing demonstrably continued (the host
   resolver refuses them), while the same launch with only 127.0.0.1 exempted from the
@@ -776,10 +781,16 @@ reproduce the launch outside the verifier and keep that output local. The verifi
   fixed message:
   - a launched browser must report its command line within 10 s; one that does not is
     closed, and the test then fails with the fixed message. In the cross-site test,
-    Chromium must also list its targets within 10 s;
+    Chromium must also list its targets within 10 s. Both limits are also checked on a
+    monotonic clock when the wait resumes, so a wait that resumes at or after the limit
+    fails even if the limit's timer has not run yet. When the check succeeds, the wait
+    also covers closing its browser connection;
   - a request a test holds back must be made within 30 s;
-  - a direct axe scan, run as a control outside the step, has its own 45 s limit. If it has
-    not returned by then, the verifier closes its browser and fails;
+  - a direct axe scan, run as a control outside the step, has its own 45 s limit, checked
+    the same way. If it has not returned by then, or returns or fails at or after it, the
+    verifier closes its browser, waits for the close to finish or fail, and then fails with
+    a fixed message. A scan's own error in time is passed on as it is, even one with the
+    same message;
 - checks what it refuses and what it never shows:
   - the self-test config refuses to publish reports or use a remote browser;
   - the bootstrap stops and prints only a fixed message if a module that its load guard

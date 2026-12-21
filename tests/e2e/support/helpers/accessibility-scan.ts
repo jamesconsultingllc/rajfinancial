@@ -713,6 +713,7 @@ async function waitForSettledRendering(timeoutMs: number): Promise<SettleResult>
  *   tampering): all four result groups are required; violations, passes and
  *   (unless the rule errored) incomplete results must list the nodes axe
  *   checked, each with its any/all/none check results (at least one check);
+ *   no group lists a rule twice (a rule may appear in several groups);
  *   inapplicable results
  *   list no nodes, and no rule is both inapplicable and applied; only
  *   incomplete results may carry an error (axe lists errored rules nowhere
@@ -764,16 +765,21 @@ function toFindings(items: unknown, group: ResultGroup): ClassifiedFinding[] {
   if (!Array.isArray(items)) {
     throw new Error(MALFORMED_MESSAGE);
   }
+  // axe merges results by rule ID before grouping them, so it lists a rule at
+  // most once in each group; compared by the ID as listed, before replacement.
+  const listed = new Set<string>();
   return items
     .map((item: unknown): ClassifiedFinding => {
       if (
         !isRecord(item) ||
         typeof item.id !== "string" ||
+        listed.has(item.id) ||
         !Array.isArray(item.nodes) ||
         !hasValidNodes(item.nodes, group, Boolean(item.error))
       ) {
         throw new Error(MALFORMED_MESSAGE);
       }
+      listed.add(item.id);
       const errored = Boolean(item.error) || item.nodes.some(hasErrorCheck);
       // axe lists a rule that errored only under incomplete; an error marker
       // in any other group contradicts the group (e.g. an errored "pass").

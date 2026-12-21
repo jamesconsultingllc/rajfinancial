@@ -5,8 +5,10 @@
 // preloads bootstrap.js (load guard, remote-browser refusal, fixed TypeScript
 // project) and this file refuses to run without it. It:
 //   1. unit-checks the pure scan helpers (classification, fail-closed paths,
-//      results that fail the shape checks, including a genuine result with a
-//      whole rule removed, moved or listed twice or a node's checks removed,
+//      results that fail the shape checks, including a rule repeated in one
+//      result group and a genuine result with a whole rule removed, moved to
+//      inapplicable, also listed as inapplicable or repeated in its own group,
+//      or a node's checks removed,
 //      sanitized errors, settle check results other than an explicit
 //      "settled", settle checks repeated until none reports a wait, 10 s
 //      together to wait for rendering, measured on a monotonic clock when
@@ -86,7 +88,9 @@
 //      cross-site test's target listing has the same 10 s limit, a request
 //      the test holds must be made within 30 s so a missing one cannot hang
 //      the verifier, and a direct axe control scan that has not returned in
-//      45 s closes its browser and fails;
+//      45 s closes its browser and fails. The 10 s and 45 s limits are also
+//      checked on a monotonic clock when the wait resumes, so a wait that
+//      resumes at or after its limit fails too, even before the timer runs;
 //   3. dry-runs the self-test config and confirms the exact scenario list
 //      before any browser starts, then runs it in a child Cucumber process
 //      (synthetic pages, Chromium, deny-by-default network, allowlisted environment
@@ -473,9 +477,12 @@ const DIRECT_SCAN_TIMED_OUT = "A direct axe control scan did not return in time,
 
 /**
  * Runs a direct axe scan for a control. It runs outside the step, so without
- * the step's time limit: if it has not returned within `limitMs`, the
- * browser is closed (a scan that never returns cannot hang the verifier or
- * keep Chromium running) and it fails with a fixed message.
+ * the step's time limit. It uses `withinLimit`: once the limit is reached, by
+ * the timer or by the monotonic clock read when the wait resumes, the browser
+ * is closed (a scan still waiting on the page then rejects), and once the
+ * close attempt has finished or failed, the scan fails with a fixed message.
+ * The close has no limit of its own, and a failed close is not reported. A
+ * scan's own error in time is returned unchanged, with the browser left open.
  */
 async function analyzeWithin(
   browser: Browser,
@@ -483,33 +490,7 @@ async function analyzeWithin(
   limitMs = DIRECT_SCAN_LIMIT_MS,
   analyze: () => Promise<AxeScanResults> = () => new AxeBuilder({ page }).analyze()
 ): Promise<AxeScanResults> {
-  // Once the limit has passed, whatever the scan does next (closing the
-  // browser rejects one still waiting on the page) fails with the fixed
-  // message, and only once the browser has closed.
-  let closing: Promise<void> | undefined;
-  const timedOut = async (): Promise<never> => {
-    await closing;
-    throw new Error(DIRECT_SCAN_TIMED_OUT);
-  };
-  let timer: NodeJS.Timeout | undefined;
-  const expired = new Promise<void>((resolve) => {
-    timer = setTimeout(() => {
-      closing = browser.close().catch(() => undefined);
-      resolve();
-    }, limitMs);
-  }).then(timedOut);
-  // Started as a reaction, so a synchronous throw still reaches the finally.
-  const analysis = Promise.resolve()
-    .then(analyze)
-    .then(
-      (results) => (closing ? timedOut() : results),
-      (error: unknown) => (closing ? timedOut() : Promise.reject(error))
-    );
-  try {
-    return await Promise.race([analysis, expired]);
-  } finally {
-    clearTimeout(timer);
-  }
+  return withinLimit(analyze, limitMs, DIRECT_SCAN_TIMED_OUT, () => browser.close().catch(() => undefined));
 }
 
 function runNode(
@@ -850,12 +831,57 @@ test("results that fail the shape checks fail closed", () => {
       ),
     }),
     axeResults({ inapplicable: allRulesInapplicable() }),
+    // axe merges results by rule ID before grouping them, so it lists a rule at
+    // most once in each group (it may list it in several groups).
+    axeResults({
+      violations: [
+        { id: "image-alt", impact: "critical", nodes: [node()] },
+        { id: "image-alt", impact: "critical", nodes: [node()] },
+      ],
+    }),
+    axeResults({
+      incomplete: [
+        { id: "color-contrast", impact: "serious", nodes: [node()] },
+        { id: "color-contrast", impact: "serious", nodes: [node()] },
+      ],
+    }),
+    axeResults({
+      passes: [
+        { id: "document-title", impact: null, nodes: [node()] },
+        { id: "document-title", impact: null, nodes: [node()] },
+      ],
+    }),
+    axeResults({
+      inapplicable: [...allRulesInapplicable(["document-title"]), { id: "image-alt", impact: null, nodes: [] }],
+    }),
+    // Compared by the ID as listed, also for IDs the report replaces.
+    axeResults({
+      violations: [
+        { id: "canary-id-91b2", impact: "serious", nodes: [node()] },
+        { id: "canary-id-91b2", impact: "serious", nodes: [node()] },
+      ],
+    }),
   ];
   assert.ok(DEFAULT_RULE_IDS.includes("color-contrast"), "color-contrast runs by default");
   assert.ok(DEFAULT_RULE_IDS.includes("frame-tested"), "frame-tested runs by default");
   for (const value of malformed) {
     assert.throws(() => summarizeAxeResults(value), { message: MALFORMED });
   }
+});
+
+test("a rule may be listed in several result groups, as axe does", () => {
+  const summary = summarizeAxeResults(axeResults({
+    violations: [{ id: "color-contrast", impact: "serious", nodes: [node()] }],
+    incomplete: [{ id: "color-contrast", impact: "serious", nodes: [node()] }],
+    passes: [
+      { id: "document-title", impact: null, nodes: [node()] },
+      { id: "color-contrast", impact: null, nodes: [node()] },
+    ],
+  }));
+  assert.equal(
+    formatAccessibilityScanReport(summary),
+    report({ blocking: ["color-contrast [serious] x1"], review: ["color-contrast [serious] x1"] })
+  );
 });
 
 /** Events the helper watches during a scan (frame changes). */
@@ -2649,6 +2675,100 @@ test("a direct axe control scan that does not return in time closes its browser 
   }
 });
 
+test("a direct axe control scan that returns or fails at or after its limit, before its timer has run, closes its browser and fails with the fixed message", async (t) => {
+  // The scan ends at once, so the 1 s timer never runs: only the clock, which
+  // the scan moves, shows that the limit has passed.
+  let clock = 0;
+  t.mock.method(performance, "now", () => clock);
+  const results = {} as AxeScanResults;
+  const cases = [
+    { name: "results just before the limit", at: 999, fails: false, late: false },
+    { name: "an error just before the limit", at: 999, fails: true, late: false },
+    { name: "results at the limit", at: 1_000, fails: false, late: true },
+    { name: "an error at the limit", at: 1_000, fails: true, late: true },
+    { name: "results after the limit", at: 1_001, fails: false, late: true },
+    { name: "an error after the limit", at: 1_001, fails: true, late: true },
+    // Ends just before the limit, but the clock passes it before the outcome is handled.
+    { name: "results handled after the limit", at: 999, movesTo: 1_000, fails: false, late: true },
+    { name: "an error handled after the limit", at: 999, movesTo: 1_000, fails: true, late: true },
+  ];
+  const runs = [0, 5_000].flatMap((start) => cases.map((run) => ({ ...run, start })));
+  for (const { start, name, at, movesTo, fails, late } of runs) {
+    clock = start;
+    let closeCalls = 0;
+    let closed = false;
+    const browser = {
+      close: () => {
+        closeCalls += 1;
+        return new Promise<void>((resolve) =>
+          setImmediate(() => {
+            closed = true;
+            resolve();
+          })
+        );
+      },
+    } as unknown as Browser;
+    const analyze = async (): Promise<AxeScanResults> => {
+      clock = start + at;
+      if (movesTo !== undefined) {
+        queueMicrotask(() => {
+          clock = start + movesTo;
+        });
+      }
+      if (fails) throw new Error("synthetic scanner failure");
+      return results;
+    };
+    const outcome = await analyzeWithin(browser, {} as Page, 1_000, analyze).then(
+      (value) => (value === results ? "results" : "other results"),
+      (error: unknown) => `${error instanceof Error ? error.message : "rejected without an Error"} (closed: ${closed})`
+    );
+    const expected = late
+      ? `${DIRECT_SCAN_TIMED_OUT} (closed: true)`
+      : fails
+        ? "synthetic scanner failure (closed: false)"
+        : "results";
+    const label = `from ${start} ms, ${name}`;
+    assert.equal(outcome, expected, `${label}: ${late ? "fails once its browser has closed" : "keeps its own outcome"}`);
+    assert.equal(closeCalls, late ? 1 : 0, `${label}: ${late ? "closes the browser once" : "leaves the browser open"}`);
+  }
+
+  clock = 0;
+  let openCloseCalls = 0;
+  const openBrowser = {
+    close: async () => {
+      openCloseCalls += 1;
+    },
+  } as unknown as Browser;
+  const lookalike = new Error(DIRECT_SCAN_TIMED_OUT);
+  await assert.rejects(
+    analyzeWithin(openBrowser, {} as Page, 1_000, async () => {
+      clock = 999;
+      throw lookalike;
+    }),
+    (error: unknown) => error === lookalike,
+    "a scan's own error in time, with the fixed message, is returned as it is"
+  );
+  assert.equal(openCloseCalls, 0, "and its browser is left open");
+
+  clock = 0;
+  let failedCloseCalls = 0;
+  const failingBrowser = {
+    close: () => {
+      failedCloseCalls += 1;
+      return new Promise<void>((_, reject) => setImmediate(() => reject(new Error("synthetic close failure"))));
+    },
+  } as unknown as Browser;
+  await assert.rejects(
+    analyzeWithin(failingBrowser, {} as Page, 1_000, async () => {
+      clock = 1_000;
+      return results;
+    }),
+    { message: DIRECT_SCAN_TIMED_OUT },
+    "a late scan whose browser fails to close still fails with the fixed message"
+  );
+  assert.equal(failedCloseCalls, 1, "after one close attempt");
+});
+
 test("the hostile scanner error page makes axe itself fail with the page's text", async () => {
   // Control for the rendered scenario, which passes only if none of this text
   // is reported: it shows the raw error does carry it. Checked by inclusion
@@ -2708,6 +2828,14 @@ test("a genuine scan result with a rule or its checks removed fails closed", asy
       inapplicable: [...(genuine.inapplicable as unknown[]), { ...imageAlt, nodes: [] }],
     };
     assert.throws(() => summarizeAxeResults(alsoInapplicable), { message: MALFORMED }, "listed twice");
+
+    // axe merges results by rule ID before grouping them, so each group lists a rule once.
+    for (const group of ["violations", "incomplete", "passes", "inapplicable"]) {
+      const ids = ruleIds(genuine[group]);
+      assert.equal(new Set(ids).size, ids.length, `the genuine ${group} list each rule once`);
+    }
+    const repeated = { ...genuine, violations: [...(genuine.violations as unknown[]), imageAlt] };
+    assert.throws(() => summarizeAxeResults(repeated), { message: MALFORMED }, "repeated in its group");
 
     // A pass whose nodes keep their place but lost every check result.
     const passes = genuine.passes as { nodes: Record<string, unknown>[] }[];
@@ -4065,9 +4193,15 @@ test("a scroll-driven animation does not hold the scan, which checks its content
         };
       });
     await page.goto(SCROLL_REVEAL_URL);
+    // Playwright would stop each wait after its 30 s default; 10 s is ample.
+    const opacityWait = { timeout: 10_000 };
     // The view timeline becomes active at the first rendering update after
     // load; until then the reveal has no effect and the text shows.
-    await page.waitForFunction(() => getComputedStyle(document.querySelector("p") as Element).opacity === "0");
+    await page.waitForFunction(
+      () => getComputedStyle(document.querySelector("p") as Element).opacity === "0",
+      undefined,
+      opacityWait
+    );
     assert.deepEqual(
       await revealState(),
       { animations: 1, playState: "running", clockTimed: false, opacity: "0" },
@@ -4076,7 +4210,11 @@ test("a scroll-driven animation does not hold the scan, which checks its content
     assert.equal(hasBlockingFindings(await runAccessibilityScan(page)), false, "below the fold, nothing blocks");
 
     await page.evaluate(() => document.querySelector("p")?.scrollIntoView({ block: "center" }));
-    await page.waitForFunction(() => getComputedStyle(document.querySelector("p") as Element).opacity === "1");
+    await page.waitForFunction(
+      () => getComputedStyle(document.querySelector("p") as Element).opacity === "1",
+      undefined,
+      opacityWait
+    );
     assert.equal(
       formatAccessibilityScanReport(await runAccessibilityScan(page)),
       report({ blocking: ["color-contrast [serious] x1"] }),
@@ -5230,6 +5368,95 @@ test("a limited wait returns the work's result or error in time, and otherwise f
     }),
   ]).finally(() => clearTimeout(notEnded));
   await assert.rejects(outcome, { message }, "work that never finishes");
+});
+
+test("a limited wait fails with its own message when the work ends at or after its limit, before its timer has run", async (t) => {
+  // The work ends at once, so the 1 s timer never runs: only the clock,
+  // which the work moves, shows that the limit has passed.
+  const message = "The synthetic work did not finish in time.";
+  let clock = 0;
+  t.mock.method(performance, "now", () => clock);
+  const endingAt = (at: number, outcome: () => Promise<string>) =>
+    withinLimit(async () => {
+      clock = at;
+      return outcome();
+    }, 1_000, message);
+  const done = async () => "done";
+  const failed = async () => Promise.reject(new Error("synthetic failure"));
+  for (const start of [0, 5_000]) {
+    clock = start;
+    assert.equal(await endingAt(start + 999, done), "done", `from ${start} ms: a result just before the limit`);
+    clock = start;
+    await assert.rejects(endingAt(start + 999, failed), { message: "synthetic failure" }, `from ${start} ms: an error just before`);
+    for (const late of [1_000, 1_001]) {
+      clock = start;
+      await assert.rejects(endingAt(start + late, done), { message }, `from ${start} ms: a result at +${late} ms`);
+      clock = start;
+      await assert.rejects(endingAt(start + late, failed), { message }, `from ${start} ms: an error at +${late} ms`);
+    }
+  }
+});
+
+test("a limited wait takes its timer firing as the limit before the clock shows it, runs its cleanup only then, and never takes the work's own error for it", async (t) => {
+  // The clock stays at 0 while the mocked timer fires, as when libuv's cached
+  // clock lets a timer run just before `performance.now()` reaches it.
+  const message = "The synthetic work did not finish in time.";
+  t.mock.method(performance, "now", () => 0);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const scheduled = t.mock.method(globalThis, "setTimeout");
+  const cleared = t.mock.method(globalThis, "clearTimeout");
+  let cleanups = 0;
+  let cleaned = false;
+  const onLimit = async () => {
+    cleanups += 1;
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    cleaned = true;
+  };
+  const stalled = withinLimit(() => new Promise<never>(() => undefined), 1_000, message, onLimit).then(
+    () => "returned",
+    (error: unknown) => `${error instanceof Error ? error.message : "rejected without an Error"} (cleaned: ${cleaned})`
+  );
+  // The timers are mocked, so a wait that never ends is caught after a fixed
+  // number of event-loop turns instead.
+  const notEnded = async () => {
+    for (let turn = 0; turn < 20; turn += 1) {
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    }
+    return "the wait did not end";
+  };
+  t.mock.timers.tick(1_000);
+  assert.equal(
+    await Promise.race([stalled, notEnded()]),
+    `${message} (cleaned: true)`,
+    "the timer firing fails the wait once the cleanup has finished"
+  );
+  assert.equal(cleanups, 1, "the cleanup runs once");
+
+  const cleanupFailure = new Error("synthetic cleanup failure");
+  const failedCleanup = withinLimit(() => new Promise<never>(() => undefined), 1_000, message, async () => {
+    throw cleanupFailure;
+  }).then(
+    () => "returned",
+    (error: unknown) => error
+  );
+  t.mock.timers.tick(1_000);
+  assert.equal(await Promise.race([failedCleanup, notEnded()]), cleanupFailure, "a failed cleanup's own error is thrown");
+
+  const lookalike = new Error(message);
+  await assert.rejects(
+    withinLimit(async () => Promise.reject(lookalike), 1_000, message, onLimit),
+    (error: unknown) => error === lookalike,
+    "the work's own error in time, with the limit's message, is returned as it is"
+  );
+  assert.equal(await withinLimit(async () => "done", 1_000, message, onLimit), "done", "a result in time");
+  assert.equal(cleanups, 1, "no cleanup for work that ends in time");
+  const timers = scheduled.mock.calls.map((call) => call.result);
+  assert.equal(timers.length, 4, "each wait sets one timer");
+  assert.deepEqual(
+    timers.map((timer) => cleared.mock.calls.some((call) => call.arguments[0] === timer)),
+    [true, true, true, true],
+    "and clears it however the wait ends"
+  );
 });
 
 test("a launched browser that does not report its command line in time is closed and refused with a fixed message", async () => {
