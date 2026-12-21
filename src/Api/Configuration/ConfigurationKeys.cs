@@ -33,10 +33,11 @@ internal static class ConfigurationKeys
     internal const string SerializationUseMemoryPackInProduction = "Serialization:UseMemoryPackInProduction";
 
     /// <summary>
-    ///     Development-only opt-in: when <c>true</c>, a request whose <c>Accept</c> header lists
+    ///     Development-only opt-in: when <c>true</c>, a request whose <c>Accept</c> header contains
     ///     <c>application/x-memorypack</c> and not <c>application/json</c> gets a MemoryPack response.
     ///     Defaults to <c>false</c>. Set it locally as <c>Serialization__PreferMemoryPackInDevelopment</c>
-    ///     in <c>local.settings.json</c>; it is never set by infrastructure.
+    ///     in <c>local.settings.json</c>. It is ignored unless <see cref="AzureFunctionsEnvironment"/> is
+    ///     explicitly <c>Development</c> and <c>WEBSITE_SITE_NAME</c> is unset, so it has no effect in Azure.
     /// </summary>
     internal const string SerializationPreferMemoryPackInDevelopment = "Serialization:PreferMemoryPackInDevelopment";
 

@@ -205,10 +205,12 @@ the new settings load.
 
 ### MemoryPack responses locally
 
-In Development the API answers in JSON, whatever the `Accept` header
-says. Core Tools always sets `AZURE_FUNCTIONS_ENVIRONMENT=Development`
-and `local.settings.json` can't override it, so to get
-`application/x-memorypack` responses from `func start`, opt in with:
+By default the API answers in JSON in Development, whatever the
+`Accept` header says. Core Tools always sets
+`AZURE_FUNCTIONS_ENVIRONMENT=Development`, and
+[`local.settings.json` can't override it](https://learn.microsoft.com/azure/azure-functions/functions-app-settings#azure_functions_environment),
+so to get `application/x-memorypack` responses from `func start`, opt in
+with:
 
 ```json
 "Serialization__PreferMemoryPackInDevelopment": "true"
@@ -216,10 +218,12 @@ and `local.settings.json` can't override it, so to get
 
 in the `Values` of `src/Api/local.settings.json`, then restart the host.
 With the switch on, a request gets MemoryPack only when its `Accept`
-header lists `application/x-memorypack` and doesn't list
+header contains `application/x-memorypack` and doesn't contain
 `application/json`. Every other request, including one with no `Accept`
-header or `*/*`, still gets JSON. The switch has no effect outside
-Development, and infrastructure never sets it.
+header or `*/*`, still gets JSON. The switch is ignored unless
+`AZURE_FUNCTIONS_ENVIRONMENT` is explicitly `Development` (an unset
+value doesn't count) and the host isn't Azure App Service
+(`WEBSITE_SITE_NAME` unset), so it never changes a deployed app.
 
 The React client sends `Accept: application/x-memorypack` on every call,
 so while the switch is on its responses become MemoryPack too, and error

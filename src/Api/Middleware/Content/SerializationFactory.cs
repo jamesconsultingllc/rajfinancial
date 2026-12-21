@@ -14,10 +14,11 @@ namespace RajFinancial.Api.Middleware.Content;
 /// <para>
 /// <b>Strategy:</b>
 /// <list type="bullet">
-///   <item>Development: JSON for easy debugging in browser/Postman. A developer can opt in to
-///   MemoryPack with <c>Serialization:PreferMemoryPackInDevelopment=true</c>; it then applies only
-///   to requests whose <c>Accept</c> header lists <c>application/x-memorypack</c> and not
-///   <c>application/json</c>.</item>
+///   <item>Development: JSON by default, for easy debugging in browser/Postman. A developer can opt
+///   in to MemoryPack with <c>Serialization:PreferMemoryPackInDevelopment=true</c>; it then applies
+///   only to requests whose <c>Accept</c> header contains <c>application/x-memorypack</c> and not
+///   <c>application/json</c>. The opt-in is ignored unless <c>AZURE_FUNCTIONS_ENVIRONMENT</c> is
+///   explicitly <c>Development</c> and the host is not Azure App Service.</item>
 ///   <item>Production: MemoryPack by default for performance, JSON if explicitly requested</item>
 /// </list>
 /// </para>
@@ -59,10 +60,25 @@ public partial class SerializationFactory(
         configuration.GetValue(ConfigurationKeys.SerializationPreferMemoryPackInDevelopment, false);
 
     /// <summary>
-    /// Current environment name.
+    /// Configured environment name, or null when <c>AZURE_FUNCTIONS_ENVIRONMENT</c> is unset.
     /// </summary>
-    private string Environment =>
-        configuration.GetValue<string>(ConfigurationKeys.AzureFunctionsEnvironment) ?? "Development";
+    private string? ConfiguredEnvironment =>
+        configuration.GetValue<string>(ConfigurationKeys.AzureFunctionsEnvironment);
+
+    /// <summary>
+    /// Current environment name. An unset value is treated as Development (tracked in AB#1228).
+    /// </summary>
+    private string Environment => ConfiguredEnvironment ?? "Development";
+
+    /// <summary>
+    /// The Development MemoryPack opt-in fails closed: it applies only when the environment is
+    /// explicitly Development (not the unset fallback) and the host is not Azure App Service,
+    /// so a stray setting on a deployed app can never change its responses.
+    /// </summary>
+    private bool DevelopmentMemoryPackOptInAllowed =>
+        PreferMemoryPackInDevelopment
+        && string.Equals(ConfiguredEnvironment, "Development", StringComparison.OrdinalIgnoreCase)
+        && string.IsNullOrEmpty(configuration[EnvironmentVariableNames.WebsiteSiteName]);
 
     /// <inheritdoc />
     public string GetPreferredContentType(string? acceptHeader)
@@ -73,7 +89,7 @@ public partial class SerializationFactory(
         // client asked for MemoryPack alone.
         if (Environment.Equals("Development", StringComparison.OrdinalIgnoreCase))
         {
-            if (PreferMemoryPackInDevelopment && acceptsMemoryPack && !acceptsJson)
+            if (acceptsMemoryPack && !acceptsJson && DevelopmentMemoryPackOptInAllowed)
             {
                 LogDevelopmentMemoryPackSelected();
                 return MemoryPackContentType;
@@ -95,7 +111,7 @@ public partial class SerializationFactory(
             return JsonContentType;
         }
 
-        // Default to MemoryPack in production (also when the client explicitly asks for it)
+        // Default to MemoryPack in production, including when the client asks for it explicitly
         return MemoryPackContentType;
     }
 
