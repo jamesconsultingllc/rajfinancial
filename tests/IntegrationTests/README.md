@@ -4,6 +4,18 @@ Reqnroll-driven BDD integration tests against a running Azure Functions host (lo
 
 ## Running locally
 
+### Isolate Entity and Entity Role tests before running
+
+Use a disposable SQL Server instance, Azurite and a matching local Functions host on separate loopback ports for each run. Keep exclusive use of this stack and its synthetic identities until the run ends. Never point the tests at a shared database. A loopback address or database name alone does not prove that the data is disposable.
+
+Set `FunctionsHost__BaseUrl` to the local origin, for example `https://localhost:7071`. Point both the host and the tests at the same `RajFinancial_Dev` database on `localhost` or `127.0.0.1`. The fixture checks readiness and the unsigned local validator before cleanup. It refuses redirects and conflicting profile IDs or emails. If ownership is ambiguous, stop and recreate the disposable stack rather than deleting conflicting profiles.
+
+Cleanup commits before authenticated requests reset or seed contacts. Those requests can update profile claims by ID, so no other writer may use the same identity after cleanup. Reserve exclusive use of the entire stack for the run (the test lease). The fixture cannot enforce exclusivity outside its transaction.
+
+In deployed dev, the [Functions workflow](../../.github/workflows/azure-functions.yml) uses dedicated test accounts, an explicit `INTEGRATION_TEST_ALLOWED_SQL_HOSTS` list, the `Category!=localJwtOnly` filter and a concurrency group per ref. Different refs are not serialized with each other; do not run them against the same identities concurrently.
+
+### Configure and run the suite
+
 Provide the required configuration via `appsettings.local.json` (gitignored) or environment variables, then:
 
 ```powershell

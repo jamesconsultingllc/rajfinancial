@@ -15,6 +15,8 @@ namespace RajFinancial.IntegrationTests.Support;
 /// </summary>
 public static class ContactSeedingHelper
 {
+    internal const string ResetPath = "/api/testing/reset-contacts";
+
     /// <summary>Seeds a single contact → owner mapping.</summary>
     public static async Task SeedAsync(HttpClient client, string adminToken, Guid contactId, Guid ownerUserId)
     {
@@ -56,7 +58,7 @@ public static class ContactSeedingHelper
     /// <summary>Clears every seeded contact. Invoke between scenarios.</summary>
     public static async Task ResetAsync(HttpClient client, string adminToken)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/testing/reset-contacts");
+        using var request = new HttpRequestMessage(HttpMethod.Post, ResetPath);
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", adminToken);
 
         using var response = await client.SendAsync(request);

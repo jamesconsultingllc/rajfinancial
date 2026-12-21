@@ -1,3 +1,6 @@
+using System.Data;
+using System.Text.Json;
+using System.Text.RegularExpressions;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Configuration;
 
@@ -17,17 +20,19 @@ namespace RajFinancial.IntegrationTests.Support;
 /// </remarks>
 internal static class EntityTestDataCleanup
 {
+    private const string LOCAL_CATALOG = "RajFinancial_Dev";
+    private const string LOCAL_DB = "(localdb)";
+    private const string ALLOWED_SQL_HOSTS = "INTEGRATION_TEST_ALLOWED_SQL_HOSTS";
+    internal const string ProductionSqlHost = "rajfinancial.database.windows.net";
+    private static readonly HashSet<string> LocalHosts = new(StringComparer.OrdinalIgnoreCase)
+    {
+        LocalTestHost.Name, LocalTestHost.Address, "(local)", "."
+    };
+
     /// <summary>
     /// Emails of known test users used in <c>Entities.feature</c> and <c>EntityRoles.feature</c>
     /// when running in <b>local mode</b> (unsigned JWTs against <c>localhost:7071</c>).
     /// </summary>
-    /// <remarks>
-    /// In remote mode (ROPC against deployed dev), the actual UPNs come from configuration
-    /// (<c>Entra:TestUsers:{Client|Administrator|Advisor}</c>). <see cref="CleanupAsync"/>
-    /// merges both lists so the same hook works in both modes — the configured emails are
-    /// what UserProfile.Email rows actually carry in dev SQL, and the hardcoded ones are
-    /// what local unsigned-JWT scenarios produce.
-    /// </remarks>
     public static readonly IReadOnlyList<string> KnownTestEmails =
     [
         "owner@rajfinancial.com",
@@ -37,18 +42,17 @@ internal static class EntityTestDataCleanup
         "victim@rajfinancial.com"
     ];
 
-    /// <summary>
-    /// Deletes all <c>EntityRoles</c> and <c>Entities</c> rows belonging to known test users.
-    /// The cleanup matches by <c>UserProfile.Email</c> so it works in both local (unsigned JWT)
-    /// and remote (ROPC against Entra) modes — the prior version matched by a deterministic
-    /// UserId derived from the local-mode email, which never matched the real Entra oid stored
-    /// in dev SQL and so silently no-op'd against deployed environments.
-    /// <c>UserProfileProvisioningMiddleware</c> re-creates the Personal entity on the next authenticated request.
-    /// </summary>
-    /// <param name="configuration">Test configuration (reads <c>ConnectionStrings:SqlConnectionString</c>
-    /// and <c>Entra:TestUsers:{Client|Administrator|Advisor}</c>).</param>
-    public static async Task CleanupAsync(IConfiguration configuration)
+    private static readonly string LocalOwners = SerializeIdentities(KnownTestEmails);
+    private static readonly string LocalRoleUsers = SerializeIdentities(KnownTestEmails.Append(TestAuthHelper.LocalAdminEmail));
+
+    // Reset and seed provision the contact administrator, but its entities do not belong to this fixture.
+    private static string SerializeIdentities(IEnumerable<string> emails) => JsonSerializer.Serialize(emails.Select(email =>
+        new { Id = TestClaimsBuilder.DeterministicUserId(email), Email = email, CanDelete = KnownTestEmails.Contains(email) }));
+
+    /// <summary>Clean the selected fixture's entities and their cascading roles, never profiles.</summary>
+    public static async Task CleanupAsync(FunctionsHostFixture fixture, bool seedsContacts)
     {
+        var configuration = fixture.Configuration;
         var connectionString = configuration.GetConnectionString("SqlConnectionString");
         if (string.IsNullOrWhiteSpace(connectionString))
         {
@@ -60,12 +64,18 @@ internal static class EntityTestDataCleanup
                 "then corrupt scenarios with stale rows from previous runs.");
         }
 
-        EnsureConnectionStringIsNonProduction(connectionString);
-
-        var emails = ResolveTestEmails(configuration);
+        ValidateTarget(connectionString, fixture.IsLocal);
 
         await using var connection = new SqlConnection(connectionString);
         await connection.OpenAsync();
+        if (fixture.IsLocal)
+        {
+            await CleanupLocalAsync(connection, seedsContacts ? LocalRoleUsers : LocalOwners);
+            return;
+        }
+
+        // Deployed dev uses real Entra object IDs, not local deterministic IDs.
+        var emails = ResolveTestEmails(configuration);
 
         // Build a parameterised IN clause. SqlClient has no first-class array-param support
         // so we construct one placeholder per email.
@@ -90,6 +100,54 @@ internal static class EntityTestDataCleanup
 
             await cmd.ExecuteNonQueryAsync();
         }
+    }
+
+    internal static void ValidateTarget(string connectionString, bool isLocal, string? allowedHosts = null)
+    {
+        EnsureConnectionStringIsNonProduction(connectionString, allowedHosts);
+        var sql = new SqlConnectionStringBuilder(connectionString);
+        var target = Regex.Match(sql.DataSource.Trim(),
+            @"\A(?:tcp:)?(?<host>[a-z0-9.-]+)(?:,(?<port>[0-9]{1,5})|\\[\w-]+)?\z",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        var host = target.Groups["host"].Value.ToLowerInvariant();
+        var portGroup = target.Groups["port"];
+        var local = host is LocalTestHost.Name or LocalTestHost.Address;
+        if (!target.Success || local != isLocal ||
+            (!local && LocalTestHost.IsLocalAlias(host)) || host.TrimEnd('.') == ProductionSqlHost ||
+            (portGroup.Success && (!ushort.TryParse(portGroup.Value, out var port) || port == 0)) ||
+            (isLocal && !sql.InitialCatalog.Equals(LOCAL_CATALOG, StringComparison.OrdinalIgnoreCase)) ||
+            sql.FailoverPartner.Length != 0 || sql.AttachDBFilename.Length != 0)
+        {
+            throw new InvalidOperationException("Refusing entity cleanup: invalid SQL target for the selected Functions host.");
+        }
+    }
+
+    private static async Task CleanupLocalAsync(SqlConnection connection, string identities)
+    {
+        // Serializable holds both matched profiles and missing email ranges until the cascade commits.
+        // SQL equality finds collation-equivalent competitors; byte equality requires the exact fixture email.
+        const string sql = """
+            DECLARE @owners TABLE (Id uniqueidentifier PRIMARY KEY, Email nvarchar(256) NOT NULL, CanDelete bit NOT NULL);
+            INSERT @owners SELECT Id, Email, CanDelete FROM OPENJSON(@pairs)
+            WITH (Id uniqueidentifier, Email nvarchar(256), CanDelete bit);
+
+            IF EXISTS (
+                SELECT 1 FROM dbo.UserProfiles p
+                JOIN @owners o ON p.Id = o.Id OR p.Email COLLATE Latin1_General_100_CI_AS = o.Email
+                WHERE p.Id <> o.Id OR p.Email IS NULL
+                   OR CONVERT(varbinary(max), p.Email) <> CONVERT(varbinary(max), o.Email)
+            )
+                THROW 51000, 'Refusing entity cleanup: ambiguous synthetic ownership. Check UserProfiles for conflicting test IDs or emails.', 1;
+
+            DELETE e FROM dbo.Entities e
+            JOIN dbo.UserProfiles p ON p.Id = e.UserId
+            JOIN @owners o ON o.Id = p.Id AND o.Email = p.Email AND o.CanDelete = 1;
+            """;
+        await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(IsolationLevel.Serializable);
+        await using var command = new SqlCommand(sql, connection, transaction);
+        command.Parameters.Add("@pairs", SqlDbType.NVarChar, -1).Value = identities;
+        await command.ExecuteNonQueryAsync();
+        await transaction.CommitAsync();
     }
 
     /// <summary>
@@ -121,7 +179,7 @@ internal static class EntityTestDataCleanup
     /// environment variable (semicolon-separated). Any host containing the substring
     /// <c>"prod"</c> is always rejected, regardless of allowlist contents.
     /// </summary>
-    internal static void EnsureConnectionStringIsNonProduction(string connectionString)
+    internal static void EnsureConnectionStringIsNonProduction(string connectionString, string? allowedHosts = null)
     {
         var builder = new SqlConnectionStringBuilder(connectionString);
         var dataSource = builder.DataSource?.Trim() ?? string.Empty;
@@ -142,7 +200,7 @@ internal static class EntityTestDataCleanup
         // names like "*-prod-*", but the canonical prod host has no "prod" token in its name).
         var deniedHosts = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
-            "rajfinancial.database.windows.net",
+            ProductionSqlHost,
         };
 
         if (deniedHosts.Contains(host) || host.Contains("prod", StringComparison.OrdinalIgnoreCase))
@@ -152,16 +210,10 @@ internal static class EntityTestDataCleanup
                 "EntityTestDataCleanup issues unguarded DELETE statements and must never run against production.");
         }
 
-        var allowed = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-        {
-            "localhost",
-            "127.0.0.1",
-            "(local)",
-            ".",
-        };
+        var allowed = new HashSet<string>(LocalHosts, StringComparer.OrdinalIgnoreCase);
 
         // Allow opting in additional non-prod hosts (e.g., a CI dev SQL server) via env var.
-        var extraHosts = Environment.GetEnvironmentVariable("INTEGRATION_TEST_ALLOWED_SQL_HOSTS");
+        var extraHosts = allowedHosts ?? Environment.GetEnvironmentVariable(ALLOWED_SQL_HOSTS);
         if (!string.IsNullOrWhiteSpace(extraHosts))
         {
             foreach (var extra in extraHosts.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
@@ -171,7 +223,7 @@ internal static class EntityTestDataCleanup
         }
 
         var isAllowed = allowed.Contains(host)
-            || host.StartsWith("(localdb)", StringComparison.OrdinalIgnoreCase);
+            || host.StartsWith(LOCAL_DB, StringComparison.OrdinalIgnoreCase);
 
         if (!isAllowed)
         {

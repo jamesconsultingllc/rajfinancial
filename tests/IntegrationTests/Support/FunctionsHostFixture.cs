@@ -25,32 +25,62 @@ public class FunctionsHostFixture
     ///     <c>HealthCheckFunction</c>. Centralised here so tests reference a single
     ///     constant rather than duplicating route literals.
     /// </summary>
-    private const string LivePath = "/api/health/live";
+    internal const string LivePath = "/api/health/live";
 
-    private const string ReadyPath = "/api/health/ready";
+    internal const string ReadyPath = "/api/health/ready";
+    internal const string BaseUrlKey = "FunctionsHost:BaseUrl";
+    private readonly Lazy<Task>? scenarioReadiness;
 
-    public FunctionsHostFixture()
-    {
-        Configuration = new ConfigurationBuilder()
+    public FunctionsHostFixture() : this(new ConfigurationBuilder()
             .SetBasePath(AppContext.BaseDirectory)
             .AddJsonFile("appsettings.json", optional: false)
             .AddJsonFile("appsettings.local.json", optional: true)
             .AddEnvironmentVariables()
-            .Build();
+            .Build())
+    {
+    }
 
-        BaseUrl = Configuration["FunctionsHost:BaseUrl"] ?? "http://localhost:7071";
+    internal FunctionsHostFixture(IConfiguration configuration)
+    {
+        Configuration = configuration;
+        BaseUrl = Configuration[BaseUrlKey] ?? "http://localhost:7071";
+        if (!Uri.TryCreate(BaseUrl, UriKind.Absolute, out var origin) ||
+            origin.Scheme is not ("http" or "https") || origin.Port == 0 || origin.UserInfo.Length != 0 ||
+            origin.PathAndQuery != "/" || origin.Fragment.Length != 0)
+        {
+            throw new InvalidOperationException($"{BaseUrlKey} must be an HTTP or HTTPS origin.");
+        }
+        IsLocal = origin.Host is LocalTestHost.Name or LocalTestHost.Address;
+        // Unsupported loopback forms must not enable unsigned auth or select deployed-dev cleanup.
+        if (!IsLocal && (origin.IsLoopback || LocalTestHost.IsLocalAlias(origin.Host)))
+        {
+            throw new InvalidOperationException("Unsupported loopback origin. Use localhost or 127.0.0.1 for local tests.");
+        }
 
         // Accept self-signed certificates issued by Azure Functions Core Tools (func start --useHttps).
         // This is scoped to localhost only — remote endpoints use real certificates.
         var handler = new HttpClientHandler();
-        if (IsLocalhost(BaseUrl))
+        if (IsLocal)
         {
+            handler.AllowAutoRedirect = false;
+            handler.UseProxy = false;
             handler.ServerCertificateCustomValidationCallback =
                 HttpClientHandler.DangerousAcceptAnyServerCertificateValidator;
         }
 
-        Client = new HttpClient(handler) { BaseAddress = new Uri(BaseUrl) };
+        Client = new HttpClient(IsLocal ? new LocalOriginHandler(origin, handler) : handler) { BaseAddress = origin };
     }
+
+    private FunctionsHostFixture(FunctionsHostFixture shared)
+    {
+        Configuration = shared.Configuration;
+        BaseUrl = shared.BaseUrl;
+        Client = shared.Client;
+        IsLocal = shared.IsLocal;
+        scenarioReadiness = new Lazy<Task>(shared.EnsureHostIsRunningAsync);
+    }
+
+    internal FunctionsHostFixture ForEntityScenario() => new(this);
 
     /// <summary>
     /// Pre-configured HttpClient pointing at the Functions host.
@@ -71,7 +101,9 @@ public class FunctionsHostFixture
     /// Verifies the host is reachable. Throws a clear message if not.
     /// Called from the Reqnroll "Given the Functions host is running" step.
     /// </summary>
-    public async Task EnsureHostIsRunningAsync()
+    public Task EnsureHostIsRunningAsync() => scenarioReadiness?.Value ?? ProbeHostAsync();
+
+    private async Task ProbeHostAsync()
     {
         HttpResponseMessage? response = null;
         try
@@ -145,7 +177,11 @@ public class FunctionsHostFixture
         }
 
         if (string.IsNullOrWhiteSpace(payload))
+        {
+            if (IsLocal)
+                throw new InvalidOperationException("Local readiness did not return health checks.");
             return;
+        }
 
         string? validatorName;
         bool foundAuthValidatorCheck = false;
@@ -211,7 +247,7 @@ public class FunctionsHostFixture
         // In Production, HealthCheckFunction.Ready omits per-check data fields by design,
         // so validatorName will be null here. That's expected and NOT a misconfiguration —
         // skip the identity assertion and rely on the separate config health check.
-        if (validatorName is null)
+        if (validatorName is null && !IsLocal)
             return;
 
         var expected = IsLocal ? HealthCheckContract.AuthValidatorUnsignedLocal : HealthCheckContract.AuthValidatorJwt;
@@ -267,7 +303,7 @@ public class FunctionsHostFixture
             prefix = $"Functions host at {BaseUrl} returned {(int)statusCode} {statusCode} from {LivePath}" + bodySuffix;
         }
 
-        var remediation = IsLocalhost(BaseUrl)
+        var remediation = IsLocal
             ? "Start it manually: cd src/Api && func start"
             : "Ensure the target environment is deployed and accessible.";
 
@@ -278,11 +314,46 @@ public class FunctionsHostFixture
     /// Whether tests are running against a local Functions host (dev mode).
     /// When true, unsigned test JWTs are accepted. When false, real Entra ROPC tokens are required.
     /// </summary>
-    public bool IsLocal => IsLocalhost(BaseUrl);
+    public bool IsLocal { get; }
 
-    private static bool IsLocalhost(string url)
+    private sealed class LocalOriginHandler(Uri origin, HttpMessageHandler inner) : DelegatingHandler(inner)
     {
-        var uri = new Uri(url);
-        return uri.Host is "localhost" or "127.0.0.1" or "::1";
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            EnsureOrigin(request);
+            return base.SendAsync(request, cancellationToken);
+        }
+
+        protected override HttpResponseMessage Send(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            EnsureOrigin(request);
+            return base.Send(request, cancellationToken);
+        }
+
+        private void EnsureOrigin(HttpRequestMessage request)
+        {
+            if (request.RequestUri is not { } uri || uri.Scheme != origin.Scheme || uri.Host != origin.Host ||
+                uri.Port != origin.Port || uri.UserInfo.Length != 0 || request.Headers.Host is not null)
+            {
+                throw new InvalidOperationException("Local integration requests must use the configured Functions origin.");
+            }
+        }
+    }
+}
+
+/// <summary>Recognize local aliases for refusal, not for granting local test privileges.</summary>
+internal static class LocalTestHost
+{
+    internal const string Name = "localhost";
+    internal const string Address = "127.0.0.1";
+
+    internal static bool IsLocalAlias(string host)
+    {
+        var name = host.TrimEnd('.');
+        if (IPAddress.TryParse(name, out var ip))
+            return IPAddress.IsLoopback(ip) || ip.Equals(IPAddress.Any) || ip.Equals(IPAddress.IPv6Any);
+
+        return name.Length == 0 || name.Equals(Name, StringComparison.OrdinalIgnoreCase) ||
+               name.EndsWith("." + Name, StringComparison.OrdinalIgnoreCase);
     }
 }
