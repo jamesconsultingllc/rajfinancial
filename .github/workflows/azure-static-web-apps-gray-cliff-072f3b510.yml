@@ -71,8 +71,10 @@ env:
   # Preview origins are https://<prefix><environment name><suffix>/
   PREVIEW_HOST_PREFIX: gray-cliff-072f3b510-
   PREVIEW_HOST_SUFFIX: .centralus.azurestaticapps.net
-  # Function app resource IDs for the swa job's backend inputs, passed through the plan job because inputs can't
-  # read the env context. Clear one to stop linking that backend.
+  # Function app resource IDs. Must match the swa job's production-backend-resource-id and
+  # preview-backend-resource-id inputs, which can't read the env context; clear both to stop linking a backend.
+  # Job outputs can't carry them: GitHub drops outputs that contain a secret's value, and the subscription ID is
+  # also the AZURE_SUBSCRIPTION_ID secret.
   PRODUCTION_BACKEND_RESOURCE_ID: >-
     /subscriptions/3f3156c6-94bc-4752-a9d7-0d43fe99c92a/resourceGroups/raj-financial-prod-rg/providers/Microsoft.Web/sites/func-rajfinancial-prod
   PREVIEW_BACKEND_RESOURCE_ID: >-
@@ -88,8 +90,6 @@ jobs:
       cleanup: ${{ steps.plan.outputs.cleanup }}
       github-environment: ${{ steps.plan.outputs.github-environment }}
       production: ${{ steps.plan.outputs.production }}
-      production-backend: ${{ steps.plan.outputs.production-backend }}
-      preview-backend: ${{ steps.plan.outputs.preview-backend }}
       link-backend: ${{ steps.plan.outputs.link-backend }}
     steps:
       - name: Decide what this run builds, deploys and cleans up
@@ -189,13 +189,14 @@ jobs:
             exit 1
           fi
 
-          # The backend this run's deploy links: none for pull request previews, which can't link one, or when
-          # linking is turned off by clearing its resource ID above.
+          # Which backend this run's deploy links: production, preview, or none for pull request previews, which
+          # can't link one, and when linking is turned off by clearing its resource ID above. Only this name is
+          # output, never the resource ID.
           link_backend=""
           if [[ "$deploy" == true && "$production" == true ]]; then
-            link_backend="${PRODUCTION_BACKEND_RESOURCE_ID:-}"
+            [[ -z "${PRODUCTION_BACKEND_RESOURCE_ID:-}" ]] || link_backend=production
           elif [[ "$deploy" == true && "$EVENT" != pull_request ]]; then
-            link_backend="${PREVIEW_BACKEND_RESOURCE_ID:-}"
+            [[ -z "${PREVIEW_BACKEND_RESOURCE_ID:-}" ]] || link_backend=preview
           fi
 
           {
@@ -203,13 +204,10 @@ jobs:
             echo "cleanup=$cleanup"
             echo "github-environment=$environment"
             echo "production=$production"
-            echo "production-backend=${PRODUCTION_BACKEND_RESOURCE_ID:-}"
-            echo "preview-backend=${PREVIEW_BACKEND_RESOURCE_ID:-}"
             echo "link-backend=$link_backend"
           } >> "$GITHUB_OUTPUT"
           echo "Deploy: $deploy. Cleanup: $cleanup. Build settings from the $environment environment."
-          backend_name="${link_backend##*/}"
-          echo "Backend to link: ${backend_name:-none}."
+          echo "Backend to link: ${link_backend:-none}."
 
   build:
     name: Build client
@@ -386,24 +384,31 @@ jobs:
 
       - name: Require App Service authentication that allows direct calls
         env:
-          BACKEND: ${{ needs.plan.outputs.link-backend }}
+          LINK_BACKEND: ${{ needs.plan.outputs.link-backend }}
         run: |
           set -euo pipefail
           shopt -s inherit_errexit
+          case "$LINK_BACKEND" in
+            production) backend="${PRODUCTION_BACKEND_RESOURCE_ID:-}" ;;
+            preview) backend="${PREVIEW_BACKEND_RESOURCE_ID:-}" ;;
+            *) backend="" ;;
+          esac
           pattern='^/subscriptions/[^/]+/resourceGroups/[^/]+/providers/Microsoft\.Web/sites/[^/]+$'
-          if [[ ! "$BACKEND" =~ $pattern ]]; then
-            echo "::error::The backend resource ID isn't a Function app's."
+          if [[ ! "$backend" =~ $pattern ]]; then
+            echo "::error::The $LINK_BACKEND backend resource ID is missing or isn't a Function app's."
             exit 1
           fi
-          name="${BACKEND##*/}"
+          name="${backend##*/}"
           query='properties.{enabled: platform.enabled, require: globalValidation.requireAuthentication,'
           query+=' action: globalValidation.unauthenticatedClientAction}'
           # Read-only. Fail closed: a failed read stops here.
           settings=$(az rest --method GET \
-            --uri "https://management.azure.com$BACKEND/config/authsettingsV2?api-version=2023-12-01" \
+            --uri "https://management.azure.com$backend/config/authsettingsV2?api-version=2023-12-01" \
             --query "$query" -o json)
           echo "$name authentication: $(jq -c . <<<"$settings")"
-          if ! jq -e '.enabled == true and (.require != true or .action == "AllowAnonymous")' <<<"$settings" \
+          # Only explicit settings count: authentication on, and either not required or unauthenticated requests
+          # allowed through.
+          if ! jq -e '.enabled == true and (.require == false or .action == "AllowAnonymous")' <<<"$settings" \
               > /dev/null; then
             echo "::error::$name needs App Service authentication that lets unauthenticated requests through to" \
               "the API, as func-rajfinancial-dev has. Without it, linking can block every direct call to it." \
@@ -448,10 +453,10 @@ jobs:
       # entra-redirects job removes an evicted preview's redirect URI on its next run.
       preview-limit-policy: delete-oldest
       protected-environments: develop
-      # From the env block through the plan job, which the backend-auth job checks. Linking is skipped when the
-      # backend is already linked; an empty ID turns linking off.
-      production-backend-resource-id: ${{ needs.plan.outputs.production-backend }}
-      preview-backend-resource-id: ${{ needs.plan.outputs.preview-backend }}
+      # Must match PRODUCTION_BACKEND_RESOURCE_ID and PREVIEW_BACKEND_RESOURCE_ID, which the backend-auth job
+      # checks. Linking is skipped when the backend is already linked.
+      production-backend-resource-id: /subscriptions/3f3156c6-94bc-4752-a9d7-0d43fe99c92a/resourceGroups/raj-financial-prod-rg/providers/Microsoft.Web/sites/func-rajfinancial-prod
+      preview-backend-resource-id: /subscriptions/3f3156c6-94bc-4752-a9d7-0d43fe99c92a/resourceGroups/raj-financial-dev-rg/providers/Microsoft.Web/sites/func-rajfinancial-dev
       backend-region: centralus
       # Not used:
       # - promote-settings: no develop setting should be copied to production.
