@@ -477,7 +477,7 @@ Features:
   2. Check that production links `func-rajfinancial-dev`. If it already links `func-rajfinancial-prod`, an earlier attempt got past this step: go to the readiness check in step 3. Otherwise unlink `func-rajfinancial-dev` and remove the provider that linking added: `az staticwebapp backends unlink -n rajfinancial -g rajfinancial --remove-backend-auth`. Check that its Entra External ID provider is still there. Production `/api` calls fail until the next step.
   3. Link `func-rajfinancial-prod`: `az staticwebapp backends link -n rajfinancial -g rajfinancial --backend-resource-id <its resource ID> --backend-region centralus`. Check that `/api/health/ready` on the production hostname returns 200. Don't go on until it does.
   4. Push to `develop`. The workflow links `func-rajfinancial-dev` to the `develop` environment.
-- If the link in step 3 fails, or `/api/health/ready` doesn't return 200, roll production back before anything else. A Git revert doesn't restore a backend link.
+- If the link in step 3 fails, or `/api/health/ready` doesn't return 200, roll production back before anything else. A Git revert doesn't restore a backend link. This rollback works only before step 4. Once `develop` links `func-rajfinancial-dev`, Azure refuses to link it to production, so leave production as it is and fix `func-rajfinancial-prod` instead.
   1. If `backends show` lists `func-rajfinancial-prod`, unlink it with `--remove-backend-auth`.
   2. Link `func-rajfinancial-dev` to production again with the same `link` command and its own resource ID, and check that `/api/health/ready` returns 200.
   3. Fix the cause, then start again at step 2.
