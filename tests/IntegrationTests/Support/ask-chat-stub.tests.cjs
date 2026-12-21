@@ -9,23 +9,40 @@ const { runInNewContext } = require('node:vm');
 const launcher = readFileSync(path.join(__dirname, 'ask-chat-stub.cjs'), 'utf8');
 
 // Model both platforms without starting Core Tools or sending any real signals.
-function launch(platform, stopStatus = 0) {
+// `ports` lists the OS-assigned stub ports in order; `probe` records allocations and the spawn.
+function launch(platform, stopStatus = 0, { ports = [], probe = {}, env = {} } = {}) {
     const host = Object.assign(new EventEmitter(), { pid: 12345, stdout: new EventEmitter() });
     const signals = new EventEmitter();
     const operations = [];
     const timers = new Set();
+    probe.allocations = [];
+    probe.spawned = undefined;
+    let port;
+    let listening = false;
     const server = {
-        listen: (_port, _address, start) => start(),
-        address: () => ({ port: 19000 }),
-        close: () => operations.push('close'),
+        listen(requested, _address, start) {
+            // Like Node, refuse a second listen until the first listener is closed.
+            if (listening) throw new Error('ERR_SERVER_ALREADY_LISTEN');
+            listening = true;
+            port = ports[probe.allocations.length] ?? 19000;
+            probe.allocations.push(requested);
+            start();
+        },
+        address: () => ({ port }),
+        close(callback) {
+            listening = false;
+            operations.push('close');
+            callback?.();
+        },
     };
     const modules = {
         'node:path': path,
         'node:http': { createServer: () => server },
         'node:readline': { createInterface: () => host.stdout },
         'node:child_process': {
-            spawn(_file, _args, options) {
+            spawn(_file, args, options) {
                 host.detached = options.detached;
+                probe.spawned = { args, env: options.env };
                 return host;
             },
             spawnSync(file, args) {
@@ -35,7 +52,7 @@ function launch(platform, stopStatus = 0) {
         },
     };
     Object.assign(signals, {
-        platform, env: { SystemRoot: 'C:\\Windows' },
+        platform, env: { SystemRoot: 'C:\\Windows', ...env },
         kill: (pid, signal) => operations.push([pid, signal]),
     });
     runInNewContext(launcher, {
@@ -206,3 +223,24 @@ for (const platform of ['linux', 'win32']) {
         assert.equal(operations.length, beforeExit);
     });
 }
+
+// A configured (non-default) Functions port that also lies in the OS ephemeral range.
+const customFunctions = { FunctionsHost__BaseUrl: 'https://127.0.0.1:49200' };
+
+test('a stub port that collides with the Functions port is released and reallocated once', () => {
+    const probe = {};
+    const { operations } = launch('linux', 0, { ports: [49200, 19001], probe, env: customFunctions });
+    assert.deepEqual(probe.allocations, [0, 0]);
+    assert.deepEqual(operations, ['close']);
+    const { args, env } = probe.spawned;
+    assert.equal(args[args.indexOf('--port') + 1], '49200');
+    assert.equal(env.Ai__Providers__Ollama__BaseUrl, 'http://127.0.0.1:19001');
+});
+
+test('a repeated Functions port collision aborts before the Functions host is spawned', () => {
+    const probe = {};
+    assert.throws(() => launch('win32', 0, { ports: [49200, 49200], probe, env: customFunctions }),
+        /could not obtain a separate loopback port/);
+    assert.deepEqual(probe.allocations, [0, 0]);
+    assert.equal(probe.spawned, undefined);
+});
