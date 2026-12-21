@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json;
 using FluentAssertions;
 using MemoryPack;
+using Microsoft.Azure.Functions.Worker.Http;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -14,14 +15,15 @@ using RajFinancial.Api.Middleware.Exception;
 namespace RajFinancial.Api.Tests.Middleware;
 
 /// <summary>
-/// Regression tests for error responses: they stay JSON even when the request negotiated
-/// MemoryPack, because <see cref="ApiErrorResponse"/> has no MemoryPack formatter.
+/// Tests for <see cref="ApiErrorResponseWriter"/>: error responses are JSON even from a
+/// factory that negotiates MemoryPack, because <see cref="ApiErrorResponse"/> has no MemoryPack
+/// formatter. <see cref="ExceptionMiddlewareResponseTests"/> covers the middleware's use of it.
 /// </summary>
 public class ApiErrorResponseWriterTests
 {
     private const string ERROR_CODE = "ASSET_NOT_FOUND";
     private const string ERROR_MESSAGE = "Asset not found.";
-    private const string RETRY_AFTER = "Retry-After";
+    private const string RETRY_AFTER_SECONDS = "30";
 
     /// <summary>
     /// A real factory set up so negotiation picks MemoryPack: Development with the opt-in on.
@@ -47,32 +49,24 @@ public class ApiErrorResponseWriterTests
         TraceId = "00-trace-span-01"
     };
 
-    /// <summary>
-    /// Builds a request in a context whose negotiated response type is MemoryPack, as
-    /// <see cref="ContentNegotiationMiddleware"/> would leave it.
-    /// </summary>
-    private static (TestFunctionContext Context, SerializationFactory Factory) CreateMemoryPackRequestContext()
+    private static (HttpRequestData Request, SerializationFactory Factory) CreateRequest()
     {
         var factory = CreateMemoryPackNegotiatingFactory();
-        var context = new TestFunctionContext();
-        context.Items[FunctionContextKeys.ResponseContentType] =
-            factory.GetPreferredContentType(SerializationFactory.MemoryPackContentType);
-        context.Items[FunctionContextKeys.ResponseContentType]
-            .Should().Be(SerializationFactory.MemoryPackContentType, "the request negotiated MemoryPack");
-        return (context, factory);
+        factory.GetPreferredContentType(SerializationFactory.MemoryPackContentType)
+            .Should().Be(SerializationFactory.MemoryPackContentType, "the factory negotiates MemoryPack");
+        return (new TestFunctionContext().CreateMockHttpRequest().Object, factory);
     }
 
-    private static async Task<JsonDocument> ReadJsonBodyAsync(Microsoft.Azure.Functions.Worker.Http.HttpResponseData response)
+    private static async Task<JsonDocument> ReadJsonBodyAsync(HttpResponseData response)
     {
         response.Body.Position = 0;
         return await JsonDocument.ParseAsync(response.Body);
     }
 
     [Fact]
-    public async Task CreateResponseAsync_WhenRequestNegotiatedMemoryPack_WritesJsonError()
+    public async Task CreateResponseAsync_FromMemoryPackNegotiatingFactory_WritesJsonError()
     {
-        var (context, factory) = CreateMemoryPackRequestContext();
-        var request = context.CreateMockHttpRequest().Object;
+        var (request, factory) = CreateRequest();
 
         var response = await ApiErrorResponseWriter.CreateResponseAsync(
             request,
@@ -93,8 +87,7 @@ public class ApiErrorResponseWriterTests
     [Fact]
     public async Task CreateResponseAsync_WithoutDetails_OmitsDetails()
     {
-        var (context, factory) = CreateMemoryPackRequestContext();
-        var request = context.CreateMockHttpRequest().Object;
+        var (request, factory) = CreateRequest();
 
         var response = await ApiErrorResponseWriter.CreateResponseAsync(
             request, HttpStatusCode.BadRequest, CreateError(), factory);
@@ -107,18 +100,17 @@ public class ApiErrorResponseWriterTests
     [Fact]
     public async Task CreateResponseAsync_AppliesAdditionalHeaders()
     {
-        var (context, factory) = CreateMemoryPackRequestContext();
-        var request = context.CreateMockHttpRequest().Object;
+        var (request, factory) = CreateRequest();
 
         var response = await ApiErrorResponseWriter.CreateResponseAsync(
             request,
             HttpStatusCode.TooManyRequests,
             CreateError(),
             factory,
-            new Dictionary<string, string> { { RETRY_AFTER, "30" } });
+            new Dictionary<string, string> { { HttpHeaderNames.RetryAfter, RETRY_AFTER_SECONDS } });
 
         response.StatusCode.Should().Be(HttpStatusCode.TooManyRequests);
-        response.Headers.GetValues(RETRY_AFTER).Should().ContainSingle().Which.Should().Be("30");
+        response.Headers.GetValues(HttpHeaderNames.RetryAfter).Should().ContainSingle().Which.Should().Be(RETRY_AFTER_SECONDS);
         response.Headers.GetValues(HttpHeaderNames.ContentType)
             .Should().ContainSingle().Which.Should().Be(SerializationFactory.JsonContentType);
     }
