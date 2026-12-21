@@ -162,13 +162,14 @@ jobs:
           fi
 
           # Fail closed: without these, swa-workflows would skip backend linking and preview deletion with only
-          # a notice, and redirect URIs couldn't be synced.
+          # a notice. A preview needs Entra too, for its sign-in redirect. Cleanup doesn't: Azure cleanup goes
+          # ahead, and the entra-redirects job fails instead.
           missing=()
           if [[ "$deploy" == true || "$cleanup" == true ]]; then
             [[ "$HAS_SWA_TOKEN" == true ]] || missing+=(AZURE_STATIC_WEB_APPS_API_TOKEN_GRAY_CLIFF_072F3B510)
             [[ "$HAS_AZURE_LOGIN" == true ]] || missing+=(AZURE_CLIENT_ID/AZURE_TENANT_ID/AZURE_SUBSCRIPTION_ID)
           fi
-          if [[ "$cleanup" == true || ( "$deploy" == true && "$production" == false ) ]]; then
+          if [[ "$deploy" == true && "$production" == false ]]; then
             [[ "$HAS_ENTRA_LOGIN" == true ]] || missing+=(ENTRA_CLIENT_ID/ENTRA_DEV_TENANT_ID/ENTRA_SPA_APP_OBJECT_ID)
           fi
           if (( ${#missing[@]} > 0 )); then
@@ -385,13 +386,13 @@ jobs:
   entra-redirects:
     name: Sync preview sign-in redirects
     needs: [plan, swa]
-    # Register a deployed preview. For a closed pull request, remove its previews' redirect URIs even if the swa
-    # job failed. Production deploys don't change redirect URIs.
+    # Register a deployed preview whenever its upload succeeded, even if a later swa step, such as backend
+    # linking, failed. For a closed pull request, remove its preview's redirect URI even if the swa job failed.
+    # Production deploys don't change redirect URIs.
     if: >-
       ${{ !cancelled() &&
           (needs.plan.outputs.cleanup == 'true' ||
-           (needs.swa.result == 'success' && needs.swa.outputs.environment == 'preview' &&
-            needs.swa.outputs.url != '')) }}
+           (needs.swa.outputs.environment == 'preview' && needs.swa.outputs.url != '')) }}
     runs-on: ubuntu-latest
     # Matches the federated credential subject repo:jamesconsultingllc/rajfinancial:environment:preview in both
     # the Azure and the Entra External ID tenants.
@@ -404,15 +405,21 @@ jobs:
     permissions:
       contents: read
       id-token: write
+    env:
+      # Previews whose redirect URIs are never removed. Must match the swa job's protected-environments.
+      PROTECTED_ENVIRONMENTS: develop
     steps:
-      # The same action and version swa-workflows uses to name the branch preview.
-      - name: Resolve the branch preview name
-        id: resolve
-        if: needs.plan.outputs.cleanup == 'true'
-        uses: jamesconsultingllc/resolve-swa-environment-action@bd0e10cb45e4472b8eebf4b9d936c9590a974979 # v1.0.2
-        with:
-          branch: ${{ github.event.pull_request.head.ref }}
-          detect-source: 'false'
+      - name: Check the Entra credentials
+        env:
+          # Only whether each credential is set; the values never enter this step.
+          HAS_ENTRA_LOGIN: >-
+            ${{ secrets.ENTRA_CLIENT_ID != '' && secrets.ENTRA_DEV_TENANT_ID != '' &&
+                secrets.ENTRA_SPA_APP_OBJECT_ID != '' }}
+        run: |
+          if [[ "$HAS_ENTRA_LOGIN" != true ]]; then
+            echo "::error::Missing required repository secrets: ENTRA_CLIENT_ID/ENTRA_DEV_TENANT_ID/ENTRA_SPA_APP_OBJECT_ID"
+            exit 1
+          fi
 
       - name: Choose the previews to add and remove
         id: targets
@@ -420,19 +427,18 @@ jobs:
           CLEANUP: ${{ needs.plan.outputs.cleanup }}
           SITE_URL: ${{ needs.swa.outputs.url }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
-          MERGED: ${{ github.event.pull_request.merged }}
-          HEAD_REF: ${{ github.event.pull_request.head.ref }}
-          BRANCH_ENV: ${{ steps.resolve.outputs.sanitized-branch }}
         run: |
           set -euo pipefail
           add=""
           remove=""
           if [[ "$CLEANUP" == true ]]; then
-            # swa-workflows closes the pull request preview whether or not the pull request merged. It deletes
-            # the branch preview only after a merge, and never main (production) or develop.
+            # swa-workflows closes the pull request preview whether or not the pull request merged; closing
+            # finishes in the background, so remove its redirect URI explicitly. A merged branch's preview loses
+            # its redirect URI only once Azure no longer lists it, so a failed deletion keeps sign-in working.
             remove="$PR_NUMBER"
-            if [[ "$MERGED" == true && "$HEAD_REF" != main && "$BRANCH_ENV" != develop ]]; then
-              remove+=" $BRANCH_ENV"
+            if [[ ! "$remove" =~ ^[0-9]{1,16}$ ]]; then
+              echo "::error::Unexpected pull request number."
+              exit 1
             fi
           else
             # Register only this Static Web App's preview hostnames.
@@ -445,33 +451,58 @@ jobs:
               exit 1
             fi
           fi
-          for name in $remove; do
-            if [[ ! "$name" =~ ^[a-z0-9]{1,16}$ ]]; then
-              echo "::error::Unexpected preview environment name."
-              exit 1
-            fi
-          done
           {
             echo "add=$add"
             echo "remove=$remove"
           } >> "$GITHUB_OUTPUT"
           echo "Add: ${add:-none}. Remove: ${remove:-none}."
 
+      # Use the planner from the same commit as this workflow. A pull request closed without merging may have no
+      # merge commit left to fetch; then fall back to the base branch's copy.
       - name: Check out the redirect URI planner
+        id: checkout
+        continue-on-error: ${{ needs.plan.outputs.cleanup == 'true' }}
         uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
         with:
-          # A closed pull request's merge ref may no longer exist; use the base branch's copy.
-          ref: ${{ needs.plan.outputs.cleanup == 'true' && github.event.pull_request.base.sha || '' }}
+          ref: ${{ needs.plan.outputs.cleanup == 'true' && github.sha || '' }}
           persist-credentials: false
           sparse-checkout: .github/scripts
           sparse-checkout-cone-mode: false
 
+      - name: Check out the redirect URI planner from the base branch
+        if: steps.checkout.outcome == 'failure'
+        uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+          sparse-checkout-cone-mode: false
+
+      - name: Find the redirect URI planner
+        id: planner
+        env:
+          CLEANUP: ${{ needs.plan.outputs.cleanup }}
+        run: |
+          if [[ -f .github/scripts/preview-redirect-uris.cjs ]]; then
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          elif [[ "$CLEANUP" == true ]]; then
+            # Only a pull request closed without merging, against a base branch that predates the planner. The
+            # next preview deploy removes this pull request preview's redirect URI, because it is closed.
+            echo "::warning::No redirect URI planner in this revision; the next preview deploy cleans up."
+            echo "found=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::The redirect URI planner is missing."
+            exit 1
+          fi
+
       - name: Setup Node.js
+        if: steps.planner.outputs.found == 'true'
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '22'
 
       - name: Azure Login with OIDC
+        if: steps.planner.outputs.found == 'true'
         uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
         with:
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
@@ -481,6 +512,7 @@ jobs:
       # Previews that no longer exist, such as evicted ones, lose their redirect URIs too.
       - name: List the Static Web App environments
         id: environments
+        if: steps.planner.outputs.found == 'true'
         run: |
           set -euo pipefail
           names=$(az staticwebapp environment list --name "$STATIC_WEB_APP_NAME" \
@@ -489,6 +521,7 @@ jobs:
           echo "Environments: $names"
 
       - name: Azure Login with OIDC (Entra External ID)
+        if: steps.planner.outputs.found == 'true'
         uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
         with:
           client-id: ${{ secrets.ENTRA_CLIENT_ID }}
@@ -496,6 +529,7 @@ jobs:
           allow-no-subscriptions: true
 
       - name: Update the SPA redirect URIs
+        if: steps.planner.outputs.found == 'true'
         env:
           APP_OBJECT_ID: ${{ secrets.ENTRA_SPA_APP_OBJECT_ID }}
           LIVE_ENVIRONMENTS: ${{ steps.environments.outputs.names }}
@@ -516,6 +550,9 @@ jobs:
           plan=$(plan_uris)
           jq -r '.added[] | "Adding \(.)"' <<<"$plan"
           jq -r '.removed[] | "Removing \(.)"' <<<"$plan"
+          # A preview missing from the environment list was deleted after its deploy, normally evicted by
+          # another run's deploy.
+          jq -r '.skipped[] | "::warning::Not adding \(.): its preview no longer exists."' <<<"$plan"
           if [[ $(jq -r .changed <<<"$plan") != true ]]; then
             echo "The SPA redirect URIs are already up to date."
             exit 0

@@ -23,15 +23,41 @@ test('adds the deployed preview and keeps redirect URIs that are not previews', 
   assert.equal(result.changed, true);
 });
 
-test('removes the closed pull request and merged branch previews but keeps develop', () => {
+test('removes the closed pull request preview, and a deleted branch preview, but keeps develop', () => {
   const current = [LOCAL, preview('develop'), preview('42'), preview('featurelogin')];
-  const live = ['default', 'develop', '42', 'featurelogin'];
 
-  const result = plan({ current, live, remove: ['42', 'featurelogin'] });
+  // The merged branch's preview was deleted, so it is no longer listed.
+  const result = plan({ current, live: ['default', 'develop', '42'], remove: ['42'], protect: ['develop'] });
 
   assert.deepEqual(result.uris, [LOCAL, preview('develop')].sort());
   assert.deepEqual(result.removed, [preview('42'), preview('featurelogin')]);
   assert.equal(result.changed, true);
+});
+
+test('keeps a branch preview that is still listed, such as one whose deletion failed', () => {
+  const current = [preview('develop'), preview('42'), preview('featurelogin')];
+
+  const result = plan({ current, live: ['default', 'develop', '42', 'featurelogin'], remove: ['42'] });
+
+  assert.deepEqual(result.uris, [preview('develop'), preview('featurelogin')]);
+});
+
+test('keeps protected previews even when the environment list misses them', () => {
+  const current = [preview('develop'), preview('featureold')];
+
+  const result = plan({ current, live: ['default', 'featurenew'], add: 'featurenew', protect: ['develop'] });
+
+  assert.deepEqual(result.uris, [preview('develop'), preview('featurenew')]);
+  assert.deepEqual(result.removed, [preview('featureold')]);
+  assert.throws(() => plan({ current, live: ['default', 'develop'], remove: ['develop'], protect: ['develop'] }), /protected/);
+});
+
+test('skips a deployed preview that was deleted before its redirect URI was added', () => {
+  const result = plan({ current: [LOCAL, preview('featuregone')], live: ['default'], add: 'featuregone' });
+
+  assert.deepEqual(result.uris, [LOCAL]);
+  assert.deepEqual(result.skipped, [preview('featuregone')]);
+  assert.deepEqual(result.removed, [preview('featuregone')]);
 });
 
 test('drops previews whose environment no longer exists, such as evicted ones', () => {
@@ -71,12 +97,12 @@ test('reports no change once the redirect URIs match the plan', () => {
 
 test('fails closed on an incomplete environment list', () => {
   assert.throws(() => plan({ current: [preview('develop')], live: [] }), /no production environment/);
-  assert.throws(() => plan({ current: [], live: ['default'], add: 'develop' }), /isn't in the environment list/);
 });
 
 test('rejects invalid names, hosts and redirect URI lists', () => {
   assert.throws(() => plan({ current: [], live: ['default', 'Develop'], add: 'Develop' }), /Invalid added/);
   assert.throws(() => plan({ current: [], live: ['default'], remove: ['a b/c'] }), /Invalid removed/);
+  assert.throws(() => plan({ current: [], live: ['default'], protect: ['Develop'] }), /Invalid protected/);
   assert.throws(() => plan({ current: [], live: ['default', 'x'], add: 'x', remove: ['x'] }), /both added and removed/);
   assert.throws(() => plan({ current: null, live: ['default'] }), /list of strings/);
   assert.throws(() => planRedirectUris({ current: [], live: ['default'], prefix: 'evil.', suffix: SUFFIX }), /prefix or suffix/);
@@ -88,6 +114,7 @@ test('main reads the plan inputs from the environment', () => {
     LIVE_ENVIRONMENTS: JSON.stringify(['default', 'develop', '12']),
     ADD_ENVIRONMENT: 'develop',
     REMOVE_ENVIRONMENTS: ' 12  ',
+    PROTECTED_ENVIRONMENTS: 'develop',
     PREVIEW_HOST_PREFIX: PREFIX,
     PREVIEW_HOST_SUFFIX: SUFFIX,
   });

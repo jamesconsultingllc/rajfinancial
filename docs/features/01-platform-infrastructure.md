@@ -463,14 +463,15 @@ The table lists the GitHub Actions workflows that build and deploy the web clien
 
 Features:
 - A push to `main` deploys production. A push to `develop` deploys the `develop` preview environment (`https://gray-cliff-072f3b510-develop.centralus.azurestaticapps.net`). Pushes to other listed branches deploy branch previews.
-- A same-repository pull request gets its own preview only when its branch doesn't deploy on push. Fork and Dependabot pull requests never deploy.
-- Closing a pull request closes its preview, and merging it deletes its branch preview. The `develop` preview is never deleted. When all 10 Standard-plan preview environments are in use, the least recently updated one is deleted.
+- A same-repository pull request gets its own preview only when its branch doesn't deploy on push. Fork and Dependabot pull requests never deploy. If a branch has no preview, for example because it was evicted or no listed path changed, run the workflow manually from the branch.
+- Closing a pull request closes its preview, and merging it deletes its branch preview. A `release/**` or `hotfix/**` branch loses its preview at its first merge. The `develop` preview is never deleted. When all 10 Standard-plan preview environments are in use, the least recently updated one is deleted.
 - Production links `func-rajfinancial-prod` as its API backend. `develop` and branch previews link `func-rajfinancial-dev`. Pull request previews can't link a backend.
 - Azure sign-in uses OIDC federated credentials. The Static Web Apps deployment token is the only stored deployment credential.
-- Entra redirect URIs are added for each preview URL. They are removed when the preview is closed, deleted or evicted.
+- Entra redirect URIs are added for each preview URL. They are removed when the preview is closed, deleted or evicted. The `develop` redirect URI is never removed.
 - Runs for the same branch queue in order. Deploys, cleanups and redirect URI updates from all runs take turns, so they never overlap.
-- Production deploys only from a push to `main`; a manual run on `main` is rejected. To roll back, push a revert to `main`. Re-running an older run's deploy job redeploys its build, which is kept for 7 days.
-- Preview names keep only the first 16 letters and digits of the branch name, in lowercase. Branches whose names match up to that point share one preview.
+- Production deploys only from a push to `main`; a manual run on `main` is rejected. To roll back, push a revert to `main`.
+- Re-running a run repeats its original event. Re-running an older deploy redeploys that run's build, kept for 7 days, over anything newer. Re-running a closed pull request's run after it is reopened deletes its new preview. Re-run only the latest run for a branch or pull request.
+- Preview names keep only the first 16 letters and digits of the branch name, in lowercase. Branches whose names match up to that point share one preview, and merging either one deletes it.
 
 ---
 

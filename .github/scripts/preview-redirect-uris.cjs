@@ -1,8 +1,8 @@
 // Plans the Entra SPA redirect URIs for the Static Web App's preview environments. The Static Web Apps
 // workflow reads the app registration's current SPA redirect URIs, runs this to add the deployed preview,
-// drop the previews a closed pull request retires and drop previews whose environment no longer exists, then
-// writes the result back. Redirect URIs that aren't this Static Web App's preview origins are always kept.
-// Invalid input throws, so the workflow fails closed instead of writing a partial list.
+// drop a closed pull request's preview and drop previews whose environment no longer exists, then writes the
+// result back. Redirect URIs that aren't this Static Web App's preview origins, and protected previews such as
+// develop, are always kept. Invalid input throws, so the workflow fails closed instead of writing a partial list.
 // Tests: node --test .github/scripts/preview-redirect-uris.tests.cjs
 'use strict';
 
@@ -34,7 +34,7 @@ function requireName(name, role) {
   }
 }
 
-function planRedirectUris({ current, live, add = '', remove = [], prefix, suffix }) {
+function planRedirectUris({ current, live, add = '', remove = [], protect = [], prefix, suffix }) {
   if (!HOST_PREFIX.test(prefix ?? '') || !HOST_SUFFIX.test(suffix ?? '')) {
     throw new Error('Invalid preview host prefix or suffix.');
   }
@@ -49,11 +49,12 @@ function planRedirectUris({ current, live, add = '', remove = [], prefix, suffix
     throw new Error('The environment list has no production environment, so it is incomplete.');
   }
   remove.forEach((name) => requireName(name, 'removed'));
+  protect.forEach((name) => requireName(name, 'protected'));
+  if (remove.some((name) => protect.includes(name))) {
+    throw new Error('A protected preview environment can\'t be removed.');
+  }
   if (add) {
     requireName(add, 'added');
-    if (!live.includes(add)) {
-      throw new Error(`The ${add} preview environment isn't in the environment list.`);
-    }
     if (remove.includes(add)) {
       throw new Error(`The ${add} preview environment can't be both added and removed.`);
     }
@@ -61,19 +62,25 @@ function planRedirectUris({ current, live, add = '', remove = [], prefix, suffix
 
   const liveNames = new Set(live);
   const removeNames = new Set(remove);
+  const protectNames = new Set(protect);
+  // Protected previews keep their redirect URIs even if a single environment list misses them.
   const target = new Set(current.filter((uri) => {
     const name = previewName(uri, prefix, suffix);
-    return name === null || (liveNames.has(name) && !removeNames.has(name));
+    return name === null || protectNames.has(name) || (liveNames.has(name) && !removeNames.has(name));
   }));
-  if (add) {
+  // A preview deleted after its deploy, such as one evicted by another run, gets no redirect URI.
+  const skipped = [];
+  if (add && liveNames.has(add)) {
     target.add(previewOrigin(prefix, suffix, add));
+  } else if (add) {
+    skipped.push(previewOrigin(prefix, suffix, add));
   }
 
   const existing = new Set(current);
   const uris = [...target].sort();
   const added = uris.filter((uri) => !existing.has(uri));
   const removed = [...existing].filter((uri) => !target.has(uri)).sort();
-  return { uris, added, removed, changed: added.length > 0 || removed.length > 0 };
+  return { uris, added, removed, skipped, changed: added.length > 0 || removed.length > 0 };
 }
 
 function parseJson(value, name) {
@@ -84,14 +91,17 @@ function parseJson(value, name) {
   }
 }
 
-// Reads CURRENT_URIS and LIVE_ENVIRONMENTS (JSON arrays), ADD_ENVIRONMENT, REMOVE_ENVIRONMENTS
-// (space-separated), PREVIEW_HOST_PREFIX and PREVIEW_HOST_SUFFIX, and returns the plan.
+const names = (value) => (value ?? '').split(/\s+/).filter(Boolean);
+
+// Reads CURRENT_URIS and LIVE_ENVIRONMENTS (JSON arrays), ADD_ENVIRONMENT, REMOVE_ENVIRONMENTS and
+// PROTECTED_ENVIRONMENTS (space-separated), PREVIEW_HOST_PREFIX and PREVIEW_HOST_SUFFIX, and returns the plan.
 function main(env = process.env) {
   return planRedirectUris({
     current: parseJson(env.CURRENT_URIS, 'CURRENT_URIS'),
     live: parseJson(env.LIVE_ENVIRONMENTS, 'LIVE_ENVIRONMENTS'),
     add: env.ADD_ENVIRONMENT ?? '',
-    remove: (env.REMOVE_ENVIRONMENTS ?? '').split(/\s+/).filter(Boolean),
+    remove: names(env.REMOVE_ENVIRONMENTS),
+    protect: names(env.PROTECTED_ENVIRONMENTS),
     prefix: env.PREVIEW_HOST_PREFIX,
     suffix: env.PREVIEW_HOST_SUFFIX,
   });
