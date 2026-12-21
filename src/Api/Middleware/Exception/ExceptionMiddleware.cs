@@ -180,29 +180,29 @@ public partial class ExceptionMiddleware(
         switch (ex)
         {
             case NotFoundException nfe:
-                LogResourceNotFound(nfe, nfe.Message);
+                LogResourceNotFound(nfe, LogText.Sanitize(nfe.Message));
                 return new ErrorBody(nfe.ErrorCode, nfe.Message);
             case ValidationException vex:
-                LogValidationFailed(vex, vex.Message);
+                LogValidationFailed(vex, LogText.Sanitize(vex.Message));
                 return new ErrorBody(MiddlewareErrorCodes.ValidationFailed, vex.Message, vex.Errors);
             case UnauthorizedException uex:
                 // 401 and 403 never say why access was refused.
-                LogUnauthorized(uex, uex.Message);
+                LogUnauthorized(uex, LogText.Sanitize(uex.Message));
                 return new ErrorBody(MiddlewareErrorCodes.AuthRequired, ClientErrorMessages.AuthRequired);
             case ForbiddenException fex:
-                LogForbidden(fex, fex.Message);
+                LogForbidden(fex, LogText.Sanitize(fex.Message));
                 return new ErrorBody(MiddlewareErrorCodes.AuthForbidden, ClientErrorMessages.AuthForbidden);
             case ConflictException cex:
-                LogConflict(cex, cex.ErrorCode, cex.Message);
+                LogConflict(cex, cex.ErrorCode, LogText.Sanitize(cex.Message));
                 return new ErrorBody(cex.ErrorCode, cex.Message);
             case DbUpdateConcurrencyException dbex:
                 // EF-level optimistic concurrency failure. Translate centrally
                 // so every service that writes via DbContext benefits without
                 // per-service boilerplate. Clients should reload and retry.
-                LogDbConcurrency(dbex, dbex.Message);
+                LogDbConcurrency(dbex, LogText.Sanitize(dbex.Message));
                 return new ErrorBody(MiddlewareErrorCodes.DbConcurrencyConflict, ClientErrorMessages.DbConcurrencyConflict);
             case BusinessRuleException brex:
-                LogBusinessRuleViolation(brex, brex.ErrorCode, brex.Message);
+                LogBusinessRuleViolation(brex, brex.ErrorCode, LogText.Sanitize(brex.Message));
                 return new ErrorBody(brex.ErrorCode, brex.Message);
             case RateLimitedException rlex:
                 LogRateLimited(rlex, rlex.Window.ToString(), rlex.StoreUnavailable, RateLimitResponseHelper.RetryAfterSeconds(rlex));
@@ -211,7 +211,7 @@ public partial class ExceptionMiddleware(
                     rlex.Message,
                     Headers: RateLimitResponseHelper.BuildHeaders(rlex));
             case ConfigurationException confex:
-                LogConfigurationError(confex, confex.Message);
+                LogConfigurationError(confex, LogText.Sanitize(confex.Message));
                 return new ErrorBody(MiddlewareErrorCodes.ConfigurationError, ClientErrorMessages.ConfigurationError);
             default:
                 LogUnhandled(context, ex);
@@ -227,11 +227,11 @@ public partial class ExceptionMiddleware(
     {
         if (context.CancellationToken.IsCancellationRequested)
         {
-            LogUnhandledExceptionAfterCancellation(ex, context.FunctionDefinition.Name, ex.Message);
+            LogUnhandledExceptionAfterCancellation(ex, context.FunctionDefinition.Name, LogText.Sanitize(ex.Message));
         }
         else
         {
-            LogUnhandledException(ex, context.FunctionDefinition.Name, ex.Message);
+            LogUnhandledException(ex, context.FunctionDefinition.Name, LogText.Sanitize(ex.Message));
         }
     }
 

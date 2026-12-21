@@ -27,6 +27,7 @@ public class ExceptionMiddlewareResponseTests
     private const string ERROR_CODE = "ASSET_NOT_FOUND";
     private const string ERROR_MESSAGE = "Asset not found.";
     private const int RETRY_AFTER_SECONDS = 30;
+    private const int NOT_FOUND_EVENT_ID = 5001;
 
     private const string CODE_PROPERTY = "code";
     private const string MESSAGE_PROPERTY = "message";
@@ -217,6 +218,22 @@ public class ExceptionMiddlewareResponseTests
         }
 
         ReadBodyText(response).Should().NotContain(FAKE_SECRET);
+    }
+
+    [Fact]
+    public async Task Invoke_WhenExceptionMessageCarriesLineBreaks_LogsItOnOneBoundedLine()
+    {
+        var factory = CreateMemoryPackNegotiatingFactory();
+        var (context, _, _) = CreateContext(factory);
+        var logger = CreateEnabledLogger();
+        var middleware = new ExceptionMiddleware(logger.Object, factory);
+        var message = "Asset 'x\r\n2026-01-01 Forged: entry' was not found." + new string('x', 1000);
+
+        await middleware.Invoke(context, _ => throw new NotFoundException(ERROR_CODE, message));
+
+        var logged = logger.LoggedStatesFor(NOT_FOUND_EVENT_ID).Should().ContainSingle().Subject;
+        logged.Should().NotContain("\r").And.NotContain("\n");
+        logged.Length.Should().BeLessThan(message.Length, "the logged message is capped");
     }
 
     [Fact]

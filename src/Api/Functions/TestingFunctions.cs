@@ -39,6 +39,7 @@ public partial class TestingFunctions(
     IContactResolver contactResolver)
 {
     private const string INVALID_JSON_MESSAGE = "Invalid JSON.";
+    private const string BAD_SEED_PAYLOAD_MESSAGE = "Bad seed payload: contactId and userId must be non-empty GUIDs.";
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -93,8 +94,8 @@ public partial class TestingFunctions(
         if (payload is null || payload.ContactId == Guid.Empty || payload.UserId == Guid.Empty)
         {
             var errResp = req.CreateResponse(HttpStatusCode.BadRequest);
-            await errResp.WriteStringAsync(
-                $"Bad seed payload. Parsed ContactId={payload?.ContactId}, UserId={payload?.UserId}. RawBody={bodyText}");
+            // The request body is never echoed back.
+            await errResp.WriteStringAsync(BAD_SEED_PAYLOAD_MESSAGE);
             return errResp;
         }
 
