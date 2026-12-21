@@ -10,14 +10,9 @@ namespace AskTokenization;
 // Exercise the actual adapter, including its raw representations, with no socket or identity.
 internal sealed class OfflineProvider : HttpMessageHandler
 {
-    private sealed class NoAuth : AuthenticationPolicy
-    {
-        public override void Process(PipelineMessage message, IReadOnlyList<PipelinePolicy> pipeline, int currentIndex) =>
-            ProcessNext(message, pipeline, currentIndex);
-
-        public override ValueTask ProcessAsync(PipelineMessage message, IReadOnlyList<PipelinePolicy> pipeline, int currentIndex) =>
-            ProcessNextAsync(message, pipeline, currentIndex);
-    }
+    // The supported pipeline constructor adds no authentication policy, so no API key, even a dummy one, is needed.
+    private sealed class OfflineChatClient(ClientPipeline pipeline, OpenAIClientOptions options)
+        : OpenAI.Chat.ChatClient(pipeline, LookupContract.Model, options);
 
     private readonly HttpClient http;
     public IChatClient Client { get; }
@@ -29,13 +24,12 @@ internal sealed class OfflineProvider : HttpMessageHandler
     public OfflineProvider()
     {
         http = new HttpClient(this, disposeHandler: false);
-#pragma warning disable OPENAI001 // Experimental policy overload avoids even a dummy API key.
-        Client = new OpenAI.Chat.ChatClient(LookupContract.Model, new NoAuth(), new OpenAIClientOptions
+        var options = new OpenAIClientOptions
         {
             Endpoint = new Uri("https://offline.invalid"),
             Transport = new HttpClientPipelineTransport(http)
-        }).AsIChatClient();
-#pragma warning restore OPENAI001
+        };
+        Client = new OfflineChatClient(ClientPipeline.Create(options), options).AsIChatClient();
     }
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
