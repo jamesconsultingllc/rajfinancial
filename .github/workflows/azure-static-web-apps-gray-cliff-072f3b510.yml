@@ -509,14 +509,35 @@ jobs:
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
-      # Previews that no longer exist, such as evicted ones, lose their redirect URIs too.
+      # Previews that no longer exist, such as evicted ones, lose their redirect URIs too. A preview is treated
+      # as gone only if two listings, 10 seconds apart, both miss it; a just-deployed preview is waited for.
       - name: List the Static Web App environments
         id: environments
         if: steps.planner.outputs.found == 'true'
+        env:
+          ADD_ENVIRONMENT: ${{ steps.targets.outputs.add }}
         run: |
           set -euo pipefail
-          names=$(az staticwebapp environment list --name "$STATIC_WEB_APP_NAME" \
-            --resource-group "$STATIC_WEB_APP_RESOURCE_GROUP" --query "[].name" -o json | jq -c .)
+          shopt -s inherit_errexit
+          list() {
+            az staticwebapp environment list --name "$STATIC_WEB_APP_NAME" \
+              --resource-group "$STATIC_WEB_APP_RESOURCE_GROUP" --query "[].name" -o json
+          }
+          listed() {
+            [[ -z "$ADD_ENVIRONMENT" ]] || jq -e --arg n "$ADD_ENVIRONMENT" 'index($n) != null' <<<"$1" > /dev/null
+          }
+          first=$(list)
+          for attempt in 1 2 3 4 5 6; do
+            if listed "$first"; then
+              break
+            fi
+            echo "Waiting for the $ADD_ENVIRONMENT preview to be listed ($attempt of 6)."
+            sleep 10
+            first=$(list)
+          done
+          sleep 10
+          second=$(list)
+          names=$(jq -cn --argjson a "$first" --argjson b "$second" '$a + $b | unique')
           echo "names=$names" >> "$GITHUB_OUTPUT"
           echo "Environments: $names"
 
@@ -552,7 +573,7 @@ jobs:
           jq -r '.removed[] | "Removing \(.)"' <<<"$plan"
           # A preview missing from the environment list was deleted after its deploy, normally evicted by
           # another run's deploy.
-          jq -r '.skipped[] | "::warning::Not adding \(.): its preview no longer exists."' <<<"$plan"
+          jq -r '(.skipped // [])[] | "::warning::Not adding \(.): its preview no longer exists."' <<<"$plan"
           if [[ $(jq -r .changed <<<"$plan") != true ]]; then
             echo "The SPA redirect URIs are already up to date."
             exit 0

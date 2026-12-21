@@ -50,6 +50,7 @@ test('keeps protected previews even when the environment list misses them', () =
   assert.deepEqual(result.uris, [preview('develop'), preview('featurenew')]);
   assert.deepEqual(result.removed, [preview('featureold')]);
   assert.throws(() => plan({ current, live: ['default', 'develop'], remove: ['develop'], protect: ['develop'] }), /protected/);
+  assert.throws(() => plan({ current, live: ['default'], add: 'develop', protect: ['develop'] }), /protected develop/);
 });
 
 test('skips a deployed preview that was deleted before its redirect URI was added', () => {

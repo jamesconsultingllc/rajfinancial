@@ -58,6 +58,9 @@ function planRedirectUris({ current, live, add = '', remove = [], protect = [], 
     if (remove.includes(add)) {
       throw new Error(`The ${add} preview environment can't be both added and removed.`);
     }
+    if (protect.includes(add) && !live.includes(add)) {
+      throw new Error(`The protected ${add} preview environment isn't in the environment list.`);
+    }
   }
 
   const liveNames = new Set(live);
