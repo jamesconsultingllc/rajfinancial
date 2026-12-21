@@ -215,13 +215,10 @@ public partial class ExceptionMiddleware(
             TraceId = context.TraceContext.TraceParent
         };
 
-        // Use content negotiation: get request-specific content type from context
-        var contentType = context.Items.TryGetValue(FunctionContextKeys.ResponseContentType, out var ct)
-            ? ct as string ?? SerializationFactory.JsonContentType
-            : SerializationFactory.JsonContentType;
-
-        var bytes = await serializationFactory.SerializeAsync(error, contentType);
-        response.Headers.Add(HttpHeaderNames.ContentType, contentType);
+        // Error bodies are always JSON, even when the request negotiated MemoryPack:
+        // ApiErrorResponse has no MemoryPack formatter (see ApiErrorResponseSerializer).
+        var bytes = await ApiErrorResponseSerializer.SerializeAsync(serializationFactory, error);
+        response.Headers.Add(HttpHeaderNames.ContentType, ApiErrorResponseSerializer.ContentType);
 
         if (additionalHeaders is not null)
         {
