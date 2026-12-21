@@ -1214,11 +1214,10 @@ gh pr edit <PR#> --add-reviewer @copilot  # Re-request Copilot review on a PR
 
 ## Copilot CLI Plugins
 
-This repo standardizes on the following Microsoft-authored plugins from the
-[`awesome-copilot`](https://github.com/github/awesome-copilot) marketplace
-(included with Copilot CLI by default). Plugin contents are **not** vendored
-into this repo — each contributor (and the Copilot cloud agent, via
-`.github/workflows/copilot-setup-steps.yml`) installs them at the user level.
+The [cloud setup workflow](.github/workflows/copilot-setup-steps.yml) requests these plugins from
+[`awesome-copilot`](https://github.com/github/awesome-copilot) unless noted. This does not
+guarantee installation or enablement on any host. Use the [team skill map](docs/TEAM.md#copilot-skill-routing)
+to check availability and choose a skill or fallback.
 
 | Plugin | Purpose |
 |--------|---------|
@@ -1227,9 +1226,9 @@ into this repo — each contributor (and the Copilot cloud agent, via
 | `azure` | Azure MCP / Functions / infra skills |
 | `modernize-dotnet` | .NET modernization workflows |
 | `microsoft-docs` | Microsoft Learn docs lookup |
-| `advanced-security` (from `copilot-plugins`) | Local pre-commit secret scanning |
+| `advanced-security` (from `copilot-plugins`) | Secret scanning via GitHub MCP, not an automatic Git hook |
 
-One-time local install (idempotent; safe to re-run if a transient network error occurs):
+Optional local setup for a contributor who has reviewed and approved these plugins (not an agent setup step):
 
 ```bash
 for plugin in dotnet dotnet-diag azure modernize-dotnet microsoft-docs; do
@@ -1258,7 +1257,7 @@ Hooks run automatically on every AI file edit. They are Node.js scripts in `.cla
 
 ### Skills (Claude Code slash commands + Copilot workflows)
 
-Skills are defined in `.claude/skills/`. Claude Code users invoke them as `/skill-name`. Copilot users ask for the same workflow by name — Copilot follows the same procedure documented below.
+The two procedures below are manual only. On explicit request, use the host's manual command if available or follow the corresponding `.claude/skills/` file. Do not auto-invoke them.
 
 #### `/gen-migration` — Generate EF Core Migration
 

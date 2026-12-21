@@ -31,6 +31,8 @@ Request GitHub Copilot review (`gh pr edit <PR> --add-reviewer @copilot`) on cre
 
 Fix actionable findings and rerun affected checks before publishing. This supplements the [repository test and PR review requirements](../AGENTS.md); it does not replace the Code Reviewer.
 
+Apply this repository's [worktree and delivery rules](../docs/TEAM.md#worktree-and-delivery-rules) before pushing. Check visibility: private or unknown requires clean exact-head local reviews **before push**. Hosted review follows PR creation for either visibility.
+
 ---
 
 ## Scrum Project Structure
@@ -75,7 +77,9 @@ The following files are auto-generated and should be **ignored during code revie
 
 ## AI Workflows (Skills)
 
-These workflows are defined in `.claude/skills/` for Claude Code (invoked as `/gen-migration`, `/new-api-function`) and apply equally to Copilot — follow the same procedure when asked.
+Before work, check the active host's plugins, skills, custom agents, extensions, MCP servers and review commands. Follow the assigned role's playbook and use its matching [Copilot profile](agents) when available. The coordinator and each selected role must use the smallest approved specialist tool or skill for each part, following the [team skill map](../docs/TEAM.md#copilot-skill-routing). Report which tool handled each part, missing or failed specialists, fallbacks and any generalist work.
+
+`gen-migration` and `new-api-function` are **explicit-request only** (`disable-model-invocation: true`). If the requested command is unavailable, read the linked `SKILL.md` and follow it within the same permissions. Reserve [`apply-agent-instructions`](skills/apply-agent-instructions/SKILL.md) for requested template synchronization, not scoped edits.
 
 ### Generate EF Core Migration
 
