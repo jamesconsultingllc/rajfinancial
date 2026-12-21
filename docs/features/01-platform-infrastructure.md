@@ -466,9 +466,10 @@ Features:
 - A same-repository pull request gets its own preview only when its branch doesn't deploy on push. Fork and Dependabot pull requests never deploy. If a branch has no preview, for example because it was evicted or no listed path changed, run the workflow manually from the branch.
 - Closing a pull request closes its preview, and merging it deletes its branch preview. A `release/**` or `hotfix/**` branch loses its preview at its first merge. The `develop` preview is never deleted. When all 10 Standard-plan preview environments are in use, the least recently updated one is deleted.
 - Production links `func-rajfinancial-prod` as its API backend. `develop` and branch previews link `func-rajfinancial-dev`. Pull request previews can't link a backend.
-- Linking a Function app that has no App Service authentication gives the Static Web App exclusive access to it. Direct calls, such as the Functions workflow's health checks, then get 401. So before each deploy that links a backend, the workflow checks that the Function app has App Service authentication turned on, and fails if it doesn't.
-  - `func-rajfinancial-dev` passes: it uses the Entra External ID provider and lets unauthenticated requests through to the API's own token validation.
-  - Set up `func-rajfinancial-prod` the same way before its first production deploy.
+- Linking a Function app that has no App Service authentication gives the Static Web App exclusive access to it. Direct calls, such as the Functions workflow's health checks, then get 401. So before each deploy that links a backend, the workflow checks the Function app's App Service authentication. The deploy stops unless that authentication is on and lets unauthenticated requests through to the API's own token validation.
+  - `func-rajfinancial-dev` passes: it uses the Entra External ID provider and allows unauthenticated requests.
+  - Set up `func-rajfinancial-prod` the same way before its first production deploy. Don't link it by hand before then.
+  - "Re-run failed jobs" doesn't repeat a check that already passed.
   - Unlinking a backend leaves its *Azure Static Web Apps (Linked)* identity provider on the Function app.
 - Azure sign-in uses OpenID Connect (OIDC) federated credentials. The Static Web Apps deployment token is the only stored deployment credential.
 - Entra redirect URIs are added for each preview URL. They are removed when the preview is closed, deleted or evicted. The `develop` redirect URI is never removed.
