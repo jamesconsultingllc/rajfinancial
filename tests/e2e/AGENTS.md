@@ -230,8 +230,8 @@ passes.
 | `serious`, `critical` or unknown-impact violations | **Fail** (best-practice rules included) |
 | A frame the scanner could not test (`frame-tested`, e.g. a sandboxed frame, or one too slow to accept the scanner script) | **Fail** (coverage gap, not a pass) |
 | A rule that errored inside axe-core | **Fail**, listed under "Rules the scanner could not run" (coverage gap, never a review item) |
-| Scanner error, closed page, page that could not be checked for running animations or loading style sheets (including settle checks that have not replied 12 s after the first started, e.g. in a frame that blocks scripts); results missing a result group, the checked nodes or at least one check result on each of them, listing a rule twice in one group, missing from every group a rule the installed axe-core runs by default, listing as inapplicable a rule with checked nodes or one that also applied, reported by a different axe-core version than the installed one, or in which no rule applied | **Fail** with a fixed message |
-| The page closes; the page or a frame in it navigates (to another document, or to another route, history entry or fragment in the same document); or a frame is added or removed, between the start of the frame wait and the end of the scan | **Fail** with a fixed message (the results could describe another page state; a navigation to another document reported only after the scanner failed shows as a scanner error) |
+| Scanner error, closed page, page that could not be checked for running animations or loading style sheets (including settle checks that have not replied 12 s after the first started, e.g. in a frame that blocks scripts); a page or frame that could not be checked again once the scan returned (the step's round trip to the page and its frames after the scan failed, and no change had been reported when it failed; e.g. its renderer crashed); results missing a result group, the checked nodes or at least one check result on each of them, listing a rule twice in one group, missing from every group a rule the installed axe-core runs by default, listing as inapplicable a rule with checked nodes or one that also applied, reported by a different axe-core version than the installed one, or in which no rule applied | **Fail** with a fixed message |
+| The page closes; the page or a frame in it navigates (to another document, or to another route, history entry or fragment in the same document); or a frame is added or removed, between the start of the frame wait and the end of the scan | **Fail** with a fixed message (the results could describe another page state; a navigation to another document reported only after the scanner failed shows as a scanner error, and one reported only after the step's round trip to the page and its frames after the scan failed shows as a page or frame that could not be checked again) |
 | A frame that has not received its first document when the scan ends (e.g. a slow embed, or a `loading="lazy"` frame still far from the viewport), that does not finish parsing its document within 10 s, or that shows Chromium's own error page instead of its document (e.g. a blocked or unreachable embed; Chromium only, see **Engines**) | **Fail** with a fixed message (axe would only have scanned its placeholder, part of its document or the error page) |
 | Any frame in the page when the step runs on Firefox or WebKit (see **Engines**) | **Fail** with a fixed message (the step can confirm that each frame loaded its document only on Chromium) |
 | A document shown through an `<object>` or `<embed>` element, or through an `iframe` inside a closed shadow root (see **Frames** and **Closed shadow roots**) | **Fail** with a fixed message (axe-core scans only the `iframe` and `frame` documents it can reach, and would skip it without reporting it as untested). A PDF or other plugin content shown through `<object>` or `<embed>` is not detected in default headless runs (see **Frames**) |
@@ -305,6 +305,15 @@ as PDFs; see [Limits to know](#limits-to-know)).
   state without that frame, track the frame in a work item and record a manual check of its
   content (see **Recording a manual check**). Never raise timeouts, retry, or remove the
   frame or the step just for the test.
+- "Could not be checked again after the scan": once axe returned, the step's round trip to
+  the page and its frames failed, and no frame change or close had been reported when it
+  failed. (Once the 45 s limit is reached, the step reports that limit instead.) For
+  example, the page's or a frame's renderer crashed, or a navigation was reported only
+  after the round trip failed (see the "navigated" bullet above). Find out why the round
+  trip could not complete, on a local build with synthetic data. Keep any crash dump or
+  browser log local and delete it when done, as with Playwright's debugging output (see
+  **Playwright debugging output** below). Never retry the step, catch its failure or
+  remove it.
 - "Did not settle": the message counts finite animations and style sheets still loading,
   in the page, its open shadow roots and every frame with a document.
   - If the app's own markup has none, check its frames (e.g. an embedded widget) and web
@@ -596,7 +605,9 @@ reproduce the launch outside the verifier and keep that output local. The verifi
     - a rule listed as inapplicable that has nodes or also applied;
     - a genuine scan result with one rule removed, moved to inapplicable, also listed as
       inapplicable, or repeated in its own group, or with a node's checks removed;
-  - results from another axe-core version, and rule IDs outside the installed catalog;
+  - results from another axe-core version, and rule IDs outside the installed catalog. Rule
+    IDs are compared as listed, so two different unrecognized rules, one applied and one
+    inapplicable, are accepted, and neither ID is shown;
   - settle check results other than an explicit "settled": they fail before axe starts,
     showing only non-negative whole-number counts;
   - settle checks repeating until none reports a wait, and one that still claims a wait
@@ -613,6 +624,9 @@ reproduce the launch outside the verifier and keep that output local. The verifi
     shows a frame after its lookup. Playwright reports a closed page without a frame event,
     so the step also asks the page. A change reported while an `<object>` element is read
     or released is reported as the change, not as an element axe skips;
+  - a frame whose own round trip after the scan fails: the step fails as a page or frame
+    that could not be checked again, or as the change if one was reported when it failed,
+    and never shows the frame's error;
   - the frame wait's settings and share of the 45 s limit;
   - a settle check or frame wait that fails once the 45 s limit is reached, before its
     timer has run (e.g. after Node stalled), reporting that limit, even after a frame change;
@@ -621,9 +635,9 @@ reproduce the launch outside the verifier and keep that output local. The verifi
   - a phase, or the helper's check of the scan's results, that ends at or after that limit
     but before its timer has fired: the step fails all the same and accepts no result. No
     later phase starts, not even the two checks that make no browser call: the check that
-    every frame has a document and the check of the results. An axe run or final frame
-    check that fails or reports a change at that limit reports the limit. So do results
-    that fail their checks then, a last check that finds a frame without a document then,
+    every frame has a document and the check of the results. An axe run or final round
+    trip that fails or reports a change at that limit reports the limit. So do results
+    that fail their checks then, a check that finds a frame without a document then,
     and a read of a frame's element that finds an `<object>` then. Just before the limit,
     each reports its own failure;
 - shows, against a test-owned loopback server only, that the isolated browser refuses
@@ -638,15 +652,18 @@ reproduce the launch outside the verifier and keep that output local. The verifi
     - the page navigates to another document (reported as a navigation, not as a scanner
       error, even while axe runs);
     - the page makes a same-document route change, even one back to the same URL or one
-      reported only with the reply to the helper's final check;
+      reported only with the reply to the helper's round trip after the scan;
     - a frame navigates, or a frame is added or removed, including after axe collected the
       frames' results: for example, a frame replaced by a failing document, a frame added
       that never loads, or a frame removed. This includes a cross-site frame in its own
       process that changes its address. Chromium reports that change through the frame's
-      own debugging connection, so it can arrive after the reply to the helper's final
-      check;
+      own debugging connection, so it can arrive after the main document's reply; the
+      helper's round trip after the scan therefore waits for the frame's own reply too;
     - the page closes, including a close reported only with the reply to the helper's
-      final check;
+      round trip after the scan;
+  - **renderer crash:** the page's renderer crashes once axe has returned. Playwright
+    reports no frame change or close for a crash, so the scan fails as a page that could
+    not be checked again, not as a change;
   - **frames not loaded:** a frame still loading its first document, or a `loading="lazy"`
     frame far from the viewport, when the scan ends fails it. An intentionally blank frame
     does not, and the lazy frame's content is scanned once it is scrolled into view;
@@ -741,11 +758,12 @@ reproduce the launch outside the verifier and keep that output local. The verifi
   - **effective source discovery:** Cucumber's own path resolver (the one its source and
     support loading use), run with the default profile's configured feature paths and again
     with none (Cucumber then falls back to its default glob), lists every feature and support
-    file before any tag or name filter. In both, the feature files include the suite's
-    `features/` files, the support files include the step module, and neither includes a
-    self-test file. A non-executing source load with the default
-    profile also parses without errors and plans the suite's scenarios and none of the
-    self-test's;
+    file before any tag or name filter. In both, the feature files include at least one of
+    the suite's `features/` files (a sentinel against an empty list; which features are
+    selected is up to `cucumber.js`), the support files include the step module, and
+    neither includes a self-test file. A non-executing source load with the default
+    profile also parses without errors and plans at least one of the suite's scenarios and
+    none of the self-test's;
   - **isolated registration:** the step module loaded on its own registers exactly one
     matching step and no hooks; and the self-test support never loads `support/hooks.ts`,
     `support/config.ts` or `.env`;

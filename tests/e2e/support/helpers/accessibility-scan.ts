@@ -116,6 +116,8 @@ const MALFORMED_MESSAGE =
   "Automated accessibility scan returned results in an unexpected shape, so the step fails instead of passing.";
 const NAVIGATED_MESSAGE =
   "Automated accessibility scan failed: the page closed, or the page or one of its frames navigated (to another document, route or history entry) or a frame was added or removed, during the scan, so its results do not describe the page state being checked.";
+const FINAL_CHECK_FAILED_MESSAGE =
+  "Automated accessibility scan failed: the page or one of its frames could not be checked again after the scan (for example, it crashed or had started to navigate), so the results may not describe the page state being checked.";
 const FRAME_NOT_LOADED_MESSAGE =
   "Automated accessibility scan failed: a frame had not finished loading its document, or showed the browser's error page instead, so its content could not be fully scanned.";
 const FRAMES_UNCHECKED_ENGINE_MESSAGE =
@@ -178,16 +180,18 @@ interface FrameWatch {
  *   engine other than Chromium, cannot be checked for running animations or
  *   loading style sheets (including settle checks that have not replied
  *   12 s after the first started, e.g. in a frame that blocks scripts), does
- *   not settle within 10 s, navigates, has a frame that
- *   navigates or is added or removed, or closes before the scan's results are
- *   collected, the waits and scan together take longer than 45 s, the scanner
- *   fails, or its results are malformed. No page content or raw error is
- *   included. Once the 45 s limit is reached (even before its timer has run)
- *   no later phase starts, a result returned or checked from then on fails,
- *   and any failure handled from then on reports the limit; a scan already
- *   inside @axe-core/playwright cannot be cancelled and can keep making
- *   browser calls (including on the blank page it opens to merge results)
- *   until it finishes or the browser context closes.
+ *   not settle within 10 s, navigates, has a frame that navigates or is
+ *   added or removed, or closes before the scan's results are collected,
+ *   cannot be checked again, or has a frame that cannot, once the scan has
+ *   returned (e.g. a renderer crashed), the waits and scan together take
+ *   longer than 45 s, the scanner fails, or its results are malformed. No
+ *   page content or raw error is included. Once the 45 s limit is reached
+ *   (even before its timer has run) no later phase starts, a result returned
+ *   or checked from then on fails, and any failure handled from then on
+ *   reports the limit; a scan already inside @axe-core/playwright cannot be
+ *   cancelled and can keep making browser calls (including on the blank page
+ *   it opens to merge results) until it finishes or the browser context
+ *   closes.
  */
 export async function runAccessibilityScan(page: Page): Promise<AccessibilityScanSummary> {
   if (typeof page?.isClosed !== "function" || page.isClosed()) {
@@ -535,8 +539,11 @@ function childDocumentFrames(page: Page): Frame[] {
  * round trip to each document first delivers any frame event it sent before
  * its reply: Chromium reports a cross-site frame's navigations through that
  * frame's own connection, so the main document's reply alone would not. A
- * round trip that fails (e.g. a frame removed or the page closed) fails the
- * scan, and so does a close reported with a reply.
+ * round trip that fails fails the scan: as the change, if a frame change or
+ * close has been reported when the round trips fail, and otherwise as a page
+ * or frame that could not be checked again (a renderer crash reports
+ * neither, and a navigation can reject the round trip before its event
+ * arrives). A close reported with a reply fails it too.
  */
 async function assertFramesUnchanged(page: Page, watch: FrameWatch): Promise<void> {
   try {
@@ -545,7 +552,7 @@ async function assertFramesUnchanged(page: Page, watch: FrameWatch): Promise<voi
       ...childDocumentFrames(page).map((frame) => frame.evaluate(roundTrip)),
     ]);
   } catch {
-    throw new Error(NAVIGATED_MESSAGE);
+    throw new Error(watch.changed() ? NAVIGATED_MESSAGE : FINAL_CHECK_FAILED_MESSAGE);
   }
   stopIfFramesChanged(watch);
 }
@@ -715,7 +722,9 @@ async function waitForSettledRendering(timeoutMs: number): Promise<SettleResult>
  *   checked, each with its any/all/none check results (at least one check);
  *   no group lists a rule twice (a rule may appear in several groups);
  *   inapplicable results
- *   list no nodes, and no rule is both inapplicable and applied; only
+ *   list no nodes, and no rule is both inapplicable and applied (rules are
+ *   compared by their IDs as listed, so two different unrecognized rules are
+ *   not taken for one); only
  *   incomplete results may carry an error (axe lists errored rules nowhere
  *   else); the engine version must be the installed axe-core's; every rule a
  *   default scan runs must be listed in at least one group; and a scan in
@@ -732,12 +741,12 @@ export function summarizeAxeResults(results: unknown): AccessibilityScanSummary 
   // Inapplicable rules did not apply to the page; the group is only checked for shape.
   const inapplicable = toFindings(results.inapplicable, "inapplicable");
   const applied = violations.length + incomplete.length + passes.length;
-  const appliedRules = new Set([...violations, ...incomplete, ...passes].map((f) => f.ruleId));
-  const reported = new Set([...appliedRules, ...inapplicable.map((f) => f.ruleId)]);
+  const appliedRules = new Set([...violations, ...incomplete, ...passes].map((f) => f.listedId));
+  const reported = new Set([...appliedRules, ...inapplicable.map((f) => f.listedId)]);
   if (
     results.testEngine.version !== INSTALLED_ENGINE_VERSION ||
     applied === 0 ||
-    inapplicable.some((f) => appliedRules.has(f.ruleId)) ||
+    inapplicable.some((f) => appliedRules.has(f.listedId)) ||
     !DEFAULT_RULE_IDS.every((ruleId) => reported.has(ruleId))
   ) {
     throw new Error(MALFORMED_MESSAGE);
@@ -759,6 +768,8 @@ export function summarizeAxeResults(results: unknown): AccessibilityScanSummary 
 interface ClassifiedFinding extends AccessibilityFinding {
   /** axe caught an error while running the rule, so the rule did not run (incomplete only). */
   readonly errored: boolean;
+  /** The rule ID as listed (untrusted): only compared, never reported. */
+  readonly listedId: string;
 }
 
 function toFindings(items: unknown, group: ResultGroup): ClassifiedFinding[] {
@@ -791,6 +802,7 @@ function toFindings(items: unknown, group: ResultGroup): ClassifiedFinding[] {
         impact: toImpact(item.impact),
         count: item.nodes.length,
         errored,
+        listedId: item.id,
       };
     })
     .sort(byImpactThenRule);

@@ -12,11 +12,17 @@ export const FIXTURE_ORIGIN = "https://accessibility-selftest.invalid";
 /** Query string carried by every fixture URL; it must never appear in output. */
 export const URL_CANARY = "canary-url-6e0f";
 
+/** Planted text; it must never appear in output. */
+export const CANARY_TEXT = "CANARY-TEXT-7f3a";
+
+/** Planted element ID; it must never appear in output. */
+export const CANARY_ID = "canary-id-91b2";
+
 /** Values planted in fixture pages, URLs and errors that must never appear in output. */
 export const CANARY_VALUES = [
-  "CANARY-TEXT-7f3a",
+  CANARY_TEXT,
   "canary.person@example.test",
-  "canary-id-91b2",
+  CANARY_ID,
   "CANARY-ACCT-5521",
   "CANARY-VALUE-3c1d",
   "canary-field",

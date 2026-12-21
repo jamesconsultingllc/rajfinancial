@@ -8,7 +8,8 @@
 //      results that fail the shape checks, including a rule repeated in one
 //      result group and a genuine result with a whole rule removed, moved to
 //      inapplicable, also listed as inapplicable or repeated in its own group,
-//      or a node's checks removed,
+//      or a node's checks removed, and rule IDs compared as listed, so two
+//      different unrecognized rules are not taken for one,
 //      sanitized errors, settle check results other than an explicit
 //      "settled", settle checks repeated until none reports a wait, 10 s
 //      together to wait for rendering, measured on a monotonic clock when
@@ -25,9 +26,12 @@
 //      check ending at or after that limit fails even before its timer has
 //      run, with neither the frame document check nor the results check
 //      started after a late phase, and any failure handled then (an axe run,
-//      final frame check, frame document check, results check or a read that
+//      final round trip, frame document check, results check or a read that
 //      finds an object element, or a change reported then) reporting the
-//      limit);
+//      limit, while a final round trip to the page or a frame that fails
+//      just before it reports a page or frame that could not be checked
+//      again, or the change if one was reported when it failed, never with
+//      the frame's error);
 //   2. shows, against a test-owned loopback server only, that the isolated
 //      launch refuses 127.0.0.1 and localhost navigations that routing
 //      demonstrably continued (host resolver failure), while the same launch
@@ -40,12 +44,15 @@
 //      process changing its address then, which Chromium reports on that
 //      frame's own connection, so it can arrive after the page's reply), or a
 //      closed page or a same-document route change during the scan (also one
-//      reported only with the reply to the final check) fails the scan
-//      (and that axe never starts once such a change was reported during the
-//      frame wait or the settle check, while a document navigation during the
-//      scan is reported as one, not as a scanner error),
-//      that a frame still loading its document (or a far-off lazy frame) when
-//      the scan ends fails it, that a frame left on Chromium's error page
+//      reported only with the reply to the round trip after the scan) fails
+//      the scan (and that axe never starts once such a change was reported
+//      during the frame wait or the settle check, while a document navigation
+//      during the scan is reported as one, not as a scanner error), that a
+//      renderer crash once axe has returned, which Playwright reports with no
+//      frame event or close, fails it as a page that could not be checked
+//      again, not as a change, that a frame still loading its document (or a
+//      far-off lazy frame) when the scan ends fails it, that a frame left on
+//      Chromium's error page
 //      fails it (a page served in its place is scanned as a document), that
 //      a page with a frame fails when the page reports another engine or
 //      none (simulated on Chromium) before axe starts while a page without
@@ -161,7 +168,7 @@ import {
   launchChromiumReportingFlags,
   withinLimit,
 } from "./browser-isolation";
-import { CANARY_VALUES, FIXTURE_ORIGIN, FIXTURES } from "./fixtures";
+import { CANARY_ID, CANARY_TEXT, CANARY_VALUES, FIXTURE_ORIGIN, FIXTURES } from "./fixtures";
 
 // ── Shared setup ────────────────────────────────────────────────────────────
 
@@ -268,6 +275,8 @@ const SCAN_TIMEOUT =
   "Automated accessibility scan could not complete within 45 s; no results were produced, so the step fails instead of passing.";
 const NAVIGATED =
   "Automated accessibility scan failed: the page closed, or the page or one of its frames navigated (to another document, route or history entry) or a frame was added or removed, during the scan, so its results do not describe the page state being checked.";
+const FINAL_CHECK_FAILED =
+  "Automated accessibility scan failed: the page or one of its frames could not be checked again after the scan (for example, it crashed or had started to navigate), so the results may not describe the page state being checked.";
 const FRAME_NOT_LOADED =
   "Automated accessibility scan failed: a frame had not finished loading its document, or showed the browser's error page instead, so its content could not be fully scanned.";
 const FRAMES_UNCHECKED_ENGINE =
@@ -308,6 +317,21 @@ function assertNoLeaks(text: string, where: string): void {
     assert.ok(!text.includes(marker), `${where} contains planted leak marker #${index}`);
   });
 }
+
+/**
+ * Checks a rejection for one of the step's fixed messages. The leak checks
+ * run first and the cause is checked as a boolean, so a failing check never
+ * prints the raw error; only then is the exact message compared.
+ */
+const isFixedError =
+  (expected: string, what: string) =>
+  (error: Error): boolean => {
+    assertNoLeaks(error.message, `error message (${what})`);
+    assertNoLeaks(String(error.stack), `error stack (${what})`);
+    assert.equal((error as Error & { cause?: unknown }).cause === undefined, true, `no cause (${what})`);
+    assert.equal(error.message, expected, what);
+    return true;
+  };
 
 /**
  * The checkout, home and temp directories (which can name the user) as they
@@ -611,6 +635,21 @@ function decode(step: JsonStep): string[] {
 
 // ── 1. Pure helpers ─────────────────────────────────────────────────────────
 
+/**
+ * The rule a stand-in result reports as passed unless a test overrides the
+ * passes; cases listing every other rule as inapplicable leave it out.
+ */
+const DEFAULT_PASSING_RULE = "document-title";
+
+/** An impact the step reports but does not fail on. */
+const NON_BLOCKING_IMPACT = "moderate";
+
+/**
+ * The label the report shows for a rule ID outside axe-core's catalog. It is
+ * kept apart from the helper's own constant, so a changed label fails here.
+ */
+const UNRECOGNIZED_RULE_LABEL = "unrecognized-rule";
+
 const node = (extra: Record<string, unknown> = {}) => ({
   html: '<img src="x" data-canary="CANARY-TEXT-7f3a">',
   target: ["#canary-id-91b2"],
@@ -637,7 +676,7 @@ const axeResults = (overrides: Record<string, unknown> = {}) => {
     testEngine: { name: "axe-core", version: ENGINE_VERSION },
     violations: [],
     incomplete: [],
-    passes: [{ id: "document-title", impact: null, nodes: [node()] }],
+    passes: [{ id: DEFAULT_PASSING_RULE, impact: null, nodes: [node()] }],
     ...overrides,
   };
   const applied = [...ruleIds(base.violations), ...ruleIds(base.incomplete), ...ruleIds(base.passes)];
@@ -755,8 +794,22 @@ test("rule IDs outside the installed axe-core catalog are replaced", () => {
   assertNoLeaks(text, "report with untrusted rule IDs");
   assert.equal(
     text,
-    report({ blocking: ["unrecognized-rule [critical] x1", "unrecognized-rule [serious] x1"] })
+    report({ blocking: [`${UNRECOGNIZED_RULE_LABEL} [critical] x1`, `${UNRECOGNIZED_RULE_LABEL} [serious] x1`] })
   );
+});
+
+test("rule IDs outside the catalog are compared as listed, before they are replaced", () => {
+  // Two different unrecognized rules, one applied and one inapplicable, are
+  // not one rule that is both; the report shows neither ID.
+  const summary = summarizeAxeResults(axeResults({
+    violations: [{ id: CANARY_ID, impact: NON_BLOCKING_IMPACT, nodes: [node()] }],
+    inapplicable: [...allRulesInapplicable([DEFAULT_PASSING_RULE]), { id: CANARY_TEXT, impact: null, nodes: [] }],
+  }));
+  // The summary itself, not only the report, keeps no ID as listed.
+  assertNoLeaks(JSON.stringify(summary), "summary with different untrusted rule IDs");
+  const text = formatAccessibilityScanReport(summary);
+  assertNoLeaks(text, "report with different untrusted rule IDs");
+  assert.equal(text, report({ nonBlocking: [`${UNRECOGNIZED_RULE_LABEL} [${NON_BLOCKING_IMPACT}] x1`] }));
 });
 
 test("results that fail the shape checks fail closed", () => {
@@ -783,16 +836,16 @@ test("results that fail the shape checks fail closed", () => {
     axeResults({ incomplete: [{ id: "color-contrast", impact: "serious", nodes: [null] }] }),
     // axe never lists a violation, pass or (non-errored) incomplete result
     // without the nodes it checked.
-    axeResults({ passes: [{ id: "document-title", impact: null, nodes: [] }] }),
+    axeResults({ passes: [{ id: DEFAULT_PASSING_RULE, impact: null, nodes: [] }] }),
     axeResults({ violations: [{ id: "image-alt", impact: "critical", nodes: [] }] }),
     axeResults({ incomplete: [{ id: "color-contrast", impact: "serious", nodes: [] }] }),
     // Nodes without the check results used to detect rules that errored.
     axeResults({ incomplete: [{ id: "color-contrast", impact: "serious", nodes: [node({ any: undefined })] }] }),
     axeResults({ incomplete: [{ id: "color-contrast", impact: "serious", nodes: [node({ none: "error-occurred" })] }] }),
     axeResults({ violations: [{ id: "image-alt", impact: "critical", nodes: [node({ all: [null] })] }] }),
-    axeResults({ passes: [{ id: "document-title", impact: null, nodes: [node({ any: [{}] })] }] }),
+    axeResults({ passes: [{ id: DEFAULT_PASSING_RULE, impact: null, nodes: [node({ any: [{}] })] }] }),
     // axe lists every check it ran on a node; a node with none was not checked.
-    axeResults({ passes: [{ id: "document-title", impact: null, nodes: [node({ any: [] })] }] }),
+    axeResults({ passes: [{ id: DEFAULT_PASSING_RULE, impact: null, nodes: [node({ any: [] })] }] }),
     axeResults({ violations: [{ id: "image-alt", impact: "critical", nodes: [node({ any: [] })] }] }),
     axeResults({ incomplete: [{ id: "color-contrast", impact: "serious", nodes: [node({ any: [] })] }] }),
     axeResults({
@@ -803,13 +856,13 @@ test("results that fail the shape checks fail closed", () => {
     // axe lists a rule that errored only under incomplete, so an error marker
     // anywhere else is contradictory (here, an errored pass is the only
     // applied result).
-    axeResults({ passes: [{ id: "document-title", impact: null, error: { message: "CANARY-ERROR-9d2e" }, nodes: [node()] }] }),
-    axeResults({ passes: [{ id: "document-title", impact: null, nodes: [node({ none: [{ id: "error-occurred" }] })] }] }),
+    axeResults({ passes: [{ id: DEFAULT_PASSING_RULE, impact: null, error: { message: "CANARY-ERROR-9d2e" }, nodes: [node()] }] }),
+    axeResults({ passes: [{ id: DEFAULT_PASSING_RULE, impact: null, nodes: [node({ none: [{ id: "error-occurred" }] })] }] }),
     axeResults({ violations: [{ id: "image-alt", impact: "critical", error: { message: "CANARY-ERROR-9d2e" }, nodes: [node()] }] }),
     axeResults({ violations: [{ id: "image-alt", impact: "critical", nodes: [node({ any: [{ id: "error-occurred" }] })] }] }),
     axeResults({
       inapplicable: [
-        ...allRulesInapplicable(["document-title", "audio-caption"]),
+        ...allRulesInapplicable([DEFAULT_PASSING_RULE, "audio-caption"]),
         { id: "audio-caption", impact: null, error: { message: "CANARY-ERROR-9d2e" }, nodes: [] },
       ],
     }),
@@ -818,15 +871,15 @@ test("results that fail the shape checks fail closed", () => {
     axeResults({ passes: [] }),
     // axe lists every rule it runs by default in at least one group; a result
     // without one of them is incomplete.
-    axeResults({ inapplicable: allRulesInapplicable(["document-title", "color-contrast"]) }),
+    axeResults({ inapplicable: allRulesInapplicable([DEFAULT_PASSING_RULE, "color-contrast"]) }),
     axeResults({
       violations: [{ id: "image-alt", impact: "critical", nodes: [node()] }],
-      inapplicable: allRulesInapplicable(["document-title", "image-alt", "frame-tested"]),
+      inapplicable: allRulesInapplicable([DEFAULT_PASSING_RULE, "image-alt", "frame-tested"]),
     }),
     // axe lists no checked nodes for an inapplicable rule, and never lists a
     // rule both as inapplicable and as applied.
     axeResults({
-      inapplicable: allRulesInapplicable(["document-title"]).map((rule) =>
+      inapplicable: allRulesInapplicable([DEFAULT_PASSING_RULE]).map((rule) =>
         rule.id === "image-alt" ? { ...rule, impact: "critical", nodes: [node()] } : rule
       ),
     }),
@@ -847,12 +900,12 @@ test("results that fail the shape checks fail closed", () => {
     }),
     axeResults({
       passes: [
-        { id: "document-title", impact: null, nodes: [node()] },
-        { id: "document-title", impact: null, nodes: [node()] },
+        { id: DEFAULT_PASSING_RULE, impact: null, nodes: [node()] },
+        { id: DEFAULT_PASSING_RULE, impact: null, nodes: [node()] },
       ],
     }),
     axeResults({
-      inapplicable: [...allRulesInapplicable(["document-title"]), { id: "image-alt", impact: null, nodes: [] }],
+      inapplicable: [...allRulesInapplicable([DEFAULT_PASSING_RULE]), { id: "image-alt", impact: null, nodes: [] }],
     }),
     // Compared by the ID as listed, also for IDs the report replaces.
     axeResults({
@@ -860,6 +913,10 @@ test("results that fail the shape checks fail closed", () => {
         { id: "canary-id-91b2", impact: "serious", nodes: [node()] },
         { id: "canary-id-91b2", impact: "serious", nodes: [node()] },
       ],
+    }),
+    axeResults({
+      violations: [{ id: CANARY_ID, impact: NON_BLOCKING_IMPACT, nodes: [node()] }],
+      inapplicable: [...allRulesInapplicable([DEFAULT_PASSING_RULE]), { id: CANARY_ID, impact: null, nodes: [] }],
     }),
   ];
   assert.ok(DEFAULT_RULE_IDS.includes("color-contrast"), "color-contrast runs by default");
@@ -874,7 +931,7 @@ test("a rule may be listed in several result groups, as axe does", () => {
     violations: [{ id: "color-contrast", impact: "serious", nodes: [node()] }],
     incomplete: [{ id: "color-contrast", impact: "serious", nodes: [node()] }],
     passes: [
-      { id: "document-title", impact: null, nodes: [node()] },
+      { id: DEFAULT_PASSING_RULE, impact: null, nodes: [node()] },
       { id: "color-contrast", impact: null, nodes: [node()] },
     ],
   }));
@@ -885,10 +942,23 @@ test("a rule may be listed in several result groups, as axe does", () => {
 });
 
 /** Events the helper watches during a scan (frame changes). */
-const WATCHED_EVENTS = ["framenavigated", "frameattached", "framedetached"];
+const FRAME_NAVIGATED = "framenavigated";
+const FRAME_ATTACHED = "frameattached";
+const FRAME_DETACHED = "framedetached";
+const WATCHED_EVENTS = [FRAME_NAVIGATED, FRAME_ATTACHED, FRAME_DETACHED];
 
 /** What a page's settle check returns when it had nothing to wait for. */
 const SETTLED = { pending: 0, loadingStyleSheets: 0, timedOut: false, waited: false };
+
+/**
+ * Page-level calls on a stand-in page without frames, in order: the settle
+ * check, then @axe-core/playwright's three calls (inject axe, ask for
+ * runPartial, where false selects its legacy path, and run the analysis),
+ * then the round trip that confirms no frame changed.
+ */
+const SETTLE_CALL = 1;
+const ANALYSIS_CALL = 4;
+const ROUND_TRIP_CALL = 5;
 
 /**
  * A stand-in page for unit tests: `evaluate` and (optionally) the frames are
@@ -1024,7 +1094,7 @@ test("a change during a settle check that timed out is reported as the change", 
     const settles = fakePage(async () => {
       calls += 1;
       if (calls > 1) throw new Error("the scanner must not start");
-      if (changes) settles.emit("framenavigated");
+      if (changes) settles.emit(FRAME_NAVIGATED);
       return TIMED_OUT;
     });
     await assert.rejects(runAccessibilityScan(settles.page), { message: expected }, what);
@@ -1039,8 +1109,6 @@ test("a change or close already reported stops the next phase: no axe, final rou
   // the three @axe-core/playwright calls (the last runs the analysis), then
   // the round trip that confirms no frame changed. A change reported with
   // the round trip's reply fails the scan too.
-  const ANALYSIS_CALL = 4;
-  const ROUND_TRIP_CALL = 5;
   const cases = [
     { what: "a frame navigation during the settle check", at: 1, change: "event", calls: 1 },
     { what: "a close during the settle check", at: 1, change: "close", calls: 1 },
@@ -1056,7 +1124,7 @@ test("a change or close already reported stops the next phase: no axe, final rou
       calls += 1;
       if (calls === at) {
         if (change === "close") closed = true;
-        else changes.emit("framenavigated");
+        else changes.emit(FRAME_NAVIGATED);
       }
       if (calls === 1) return SETTLED;
       if (calls === ANALYSIS_CALL) return { results: axeResults() };
@@ -1089,7 +1157,7 @@ test("a change or close already reported stops the next phase: no axe, final rou
       evaluate: async () => SETTLED,
       frameElement: async () => {
         if (change === "close") closed = true;
-        else framed.emit("framenavigated");
+        else framed.emit(FRAME_NAVIGATED);
         return owner;
       },
     };
@@ -1114,11 +1182,11 @@ test("a change or close already reported stops the next phase: no axe, final rou
     let axeStarted = false;
     const owner = {
       evaluate: async () => {
-        if (changeAt === "read") framed.emit("framenavigated");
+        if (changeAt === "read") framed.emit(FRAME_NAVIGATED);
         return "object";
       },
       dispose: async () => {
-        if (changeAt === "release") framed.emit("framenavigated");
+        if (changeAt === "release") framed.emit(FRAME_NAVIGATED);
       },
     };
     const frame = {
@@ -1139,6 +1207,43 @@ test("a change or close already reported stops the next phase: no axe, final rou
     await assert.rejects(runAccessibilityScan(framed.page), { message: expected }, what);
     assert.equal(axeStarted, false, `axe never started (${what})`);
     assert.deepEqual(framed.listeners(), [], `frame listeners removed (${what})`);
+  }
+});
+
+test("a frame whose final round trip fails fails the scan without its error, as a change only if one was reported", async () => {
+  // The frame appears with the analysis's reply, so only the final round
+  // trip reaches it, and the page's own round trip succeeds. The frame's
+  // error carries canaries that must not reach the step's error.
+  for (const [changeFirst, expected] of [
+    [false, FINAL_CHECK_FAILED],
+    [true, NAVIGATED],
+  ] as const) {
+    const what = changeFirst ? "a frame change reported before the failure" : "no change reported";
+    let calls = 0;
+    let frameCalls = 0;
+    const frames: unknown[] = [];
+    const frame = {
+      url: () => `${FIXTURE_ORIGIN}/frame?${CANARY_ID}`,
+      parentFrame: () => ({}),
+      evaluate: async () => {
+        frameCalls += 1;
+        if (changeFirst) failing.emit(FRAME_NAVIGATED);
+        throw new Error(`Failed at ${FIXTURE_ORIGIN}/frame #${CANARY_ID} ${CANARY_TEXT}`);
+      },
+    };
+    const failing = fakePage(async () => {
+      calls += 1;
+      if (calls === SETTLE_CALL) return SETTLED;
+      if (calls === ANALYSIS_CALL) {
+        frames.push(frame);
+        return { results: axeResults() };
+      }
+      return calls === ROUND_TRIP_CALL;
+    }, frames);
+    await assert.rejects(runAccessibilityScan(failing.page), isFixedError(expected, what));
+    assert.equal(calls, ROUND_TRIP_CALL, `the page's own round trip ran (${what})`);
+    assert.equal(frameCalls, 1, `the frame's round trip ran once (${what})`);
+    assert.deepEqual(failing.listeners(), [], `frame listeners removed (${what})`);
   }
 });
 
@@ -1206,7 +1311,7 @@ test("settle checks run again until none had to wait, and one claiming to wait w
     if (changeCalls > 1) {
       throw new Error("a further check started");
     }
-    changes.emit("framenavigated");
+    changes.emit(FRAME_NAVIGATED);
     return { ...SETTLED, waited: true };
   });
   await assert.rejects(runAccessibilityScan(changes.page), { message: NAVIGATED });
@@ -1223,7 +1328,6 @@ test("a scan that never finishes fails at its time limit without a late unhandle
   // On a stand-in page @axe-core/playwright makes three calls after the
   // settle check: inject axe, ask for runPartial (false selects its legacy
   // path) and run the analysis, which never returns here.
-  const ANALYSIS_CALL = 4;
   let rejectPending: (reason: unknown) => void = () => undefined;
   let evaluations = 0;
   const hangs = fakePage(() => {
@@ -1376,7 +1480,7 @@ test("a settle check that has not replied 2 s after its 10 s fails, and its late
     );
     await flush();
     assert.equal(calls, 1, `the settle check started (${what})`);
-    if (changes) stalls.emit("framenavigated");
+    if (changes) stalls.emit(FRAME_NAVIGATED);
     t.mock.timers.tick(SETTLE_REPLY_LIMIT_MS - 1);
     await flush();
     assert.equal(outcome, "pending", `still waiting just before 12 s (${what})`);
@@ -1449,7 +1553,7 @@ test("the settle checks of every round share one reply limit, 12 s after the fir
       replies += 1;
       if (replies === 1) {
         clock = at;
-        if (change) lateReply.emit("framenavigated");
+        if (change) lateReply.emit(FRAME_NAVIGATED);
         return SETTLED;
       }
       throw new Error("the scanner started");
@@ -1536,7 +1640,7 @@ test("a wait that fails once the 45 s limit is reached, before its timer has run
     );
     await flush();
     assert.equal(settleCalls, 1, `the settle check started${after}`);
-    if (change) stalls.emit("framenavigated");
+    if (change) stalls.emit(FRAME_NAVIGATED);
     clock = SCAN_TIMEOUT_MS;
     t.mock.timers.tick(SETTLE_REPLY_LIMIT_MS);
     await flush();
@@ -1551,7 +1655,7 @@ test("a wait that fails once the 45 s limit is reached, before its timer has run
       parentFrame: () => ({}),
       waitForLoadState: async () => {
         clock = SCAN_TIMEOUT_MS;
-        if (change) framed.emit("framenavigated");
+        if (change) framed.emit(FRAME_NAVIGATED);
         throw new Error(`Timeout at ${FIXTURE_ORIGIN}/canary CANARY-TEXT-7f3a`);
       },
     };
@@ -1570,7 +1674,6 @@ test("a scan that returns after the 45 s limit makes no further page calls", asy
   // On a stand-in page @axe-core/playwright makes three calls after the
   // settle check: inject axe, ask for runPartial (false selects its legacy
   // path) and run the analysis, which the test holds.
-  const ANALYSIS_CALL = 4;
   let calls = 0;
   let releaseAnalysis: (result: unknown) => void = () => undefined;
   const lateScan = fakePage(() => {
@@ -1623,9 +1726,6 @@ test("a phase or result that ends at or after the 45 s limit, before its timer h
   // @axe-core/playwright calls (the last runs the analysis), then the round
   // trip that confirms no frame changed, then the check that every frame has
   // a document, then the helper's check of the results.
-  const SETTLE_CALL = 1;
-  const ANALYSIS_CALL = 4;
-  const ROUND_TRIP_CALL = 5;
   const FRAMES_CHECK = "frames check";
   const RESULTS_CHECK = "results check";
   const cases = [
@@ -1710,7 +1810,17 @@ test("a phase or result that ends at or after the 45 s limit, before its timer h
     },
     { lateAt: ANALYSIS_CALL, settle: SETTLED, takesMs: SCAN_TIMEOUT_MS - 1, fails: true, outcome: SCANNER_ERROR, calls: ANALYSIS_CALL, what: "an analysis that fails just before the limit fails as a scanner error" },
     { lateAt: ROUND_TRIP_CALL, settle: SETTLED, takesMs: SCAN_TIMEOUT_MS, fails: true, outcome: SCAN_TIMEOUT, calls: ROUND_TRIP_CALL, what: "a round trip that fails at the limit fails as late, not as a change" },
-    { lateAt: ROUND_TRIP_CALL, settle: SETTLED, takesMs: SCAN_TIMEOUT_MS - 1, fails: true, outcome: NAVIGATED, calls: ROUND_TRIP_CALL, what: "a round trip that fails just before the limit fails as a change" },
+    { lateAt: ROUND_TRIP_CALL, settle: SETTLED, takesMs: SCAN_TIMEOUT_MS - 1, fails: true, outcome: FINAL_CHECK_FAILED, calls: ROUND_TRIP_CALL, what: "a round trip that fails just before the limit, with no change reported, fails as a page or frame that could not be checked again" },
+    {
+      lateAt: ROUND_TRIP_CALL,
+      settle: SETTLED,
+      takesMs: SCAN_TIMEOUT_MS - 1,
+      fails: true,
+      changes: true,
+      outcome: NAVIGATED,
+      calls: ROUND_TRIP_CALL,
+      what: "a round trip that fails just before the limit after a frame change fails as the change",
+    },
     {
       lateAt: ROUND_TRIP_CALL,
       settle: SETTLED,
@@ -1782,7 +1892,7 @@ test("a phase or result that ends at or after the 45 s limit, before its timer h
           // A frame without a document, there only for the last frame check.
           if (unloadedFrameAppears) frames.push({ url: () => "", parentFrame: () => ({}) });
         }
-        if (late && changes) scanned.emit("framenavigated");
+        if (late && changes) scanned.emit(FRAME_NAVIGATED);
         if (late && fails) throw new Error(`Failed at ${FIXTURE_ORIGIN}/canary CANARY-TEXT-7f3a`);
         return value;
       });
@@ -2140,6 +2250,46 @@ function recordsPhases(
 /** axe-core has been injected and has checked for runPartial; it scans the frames next. */
 const AXE_SCANNING = { phase: "axe", nth: 2 } as const;
 
+/**
+ * Wraps a page to run `act` once, just before the first page-level evaluation
+ * after @axe-core/playwright closed the temporary page it merges results on:
+ * the helper's final check, once axe has returned.
+ */
+function actsAfterScan(
+  page: Page,
+  act: () => Promise<unknown>
+): { page: Page; scannerFinished: () => boolean; evaluationsAfterScan: () => number } {
+  const context = page.context();
+  let temporaryClosed = false;
+  let acted = false;
+  let evaluationsAfterScan = 0;
+  const wrapped = intercept(page, {
+    context: () =>
+      intercept(context, {
+        newPage: async () => {
+          const temporary = await context.newPage();
+          return intercept(temporary, {
+            close: async (...args: unknown[]) => {
+              await Reflect.apply(temporary.close, temporary, args);
+              temporaryClosed = true;
+            },
+          });
+        },
+      }),
+    evaluate: async (...args: unknown[]) => {
+      if (temporaryClosed) {
+        evaluationsAfterScan += 1;
+        if (!acted) {
+          acted = true;
+          await act();
+        }
+      }
+      return Reflect.apply(page.evaluate, page, args);
+    },
+  });
+  return { page: wrapped, scannerFinished: () => temporaryClosed, evaluationsAfterScan: () => evaluationsAfterScan };
+}
+
 const FIRST_URL = `${FIXTURE_ORIGIN}/first`;
 const SECOND_URL = `${FIXTURE_ORIGIN}/second`;
 const FRAMED_URL = `${FIXTURE_ORIGIN}/framed`;
@@ -2363,32 +2513,10 @@ test("a navigation of the page or a frame, a frame added or removed, or a closed
     // temporary page, before the helper's final check: never a pass.
     await page.goto(FIRST_URL);
     const context = page.context();
-    let temporaryClosed = false;
-    let evaluationsAfterThat = 0;
-    const closesAfterScan = intercept(page, {
-      context: () =>
-        intercept(context, {
-          newPage: async () => {
-            const temporary = await context.newPage();
-            return intercept(temporary, {
-              close: async (...args: unknown[]) => {
-                await Reflect.apply(temporary.close, temporary, args);
-                temporaryClosed = true;
-              },
-            });
-          },
-        }),
-      evaluate: async (...args: unknown[]) => {
-        if (temporaryClosed) {
-          evaluationsAfterThat += 1;
-          await page.close();
-        }
-        return Reflect.apply(page.evaluate, page, args);
-      },
-    });
-    await assert.rejects(runAccessibilityScan(closesAfterScan), { message: NAVIGATED });
-    assert.equal(temporaryClosed, true, "the scanner finished and closed its temporary page");
-    assert.equal(evaluationsAfterThat, 1, "only the helper's final check ran after that");
+    const closesAfterScan = actsAfterScan(page, () => page.close());
+    await assert.rejects(runAccessibilityScan(closesAfterScan.page), { message: NAVIGATED });
+    assert.equal(closesAfterScan.scannerFinished(), true, "the scanner finished and closed its temporary page");
+    assert.equal(closesAfterScan.evaluationsAfterScan(), 1, "only the helper's final check ran after that");
     assertListenersRemoved("closed page");
 
     // The page closes as the helper's final check returns: a close reported
@@ -2398,6 +2526,68 @@ test("a navigation of the page or a frame, a frame added or removed, or a closed
     const closesAtFinalCheck = recordsPhases(another, { phase: "final", nth: 1, act: () => another.close() });
     await assert.rejects(runAccessibilityScan(closesAtFinalCheck.page), { message: NAVIGATED });
     assert.equal(closesAtFinalCheck.acted(), true, "the page closed once the final check returned");
+  } finally {
+    await browser.close();
+  }
+});
+
+/**
+ * How long the crash test waits to open its debugging session, and then for
+ * Playwright to report the renderer crash (both well inside the scan's 45 s).
+ */
+const CRASH_STEP_WAIT_MS = 10_000;
+const CRASH_SESSION_NOT_OPENED = "The crash test could not open its debugging session in time.";
+
+/** How far the crash test's setup got; a failure names its step, never its error. */
+const CRASH_STEPS = {
+  session: "opening its debugging session",
+  report: "waiting for Playwright to report the crash",
+  done: "crashed",
+} as const;
+
+test("a page whose renderer crashes once axe has returned fails as a page that could not be checked again, not as a change", async () => {
+  // Playwright reports a renderer crash with a "crash" event alone: no frame
+  // event, and the page is not closed. The helper's final round trip then
+  // fails, so the results cannot be confirmed to describe the page state.
+  const browser = await launchLocalChromium(ISOLATED_CHROMIUM_ARGS);
+  try {
+    const page = await inMemoryPage(browser, { [FIRST_URL]: syntheticPage("First") });
+    await page.goto(FIRST_URL);
+    assert.equal(hasBlockingFindings(await runAccessibilityScan(page)), false, "control: the page scans clean");
+
+    const frameEvents: string[] = [];
+    const watched = page as unknown as { on(event: string, listener: () => void): unknown };
+    for (const event of WATCHED_EVENTS) watched.on(event, () => frameEvents.push(event));
+    const baseline = watchListeners(page);
+    let reached: string = CRASH_STEPS.session;
+    const crashesAfterScan = actsAfterScan(page, async () => {
+      const cdp = await withinLimit(
+        () => page.context().newCDPSession(page),
+        CRASH_STEP_WAIT_MS,
+        CRASH_SESSION_NOT_OPENED
+      );
+      reached = CRASH_STEPS.report;
+      // Registered just before the crash is sent and awaited right after, so
+      // it cannot reject with nothing waiting for it.
+      const reported = page.waitForEvent("crash", { timeout: CRASH_STEP_WAIT_MS });
+      // Chromium may never reply to the command that crashes the page.
+      cdp.send("Page.crash").catch(() => undefined);
+      await reported;
+      reached = CRASH_STEPS.done;
+    });
+    await assert.rejects(
+      runAccessibilityScan(crashesAfterScan.page),
+      isFixedError(FINAL_CHECK_FAILED, "a renderer crash after the scan")
+    );
+    assert.equal(
+      reached,
+      CRASH_STEPS.done,
+      `the page crashed once the scanner closed its temporary page (setup stopped while ${reached})`
+    );
+    assert.equal(crashesAfterScan.evaluationsAfterScan(), 1, "only the helper's final check ran after that");
+    assert.equal(page.isClosed(), false, "the crashed page is not reported as closed");
+    assert.deepEqual(frameEvents, [], "the crash produced no frame event");
+    assert.equal(watchListeners(page), baseline, "frame listeners removed");
   } finally {
     await browser.close();
   }
@@ -2545,11 +2735,11 @@ test("a cross-site frame that changes after axe collected the frames fails the s
     const scanWith = (change: () => Promise<unknown>) => {
       const wrapped: Page = intercept(page, {
         on: (event: string, handler: (frame: Frame) => void) => {
-          Reflect.apply(page.on, page, [event, event === "framenavigated" ? holdsFrameEvents(handler) : handler]);
+          Reflect.apply(page.on, page, [event, event === FRAME_NAVIGATED ? holdsFrameEvents(handler) : handler]);
           return wrapped;
         },
         off: (event: string, handler: (frame: Frame) => void) => {
-          const listener = event === "framenavigated" ? (listeners.get(handler) ?? handler) : handler;
+          const listener = event === FRAME_NAVIGATED ? (listeners.get(handler) ?? handler) : handler;
           Reflect.apply(page.off, page, [event, listener]);
           return wrapped;
         },
@@ -4834,7 +5024,9 @@ test("the default profile would load the step module and no self-test file", () 
   assert.equal(output.dotenvLoaded, false, "no .env loader was imported");
   const isSuiteFeature = (file: string) => file.startsWith(`features${path.sep}`);
   // Every file Cucumber would load, before any tag or name filter, with the
-  // configured paths and with its fallback glob.
+  // configured paths and with its fallback glob. The feature checks are
+  // sentinels that keep the others from passing on an empty list; which
+  // features the profile selects is up to cucumber.js, not this step.
   const resolutions = output.resolutions ?? [];
   assert.equal(resolutions.length, 2, "the configured and the fallback paths were both resolved");
   for (const [index, { sourceFiles, supportFiles }] of resolutions.entries()) {
