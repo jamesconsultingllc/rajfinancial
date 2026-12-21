@@ -99,6 +99,7 @@ After the script completes, it will output values to add to GitHub.
 The [Static Web Apps workflow](../.github/workflows/azure-static-web-apps-gray-cliff-072f3b510.yml) manages the SPA redirect URIs with OIDC in its **Sync preview sign-in redirects** job:
 
 - After each preview deploy, including `develop`, the job adds the preview URL as a SPA redirect URI.
+- It also runs after a failed preview deploy, because the deploy may have evicted another preview before failing.
 - When a pull request closes, it removes the pull request preview's redirect URI. A merged branch's preview loses its redirect URI once Azure has deleted the preview.
 - Each run also removes redirect URIs for previews that no longer exist, such as evicted ones. The `develop` redirect URI and redirect URIs that aren't this Static Web App's previews are never changed.
 - The job runs in the `preview` GitHub environment, so it signs in with the `github-oidc-preview` federated credential in both the Azure and the Entra External ID tenants.
