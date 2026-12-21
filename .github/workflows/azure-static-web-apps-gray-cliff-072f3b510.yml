@@ -366,7 +366,8 @@ jobs:
   # Linking a Function app that has no App Service authentication gives the Static Web App exclusive access to it,
   # so direct calls, such as the Functions workflow's health checks, get 401. Before a deploy that links a backend,
   # check that the backend's authentication lets unauthenticated requests through to the API's own token
-  # validation, and fail instead of locking it. "Re-run failed jobs" doesn't repeat this check once it passed.
+  # validation, and fail instead of locking it. Also fail, before anything is uploaded, when Azure would refuse
+  # the link. "Re-run failed jobs" doesn't repeat this check once it passed.
   backend-auth:
     name: Check the API backend's authentication
     needs: plan
@@ -390,6 +391,7 @@ jobs:
       - name: Require App Service authentication that allows direct calls
         env:
           LINK_BACKEND: ${{ needs.plan.outputs.link-backend }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
           set -euo pipefail
           shopt -s inherit_errexit
@@ -405,7 +407,9 @@ jobs:
           fi
           name="${backend##*/}"
           query='properties.{enabled: platform.enabled, require: globalValidation.requireAuthentication,'
-          query+=' action: globalValidation.unauthenticatedClientAction}'
+          query+=' action: globalValidation.unauthenticatedClientAction,'
+          # shellcheck disable=SC2016 # a JMESPath literal, not a shell expansion
+          query+=' staticWebApps: identityProviders.azureStaticWebApps != `null`}'
           # Read-only. Fail closed: a failed read stops here.
           settings=$(az rest --method GET \
             --uri "https://management.azure.com$backend/config/authsettingsV2?api-version=2023-12-01" \
@@ -421,6 +425,42 @@ jobs:
             exit 1
           fi
           echo "$name lets direct calls through, and linking it keeps them working."
+
+          # Azure links a Function app to only one Static Web App environment, refuses a second link, and refuses
+          # a new link while the app keeps the identity provider of an earlier one. swa-workflows links only when
+          # this run's environment doesn't already link this backend.
+          if [[ "$LINK_BACKEND" == production ]]; then
+            environment=default
+          else
+            # swa-workflows' preview name: the branch name's letters and digits, lowercase, first 16.
+            environment=$(tr -cd '[:alnum:]' <<<"$REF_NAME" | tr '[:upper:]' '[:lower:]' | cut -c1-16)
+          fi
+          errors="$RUNNER_TEMP/backends.err"
+          if ! linked=$(az staticwebapp backends show --name "$STATIC_WEB_APP_NAME" \
+              --resource-group "$STATIC_WEB_APP_RESOURCE_GROUP" --environment-name "$environment" \
+              --query "[].backendResourceId" -o json 2> "$errors"); then
+            # Before its first deploy, the environment doesn't exist, so it links nothing.
+            if ! grep -q "Cannot find Environment" "$errors"; then
+              cat "$errors" >&2
+              echo "::error::Couldn't read the $environment environment's linked backend."
+              exit 1
+            fi
+            linked='[]'
+          fi
+          if jq -e --arg b "$backend" 'any(.[]; (. // "" | ascii_downcase) == ($b | ascii_downcase))' \
+              <<<"$linked" > /dev/null; then
+            echo "$name is already linked to the $environment environment."
+          elif ! jq -e 'length == 0' <<<"$linked" > /dev/null; then
+            echo "::error::The $environment environment links another backend. Unlink it, and remove the Azure" \
+              "Static Web Apps (Linked) identity provider that unlinking leaves on that app, before linking $name."
+            exit 1
+          elif ! jq -e '.staticWebApps == false' <<<"$settings" > /dev/null; then
+            echo "::error::$name is linked to another Static Web App environment, or keeps the Azure Static Web" \
+              "Apps (Linked) identity provider of an earlier link. Unlink it and remove that provider first."
+            exit 1
+          else
+            echo "$name can be linked to the $environment environment."
+          fi
 
   swa:
     name: Static Web App

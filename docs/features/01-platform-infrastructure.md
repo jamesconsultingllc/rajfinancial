@@ -471,6 +471,13 @@ Features:
   - Set up `func-rajfinancial-prod` the same way before its first production deploy. Don't link it by hand before then.
   - "Re-run failed jobs" doesn't repeat a check that already passed.
   - Unlinking a backend leaves its *Azure Static Web Apps (Linked)* identity provider on the Function app. Remove it before linking that app to another environment, or Azure refuses the link.
+  - The same check stops the deploy before anything is uploaded when Azure would refuse the link: when the target environment already links another Function app, or when the Function app is still linked elsewhere or keeps that provider.
+- Until production links `func-rajfinancial-prod`, `func-rajfinancial-dev` stays linked to production, so `develop` deploys stop at that check. One-time cutover, in this order:
+  1. Set up `func-rajfinancial-prod`'s App Service authentication as described above.
+  2. Unlink `func-rajfinancial-dev` from production. Production `/api` calls fail until the next step.
+  3. Link `func-rajfinancial-prod` to production, and check that `/api/health/ready` returns 200.
+  4. Remove the *Azure Static Web Apps (Linked)* provider from `func-rajfinancial-dev`, keeping the Entra External ID provider.
+  5. Push to `develop`. The workflow links `func-rajfinancial-dev` to the `develop` environment.
 - Azure sign-in uses OpenID Connect (OIDC) federated credentials. The Static Web Apps deployment token is the only stored deployment credential.
 - Entra redirect URIs are added for each preview URL. They are removed when the preview is closed, deleted or evicted. The `develop` redirect URI is never removed.
 - Runs for the same branch queue in order. Deploys, cleanups and redirect URI updates from all runs take turns, so they never overlap.
