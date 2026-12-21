@@ -267,7 +267,8 @@ public class CitationValidatingChatClientTests
         await FluentActions.Invoking(() => sut.GetResponseAsync([]))
             .Should().ThrowAsync<AiSafetyInvariantViolationException>()
             .Where(e => e.ErrorCode == AiSafetyErrorCodes.CitationValidationFailed
-                        && e.Message.Contains("missing_required_property", StringComparison.Ordinal));
+                        && e.Failure!.ReasonCode == "missing_required_property"
+                        && e.Message == AiSafetyClientMessages.CitationValidationFailed);
 
         var entry = logger.Entries.First(e => e.EventId.Id == 8101);
         entry.Message.Should().Contain("SchemaMismatch");
@@ -287,7 +288,8 @@ public class CitationValidatingChatClientTests
         await FluentActions.Invoking(() => sut.GetResponseAsync([]))
             .Should().ThrowAsync<AiSafetyInvariantViolationException>()
             .Where(e => e.ErrorCode == AiSafetyErrorCodes.CitationValidationFailed
-                        && e.Message.Contains("invalid_json", StringComparison.Ordinal));
+                        && e.Failure!.ReasonCode == "invalid_json"
+                        && e.Message == AiSafetyClientMessages.CitationValidationFailed);
 
         var entry = logger.Entries.First(e => e.EventId.Id == 8101);
         entry.Message.Should().Contain("MalformedJson");
@@ -322,7 +324,8 @@ public class CitationValidatingChatClientTests
         await FluentActions.Invoking(() => sut.GetResponseAsync([]))
             .Should().ThrowAsync<AiSafetyInvariantViolationException>()
             .Where(e => e.ErrorCode == AiSafetyErrorCodes.CitationValidationFailed
-                        && e.Message.Contains("missing_answer", StringComparison.Ordinal));
+                        && e.Failure!.ReasonCode == "missing_answer"
+                        && e.Message == AiSafetyClientMessages.CitationValidationFailed);
     }
 
     [Theory]
@@ -337,7 +340,8 @@ public class CitationValidatingChatClientTests
         await FluentActions.Invoking(() => sut.GetResponseAsync([]))
             .Should().ThrowAsync<AiSafetyInvariantViolationException>()
             .Where(e => e.ErrorCode == AiSafetyErrorCodes.CitationValidationFailed
-                        && e.Message.Contains("missing_question", StringComparison.Ordinal));
+                        && e.Failure!.ReasonCode == "missing_question"
+                        && e.Message == AiSafetyClientMessages.CitationValidationFailed);
     }
 
     [Fact]
@@ -350,7 +354,8 @@ public class CitationValidatingChatClientTests
         await FluentActions.Invoking(() => sut.GetResponseAsync([]))
             .Should().ThrowAsync<AiSafetyInvariantViolationException>()
             .Where(e => e.ErrorCode == AiSafetyErrorCodes.CitationValidationFailed
-                        && e.Message.Contains("null_citations", StringComparison.Ordinal));
+                        && e.Failure!.ReasonCode == "null_citations"
+                        && e.Message == AiSafetyClientMessages.CitationValidationFailed);
     }
 
     // ---- Case 5: uncited numeric ----

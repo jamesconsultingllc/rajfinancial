@@ -1,5 +1,6 @@
 using RajFinancial.Api.Middleware.Exception;
 using RajFinancial.Api.Services.Ai.Citation;
+using RajFinancial.Shared.Contracts.Ai;
 
 namespace RajFinancial.Api.Services.Ai.Safety;
 
@@ -53,6 +54,15 @@ internal sealed class AiSafetyInvariantViolationException : BusinessRuleExceptio
         ArgumentException.ThrowIfNullOrWhiteSpace(errorCode);
         Failure = failure;
     }
+
+    /// <summary>
+    /// Creates the <see cref="AiSafetyErrorCodes.CitationValidationFailed"/> exception for a
+    /// response that failed citation validation, with the fixed client message
+    /// <see cref="AiSafetyClientMessages.CitationValidationFailed"/>: the failure's kind and
+    /// reason code travel on <see cref="Failure"/>, never in the message.
+    /// </summary>
+    internal static AiSafetyInvariantViolationException ForCitationFailure(ValidationFailure failure) =>
+        new(AiSafetyErrorCodes.CitationValidationFailed, AiSafetyClientMessages.CitationValidationFailed, failure);
 
     /// <summary>
     /// Structured citation-validation failure metadata when this exception
