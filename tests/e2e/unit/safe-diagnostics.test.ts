@@ -1474,6 +1474,8 @@ describe("email helper", () => {
         // A server that refuses LOGOUT resolves it as false and closes; the code still counts.
         assert.equal(await emailHelper.getVerificationCodeFromEmail(MARKERS.recipient, 30), MARKERS.code);
         mock.timers.tick(LONG_AFTER_ANY_DEADLINE_MS);
+        // Let any close queued by a timer's promise continuation run before checking.
+        await new Promise((resolve) => setImmediate(resolve));
         assert.equal(lastImapClient?.closeCalls, 0, "the connection was closed after sign-out finished");
         assert.deepEqual(unhandled, []);
         assertSafeText(output(), "sign-out answered output");
@@ -1497,6 +1499,8 @@ describe("email helper", () => {
         });
         assert.equal(lastImapClient?.logoutCalls, 1, `${name}: sign-out was not attempted`);
         mock.timers.tick(LONG_AFTER_ANY_DEADLINE_MS);
+        // Let any close queued by a timer's promise continuation run before checking.
+        await new Promise((resolve) => setImmediate(resolve));
         assert.equal(lastImapClient?.closeCalls, 0, `${name}: the connection was closed after sign-out finished`);
         assert.deepEqual(unhandled, [], name);
         assertSafeText(output(), `${name}: best-effort sign-out answered output`);
