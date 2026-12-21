@@ -31,7 +31,13 @@ internal class TestFunctionContext : FunctionContext
 
     public override string InvocationId => Guid.NewGuid().ToString();
     public override string FunctionId => "test-function";
-    public override TraceContext TraceContext => null!;
+    /// <summary>
+    /// Gets or sets the value returned by <see cref="TraceContext"/>. Defaults to null, as before;
+    /// set it for middleware that reads <c>TraceContext.TraceParent</c>.
+    /// </summary>
+    public TraceContext? TraceContextValue { get; set; }
+
+    public override TraceContext TraceContext => TraceContextValue!;
     public override BindingContext BindingContext => null!;
 #pragma warning disable CS8764 // Nullability of return type doesn't match overridden member
     public override RetryContext? RetryContext => null;
@@ -155,6 +161,19 @@ internal class TestFunctionContext : FunctionContext
     {
         Items[FunctionContextKeys.ResponseContentType] = contentType;
         return this;
+    }
+
+    /// <summary>
+    /// Registers a recording stand-in for the SDK's internal bindings feature, so code that calls
+    /// <c>context.GetInvocationResult()</c> works in tests, and returns a function that reads
+    /// the value that code published as the invocation result.
+    /// </summary>
+    /// <returns>A function returning the published invocation result, or null if none was set.</returns>
+    public Func<object?> RecordInvocationResult()
+    {
+        var feature = RecordingFunctionBindingsFeature.Create();
+        features.Set(RecordingFunctionBindingsFeature.FeatureType, feature);
+        return () => RecordingFunctionBindingsFeature.GetInvocationResult(feature);
     }
 
     /// <summary>
@@ -293,6 +312,12 @@ internal class TestInvocationFeatures : IInvocationFeatures
     public void Set<T>(T instance)
     {
         features[typeof(T)] = instance!;
+    }
+
+    /// <summary>Registers <paramref name="instance"/> as the feature of a type only known at run time.</summary>
+    public void Set(Type featureType, object instance)
+    {
+        features[featureType] = instance;
     }
 
     public T? Get<T>()
