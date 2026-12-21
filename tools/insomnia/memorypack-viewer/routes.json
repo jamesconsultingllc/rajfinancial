@@ -1,0 +1,13 @@
+{
+  "routePrefix": "api",
+  "routes": [
+    { "method": "GET", "template": "assets", "type": "AssetDto", "shape": "array" },
+    { "method": "GET", "template": "assets/{id}", "type": "AssetDetailDto", "shape": "single" },
+    { "method": "POST", "template": "assets", "type": "AssetDto", "shape": "single" },
+    { "method": "PUT", "template": "assets/{id}", "type": "AssetDto", "shape": "single" },
+    { "method": "GET", "template": "entities/{id}/roles", "type": "EntityRoleDto", "shape": "array" },
+    { "method": "POST", "template": "entities/{id}/roles", "type": "EntityRoleDto", "shape": "single" },
+    { "method": "GET", "template": "profile/me", "type": "UserProfileResponse", "shape": "single" },
+    { "method": "PUT", "template": "profile/me", "type": "UserProfileResponse", "shape": "single" }
+  ]
+}

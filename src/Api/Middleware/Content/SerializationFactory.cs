@@ -2,7 +2,9 @@
 using System.Text.Json.Serialization;
 using MemoryPack;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using RajFinancial.Api.Configuration;
 
 namespace RajFinancial.Api.Middleware.Content;
 
@@ -13,7 +15,11 @@ namespace RajFinancial.Api.Middleware.Content;
 /// <para>
 /// <b>Strategy:</b>
 /// <list type="bullet">
-///   <item>Development: Always JSON for easy debugging in browser/Postman</item>
+///   <item>Development: JSON by default, for easy debugging in browser/Postman. A developer can opt
+///   in to MemoryPack with <c>Serialization:PreferMemoryPackInDevelopment=true</c>; it then applies
+///   only to requests whose <c>Accept</c> header contains <c>application/x-memorypack</c> and not
+///   <c>application/json</c>. The opt-in is ignored unless <c>AZURE_FUNCTIONS_ENVIRONMENT</c> is
+///   explicitly <c>Development</c> and the host is not Azure App Service.</item>
 ///   <item>Production: MemoryPack by default for performance, JSON if explicitly requested</item>
 /// </list>
 /// </para>
@@ -46,20 +52,50 @@ public partial class SerializationFactory(
     /// Whether to use MemoryPack in production (configurable).
     /// </summary>
     private bool UseMemoryPackInProduction =>
-        configuration.GetValue("Serialization:UseMemoryPackInProduction", true);
+        configuration.GetValue(ConfigurationKeys.SerializationUseMemoryPackInProduction, true);
 
     /// <summary>
-    /// Current environment name.
+    /// Development-only opt-in to honor an explicit MemoryPack <c>Accept</c> header. Off by default.
     /// </summary>
-    private string Environment =>
-        configuration.GetValue<string>("AZURE_FUNCTIONS_ENVIRONMENT") ?? "Development";
+    private bool PreferMemoryPackInDevelopment =>
+        configuration.GetValue(ConfigurationKeys.SerializationPreferMemoryPackInDevelopment, false);
+
+    /// <summary>
+    /// Configured environment name, or null when <c>AZURE_FUNCTIONS_ENVIRONMENT</c> is unset.
+    /// </summary>
+    private string? ConfiguredEnvironment =>
+        configuration.GetValue<string>(ConfigurationKeys.AzureFunctionsEnvironment);
+
+    /// <summary>
+    /// Current environment name. An unset value is treated as Development (tracked in AB#1228).
+    /// </summary>
+    private string Environment => ConfiguredEnvironment ?? Environments.Development;
+
+    /// <summary>
+    /// The Development MemoryPack opt-in fails closed: it applies only when the environment is
+    /// explicitly Development (not the unset fallback) and the host is not Azure App Service,
+    /// so a stray setting on a deployed app can never change its responses.
+    /// </summary>
+    private bool DevelopmentMemoryPackOptInAllowed =>
+        PreferMemoryPackInDevelopment
+        && string.Equals(ConfiguredEnvironment, Environments.Development, StringComparison.OrdinalIgnoreCase)
+        && string.IsNullOrEmpty(configuration[EnvironmentVariableNames.WebsiteSiteName]);
 
     /// <inheritdoc />
     public string GetPreferredContentType(string? acceptHeader)
     {
-        // In development, always prefer JSON for debugging
-        if (Environment.Equals("Development", StringComparison.OrdinalIgnoreCase))
+        var (acceptsJson, acceptsMemoryPack) = ParseAccept(acceptHeader);
+
+        // In development, prefer JSON for debugging unless the developer opted in and the
+        // client asked for MemoryPack alone.
+        if (Environment.Equals(Environments.Development, StringComparison.OrdinalIgnoreCase))
         {
+            if (acceptsMemoryPack && !acceptsJson && DevelopmentMemoryPackOptInAllowed)
+            {
+                LogDevelopmentMemoryPackSelected();
+                return MemoryPackContentType;
+            }
+
             LogDevelopmentJsonSelected();
             return JsonContentType;
         }
@@ -70,28 +106,21 @@ public partial class SerializationFactory(
             return JsonContentType;
         }
 
-        // If client explicitly requests only JSON, honor it
-        if (!string.IsNullOrEmpty(acceptHeader))
+        // Client only wants JSON
+        if (acceptsJson && !acceptsMemoryPack)
         {
-            var acceptsJson = acceptHeader.Contains(JsonContentType, StringComparison.OrdinalIgnoreCase);
-            var acceptsMemoryPack = acceptHeader.Contains(MemoryPackContentType, StringComparison.OrdinalIgnoreCase);
-
-            // Client only wants JSON
-            if (acceptsJson && !acceptsMemoryPack)
-            {
-                return JsonContentType;
-            }
-
-            // Client explicitly wants MemoryPack
-            if (acceptsMemoryPack)
-            {
-                return MemoryPackContentType;
-            }
+            return JsonContentType;
         }
 
-        // Default to MemoryPack in production
+        // Default to MemoryPack in production, including when the client asks for it explicitly
         return MemoryPackContentType;
     }
+
+    private static (bool AcceptsJson, bool AcceptsMemoryPack) ParseAccept(string? acceptHeader) =>
+        string.IsNullOrEmpty(acceptHeader)
+            ? (false, false)
+            : (acceptHeader.Contains(JsonContentType, StringComparison.OrdinalIgnoreCase),
+               acceptHeader.Contains(MemoryPackContentType, StringComparison.OrdinalIgnoreCase));
 
     /// <inheritdoc />
     public async Task<byte[]> SerializeAsync<T>(T value, string contentType, CancellationToken cancellationToken = default)
@@ -156,4 +185,8 @@ public partial class SerializationFactory(
     [LoggerMessage(EventId = 5105, Level = LogLevel.Debug,
         Message = "Deserializing {TypeName} with JSON")]
     private partial void LogDeserializeJson(string typeName);
+
+    [LoggerMessage(EventId = 5106, Level = LogLevel.Debug,
+        Message = "Development environment: MemoryPack opt-in enabled and requested, using MemoryPack serialization")]
+    private partial void LogDevelopmentMemoryPackSelected();
 }

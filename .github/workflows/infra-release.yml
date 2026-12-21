@@ -119,7 +119,7 @@ concurrency:
 jobs:
   resolve-target:
     name: Resolve target environment
-    runs-on: [self-hosted, Linux, X64]
+    runs-on: ubuntu-latest
     outputs:
       environment: ${{ steps.resolve.outputs.environment }}
       action: ${{ steps.resolve.outputs.action }}
@@ -154,7 +154,7 @@ jobs:
     name: Guard — prod requires main ref
     needs: resolve-target
     if: needs.resolve-target.outputs.environment == 'prod' && github.ref != 'refs/heads/main'
-    runs-on: [self-hosted, Linux, X64]
+    runs-on: ubuntu-latest
     steps:
       - name: Fail prod dispatch from non-main ref
         run: |
@@ -184,7 +184,7 @@ jobs:
       always() &&
       needs.resolve-target.result == 'success' &&
       (needs.prod-ref-guard.result == 'success' || needs.prod-ref-guard.result == 'skipped')
-    runs-on: [self-hosted, Linux, X64]
+    runs-on: ubuntu-latest
     # Per-environment gate. The GitHub Environment ("development"/"production")
     # holds its OWN copy of AI_MERCHANT_HASH_SECRET — the workflow only reads
     # `secrets.AI_MERCHANT_HASH_SECRET`, and GitHub resolves it from whichever
