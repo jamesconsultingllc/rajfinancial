@@ -556,9 +556,9 @@ jobs:
           } >> "$GITHUB_OUTPUT"
           echo "Add: ${add:-none}. Remove: ${remove:-none}."
 
-      # Use the planner from the same commit as this workflow. For a closed pull request, that merge commit may be
-      # gone; then use the base branch's copy. The pull request branch's copy is never used, because this job
-      # runs it with Entra credentials.
+      # Use the planner from this run's commit. For a pull request, that is its merge commit, which the pull request
+      # already controls along with this workflow file. If a closed pull request's merge commit is gone, use the
+      # base branch's copy. No other revision is fetched.
       - name: Check out the redirect URI planner
         continue-on-error: ${{ needs.plan.outputs.cleanup == 'true' }}
         uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
