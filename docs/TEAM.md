@@ -25,7 +25,7 @@ This is the shared project profile and role handbook for Claude, ChatGPT, GitHub
 
 Long-lived facts only. Put point-in-time CI or test status in the PR or work item, not here.
 
-- CI has separate .NET/API and web-client workflows plus an infrastructure drift workflow, all on self-hosted runners.
+- While the repository is public, every GitHub Actions job, including builds, PR checks, migrations, deployments and infrastructure releases, runs on standard GitHub-hosted runners. Jobs that connect directly to Azure SQL use `windows-latest`; all others use `ubuntu-latest`. Do not add or keep self-hosted runners registered; they may return only if the owner makes the repository private again (see the [CI runner policy](../AGENTS.md#ci-runners)). [Client CI](../.github/workflows/client-ci.yml) tests and builds Client and Shared changes independently of Static Web Apps deployment. Keep PR code off persistent runners and build jobs free of deployment permissions, secrets and environments.
 - Coverlet is present, but there is no enforced repository-wide coverage gate.
 - Integration tests require a running Functions host and the local SQL/Azurite stack. The documented pre-merge gate requires architecture and integration tests.
 - Some older feature docs conflict with the current README and infrastructure (retired AI provider and caching details). Verify against live project files and deployment configuration.
@@ -245,7 +245,40 @@ Invoke only the roles a change needs. Code Reviewer is always last. Add Planner 
 | AI feature, prompt, or `/api/ai/*` | AI Safety, Security, Privacy, Test/QA |
 | Infra, workflows, deployment | Azure Platform, Security, Reliability/Observability |
 | Logging, telemetry, alerts | Reliability/Observability, Privacy |
-| Docs only | None beyond Code Reviewer, unless the doc changes policy |
+| Docs only | Accessibility for rendered content including Markdown; affected specialists for policy changes |
+
+## Copilot skill routing
+
+Choose the matching [role profiles](../.github/agents) first. A skill is guidance, not permission.
+
+1. **Check the host.** In [Copilot CLI](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-skills), check `/skills list` and `/skills get NAME`. `copilot plugin list` shows packages, not skill availability. In the app, IDE or cloud session, check the enabled skills and tools exposed to that role.
+2. **Check trust and scope.** Verify source, instructions, scripts, hooks and required access, including bundled automation. Use synthetic examples; never send private code, secrets, personal or financial data to external services. No automatic installation, enablement, permission changes, cloud or provider writes, deployments or merges. Owner approvals, repository rules and [publishing gates](#workflow-and-conflict-resolution) override tool defaults.
+3. **Respect profile tools.** All roles have read/search. Only Architect and Azure Platform add web; only QA, Web Frontend and Mobile add execution for delegated checks. Reviews stay read-only. The coordinator supplies the full diff, criteria and sanitized evidence and handles authorized tools outside a role's permissions.
+4. **Use the smallest approved match** by its exact exposed name, including any prefix (CLI example: `/accessibility-agents:markdown-a11y-assistant`). Respect manual-only flags. For missing, disabled, failed, unsupported or conflicting tools, use the [role playbook](#role-playbooks) and report the gap. If a mandatory gate cannot run, stop; a fallback is not a pass.
+
+**Setup** means [requested by cloud setup](../AGENTS.md#copilot-cli-plugins), not guaranteed. **Optional** plugins and **standalone** skills below are from [Awesome Copilot](https://github.com/github/awesome-copilot). **App** means [Copilot app built-ins](https://docs.github.com/en/copilot/reference/github-copilot-app-reference/built-in-skills).
+
+| Role or task | Specialist tool or skill | Use and limits |
+|---|---|---|
+| Coordinator: discovery | App skill `af` | Search with a generic prompt such as `/af .NET test quality`. Otherwise inspect the catalog. A match is not approval. |
+| Planner / Product Owner | Optional `project-planning` skill `breakdown-feature-prd` | Consult only its feature acceptance criteria structure. Return the plan for the ADO Description; do not generate files or tickets. |
+| Architect, Azure Platform | `architect` and `azure-platform-specialist` agents; setup `azure` skill `discover-azure-skills` | Review boundaries against ADRs. Discovery only identifies candidates; verify limits in current Microsoft docs or mark them unverified. |
+| UX/UI, Accessibility, Web Frontend | `accessibility-specialist` agent; optional `accessibility-agents` plugin | Before UI or template edits use `accessibility-lead`; for Markdown use `markdown-a11y-assistant`; for Office or PDF use `document-accessibility-wizard`. Wait for required dispatches. |
+| Design and rendered content | `accessibility-agents` routers, including `web-accessibility-wizard` for web audits | Apply WCAG 2.2 AA minimum. Use the router for specialists such as `wcag-guide`, `contrast-master` and `keyboard-navigator`; never auto-invoke manual-only skills directly. |
+| Documentation | Standalone `documentation-writer` or `docs-sync-audit` | Draft or check for drift against source and the [documentation rules](../.github/instructions/docs.instructions.md). |
+| Security | `security-engineer` agent; optional `github-security` app-only extension | For secrets, auth, CI, input parsing and dependencies, use its review and the [security checklist](team/security-checklist.md). Apply OWASP, least privilege and fail-closed defaults. Extension status is not a scan result. |
+| Coordinator: authorized scans | Setup `advanced-security` skills `secret-scanning` and `dependency-scanning` | Use only with approved GitHub MCP access and shareable inputs. Never update or dismiss alerts as part of review. |
+| Coordinator: navigation, refactors, tests | JetBrains MCP: Rider (.NET), WebStorm (JS/TS) | Confirm the running IDE's project path is in this exact worktree. Otherwise use local search and repository commands. No database tools. |
+| Coordinator: debugging | Setup `dotnet` skill `msbuild`; standalone `diagnose-ci-gate` | Investigate build errors or compare a failing Actions check with its base run. No gate bypass. |
+| Coordinator: .NET upgrades | Setup `modernize-dotnet` agent | For requested upgrades only, verify the target with Architect. Skip if setup or writes exceed authorization; review compatibility manually. |
+| API Designer, Reliability / Observability | Setup `dotnet-diag` skill `analyzing-dotnet-performance` | Review supplied .NET hot paths for allocations, not live services. |
+| Database / Data Modeler | Standalone `ef-core` | Review query shape against the model; no migration generation or execution. |
+| Test / QA | `test-qa-engineer` agent; optional `dotnet-test` skill `assertion-quality` or `test-review` | Check assertions against observable behavior using the available version. Keep repository test frameworks and required commands. |
+| AI Safety | Standalone `ai-prompt-engineering-safety-review` | Review prompt templates with synthetic inputs and expected refusals; no provider calls. |
+| Localization, Mobile, Privacy / Compliance, Financial Domain | Matching profiles and playbooks | Check locale behavior, data handling and financial rules as applicable. React SPA only; involve Mobile only once `src/Mobile` exists or a change targets it. |
+| Code Reviewer | Copilot `rubber-duck` agent and repository `code-reviewer` profile | Independent review of the full diff, Code Reviewer last. Neither replaces `review.cjs pr` or hosted GitHub Copilot review. |
+
+Run audits and pre-edit accessibility checks in report-only mode. Keep findings, history and generated reports outside the worktree; never commit them. Only the coordinator applies approved fixes. If a tool cannot honor these limits, use the fallback or stop at a mandatory gate.
 
 ## Workflow and Conflict Resolution
 
@@ -255,10 +288,19 @@ Invoke only the roles a change needs. Code Reviewer is always last. Add Planner 
 4. Run independent Security, Accessibility, Localization, and QA reviews in parallel when the task and tools support it. **Read-only reviewers cannot run git:** the coordinator passes each one the full unified diff (base to head, including deleted and renamed files) and the acceptance criteria. A changed-file list is not enough, because read-only tools cannot see base or deleted content.
 5. Azure Platform reviews infrastructure, configuration, and deployment changes for current limits, cost, permissions, and rollback.
 6. Code Reviewer performs an independent final review; fix or explicitly disposition every blocking finding.
-7. **Publishing gates (owner rules, all assistants):** push only when the user authorizes it. There is no pre-push hook. Before creating any PR, including drafts, run the separate `review.cjs pr` review against the real base and exact head SHA where the Copilot CLI is available, and require a `CLEAN` report for that revision. After every push to a PR, request a GitHub Copilot review (`gh pr edit <PR> --add-reviewer @copilot`) and merge only once that review covers the exact head commit and its comments are resolved. Until January 2027 the Copilot review budget is used up, so do not request Copilot reviews; the gate meanwhile is a rubber-duck review by an independent, fresh reviewer subagent that gets the diff, the work item and the repository rules but not the author's conclusions, with its rounds recorded in a "Review" section of the PR body. Never commit review report files.
+7. **Publishing gates (owner rules, all assistants):** push only when the user authorizes it. There is no pre-push hook. Give a fresh, independent rubber-duck reviewer the diff, work item and repository rules, not the author's conclusions. Record rounds in the PR body's "Review" section. Before creating any PR, including drafts, run the separate local `review.cjs pr` review against the real base and exact head SHA where the Copilot CLI is available and require a `CLEAN` report for that revision. Never commit review report files. Request GitHub Copilot review on creation and after every push. Follow the [review loop](../AGENTS.md#pull-request-review-workflow) until a completed review covers the current head and all comments are resolved. A pending, skipped, unavailable or stale review does not count.
 8. Summarize decisions, test evidence, risks, assumptions, and follow-ups for the user.
 
 **Conflict order:** Security and privacy constraints take precedence over convenience; accessibility and data integrity are release requirements; platform limits and reliability risks must not be hidden. Prefer reversible, minimal changes. If a trade-off changes product behavior, cost, residency, compliance posture, or security risk and the owner has not decided it, stop and ask the user. Do not claim a specialist or a tool ran unless it actually did.
+
+### Worktree and delivery rules
+
+Work only in the assigned worktree and branch. No stash or branch merges. Commit as the configured Git user without co-author trailers. Push and open PRs only with authorization for this repository. Check its visibility first:
+
+- **Public:** fix findings and pass local tests before pushing. Complete the independent reviews and local Copilot gate above before opening the PR. Report an unavailable CLI; never claim a missing review was clean.
+- **Private or unknown:** before any push or PR, require all local gates, clean independent reviewer results and a `CLEAN` local `review.cjs pr` report on the exact head. Stop if any required check is unavailable.
+
+For both, request hosted Copilot review on creation and after every push to the PR. Repeat fixes and reviews until clean. Leave merging to the owner. During PR delivery, never publish releases or packages, dispatch workflows, deploy or change live infrastructure.
 
 ## Invoking the Team
 

@@ -11,6 +11,9 @@
     "goBack": "Go Back",
     "signOut": "Sign Out"
   },
+  "contacts": {
+    "edit": "Edit {{name}}"
+  },
   "errors": {
     "connectionProblem": "Connection Problem",
     "connectionProblemDescription": "Unable to reach the server. Please check your internet connection.",
