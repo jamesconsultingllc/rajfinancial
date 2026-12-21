@@ -81,8 +81,12 @@ jobs:
             exit 1
           }
           sln_dir=$(dirname "$SOLUTION")
-          # Written inside the solution's directory so relative project paths resolve correctly.
-          base_sln="$sln_dir/.base-$$.sln"
+          # Temp copy of the base solution. 'dotnet sln list' prints the stored relative paths, which
+          # are resolved against $sln_dir below, so the copy can live anywhere.
+          base_sln=$(mktemp --suffix=".${SOLUTION##*.}") || {
+            echo "::error::Could not create a temp file for the base solution."
+            exit 1
+          }
           diff_nul=$(mktemp)
           physical_pwd=$(pwd -P)
           trap 'rm -f "$diff_nul" "$base_sln"' EXIT
@@ -201,6 +205,11 @@ jobs:
             echo "::notice::$message"
             echo "$message" >> "$GITHUB_STEP_SUMMARY"
           fi
+          # The ';'-separated InspectCode mask cannot express these characters in a file name.
+          leaf_names=$(printf '%s\n' "$files" | xargs -d '\n' basename -a --)
+          case "$leaf_names" in
+            *[\;\*\?\[]*) echo "::error::A selected C# file name contains ; * ? or [, which the InspectCode mask cannot express; refusing."; exit 1 ;;
+          esac
           count=$(printf '%s\n' "$files" | wc -l | tr -d ' ')
           echo "count=$count" >> "$GITHUB_OUTPUT"
           # Build include mask from file leafs, joined with ';'
