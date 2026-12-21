@@ -34,9 +34,11 @@ RAJ Financial maintains **separate Entra tenants** per environment:
 
 ### App Registrations
 
+The table lists each app registration, its purpose and its redirect URIs.
+
 | Registration | Purpose | Redirect URIs |
 |-------------|---------|---------------|
-| **SPA App** | React client authentication | `http://localhost:3000`, `https://stapp-rajfinancial-dev.azurestaticapps.net`, preview URLs |
+| **SPA App** | React client authentication | `http://localhost:3000`, `https://gray-cliff-072f3b510-develop.centralus.azurestaticapps.net/` (the `develop` preview), and each preview URL, which the Static Web Apps workflow adds on deploy and removes on cleanup |
 | **API App** | Azure Functions token validation | — (API, no redirect) |
 
 > The SPA app registration exposes no API permissions of its own. The API app registration defines **App Roles** (see [03-authorization-data-access.md](03-authorization-data-access.md)).

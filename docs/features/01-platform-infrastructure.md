@@ -454,18 +454,19 @@ az deployment sub create `
 
 ## CI/CD Pipeline
 
-GitHub Actions workflows:
+The table lists the GitHub Actions workflows that build and deploy the web client and infrastructure.
 
 | Workflow | Trigger | Purpose |
 |----------|---------|---------|
-| `azure-swa.yml` | Push to `develop`, PR | Build + deploy SWA + preview environments |
+| [Static Web Apps CI/CD](../../.github/workflows/azure-static-web-apps-gray-cliff-072f3b510.yml) | Client changes pushed to `main`, `develop`, `feature/**`, `bugfix/**`, `hotfix/**` or `release/**`; pull requests to `main` or `develop`; manual runs | Build and test the client, then deploy it through the reusable [swa-workflows](https://github.com/jamesconsultingllc/swa-workflows) Standard-plan workflow |
 | `infra-deploy.yml` | Changes to `infra/` | Deploy Bicep templates |
 
 Features:
-- Preview environments auto-created on PR, auto-cleaned on merge
-- OIDC federated credentials for Azure auth (no stored secrets)
-- Entra redirect URI management for preview URLs
-- `staticwebapp.config.json` settings sync
+- A push to `main` deploys production. A push to `develop` deploys the `develop` preview environment (`https://gray-cliff-072f3b510-develop.centralus.azurestaticapps.net`). Other branches and same-repository pull requests get their own preview environments.
+- Closing a pull request closes its preview, and merging it deletes its branch preview. The `develop` preview is never deleted. When all 10 Standard-plan preview environments are in use, the least recently updated one is deleted.
+- Production links `func-rajfinancial-prod` as its API backend. `develop` and branch previews link `func-rajfinancial-dev`. Pull request previews can't link a backend.
+- Azure sign-in uses OIDC federated credentials. The Static Web Apps deployment token is the only stored deployment credential.
+- Entra redirect URIs are added for each preview URL and removed when the preview is cleaned up.
 
 ---
 

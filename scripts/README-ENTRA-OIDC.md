@@ -96,18 +96,12 @@ After the script completes, it will output values to add to GitHub.
 
 ## Step 5: Verify Setup
 
-The workflow has been updated to use OIDC authentication. The changes include:
+The [Static Web Apps workflow](../.github/workflows/azure-static-web-apps-gray-cliff-072f3b510.yml) manages the SPA redirect URIs with OIDC:
 
-### In `.github/workflows/azure-static-web-apps-gray-cliff-072f3b510.yml`:
-
-- ✅ Added **Azure Login with OIDC (Entra External ID)** step before managing redirect URIs
-- ✅ Removed `tenant-id` parameter from the custom action calls
-
-### In `.github/actions/manage-entra-redirect-uris/action.yml`:
-
-- ✅ Removed interactive `az login` step
-- ✅ Improved error handling for new app registrations
-- ✅ Now relies on OIDC authentication from parent workflow
+- The **Register preview sign-in redirect** job runs after each preview deploy, including `develop`. It signs in to Entra External ID with OIDC and adds the preview URL as a SPA redirect URI.
+- The **Remove closed preview sign-in redirects** job runs when a pull request closes. It removes the pull request preview's redirect URI and, if the pull request merged, the branch preview's.
+- Both jobs run in the `preview` GitHub environment, so they sign in with the `github-oidc-preview` federated credential.
+- Both use [the redirect URI action](../.github/actions/manage-entra-redirect-uris/action.yml), which relies on the calling job's OIDC sign-in instead of an interactive `az login`.
 
 ## Step 6: Test the Workflow
 
@@ -124,10 +118,9 @@ git push -u origin feature/test-oidc-setup
 
 ### Expected Behavior
 
-1. Workflow runs without prompting for device code login
-2. Preview environment is created
-3. Redirect URI is added to Entra app registration automatically
-4. Build completes successfully
+1. The workflow runs without prompting for a device code sign-in
+2. The client builds, its unit tests pass, and a preview environment named after the branch is deployed. The name is the branch name in lowercase, without non-alphanumeric characters, cut to 16 characters. For `feature/test-oidc-setup`, the preview URL is `https://gray-cliff-072f3b510-featuretestoidcs.centralus.azurestaticapps.net/`
+3. The preview URL is added to the SPA app registration's redirect URIs
 
 ### Verify in Azure
 
@@ -184,6 +177,8 @@ The setup script creates three federated credentials:
 | `github-oidc-production` | `repo:jamesconsultingllc/rajfinancial:environment:production` | Production deployments |
 | `github-oidc-development` | `repo:jamesconsultingllc/rajfinancial:environment:development` | Development deployments |
 | `github-oidc-preview` | `repo:jamesconsultingllc/rajfinancial:environment:preview` | Preview environments |
+
+The Static Web Apps workflow signs in to Entra External ID only from the `preview` environment, including for `develop`, so it uses only `github-oidc-preview`.
 
 ### Permissions
 
