@@ -1366,11 +1366,11 @@ Required sequence on the branch you're about to commit/merge:
    ```
    Required: 0 failures across both projects.
 
-3. **Start the Functions host over HTTPS** (in a second shell, leave running). The [local test launcher](tests/IntegrationTests/README.md#running-locally) runs `func start --useHttps` in `src/Api` on `https://localhost:7071` with a loopback chat stub for text-only Ask:
+3. **Start the Functions host over HTTPS** (in a second shell, leave running). The [local test launcher](tests/IntegrationTests/README.md#running-locally) runs `func start --useHttps --address 127.0.0.1` in `src/Api` on port 7071 with a loopback chat stub for text-only Ask. For a custom port, set the same `FunctionsHost__BaseUrl` in **both** shells before starting either:
    ```bash
    node tests/IntegrationTests/Support/ask-chat-stub.cjs
    ```
-   Wait for `Host lock lease acquired`, run the printed `RAJFIN_ASK_STUB_PORT` assignment in the test shell, and confirm `curl -k https://localhost:7071/api/health/live` returns 200.
+   Wait for `Host lock lease acquired`, run the printed `RAJFIN_ASK_STUB_PORT` assignment in the test shell, and confirm `curl -ik --noproxy 127.0.0.1 https://127.0.0.1:7071/api/health/live` shows `200` (use your custom port if you set one).
 
 4. **Run BDD integration tests against the live host:**
    ```bash
