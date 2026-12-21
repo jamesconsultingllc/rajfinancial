@@ -225,10 +225,13 @@ header or `*/*`, still gets JSON. The switch is ignored unless
 value doesn't count) and the host isn't Azure App Service
 (`WEBSITE_SITE_NAME` unset), so it never changes a deployed app.
 
+Error responses are always JSON, with their `code` and `message`,
+whatever the switch and the `Accept` header say.
+
 The React client sends `Accept: application/x-memorypack` on every call,
-so while the switch is on its responses become MemoryPack too, and error
-bodies lose their JSON `code` and `message`. Turn it off again when you
-are working on the client.
+so while the switch is on its successful responses become MemoryPack too.
+The client decodes them, but browser devtools show binary bodies, so turn
+the switch off when you want to read responses there.
 
 ---
 
