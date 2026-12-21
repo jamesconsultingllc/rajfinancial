@@ -41,6 +41,10 @@ public class AiAskMultimodalFunctionTests
     private const string Marker = "synthetic-attachment-marker";
     private const string AskCanceled = "AI_ASK_CANCELED";
     private const string ExceptionEventName = "exception";
+    private const int AskFailedEventId = 8244;
+    private const int RequestFailedEventId = 8224;
+    private const int ContentNegotiationEventId = 5501;
+    private const int BodyCapturedEventId = 5400;
 
     private static Counter<long> Requests => AiAskMultimodalTelemetry.Requests
         ?? throw new InvalidOperationException("Ask request counter was not published.");
@@ -97,40 +101,49 @@ public class AiAskMultimodalFunctionTests
     [InlineData(SerializationFactory.JsonContentType)]
     [InlineData(SerializationFactory.MemoryPackContentType)]
     [InlineData($"{MediaTypeNames.Multipart.FormData}; boundary={Marker}")]
-    public async Task Refusal_traces_exclude_raw_Accept_and_multipart_metadata(string? accept)
+    public async Task Refusal_traces_and_logs_exclude_raw_Accept_and_multipart_metadata(string? accept)
     {
         var serviceLog = new Mock<ILogger<AiMultimodalAskService>>(MockBehavior.Strict);
         var (function, request, context) = await CreateAskAsync(new Mock<IChatClientFactory>(MockBehavior.Strict).Object,
             serviceLogger: serviceLog.Object);
         if (accept is not null) request.Headers.Add(HeaderNames.Accept, accept);
-        var negotiation = new ContentNegotiationMiddleware(NullLogger<ContentNegotiationMiddleware>.Instance,
-            ProductionFactory());
-        var validation = new ValidationMiddleware(NullLogger<ValidationMiddleware>.Instance);
+        var negotiationLog = new CapturingLogger<ContentNegotiationMiddleware>();
+        var validationLog = new CapturingLogger<ValidationMiddleware>();
+        var exceptionLog = new CapturingLogger<ExceptionMiddleware>();
+        var negotiation = new ContentNegotiationMiddleware(negotiationLog, ProductionFactory());
+        var validation = new ValidationMiddleware(validationLog);
         using var listener = CaptureMiddlewareSpans();
         Activity? negotiationSpan = null;
 
-        var act = () => negotiation.Invoke(context, ctx =>
+        var (error, _) = await CaptureMiddlewareFailureAsync(() => negotiation.Invoke(context, ctx =>
         {
             negotiationSpan = Activity.Current;
             return validation.Invoke(ctx, inner => function.Ask(request, inner));
-        });
+        }), exceptionLog);
 
-        var refusal = (await act.Should().ThrowAsync<AiSafetyInvariantViolationException>()).Which;
-        refusal.ErrorCode.Should().Be(AiSafetyErrorCodes.AskAttachmentsDisabled);
+        error.Should().BeOfType<AiSafetyInvariantViolationException>().Which.ErrorCode
+            .Should().Be(AiSafetyErrorCodes.AskAttachmentsDisabled);
         negotiationSpan!.GetTagItem(MiddlewareTelemetry.RequestContentTypeTag).Should().Be(MediaTypeNames.Multipart.FormData);
         negotiationSpan.GetTagItem(MiddlewareTelemetry.ResponseContentTypeTag).Should().Be(SerializationFactory.JsonContentType);
         serviceLog.VerifyNoOtherCalls();
+        // The boundary, filename and multipart Accept value all carry the marker; only the media type may be logged.
+        var logged = negotiationLog.Entries.Concat(validationLog.Entries).ToList();
+        logged.Select(e => e.EventId).Should().BeEquivalentTo([ContentNegotiationEventId, BodyCapturedEventId]);
+        logged.Should().OnlyContain(e => e.Text.Contains(MediaTypeNames.Multipart.FormData) && !e.Text.Contains(Marker));
+        exceptionLog.Entries.Should().ContainSingle().Which.Text.Should()
+            .Contain(AiSafetyErrorCodes.AskAttachmentsDisabled).And.NotContain(Marker);
     }
 
     [Fact]
-    public async Task Unsupported_content_type_does_not_expose_metadata_to_tracing()
+    public async Task Unsupported_content_type_does_not_expose_metadata_to_tracing_or_logs()
     {
         var (function, request, context) = await CreateAskAsync(new Mock<IChatClientFactory>(MockBehavior.Strict).Object);
         request.Headers.Remove(HttpHeaderNames.ContentType);
         request.Headers.Add(HttpHeaderNames.ContentType, $"{MediaTypeNames.Application.Pdf}; name=\"{Marker}\"");
-        var negotiation = new ContentNegotiationMiddleware(NullLogger<ContentNegotiationMiddleware>.Instance,
-            ProductionFactory());
-        var validation = new ValidationMiddleware(NullLogger<ValidationMiddleware>.Instance);
+        var negotiationLog = new CapturingLogger<ContentNegotiationMiddleware>();
+        var validationLog = new CapturingLogger<ValidationMiddleware>();
+        var negotiation = new ContentNegotiationMiddleware(negotiationLog, ProductionFactory());
+        var validation = new ValidationMiddleware(validationLog);
         using var listener = CaptureMiddlewareSpans();
         Activity? span = null;
         await negotiation.Invoke(context, ctx =>
@@ -141,6 +154,10 @@ public class AiAskMultimodalFunctionTests
 
         span!.GetTagItem(MiddlewareTelemetry.RequestContentTypeTag).Should().NotBeNull()
             .And.BeOfType<string>().Which.Should().NotContain(Marker);
+        // Only non-multipart bodies reach validation with the raw header, so this is the case that proves 5400 reduces it.
+        var logged = negotiationLog.Entries.Concat(validationLog.Entries).ToList();
+        logged.Select(e => e.EventId).Should().BeEquivalentTo([ContentNegotiationEventId, BodyCapturedEventId]);
+        logged.Should().NotContain(e => e.Text.Contains(Marker) || e.Text.Contains(MediaTypeNames.Application.Pdf));
     }
 
     [Fact]
@@ -877,9 +894,109 @@ public class AiAskMultimodalFunctionTests
             t => t.Value != null && t.Value.ToString()!.Contains(Marker));
     }
 
-    private static async Task<(Exception Error, Activity? Span)> CaptureMiddlewareFailureAsync(Func<Task> invoke)
+    [Theory]
+    [InlineData(true, ActivitySamplingResult.None)]
+    [InlineData(false, ActivitySamplingResult.None)]
+    [InlineData(true, ActivitySamplingResult.PropagationData)]
+    [InlineData(false, ActivitySamplingResult.PropagationData)]
+    [InlineData(true, ActivitySamplingResult.AllDataAndRecorded)]
+    [InlineData(false, ActivitySamplingResult.AllDataAndRecorded)]
+    public async Task Service_failures_are_logged_once_regardless_of_Ask_span_sampling(
+        bool failResolution, ActivitySamplingResult sampling)
     {
-        var middleware = new ExceptionMiddleware(NullLogger<ExceptionMiddleware>.Instance, Mock.Of<ISerializationFactory>());
+        var asks = new List<Activity>();
+        using var listener = SampleAskSpans(sampling, asks);
+        var failure = new HttpRequestException(Marker);
+        var client = new Mock<IChatClient>();
+        client.Setup(c => c.GetResponseAsync(It.IsAny<IEnumerable<ChatMessage>>(), It.IsAny<ChatOptions>(),
+                It.IsAny<CancellationToken>())).ThrowsAsync(failure);
+        var factory = new Mock<IChatClientFactory>();
+        var resolution = factory.Setup(f => f.GetClient(AiCapabilityProfile.Vision));
+        if (failResolution) resolution.Throws(failure);
+        else resolution.Returns(client.Object);
+        var serviceLog = new CapturingLogger<AiMultimodalAskService>();
+        var functionLog = new CapturingLogger<AiAskMultimodalFunction>();
+        var (function, request, context) = await CreateAskAsync(factory.Object, allowAttachments: true,
+            serviceLogger: serviceLog, functionLogger: functionLog);
+
+        var (error, _) = await CaptureMiddlewareFailureAsync(() => function.Ask(request, context));
+
+        error.Should().BeOfType<InvalidOperationException>();
+        AssertAskSampling(asks, sampling);
+        AssertOneSanitizedFailureLog(serviceLog.Entries.Concat(functionLog.Entries), AskFailedEventId,
+            failResolution ? AiAskMultimodalTelemetry.ClientResolution : AiAskMultimodalTelemetry.ChatPipeline,
+            typeof(HttpRequestException));
+    }
+
+    // The service leaves answer-delivery failures to the function, so 8224 is their only log.
+    [Theory]
+    [InlineData(ActivitySamplingResult.None)]
+    [InlineData(ActivitySamplingResult.PropagationData)]
+    [InlineData(ActivitySamplingResult.AllDataAndRecorded)]
+    public async Task Answer_delivery_failures_are_logged_once_regardless_of_Ask_span_sampling(
+        ActivitySamplingResult sampling)
+    {
+        var asks = new List<Activity>();
+        using var listener = SampleAskSpans(sampling, asks);
+        var serviceLog = new CapturingLogger<AiMultimodalAskService>();
+        var functionLog = new CapturingLogger<AiAskMultimodalFunction>();
+        var (function, request, context) = await CreateAskAsync(AnsweringFactory(), allowAttachments: true,
+            serviceLogger: serviceLog, functionLogger: functionLog);
+        Mock.Get(request).Setup(r => r.CreateResponse()).Throws(new IOException(Marker));
+
+        var (error, _) = await CaptureMiddlewareFailureAsync(() => function.Ask(request, context));
+
+        error.Should().BeOfType<InvalidOperationException>();
+        AssertAskSampling(asks, sampling);
+        AssertOneSanitizedFailureLog(serviceLog.Entries.Concat(functionLog.Entries), RequestFailedEventId,
+            AiAskMultimodalTelemetry.AnswerResponse, typeof(IOException));
+    }
+
+    // This collection runs alone, so this listener alone decides whether the Ask span exists or is recorded.
+    private static ActivityListener SampleAskSpans(ActivitySamplingResult sampling, List<Activity> asks)
+    {
+        var listener = new ActivityListener
+        {
+            ShouldListenTo = source => source.Name == ObservabilityDomains.Ai,
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) => sampling,
+            ActivityStarted = activity =>
+            {
+                if (activity.OperationName == AiAskMultimodalTelemetry.SpanName) asks.Add(activity);
+            },
+        };
+        ActivitySource.AddActivityListener(listener);
+        return listener;
+    }
+
+    private static void AssertAskSampling(List<Activity> asks, ActivitySamplingResult sampling)
+    {
+        if (sampling == ActivitySamplingResult.None)
+        {
+            asks.Should().BeEmpty();
+            return;
+        }
+
+        var ask = asks.Should().ContainSingle().Which;
+        ask.IsAllDataRequested.Should().Be(sampling != ActivitySamplingResult.PropagationData);
+        ask.Recorded.Should().Be(sampling == ActivitySamplingResult.AllDataAndRecorded);
+    }
+
+    private static void AssertOneSanitizedFailureLog(IEnumerable<(LogLevel Level, int EventId, string Text)> written,
+        int eventId, string stage, Type errorType)
+    {
+        var entries = written.ToList();
+        entries.Should().NotContain(e => e.Text.Contains(Marker));
+        var logged = entries.Where(e => e.Level >= LogLevel.Warning).Should().ContainSingle().Which;
+        logged.Level.Should().Be(LogLevel.Error);
+        logged.EventId.Should().Be(eventId);
+        logged.Text.Should().Contain(stage).And.Contain(errorType.FullName);
+    }
+
+    private static async Task<(Exception Error, Activity? Span)> CaptureMiddlewareFailureAsync(Func<Task> invoke,
+        ILogger<ExceptionMiddleware>? logger = null)
+    {
+        var middleware = new ExceptionMiddleware(logger ?? NullLogger<ExceptionMiddleware>.Instance,
+            Mock.Of<ISerializationFactory>());
         // No HTTP feature on the outer context: classify the error without writing a second response.
         var outer = new TestFunctionContext { FunctionDefinitionValue = Mock.Of<FunctionDefinition>() };
         Activity? span = null;
@@ -963,5 +1080,25 @@ public class AiAskMultimodalFunctionTests
             service, new MultimodalRequestParser(options));
 
         return (function, request, context);
+    }
+
+    // Records the rendered message, structured values and any exception. Scopes are not captured: the API doesn't
+    // create or export any (IncludeScopes is unset).
+    private sealed class CapturingLogger<T> : ILogger<T>
+    {
+        internal List<(LogLevel Level, int EventId, string Text)> Entries { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+            var values = state is IEnumerable<KeyValuePair<string, object?>> pairs
+                ? string.Join(' ', pairs.Select(p => $"{p.Key}={p.Value}"))
+                : string.Empty;
+            Entries.Add((logLevel, eventId.Id, $"{formatter(state, exception)} {values} {exception}"));
+        }
     }
 }
