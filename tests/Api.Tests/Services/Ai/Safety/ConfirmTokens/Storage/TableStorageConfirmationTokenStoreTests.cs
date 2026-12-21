@@ -25,6 +25,12 @@ namespace RajFinancial.Api.Tests.Services.Ai.Safety.ConfirmTokens.Storage;
 /// </summary>
 public sealed class TableStorageConfirmationTokenStoreTests
 {
+    /// <summary>
+    /// Marks the async flow of the capture in progress. Tests run in parallel and activity
+    /// listeners are global, so a listener samples and keeps only the activities of its own flow.
+    /// </summary>
+    private static readonly AsyncLocal<object?> CurrentCapture = new();
+
     private const string PiiExceptionMessage = "Account=foo123;PartitionKey=user-AAA";
     private const string TableInitFailedReason = "table_init_failed";
 
@@ -111,12 +117,21 @@ public sealed class TableStorageConfirmationTokenStoreTests
 
     private static async Task<Activity?> CaptureIssueActivityAsync(Func<Task> action)
     {
+        var marker = new object();
+        CurrentCapture.Value = marker;
         Activity? captured = null;
         using var listener = new ActivityListener
         {
             ShouldListenTo = source => source.Name == ObservabilityDomains.Ai,
-            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
-            ActivityStopped = activity => captured = activity,
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) =>
+                ReferenceEquals(CurrentCapture.Value, marker)
+                    ? ActivitySamplingResult.AllDataAndRecorded
+                    : ActivitySamplingResult.None,
+            ActivityStopped = activity =>
+            {
+                if (ReferenceEquals(CurrentCapture.Value, marker))
+                    captured = activity;
+            },
         };
         ActivitySource.AddActivityListener(listener);
 

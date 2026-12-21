@@ -21,6 +21,12 @@ namespace RajFinancial.Api.Tests.Middleware.RateLimit;
 /// </summary>
 public sealed class RateLimitMiddlewareTierTests
 {
+    /// <summary>
+    /// Marks the async flow of the capture in progress. Tests run in parallel and activity
+    /// listeners are global, so a listener samples and keeps only the activities of its own flow.
+    /// </summary>
+    private static readonly AsyncLocal<object?> CurrentCapture = new();
+
     private static readonly RateLimitPolicy FreePolicy = new(
         RateLimitPolicyKind.AiToolCalling, 20, 200, RateLimitFailureMode.FailClosed);
 
@@ -153,14 +159,19 @@ public sealed class RateLimitMiddlewareTierTests
     private static async Task<string?> CaptureTierTagAsync(Func<Task> action)
     {
         using var parent = new Activity(nameof(CaptureTierTagAsync)).Start();
+        var marker = new object();
+        CurrentCapture.Value = marker;
         string? captured = null;
         using var listener = new ActivityListener
         {
             ShouldListenTo = src => src.Name == RateLimitTelemetry.SourceName,
-            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllData,
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) =>
+                ReferenceEquals(CurrentCapture.Value, marker) ? ActivitySamplingResult.AllData : ActivitySamplingResult.None,
             ActivityStopped = a =>
             {
-                if (a.OperationName != RateLimitTelemetry.ActivityCheck || !ReferenceEquals(a.Parent, parent)) return;
+                if (!ReferenceEquals(CurrentCapture.Value, marker)
+                    || a.OperationName != RateLimitTelemetry.ActivityCheck
+                    || !ReferenceEquals(a.Parent, parent)) return;
                 captured = a.GetTagItem(RateLimitTelemetry.SubscriptionTierTag) as string;
             },
         };

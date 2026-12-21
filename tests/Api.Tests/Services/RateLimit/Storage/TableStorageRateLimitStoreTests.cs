@@ -12,6 +12,12 @@ namespace RajFinancial.Api.Tests.Services.RateLimit.Storage;
 
 public sealed class TableStorageRateLimitStoreTests
 {
+    /// <summary>
+    /// Marks the async flow of the capture in progress. Tests run in parallel and activity
+    /// listeners are global, so a listener samples and keeps only the activities of its own flow.
+    /// </summary>
+    private static readonly AsyncLocal<object?> CurrentCapture = new();
+
     private const string PiiExceptionMessage = "Account=foo123;PartitionKey=user-AAA";
     private const string TableInitFailedReason = "table_init_failed";
 
@@ -55,14 +61,20 @@ public sealed class TableStorageRateLimitStoreTests
 
     private static async Task<Activity?> CaptureStoreActivityAsync(Func<Task<RateLimitDecision>> action)
     {
+        var marker = new object();
+        CurrentCapture.Value = marker;
         Activity? captured = null;
         using var listener = new ActivityListener
         {
             ShouldListenTo = source => source.Name == RateLimitTelemetry.SourceName,
-            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) =>
+                ReferenceEquals(CurrentCapture.Value, marker)
+                    ? ActivitySamplingResult.AllDataAndRecorded
+                    : ActivitySamplingResult.None,
             ActivityStopped = activity =>
             {
-                if (activity.OperationName == RateLimitTelemetry.ActivityStoreTryConsume)
+                if (ReferenceEquals(CurrentCapture.Value, marker)
+                    && activity.OperationName == RateLimitTelemetry.ActivityStoreTryConsume)
                     captured = activity;
             },
         };
