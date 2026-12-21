@@ -116,8 +116,12 @@ internal sealed partial class AiAskMultimodalTelemetry(ILogger<AiMultimodalAskSe
         }
         finally
         {
-            // A throwing stop listener can interrupt Activity's restoration of its parent.
-            if (Activity.Current == activity) Activity.Current = activity.Parent;
+            // A throwing stop listener can interrupt Activity's restoration of its parent. Restoring raises
+            // Activity.CurrentChanged, another observer that must not replace the decided outcome.
+            Observe(() =>
+            {
+                if (Activity.Current == activity) Activity.Current = activity.Parent;
+            });
         }
     }
 

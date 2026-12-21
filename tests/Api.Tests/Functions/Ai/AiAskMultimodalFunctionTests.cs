@@ -464,6 +464,71 @@ public class AiAskMultimodalFunctionTests
     }
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Failed_parent_restoration_observer_keeps_the_refusal_and_restores_the_parent(bool throughFunction)
+    {
+        var factory = new Mock<IChatClientFactory>(MockBehavior.Strict);
+        var (function, request, context) = await CreateAskAsync(factory.Object);
+        using var parent = new Activity(nameof(Failed_parent_restoration_observer_keeps_the_refusal_and_restores_the_parent)).Start();
+        Activity? currentAtMeasurement = null;
+        var faults = new List<long>();
+        using var meter = new MeterListener();
+        meter.SetMeasurementEventCallback<long>((instrument, value, _, _) =>
+        {
+            if (instrument == DiagnosticFailures) faults.Add(value);
+            else currentAtMeasurement = Activity.Current;
+        });
+        meter.EnableMeasurementEvents(Requests);
+        meter.EnableMeasurementEvents(DiagnosticFailures);
+        meter.Start();
+        meter.RecordObservableInstruments();
+        using var spans = CaptureAskSpans([], failStop: true);
+        // Throw once, only on the synchronous fallback restoration; a throwing handler during an
+        // execution-context switch would terminate the test process.
+        var armed = 1;
+        void FailRestoration(object? _, ActivityChangedEventArgs change)
+        {
+            if (change.Current == parent && change.Previous?.Parent == parent && Interlocked.Exchange(ref armed, 0) == 1)
+                throw new InvalidOperationException(Marker);
+        }
+
+        Activity.CurrentChanged += FailRestoration;
+        try
+        {
+            AiSafetyInvariantViolationException refusal;
+            if (throughFunction)
+            {
+                var act = () => function.Ask(request, context);
+                refusal = (await act.Should().ThrowAsync<AiSafetyInvariantViolationException>()).Which;
+                currentAtMeasurement.Should().BeSameAs(parent);
+            }
+            else
+            {
+                // No async boundary: the caller's context cannot mask a missing restoration.
+                var gate = new AiAskAttachmentGate(Options.Create(new AiAskMultimodalOptions()),
+                    NullLogger<AiAskAttachmentGate>.Instance);
+                var refuse = () => gate.EnsureAllowed(attachmentCount: 1);
+                refusal = refuse.Should().Throw<AiSafetyInvariantViolationException>().Which;
+                Activity.Current.Should().BeSameAs(parent);
+            }
+
+            refusal.ErrorCode.Should().Be(AiSafetyErrorCodes.AskAttachmentsDisabled);
+            refusal.ToString().Should().NotContain(Marker);
+        }
+        finally
+        {
+            Activity.CurrentChanged -= FailRestoration;
+        }
+
+        armed.Should().Be(0);
+        meter.RecordObservableInstruments();
+        faults.Should().HaveCount(2);
+        faults[1].Should().Be(faults[0] + 2);
+        factory.VerifyNoOtherCalls();
+    }
+
+    [Theory]
     [InlineData(true, NonIoObserver.Logger)]
     [InlineData(true, NonIoObserver.Span)]
     [InlineData(true, NonIoObserver.Metric)]
