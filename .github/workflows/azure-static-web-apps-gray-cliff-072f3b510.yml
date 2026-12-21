@@ -520,6 +520,7 @@ jobs:
           set -euo pipefail
           add=""
           remove=""
+          missing_url=false
           if [[ "$CLEANUP" == true ]]; then
             # swa-workflows closes the pull request preview whether or not the pull request merged; closing
             # finishes in the background, so remove its redirect URI explicitly. A merged branch's preview loses
@@ -530,12 +531,13 @@ jobs:
               exit 1
             fi
           elif [[ -z "$SITE_URL" ]]; then
+            # Still remove redirect URIs of previews that no longer exist; the job fails at the end if the deploy
+            # succeeded without a URL.
             if [[ "${SWA_RESULT:-}" != failure ]]; then
+              missing_url=true
               echo "::error::The deploy succeeded but reported no URL."
-              exit 1
             fi
-            echo "::warning::The deploy failed before uploading; only removing redirect URIs of previews that no" \
-              "longer exist."
+            echo "::warning::No preview URL; only removing redirect URIs of previews that no longer exist."
           else
             # Register only this Static Web App's preview hostnames.
             url="${SITE_URL%/}"
@@ -550,12 +552,13 @@ jobs:
           {
             echo "add=$add"
             echo "remove=$remove"
+            echo "missing-url=$missing_url"
           } >> "$GITHUB_OUTPUT"
           echo "Add: ${add:-none}. Remove: ${remove:-none}."
 
       # Use the planner from the same commit as this workflow. For a closed pull request, that merge commit may be
-      # gone; then try the base branch, and then the pull request branch, which a same-repository pull request
-      # already runs through its merge commit.
+      # gone; then use the base branch's copy. The pull request branch's copy is never used, because this job
+      # runs it with Entra credentials.
       - name: Check out the redirect URI planner
         continue-on-error: ${{ needs.plan.outputs.cleanup == 'true' }}
         uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
@@ -575,15 +578,6 @@ jobs:
           sparse-checkout: .github/scripts
           sparse-checkout-cone-mode: false
 
-      - name: Check out the redirect URI planner from the pull request branch
-        if: needs.plan.outputs.cleanup == 'true' && hashFiles('.github/scripts/preview-redirect-uris.cjs') == ''
-        continue-on-error: true
-        uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
-        with:
-          ref: ${{ github.event.pull_request.head.sha }}
-          persist-credentials: false
-          sparse-checkout: .github/scripts
-          sparse-checkout-cone-mode: false
 
       - name: Find the redirect URI planner
         env:
@@ -592,7 +586,8 @@ jobs:
           if [[ ! -f .github/scripts/preview-redirect-uris.cjs ]]; then
             echo "::error::The redirect URI planner couldn't be checked out."
             if [[ -n "$REMOVE_ENVIRONMENTS" ]]; then
-              echo "::error::Pull request preview $REMOVE_ENVIRONMENTS keeps its redirect URI until a preview deploy."
+              echo "::error::Pull request preview $REMOVE_ENVIRONMENTS keeps its redirect URI until the next preview" \
+                "deploy removes it."
             fi
             exit 1
           fi
@@ -691,6 +686,12 @@ jobs:
             sleep 10
           done
           echo "::error::The SPA redirect URIs still differ from the plan. Re-run this job."
+          exit 1
+
+      - name: Fail for a successful deploy without a URL
+        if: steps.targets.outputs.missing-url == 'true'
+        run: |
+          echo "::error::The deploy succeeded but reported no URL, so its preview's redirect URI wasn't added."
           exit 1
 
 # Post-deploy E2E tests (tests/e2e) were drafted, commented out, in this file before AB#1225. They stay disabled
