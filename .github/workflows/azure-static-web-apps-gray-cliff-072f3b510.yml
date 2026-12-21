@@ -65,19 +65,18 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # Must match the swa job's static-web-app-name and resource-group inputs.
-  STATIC_WEB_APP_NAME: rajfinancial
-  STATIC_WEB_APP_RESOURCE_GROUP: rajfinancial
+  # The swa job's inputs can't read the env context, so they reuse these values through YAML aliases.
+  STATIC_WEB_APP_NAME: &static-web-app-name rajfinancial
+  STATIC_WEB_APP_RESOURCE_GROUP: &static-web-app-resource-group rajfinancial
   # Preview origins are https://<prefix><environment name><suffix>/
   PREVIEW_HOST_PREFIX: gray-cliff-072f3b510-
   PREVIEW_HOST_SUFFIX: .centralus.azurestaticapps.net
-  # Function app resource IDs. Must match the swa job's production-backend-resource-id and
-  # preview-backend-resource-id inputs, which can't read the env context; clear both to stop linking a backend.
-  # Job outputs can't carry them: GitHub drops outputs that contain a secret's value, and the subscription ID is
-  # also the AZURE_SUBSCRIPTION_ID secret.
-  PRODUCTION_BACKEND_RESOURCE_ID: >-
+  # Function app resource IDs: the swa job links them and the backend-auth job checks them. Set one to '' to stop
+  # linking that backend. Job outputs can't carry them: GitHub drops outputs that contain a secret's value, and
+  # the subscription ID is also the AZURE_SUBSCRIPTION_ID secret.
+  PRODUCTION_BACKEND_RESOURCE_ID: &production-backend-resource-id >-
     /subscriptions/3f3156c6-94bc-4752-a9d7-0d43fe99c92a/resourceGroups/raj-financial-prod-rg/providers/Microsoft.Web/sites/func-rajfinancial-prod
-  PREVIEW_BACKEND_RESOURCE_ID: >-
+  PREVIEW_BACKEND_RESOURCE_ID: &preview-backend-resource-id >-
     /subscriptions/3f3156c6-94bc-4752-a9d7-0d43fe99c92a/resourceGroups/raj-financial-dev-rg/providers/Microsoft.Web/sites/func-rajfinancial-dev
 
 jobs:
@@ -445,18 +444,18 @@ jobs:
       api-location: ''
       # Must match the plan job's production test.
       production-branch: main
-      # Must match STATIC_WEB_APP_NAME and STATIC_WEB_APP_RESOURCE_GROUP; inputs can't read the env context.
-      static-web-app-name: rajfinancial
-      resource-group: rajfinancial
+      # Aliases of STATIC_WEB_APP_NAME and STATIC_WEB_APP_RESOURCE_GROUP.
+      static-web-app-name: *static-web-app-name
+      resource-group: *static-web-app-resource-group
       # The Standard plan allows 10 preview environments, and a branch preview is deleted only when its pull
       # request merges. When all are in use, delete the least recently updated preview instead of failing. The
       # entra-redirects job removes an evicted preview's redirect URI on its next run.
       preview-limit-policy: delete-oldest
       protected-environments: develop
-      # Must match PRODUCTION_BACKEND_RESOURCE_ID and PREVIEW_BACKEND_RESOURCE_ID, which the backend-auth job
+      # Aliases of PRODUCTION_BACKEND_RESOURCE_ID and PREVIEW_BACKEND_RESOURCE_ID, which the backend-auth job
       # checks. Linking is skipped when the backend is already linked.
-      production-backend-resource-id: /subscriptions/3f3156c6-94bc-4752-a9d7-0d43fe99c92a/resourceGroups/raj-financial-prod-rg/providers/Microsoft.Web/sites/func-rajfinancial-prod
-      preview-backend-resource-id: /subscriptions/3f3156c6-94bc-4752-a9d7-0d43fe99c92a/resourceGroups/raj-financial-dev-rg/providers/Microsoft.Web/sites/func-rajfinancial-dev
+      production-backend-resource-id: *production-backend-resource-id
+      preview-backend-resource-id: *preview-backend-resource-id
       backend-region: centralus
       # Not used:
       # - promote-settings: no develop setting should be copied to production.
