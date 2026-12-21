@@ -41,9 +41,6 @@ on:
 permissions:
   id-token: write
   contents: read
-  # dorny/paths-filter calls GET /repos/{owner}/{repo}/pulls/{pr}/files on PR
-  # events. After the public→private repo flip, the default GITHUB_TOKEN no
-  # longer grants pull-requests:read implicitly, so this must be declared.
   pull-requests: read
   # NOTE: 'issues: write' lives on the notify-failure job only (least
   # privilege) — every other job in this workflow has no business opening
@@ -68,8 +65,12 @@ env:
 
 jobs:
   build:
-    runs-on: [self-hosted, Linux, X64]
+    runs-on: ubuntu-latest
     name: Build and Test
+    # Override deployment permissions: paths-filter needs PR file access, not OIDC.
+    permissions:
+      contents: read
+      pull-requests: read
     outputs:
       migrations_changed: ${{ steps.changes.outputs.migrations }}
     steps:
