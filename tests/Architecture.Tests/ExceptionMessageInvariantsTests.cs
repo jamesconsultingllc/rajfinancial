@@ -12,20 +12,17 @@ namespace RajFinancial.Architecture.Tests;
 ///         client-facing text written by our own code. 401, 403 and 5xx responses use fixed
 ///         messages from <c>ClientErrorMessages</c> whatever the exception says.</item>
 ///   <item>A caught exception (framework, driver or inner exception) can carry type names,
-///         connection details or stack data. No catch clause under <c>src/Api/</c> may read its
-///         <c>Message</c>, <c>StackTrace</c>, <c>Data</c> or <c>Source</c>, call its
-///         <c>ToString()</c>, or turn it into text; pass the exception itself to a
-///         <c>[LoggerMessage]</c> method instead, and give the client a fixed message.</item>
-///   <item>In <c>ExceptionMiddleware</c> only, reads inside the arguments of its <c>Log*</c> calls
-///         are allowed.</item>
+///         connection details or stack data. No catch clause under <c>src/Api/</c> may read any
+///         of its members outside a short reviewed list (type, <c>HResult</c>, status and error
+///         codes), turn it into text, serialize it or store it; pass the exception itself to a
+///         <c>[LoggerMessage]</c> method instead, and give the client a fixed message. There are
+///         no per-file or per-call exemptions.</item>
 /// </list>
 /// <see cref="CaughtExceptionDetailScanner"/> documents what the syntax scan tracks and its
 /// blind spots.
 /// </summary>
 public class ExceptionMessageInvariantsTests
 {
-    private const string EXCEPTION_MIDDLEWARE_FILE = "Middleware/Exception/ExceptionMiddleware.cs";
-
     /// <summary>
     /// A floor well below the API's catch-clause count, so a broken file walk or an empty source
     /// tree fails the test instead of passing it vacuously.
@@ -39,8 +36,7 @@ public class ExceptionMessageInvariantsTests
         var scans = EnumerateApiCsFiles(Path.Combine(repoRoot, "src", "Api"))
             .Select(file => CaughtExceptionDetailScanner.Scan(
                 File.ReadAllText(file),
-                Normalize(Path.GetRelativePath(repoRoot, file)),
-                allowLoggingCalls: Normalize(file).EndsWith(EXCEPTION_MIDDLEWARE_FILE, StringComparison.Ordinal)))
+                Normalize(Path.GetRelativePath(repoRoot, file))))
             .ToList();
 
         scans.Sum(scan => scan.CatchClauses).Should().BeGreaterThan(MINIMUM_CATCH_CLAUSES,
