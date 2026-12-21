@@ -1443,7 +1443,7 @@ describe("email helper", () => {
     });
   });
 
-  it("returns the code without a pending deadline when sign-out answers", async () => {
+  it("returns the code when sign-out answers or is refused, without closing the connection later", async () => {
     const scripts: ImapScript[] = [{ deliverOnPoll: 1 }, { deliverOnPoll: 1, logoutRefused: true }];
     for (const script of scripts) {
       await withMockedTimeouts(async (unhandled) => {
@@ -1452,9 +1452,32 @@ describe("email helper", () => {
         // A server that refuses LOGOUT resolves it as false and closes; the code still counts.
         assert.equal(await emailHelper.getVerificationCodeFromEmail(MARKERS.recipient, 30), MARKERS.code);
         mock.timers.tick(60_000);
-        assert.equal(lastImapClient?.closeCalls, 0, "the deadline fired after sign-out finished");
+        assert.equal(lastImapClient?.closeCalls, 0, "the connection was closed after sign-out finished");
         assert.deepEqual(unhandled, []);
         assertSafeText(output(), "sign-out answered output");
+        mock.restoreAll();
+      });
+    }
+  });
+
+  it("leaves no pending deadline after a best-effort sign-out that answers", async () => {
+    const cases: Array<[string, ImapScript, number, string]> = [
+      ["missing email", { deliverOnPoll: Number.MAX_SAFE_INTEGER }, 0, "Verification email not received within 0 seconds."],
+      ["fetch failure", { deliverOnPoll: 1, fetchError: rawError() }, 30, "Verification email retrieval (polling) failed (Error)"],
+    ];
+    for (const [name, script, timeoutSeconds, expected] of cases) {
+      await withMockedTimeouts(async (unhandled) => {
+        imapScript = script;
+        const output = captureConsole();
+        await assert.rejects(emailHelper.getVerificationCodeFromEmail(MARKERS.recipient, timeoutSeconds), (error: unknown) => {
+          assert.equal((error as Error).message, expected, name);
+          return assertSafeError(error, `${name}: best-effort sign-out answered`);
+        });
+        assert.equal(lastImapClient?.logoutCalls, 1, `${name}: sign-out was not attempted`);
+        mock.timers.tick(60_000);
+        assert.equal(lastImapClient?.closeCalls, 0, `${name}: the deadline fired after sign-out finished`);
+        assert.deepEqual(unhandled, [], name);
+        assertSafeText(output(), `${name}: best-effort sign-out answered output`);
         mock.restoreAll();
       });
     }

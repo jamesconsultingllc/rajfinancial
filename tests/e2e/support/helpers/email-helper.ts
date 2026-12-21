@@ -192,11 +192,11 @@ async function pollForVerificationCode(
         throw error;
       }
     } else {
-      // Failing or out of time: sign out on a best-effort basis, else just
-      // close. On a dropped connection LOGOUT fails too, and must not hide
-      // the failure, or the missing email, being reported.
+      // Failing or out of time: sign out on a best-effort basis. On a dropped
+      // connection LOGOUT fails too, and must not hide the failure, or the
+      // missing email, being reported.
       connection.cleaningUp = true;
-      await logoutWithinDeadline(client).catch(() => client.close());
+      await signOutBestEffort(client);
     }
     if (failure === undefined || reportsLostConnection(failure.error)) {
       failOnConnectionError();
@@ -209,25 +209,26 @@ async function pollForVerificationCode(
 }
 
 /**
- * Signs out, or closes the connection and rejects with a TimeoutError when the
- * server has not answered within {@link SIGN_OUT_DEADLINE_MS}. A LOGOUT that
- * fails after the deadline is already handled by the race, so it is never an
- * unhandled rejection.
+ * Best-effort sign-out after a failure. Closes the connection when LOGOUT
+ * fails, or when the server has not answered within
+ * {@link SIGN_OUT_DEADLINE_MS}. Never rejects, so it cannot replace the
+ * failure being reported, and a LOGOUT that fails after the deadline is still
+ * handled.
  */
-async function logoutWithinDeadline(client: ImapFlow): Promise<void> {
+async function signOutBestEffort(client: ImapFlow): Promise<void> {
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const deadline = new Promise<never>((_, reject) => {
+  const deadline = new Promise<void>((resolve) => {
     timer = setTimeout(() => {
-      // Reject first, so the race settles on the timeout rather than on the
-      // LOGOUT failure that closing the connection causes.
-      const timeout = new Error("Sign-out did not finish in time");
-      timeout.name = "TimeoutError";
-      reject(timeout);
       client.close();
+      resolve();
     }, SIGN_OUT_DEADLINE_MS);
   });
+  const signOut = client.logout().then(
+    () => undefined,
+    () => client.close()
+  );
   try {
-    await Promise.race([client.logout(), deadline]);
+    await Promise.race([signOut, deadline]);
   } finally {
     clearTimeout(timer);
   }
