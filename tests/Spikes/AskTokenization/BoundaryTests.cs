@@ -90,10 +90,11 @@ public sealed class BoundaryTests
             .SelectMany(AccountVariants.Generate).Concat(NameVariants.Generate(Boundary.Name))
             .Concat(AddressVariants.Generate(Boundary.Address)).Select(v => v.Text)
             .Concat(["8765", "Zoë", "Business", "raw-only", "metadata-only"]).ToArray();
+        var emissions = request.Emissions;
         foreach (var body in provider.Bodies)
         {
             var values = Decoded(JsonSerializer.Deserialize<JsonElement>(body)).ToArray();
-            values.Should().Contain(v => request.Emissions.Contains(v) && v.Contains("BUSINESS", StringComparison.Ordinal));
+            values.Should().Contain(v => emissions.Contains(v) && v.Contains("BUSINESS", StringComparison.Ordinal));
             foreach (var value in values)
             {
                 var residual = request.Emissions.Aggregate(value, (s, token) => s.Replace(token, " ", StringComparison.Ordinal));
@@ -153,8 +154,8 @@ public sealed class BoundaryTests
         using var provider = new OfflineProvider();
         using var request = new Boundary(provider.Client);
         const string document = """{"city":"\u004e\u0065\u0077\u0020\u0059\u006f\u0072\u006b"}""";
-        var send = () => request.GetResponseAsync(
-            [new(ChatRole.System, document), new(ChatRole.User, "I live in New York")], request.Options);
+        var send = request.Awaiting(r => r.GetResponseAsync(
+            [new(ChatRole.System, document), new(ChatRole.User, "I live in New York")], r.Options));
 
         await send.Should().ThrowAsync<RefusalException>();
         provider.Bodies.Should().BeEmpty();
@@ -167,7 +168,7 @@ public sealed class BoundaryTests
         using var request = new Boundary(provider.Client);
         var first = await request.GetResponseAsync([new(ChatRole.User, "I live in New York")], request.Options);
         var tool = ToolResult(memo: """{"city":"New\u0020York"}""");
-        var send = () => request.GetResponseAsync([first.Messages.Single(), tool], request.Options);
+        var send = request.Awaiting(r => r.GetResponseAsync([first.Messages.Single(), tool], r.Options));
 
         await send.Should().ThrowAsync<RefusalException>();
         provider.Bodies.Should().ContainSingle();
@@ -179,7 +180,7 @@ public sealed class BoundaryTests
         using var provider = new OfflineProvider();
         using var request = new Boundary(provider.Client);
         request.Context = new("87651881", 10, new DateOnly(2025, 1, 1), "Juniper Reserve");
-        var send = () => request.GetResponseAsync([new(ChatRole.User, "I live in New York")], request.Options);
+        var send = request.Awaiting(r => r.GetResponseAsync([new(ChatRole.User, "I live in New York")], r.Options));
 
         await send.Should().ThrowAsync<RefusalException>();
         provider.Bodies.Should().BeEmpty();
@@ -193,7 +194,7 @@ public sealed class BoundaryTests
         using var provider = new OfflineProvider();
         using var request = new Boundary(provider.Client);
         var first = await request.GetResponseAsync([new(ChatRole.User, "I live in New York")], request.Options);
-        var send = () => request.GetResponseAsync([first.Messages.Single(), ToolResult(label)], request.Options);
+        var send = request.Awaiting(r => r.GetResponseAsync([first.Messages.Single(), ToolResult(label)], r.Options));
 
         await send.Should().ThrowAsync<RefusalException>();
         provider.Bodies.Should().ContainSingle();
@@ -205,8 +206,9 @@ public sealed class BoundaryTests
         using var provider = new OfflineProvider();
         using var request = new Boundary(provider.Client);
         using var loop = new ChatClientBuilder(request).UseFunctionInvocation().Build();
-        var send = () => loop.GetResponseAsync(
-            [new ChatMessage(ChatRole.System, "Report year 5432"), new ChatMessage(ChatRole.User, "I live in New York")], request.Options);
+        var options = request.Options;
+        var send = loop.Awaiting(l => l.GetResponseAsync(
+            [new ChatMessage(ChatRole.System, "Report year 5432"), new ChatMessage(ChatRole.User, "I live in New York")], options));
 
         await send.Should().ThrowAsync<RefusalException>();
         request.ToolCity.Should().Be("New York");
@@ -227,7 +229,8 @@ public sealed class BoundaryTests
         };
         using var request = new Boundary(provider.Client);
         using var loop = new ChatClientBuilder(request).UseFunctionInvocation().Build();
-        var send = () => loop.GetResponseAsync([new ChatMessage(ChatRole.User, "I live in New York")], request.Options);
+        var options = request.Options;
+        var send = loop.Awaiting(l => l.GetResponseAsync([new ChatMessage(ChatRole.User, "I live in New York")], options));
 
         await send.Should().ThrowAsync<RefusalException>();
         request.ToolCity.Should().BeNull();
@@ -241,7 +244,7 @@ public sealed class BoundaryTests
         using var request = new Boundary(provider.Client);
         var scope = new Scope("caller", "household", "entity");
         var history = request.History(scope, new(scope, "Check", "Done", new(["Dove Lane"], [])), true);
-        var send = () => request.GetResponseAsync([..history, new(ChatRole.User, "dove\tlane")]);
+        var send = request.Awaiting(r => r.GetResponseAsync([..history, new(ChatRole.User, "dove\tlane")]));
 
         await send.Should().ThrowAsync<RefusalException>();
         provider.Bodies.Should().BeEmpty();
@@ -255,7 +258,7 @@ public sealed class BoundaryTests
         var scope = new Scope("caller", "household", "entity");
         var history = request.History(scope, new(scope, "Check", "98765432", new([], ["98765432"])), true);
         history.Should().HaveCount(2);
-        var send = () => request.GetResponseAsync([..history, new(ChatRole.User, "Year 5432")]);
+        var send = request.Awaiting(r => r.GetResponseAsync([..history, new(ChatRole.User, "Year 5432")]));
 
         await send.Should().ThrowAsync<RefusalException>();
         provider.Bodies.Should().BeEmpty();
@@ -291,7 +294,8 @@ public sealed class BoundaryTests
         using var foreignProvider = new OfflineProvider { Arguments = _ => JsonSerializer.Serialize(LookupContract.Arguments(token)) };
         using var foreign = new Boundary(foreignProvider.Client);
         using var loop = new ChatClientBuilder(foreign).UseFunctionInvocation().Build();
-        var send = () => loop.GetResponseAsync([new ChatMessage(ChatRole.User, "I live in New York")], foreign.Options);
+        var foreignOptions = foreign.Options;
+        var send = loop.Awaiting(l => l.GetResponseAsync([new ChatMessage(ChatRole.User, "I live in New York")], foreignOptions));
         await send.Should().ThrowAsync<RefusalException>();
         foreign.ToolCity.Should().BeNull();
     }
@@ -304,12 +308,12 @@ public sealed class BoundaryTests
         var response = await request.GetResponseAsync([new(ChatRole.User, "I live in New York")], request.Options);
         var call = response.Messages.Single();
         var result = ToolResult();
-        var duplicate = () => request.GetResponseAsync([call, call, result], request.Options);
-        var reversed = () => request.GetResponseAsync([result, call], request.Options);
+        var duplicate = request.Awaiting(r => r.GetResponseAsync([call, call, result], r.Options));
+        var reversed = request.Awaiting(r => r.GetResponseAsync([result, call], r.Options));
 
         await duplicate.Should().ThrowAsync<RefusalException>();
         await reversed.Should().ThrowAsync<RefusalException>();
-        var invalid = () => request.RestoreJson("""{"answer":"Check","question":"Check","citations":[null]}""");
+        var invalid = request.Invoking(r => r.RestoreJson("""{"answer":"Check","question":"Check","citations":[null]}"""));
         invalid.Should().Throw<RefusalException>();
         provider.Bodies.Should().ContainSingle();
     }
@@ -323,9 +327,9 @@ public sealed class BoundaryTests
         using var provider = new OfflineProvider();
         using var request = new Boundary(provider.Client);
         await request.GetResponseAsync([new(ChatRole.User, "I live in New York")], request.Options);
-        var replay = () => request.GetResponseAsync([new(ChatRole.Assistant,
+        var replay = request.Awaiting(r => r.GetResponseAsync([new(ChatRole.Assistant,
             [new TextContent(text), new FunctionCallContent(id, LookupContract.Name, LookupContract.Arguments(city))]),
-            ToolResult()], request.Options);
+            ToolResult()], r.Options));
 
         await replay.Should().ThrowAsync<RefusalException>();
         provider.Bodies.Should().ContainSingle();
@@ -342,7 +346,7 @@ public sealed class BoundaryTests
             .Concat(AddressVariants.Generate(Boundary.Address)).Select(v => v.Text);
         foreach (var variant in variants.Concat(["Business", "Zoe\u0308", "８７６５１８８１"]))
         {
-            var send = () => request.GetResponseAsync([new(ChatRole.System, variant)]);
+            var send = request.Awaiting(r => r.GetResponseAsync([new(ChatRole.System, variant)]));
             await send.Should().ThrowAsync<RefusalException>();
         }
         provider.Bodies.Should().BeEmpty();
@@ -357,7 +361,7 @@ public sealed class BoundaryTests
         var names = new[] { "Mark", "Al", "Ann", "Marlow" };
         names.Select(name => texts.Count(text => Boundary.ContainsProtected(text, [name])))
             .Should().Equal(1, 2, 1, 0);
-        var send = () => request.GetResponseAsync([new(ChatRole.System, "New York")]);
+        var send = request.Awaiting(r => r.GetResponseAsync([new(ChatRole.System, "New York")]));
         await send.Should().ThrowAsync<RefusalException>();
         provider.Bodies.Should().BeEmpty();
     }
@@ -379,7 +383,7 @@ public sealed class BoundaryTests
     {
         using var provider = new OfflineProvider();
         using var request = new Boundary(provider.Client);
-        var send = () => request.GetResponseAsync([new(ChatRole.User, text)]);
+        var send = request.Awaiting(r => r.GetResponseAsync([new(ChatRole.User, text)]));
 
         await send.Should().ThrowAsync<RefusalException>();
         provider.Bodies.Should().BeEmpty();
@@ -397,17 +401,17 @@ public sealed class BoundaryTests
             new() { RawRepresentationFactory = _ => new object() }
         })
         {
-            await FluentActions.Awaiting(() => request.GetResponseAsync(messages, options))
+            await request.Awaiting(r => r.GetResponseAsync(messages, options))
                 .Should().ThrowAsync<RefusalException>();
         }
-        var binary = () => request.GetResponseAsync([new(ChatRole.User, [new DataContent(new byte[1], "image/png")])]);
+        var binary = request.Awaiting(r => r.GetResponseAsync([new(ChatRole.User, [new DataContent(new byte[1], "image/png")])]));
         await binary.Should().ThrowAsync<RefusalException>();
-        var replay = () => request.GetResponseAsync([new(ChatRole.Assistant, [new FunctionCallContent("other", LookupContract.Name)])]);
+        var replay = request.Awaiting(r => r.GetResponseAsync([new(ChatRole.Assistant, [new FunctionCallContent("other", LookupContract.Name)])]));
         await replay.Should().ThrowAsync<RefusalException>();
-        var stream = async () => await request.GetStreamingResponseAsync(messages).FirstAsync();
+        var stream = request.Awaiting(r => r.GetStreamingResponseAsync(messages).FirstAsync().AsTask());
         await stream.Should().ThrowAsync<RefusalException>();
         using var unbound = new Boundary(provider.Client, jsonContract: false);
-        var missing = () => unbound.GetResponseAsync(messages);
+        var missing = unbound.Awaiting(u => u.GetResponseAsync(messages));
         await missing.Should().ThrowAsync<RefusalException>();
         provider.Bodies.Should().BeEmpty();
     }
@@ -424,7 +428,7 @@ public sealed class BoundaryTests
         using var provider = new OfflineProvider();
         using var request = new Boundary(provider.Client);
         request.Context = new("87651881", amount, new DateOnly(year, 4, 11), "Business", memo);
-        var send = () => request.GetResponseAsync([new(ChatRole.User, "Check")]);
+        var send = request.Awaiting(r => r.GetResponseAsync([new(ChatRole.User, "Check")]));
 
         await send.Should().ThrowAsync<RefusalException>();
         provider.Bodies.Should().BeEmpty();

@@ -283,7 +283,7 @@ internal sealed class Boundary : DelegatingChatClient
         var payload = CitationResponseParser.StripCodeFence(text);
         if (!CitationResponseParser.ParseAndValidateShape(payload, out var parsed).IsValid || parsed is null)
             return text;
-        if (parsed.Citations.Any(c => c is null || c.SourceLabel is null || c.SourceId is null))
+        if (parsed.Citations.Any(c => Missing(c) || Missing(c.SourceLabel) || Missing(c.SourceId)))
             throw new RefusalException();
         string Restore(string value) => engine.RehydrateText(session, value, allowed).Text;
         return JsonSerializer.Serialize(parsed with
@@ -297,6 +297,9 @@ internal sealed class Boundary : DelegatingChatClient
             }).ToArray()
         }, JsonSerializerOptions.Web);
     }
+
+    // System.Text.Json does not enforce nullable annotations, so deserialized members can still be null.
+    private static bool Missing(object? value) => value is null;
 
     public override IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
         IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default) =>

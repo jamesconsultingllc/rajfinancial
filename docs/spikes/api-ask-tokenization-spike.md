@@ -25,7 +25,10 @@ On a machine with the locked packages already in the NuGet cache, including the 
 ```powershell
 dotnet restore tests\Spikes\AskTokenization --locked-mode --source .\tests\Spikes\AskTokenization
 dotnet test tests\Spikes\AskTokenization --no-restore
+jb inspectcode tests\Spikes\AskTokenization\AskTokenization.csproj --no-build --include="**/Boundary.cs;**/BoundaryTests.cs;**/OfflineProvider.cs" --output=inspectcode.sarif
 ```
+
+Inspect after the locked build, as above. Hosted Code Inspection covers only `src/RajFinancial.sln`, so it cannot see this project. Without the locked packages, a `--no-build` run can exit 0 while reporting unresolved package types, so neither its exit status nor its results can clear the spike.
 
 No packages are redistributed. A cache miss should stop the experiment; do not add a public or insecure fallback. This build is **not** the design's engine revision `9f25c689`. Repeat against the approved locked build before relying on any matcher behavior. The project links the repository's citation parser, validator and DTO, not the Functions host.
 
