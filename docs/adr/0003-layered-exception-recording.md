@@ -44,6 +44,16 @@ The recording is intentionally duplicated — service, function, authorization m
 
 Direct calls to `activity.SetStatus(...)`, `activity.RecordException(...)`, or `activity.AddException(...)` outside this helper are **not allowed** in call sites. All recording is routed through `RecordExceptionOutcome` so the classification rule lives in one place.
 
+## Amendment — 2026-12-21: only a cancelled invocation is left off the span (AB#1234)
+
+The rule above treated every `OperationCanceledException` as cooperative cancellation. Since AB#1234, `ExceptionMiddleware` rethrows an `OperationCanceledException` only when the invocation's own token (`FunctionContext.CancellationToken`) is cancelled. Any other one, such as an `HttpClient` timeout or a cancelled internal token, is answered with a generic 500. A 500 recorded as a silent success on the Functions Invoke span would hide real server failures from error-rate telemetry.
+
+So `RecordExceptionOutcome` now has an overload that takes `invocationCancelled`:
+
+- `ExceptionMiddleware` passes `context.CancellationToken.IsCancellationRequested`. On the outer Invoke span, an `OperationCanceledException` is skipped only when the invocation was cancelled. Otherwise it is recorded and sets the status to `Error`, like any other 5xx.
+- Layers that do not hold the invocation's token (service, function and authorization spans) keep the one-argument overload. It still treats every `OperationCanceledException` as a cancellation, because those layers cannot tell the two apart. Their spans can therefore still show a timeout as unrecorded; the Invoke span and the 500 response are authoritative.
+- When the invocation is cancelled, `ExceptionMiddleware` tags its own `Middleware.Exception` span `middleware.outcome=cancelled` and logs at Debug. It records no exception metric for it.
+
 ## Alternatives considered
 
 ### A. Record once, in `ExceptionMiddleware` only

@@ -1,20 +1,17 @@
 using System.Globalization;
 using System.Net;
-using System.Text;
 using System.Text.Json;
 using FluentAssertions;
 using Microsoft.Azure.Functions.Worker;
 using Microsoft.Azure.Functions.Worker.Http;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Moq;
-using RajFinancial.Api.Configuration;
 using RajFinancial.Api.Middleware;
 using RajFinancial.Api.Middleware.Content;
 using RajFinancial.Api.Middleware.Exception;
 using RajFinancial.Api.Services.RateLimit;
+using static RajFinancial.Api.Tests.Middleware.ExceptionMiddlewareTestHost;
 
 namespace RajFinancial.Api.Tests.Middleware;
 
@@ -29,70 +26,12 @@ public class ExceptionMiddlewareResponseTests
 {
     private const string ERROR_CODE = "ASSET_NOT_FOUND";
     private const string ERROR_MESSAGE = "Asset not found.";
-    private const string FUNCTION_NAME = "GetAssetById";
-    private const string TRACE_PARENT = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01";
     private const int RETRY_AFTER_SECONDS = 30;
-
-    /// <summary>A fake secret planted in exception messages; it must never reach a response body.</summary>
-    private const string FAKE_SECRET = "FAKE-SECRET-7f3a9c";
 
     private const string CODE_PROPERTY = "code";
     private const string MESSAGE_PROPERTY = "message";
     private const string DETAILS_PROPERTY = "details";
     private const string TRACE_ID_PROPERTY = "traceId";
-
-    private const int UNHANDLED_EXCEPTION_EVENT_ID = 5008;
-
-    private static SerializationFactory CreateMemoryPackNegotiatingFactory()
-    {
-        var configuration = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?>
-            {
-                { ConfigurationKeys.AzureFunctionsEnvironment, Environments.Development },
-                { ConfigurationKeys.SerializationPreferMemoryPackInDevelopment, "true" }
-            })
-            .Build();
-
-        return new SerializationFactory(configuration, new Mock<ILogger<SerializationFactory>>().Object);
-    }
-
-    /// <summary>
-    /// A logger mock with every level enabled, so the source-generated log methods reach
-    /// <see cref="ILogger.Log{TState}"/> and can be verified.
-    /// </summary>
-    private static Mock<ILogger<ExceptionMiddleware>> CreateEnabledLogger()
-    {
-        var logger = new Mock<ILogger<ExceptionMiddleware>>();
-        logger.Setup(l => l.IsEnabled(It.IsAny<LogLevel>())).Returns(true);
-        return logger;
-    }
-
-    /// <summary>
-    /// Builds a context as <see cref="ContentNegotiationMiddleware"/> would leave it for a request
-    /// that negotiated MemoryPack. With <paramref name="isHttp"/> false the context has no HTTP
-    /// request, as for a queue or timer trigger.
-    /// </summary>
-    private static (TestFunctionContext Context, Mock<HttpRequestData>? Request, Func<object?> InvocationResult)
-        CreateContext(SerializationFactory factory, bool isHttp = true)
-    {
-        var negotiated = factory.GetPreferredContentType(SerializationFactory.MemoryPackContentType);
-        negotiated.Should().Be(SerializationFactory.MemoryPackContentType, "the request negotiated MemoryPack");
-
-        var functionDefinition = new Mock<FunctionDefinition>();
-        functionDefinition.SetupGet(d => d.Name).Returns(FUNCTION_NAME);
-        var traceContext = new Mock<TraceContext>();
-        traceContext.SetupGet(t => t.TraceParent).Returns(TRACE_PARENT);
-
-        var context = new TestFunctionContext
-        {
-            FunctionDefinitionValue = functionDefinition.Object,
-            TraceContextValue = traceContext.Object
-        }.WithResponseContentType(negotiated);
-        var request = isHttp ? context.CreateMockHttpRequest() : null;
-        var invocationResult = context.RecordInvocationResult();
-
-        return (context, request, invocationResult);
-    }
 
     /// <summary>
     /// Invokes the middleware with a request that negotiated MemoryPack, and returns the response
@@ -112,21 +51,8 @@ public class ExceptionMiddlewareResponseTests
             "the middleware publishes the error response as the invocation result").Subject;
     }
 
-    private static async Task<JsonDocument> ReadJsonBodyAsync(HttpResponseData response)
-    {
-        response.Body.Position = 0;
-        return await JsonDocument.ParseAsync(response.Body);
-    }
-
-    private static string ReadBodyText(HttpResponseData response)
-    {
-        response.Body.Position = 0;
-        using var reader = new StreamReader(response.Body, Encoding.UTF8, leaveOpen: true);
-        return reader.ReadToEnd();
-    }
-
     /// <summary>Throws from a named frame, so a test can check the stack trace survived a rethrow.</summary>
-    private static Task ThrowFromNonHttpHandler(System.Exception ex) => throw ex;
+    private static Task ThrowFromHandler(System.Exception ex) => throw ex;
 
     [Fact]
     public async Task Invoke_WhenNextThrowsWithMemoryPackNegotiated_PublishesJsonError()
@@ -198,17 +124,38 @@ public class ExceptionMiddlewareResponseTests
         string? FixedMessage,
         bool HasDetails = false);
 
+    private const string DETAILS_FIELD = "name";
+    private const string DETAILS_MESSAGE = "Name is required";
+
+
     private static readonly Dictionary<string, MappingCase> MappingCases = new()
     {
         ["NotFound"] = new(
             () => new NotFoundException(ERROR_CODE, ERROR_MESSAGE),
             HttpStatusCode.NotFound, ERROR_CODE, FixedMessage: null),
         ["Validation"] = new(
-            () => new ValidationException("Name is required", new Dictionary<string, object>
+            () => new ValidationException(DETAILS_MESSAGE, new Dictionary<string, object>
             {
-                ["name"] = new List<string> { "Name is required" }
+                [DETAILS_FIELD] = new List<string> { DETAILS_MESSAGE }
             }),
             HttpStatusCode.BadRequest, MiddlewareErrorCodes.ValidationFailed, FixedMessage: null, HasDetails: true),
+        // An inner exception (framework, driver) may carry anything; it must never reach the body.
+        ["ValidationWithSecretInner"] = new(
+            () => new ValidationException(
+                DETAILS_MESSAGE,
+                new Dictionary<string, object> { [DETAILS_FIELD] = new List<string> { DETAILS_MESSAGE } },
+                new JsonException($"'{FAKE_SECRET}' is invalid after a value. Path: $.name")),
+            HttpStatusCode.BadRequest, MiddlewareErrorCodes.ValidationFailed, FixedMessage: null, HasDetails: true),
+        ["UnauthorizedWithSecretInner"] = new(
+            () => new UnauthorizedException(
+                "Token validation failed",
+                new InvalidOperationException($"IDX10223: lifetime validation failed; token {FAKE_SECRET}")),
+            HttpStatusCode.Unauthorized, MiddlewareErrorCodes.AuthRequired, ClientErrorMessages.AuthRequired),
+        ["ForbiddenWithSecretInner"] = new(
+            () => new ForbiddenException(
+                "Role check failed",
+                new InvalidOperationException($"Role store query failed: Password={FAKE_SECRET}")),
+            HttpStatusCode.Forbidden, MiddlewareErrorCodes.AuthForbidden, ClientErrorMessages.AuthForbidden),
         ["Unauthorized"] = new(
             () => new UnauthorizedException($"User ID not found ({FAKE_SECRET})"),
             HttpStatusCode.Unauthorized, MiddlewareErrorCodes.AuthRequired, ClientErrorMessages.AuthRequired),
@@ -263,6 +210,12 @@ public class ExceptionMiddlewareResponseTests
         root.GetProperty(CODE_PROPERTY).GetString().Should().Be(mapping.Code);
         root.GetProperty(MESSAGE_PROPERTY).GetString().Should().Be(mapping.FixedMessage ?? thrown.Message);
         root.GetProperty(TRACE_ID_PROPERTY).GetString().Should().Be(TRACE_PARENT);
+        if (mapping.HasDetails)
+        {
+            root.GetProperty(DETAILS_PROPERTY).GetProperty(DETAILS_FIELD).EnumerateArray()
+                .Select(e => e.GetString()).Should().Equal(DETAILS_MESSAGE);
+        }
+
         ReadBodyText(response).Should().NotContain(FAKE_SECRET);
     }
 
@@ -302,12 +255,12 @@ public class ExceptionMiddlewareResponseTests
         var thrown = MappingCases[caseName].Create();
         var middleware = new ExceptionMiddleware(CreateEnabledLogger().Object, factory);
 
-        var act = () => middleware.Invoke(context, _ => ThrowFromNonHttpHandler(thrown));
+        var act = () => middleware.Invoke(context, _ => ThrowFromHandler(thrown));
 
         var assertion = await act.Should().ThrowAsync<System.Exception>(
             "the host must see the failure so it can retry or poison the message");
         assertion.Which.Should().BeSameAs(thrown);
-        assertion.Which.StackTrace.Should().Contain(nameof(ThrowFromNonHttpHandler),
+        assertion.Which.StackTrace.Should().Contain(nameof(ThrowFromHandler),
             "the original stack trace must survive the rethrow");
         invocationResult().Should().BeNull("there is no HTTP response to publish");
     }
@@ -324,13 +277,7 @@ public class ExceptionMiddlewareResponseTests
         var act = () => middleware.Invoke(context, _ => throw thrown);
 
         await act.Should().ThrowAsync<InvalidOperationException>();
-        logger.Verify(l => l.Log(
-                LogLevel.Error,
-                It.Is<EventId>(e => e.Id == UNHANDLED_EXCEPTION_EVENT_ID),
-                It.IsAny<It.IsAnyType>(),
-                thrown,
-                It.IsAny<Func<It.IsAnyType, System.Exception?, string>>()),
-            Times.Once);
+        logger.VerifyLogged(LogLevel.Error, UNHANDLED_EXCEPTION_EVENT_ID, thrown);
     }
 
     // =========================================================================
@@ -381,13 +328,63 @@ public class ExceptionMiddlewareResponseTests
 
         await middleware.Invoke(context, _ => throw new NotFoundException(ERROR_CODE, ERROR_MESSAGE));
 
-        logger.Verify(l => l.Log(
-                LogLevel.Error,
-                It.IsAny<EventId>(),
-                It.Is<It.IsAnyType>((state, _) => state.ToString()!.Contains(nameof(NotFoundException))),
-                writeFailure,
-                It.IsAny<Func<It.IsAnyType, System.Exception?, string>>()),
-            Times.Once);
+        logger.VerifyLogged(LogLevel.Error, ERROR_RESPONSE_WRITE_FAILED_EVENT_ID, writeFailure);
+        logger.LoggedStatesFor(ERROR_RESPONSE_WRITE_FAILED_EVENT_ID)
+            .Should().ContainSingle().Which.Should().Contain(nameof(NotFoundException));
+    }
+
+    [Fact]
+    public async Task Invoke_WhenErrorSerializationFails_WriteFailureLogOmitsTheOriginalMessage()
+    {
+        var factory = CreateMemoryPackNegotiatingFactory();
+        var (context, _, _) = CreateContext(factory);
+        var failingFactory = new Mock<ISerializationFactory>();
+        failingFactory
+            .Setup(f => f.SerializeAsync(It.IsAny<ApiErrorResponse>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("serializer failed"));
+        var logger = CreateEnabledLogger();
+        var middleware = new ExceptionMiddleware(logger.Object, failingFactory.Object);
+
+        await middleware.Invoke(context, _ => throw new NotFoundException(ERROR_CODE, $"Asset {FAKE_SECRET}"));
+
+        logger.LoggedStatesFor(ERROR_RESPONSE_WRITE_FAILED_EVENT_ID)
+            .Should().ContainSingle().Which.Should().NotContain(FAKE_SECRET,
+                "the write-failure entry names the original exception's type only");
+    }
+
+    [Fact]
+    public async Task Invoke_WhenBodyWriteFailsMidway_PublishesFallbackOnAFreshResponse()
+    {
+        var factory = CreateMemoryPackNegotiatingFactory();
+        var (context, request, invocationResult) = CreateContext(factory);
+        var broken = CreateResponseFailingMidWrite(context);
+        var fresh = new TestHttpResponseData(context, HttpStatusCode.OK);
+        request!.SetupSequence(r => r.CreateResponse()).Returns(broken).Returns(fresh);
+        var middleware = new ExceptionMiddleware(CreateEnabledLogger().Object, factory);
+
+        await middleware.Invoke(context, _ => throw new NotFoundException(ERROR_CODE, ERROR_MESSAGE));
+
+        invocationResult().Should().BeSameAs(fresh, "the half-written response is abandoned");
+        fresh.StatusCode.Should().Be(HttpStatusCode.InternalServerError);
+        using var json = await ReadJsonBodyAsync(fresh);
+        json.RootElement.GetProperty(CODE_PROPERTY).GetString().Should().Be(MiddlewareErrorCodes.InternalError);
+    }
+
+    [Fact]
+    public async Task Invoke_WhenFallbackBodyWriteAlsoFails_RethrowsOriginalAndPublishesNothing()
+    {
+        var factory = CreateMemoryPackNegotiatingFactory();
+        var (context, request, invocationResult) = CreateContext(factory);
+        request!.Setup(r => r.CreateResponse()).Returns(() => CreateResponseFailingMidWrite(context));
+        var logger = CreateEnabledLogger();
+        var middleware = new ExceptionMiddleware(logger.Object, factory);
+        var thrown = new NotFoundException(ERROR_CODE, ERROR_MESSAGE);
+
+        var act = () => middleware.Invoke(context, _ => throw thrown);
+
+        (await act.Should().ThrowAsync<NotFoundException>()).Which.Should().BeSameAs(thrown);
+        invocationResult().Should().BeNull();
+        logger.VerifyLogged(LogLevel.Error, FALLBACK_RESPONSE_FAILED_EVENT_ID);
     }
 
     [Fact]
@@ -396,15 +393,38 @@ public class ExceptionMiddlewareResponseTests
         var factory = CreateMemoryPackNegotiatingFactory();
         var (context, request, invocationResult) = CreateContext(factory);
         request!.Setup(r => r.CreateResponse()).Throws(new InvalidOperationException("response unavailable"));
-        var middleware = new ExceptionMiddleware(CreateEnabledLogger().Object, factory);
+        var logger = CreateEnabledLogger();
+        var middleware = new ExceptionMiddleware(logger.Object, factory);
+        var thrown = new NotFoundException(ERROR_CODE, ERROR_MESSAGE);
+
+        var act = () => middleware.Invoke(context, _ => ThrowFromHandler(thrown));
+
+        var assertion = await act.Should().ThrowAsync<NotFoundException>(
+            "if no response can be written the host must still fail the invocation (fail closed)");
+        assertion.Which.Should().BeSameAs(thrown);
+        assertion.Which.StackTrace.Should().Contain(nameof(ThrowFromHandler),
+            "the original stack trace must survive the rethrow");
+        invocationResult().Should().BeNull();
+        logger.VerifyLogged(LogLevel.Error, ERROR_RESPONSE_WRITE_FAILED_EVENT_ID);
+        logger.VerifyLogged(LogLevel.Error, FALLBACK_RESPONSE_FAILED_EVENT_ID);
+    }
+
+    [Fact]
+    public async Task Invoke_WhenReadingTheHttpRequestThrows_LogsItAndRethrowsOriginal()
+    {
+        var factory = CreateMemoryPackNegotiatingFactory();
+        var (context, _, invocationResult) = CreateContext(factory);
+        var requestFailure = new InvalidOperationException("binding data unavailable");
+        context.Features.Set<IHttpRequestDataFeature>(new ThrowingHttpRequestDataFeature(requestFailure));
+        var logger = CreateEnabledLogger();
+        var middleware = new ExceptionMiddleware(logger.Object, factory);
         var thrown = new NotFoundException(ERROR_CODE, ERROR_MESSAGE);
 
         var act = () => middleware.Invoke(context, _ => throw thrown);
 
-        (await act.Should().ThrowAsync<NotFoundException>(
-                "if no response can be written the host must still fail the invocation (fail closed)"))
-            .Which.Should().BeSameAs(thrown);
+        (await act.Should().ThrowAsync<NotFoundException>()).Which.Should().BeSameAs(thrown);
         invocationResult().Should().BeNull();
+        logger.VerifyLogged(LogLevel.Error, HTTP_REQUEST_UNAVAILABLE_EVENT_ID, requestFailure);
     }
 
     // =========================================================================
@@ -440,5 +460,94 @@ public class ExceptionMiddlewareResponseTests
 
         (await act.Should().ThrowAsync<OperationCanceledException>()).Which.Should().BeSameAs(thrown);
         invocationResult().Should().BeNull("a client cancel gets no error body");
+    }
+
+    [Fact]
+    public async Task Invoke_WhenInvocationCancelled_LogsAtDebugAndNotAsAnError()
+    {
+        var factory = CreateMemoryPackNegotiatingFactory();
+        var (context, _, _) = CreateContext(factory);
+        using var cts = new CancellationTokenSource();
+        await cts.CancelAsync();
+        context.SetCancellationToken(cts.Token);
+        var logger = CreateEnabledLogger();
+        var middleware = new ExceptionMiddleware(logger.Object, factory);
+
+        var act = () => middleware.Invoke(context, _ => throw new OperationCanceledException(cts.Token));
+
+        await act.Should().ThrowAsync<OperationCanceledException>();
+        logger.VerifyLogged(LogLevel.Debug, INVOCATION_CANCELLED_EVENT_ID);
+        logger.VerifyNotLogged(UNHANDLED_EXCEPTION_EVENT_ID);
+    }
+
+    /// <summary>
+    /// Edges of the cancellation rule: only an <see cref="OperationCanceledException"/> raised while
+    /// the invocation's own token is cancelled is rethrown; everything else gets the generic 500.
+    /// </summary>
+    private sealed record CancellationCase(
+        bool InvocationCancelled,
+        Func<CancellationToken, System.Exception> Create,
+        LogLevel ExpectedLevel,
+        int ExpectedEventId);
+
+    private static readonly Dictionary<string, CancellationCase> CancellationCases = new()
+    {
+        // The client went away and the function failed some other way: still a 500, but logged lower.
+        ["NonCancellationWithInvocationCancelled"] = new(
+            InvocationCancelled: true,
+            _ => new IOException("client disconnected"),
+            LogLevel.Warning, UNHANDLED_AFTER_CANCELLATION_EVENT_ID),
+        // An HttpClient timeout or an internal token: cancelled, but not the invocation.
+        ["CancellationOfAnotherToken"] = new(
+            InvocationCancelled: false,
+            _ => new TaskCanceledException("timeout", null, new CancellationToken(canceled: true)),
+            LogLevel.Error, UNHANDLED_EXCEPTION_EVENT_ID),
+        ["CancellationInsideAggregate"] = new(
+            InvocationCancelled: false,
+            _ => new AggregateException(new OperationCanceledException()),
+            LogLevel.Error, UNHANDLED_EXCEPTION_EVENT_ID),
+        ["CancellationAsInnerException"] = new(
+            InvocationCancelled: false,
+            _ => new InvalidOperationException("wrapped", new OperationCanceledException()),
+            LogLevel.Error, UNHANDLED_EXCEPTION_EVENT_ID),
+        ["CancellationInsideAggregateWithInvocationCancelled"] = new(
+            InvocationCancelled: true,
+            token => new AggregateException(new OperationCanceledException(token)),
+            LogLevel.Warning, UNHANDLED_AFTER_CANCELLATION_EVENT_ID),
+    };
+
+    public static TheoryData<string> CancellationCaseNames() => new(CancellationCases.Keys);
+
+    [Theory]
+    [MemberData(nameof(CancellationCaseNames))]
+    public async Task Invoke_WhenNotACancellationOfTheInvocation_PublishesGeneric500(string caseName)
+    {
+        var testCase = CancellationCases[caseName];
+        var factory = CreateMemoryPackNegotiatingFactory();
+        var (context, _, invocationResult) = CreateContext(factory);
+        using var cts = new CancellationTokenSource();
+        if (testCase.InvocationCancelled)
+        {
+            await cts.CancelAsync();
+        }
+
+        context.SetCancellationToken(cts.Token);
+        var logger = CreateEnabledLogger();
+        var middleware = new ExceptionMiddleware(logger.Object, factory);
+
+        await middleware.Invoke(context, _ => throw testCase.Create(cts.Token));
+
+        var response = invocationResult().Should().BeAssignableTo<HttpResponseData>().Subject;
+        response.StatusCode.Should().Be(HttpStatusCode.InternalServerError);
+        using var json = await ReadJsonBodyAsync(response);
+        json.RootElement.GetProperty(CODE_PROPERTY).GetString().Should().Be(MiddlewareErrorCodes.InternalError);
+        logger.VerifyLogged(testCase.ExpectedLevel, testCase.ExpectedEventId);
+    }
+
+    /// <summary>A request-data feature that fails, as a broken binding would.</summary>
+    private sealed class ThrowingHttpRequestDataFeature(System.Exception failure) : IHttpRequestDataFeature
+    {
+        public ValueTask<HttpRequestData?> GetHttpRequestDataAsync(FunctionContext context) =>
+            ValueTask.FromException<HttpRequestData?>(failure);
     }
 }

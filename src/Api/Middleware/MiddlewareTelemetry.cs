@@ -23,6 +23,10 @@ internal static class MiddlewareTelemetry
     internal const string CodeFunctionTag = "code.function";
     internal const string ExceptionTypeTag = "exception.type";
     internal const string HttpStatusCodeTag = "http.status_code";
+    internal const string OutcomeTag = "middleware.outcome";
+
+    // Values of OutcomeTag.
+    internal const string OutcomeCancelled = "cancelled";
 
     // Activity (span) names.
     internal const string ActivityException = "Middleware.Exception";
@@ -43,14 +47,19 @@ internal static class MiddlewareTelemetry
     internal static Activity? StartActivity(string name) => ActivitySource.StartActivity(name);
 
     // Uses TagList (struct) to avoid per-call KeyValuePair array allocation on the hot path.
-    internal static void RecordException(string middlewareName, string? exceptionType, int statusCode)
+    /// <summary>
+    ///     Counts one exception. <paramref name="statusCode"/> is tagged only when given: a non-HTTP
+    ///     invocation (queue, timer) has no HTTP status.
+    /// </summary>
+    internal static void RecordException(string middlewareName, string? exceptionType, int? statusCode)
     {
         var tags = new TagList
         {
             { MiddlewareTag, middlewareName },
             { ExceptionTypeTag, exceptionType },
-            { HttpStatusCodeTag, statusCode },
         };
+        if (statusCode is { } status)
+            tags.Add(HttpStatusCodeTag, status);
         Exceptions.Add(1, tags);
     }
 
