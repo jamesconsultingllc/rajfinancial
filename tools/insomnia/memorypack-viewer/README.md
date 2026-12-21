@@ -36,11 +36,26 @@ project and writes `dist/memorypack-bundle.cjs`.
 
 ## Run the API with MemoryPack
 
-Local `func start` runs in `Development` and always returns JSON, so the viewer
-cannot be used against it today. Functions Core Tools sets the environment and
-`local.settings.json` cannot override it.
+Local `func start` runs in `Development`, which returns JSON by default.
+Functions Core Tools sets the environment and `local.settings.json` cannot
+override it. To get MemoryPack from a local host, opt in by adding this to the
+`Values` of `src/Api/local.settings.json`, then restart `func start`:
 
-To receive MemoryPack, use an API host with `AZURE_FUNCTIONS_ENVIRONMENT`
+```json
+"Serialization__PreferMemoryPackInDevelopment": "true"
+```
+
+With the switch on, a request gets `application/x-memorypack` only when its
+`Accept` header contains `application/x-memorypack` and does not contain
+`application/json`, so send `Accept: application/x-memorypack` alone. Every
+other request still gets JSON. The switch takes effect only when
+`AZURE_FUNCTIONS_ENVIRONMENT` is explicitly `Development` (Core Tools sets it)
+and the host is not Azure App Service; it is ignored everywhere else. While it
+is on, the React client's responses and error bodies are MemoryPack too, so
+turn it off when you work on the client. See
+[`docs/local-development.md`](../../../docs/local-development.md#memorypack-responses-locally).
+
+To receive MemoryPack from a deployed API instead, use an API host with `AZURE_FUNCTIONS_ENVIRONMENT`
 explicitly set to a non-`Development` value, such as `Production`. Verify the
 target host's app settings first: an unset value also defaults to `Development`
 and returns JSON. `Serialization:UseMemoryPackInProduction` must be true (the
