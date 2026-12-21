@@ -37,6 +37,10 @@ on:
       # but on their own must not start a post-merge migrate/deploy run.
       - '.github/scripts/notify-ci-failure.cjs'
       - '.github/scripts/notify-ci-failure.tests.cjs'
+      # PR-only: routes.json, allowlist and fixture changes must run the
+      # MemoryPack viewer tripwire/fixture tests (tests/Api.Tests), but a
+      # tool-only change must not start a post-merge migrate/deploy run.
+      - 'tools/insomnia/**'
 
 permissions:
   id-token: write
@@ -118,6 +122,15 @@ jobs:
 
       - name: Run unit tests
         run: dotnet test ${{ env.UNIT_TEST_PROJECT }} --configuration Release --verbosity normal
+
+      # Decodes every checked-in MemoryPack fixture through the Insomnia viewer
+      # bundle built from the generated TypeScript codecs. npm test rebuilds
+      # src/Shared (regenerating the codecs) and the bundle first.
+      - name: Test MemoryPack viewer decoding
+        working-directory: tools/insomnia/memorypack-viewer
+        run: |
+          npm ci --no-audit --no-fund
+          npm test
 
       - name: Check for migration changes
         uses: dorny/paths-filter@fbd0ab8f3e69293af611ebaee6363fc25e6d187d # v4.0.1
