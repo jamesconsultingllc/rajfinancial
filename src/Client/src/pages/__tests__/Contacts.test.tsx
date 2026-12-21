@@ -2,7 +2,10 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HelmetProvider } from "react-helmet-async";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { axe, toHaveNoViolations } from "jest-axe";
 import Contacts from "@/pages/Contacts";
+
+expect.extend(toHaveNoViolations);
 
 vi.mock("@/components/dashboard/DashboardLayout", () => ({
   DashboardLayout: ({ children }: { children: React.ReactNode }) => <main>{children}</main>,
@@ -68,6 +71,29 @@ describe("Mobile contact cards", () => {
 
     await user.click(screen.getByRole("button", { name: "Add Contact" }));
     expect(await screen.findByRole("dialog", { name: "Choose Contact Type" })).toBeInTheDocument();
+  });
+
+  it("keeps visible card text above the Edit button so contrast stays checkable", async () => {
+    render(<HelmetProvider><Contacts /></HelmetProvider>);
+    const actions = screen.getAllByRole("button", { name: /^Edit / });
+    const list = actions[0].closest(".lg\\:hidden");
+    expect(list).not.toBeNull();
+
+    for (const action of actions) {
+      // The content follows the button and is positioned, so it paints on top;
+      // pointer-events-none passes taps and clicks through to the button.
+      const content = action.nextElementSibling;
+      expect(content).not.toBeNull();
+      expect(content).not.toContainElement(action);
+      expect(content!.className).toMatch(/(^|\s)relative(\s|$)/);
+      expect(content!.className).toMatch(/(^|\s)pointer-events-none(\s|$)/);
+      expect(content!.querySelector("button, a, input, select, textarea, [tabindex]")).toBeNull();
+    }
+
+    const results = await axe(list!);
+    expect(results.incomplete.filter((check) => check.error)).toEqual([]);
+    expect(results.passes.find((rule) => rule.id === "button-name")?.nodes).toHaveLength(actions.length);
+    expect(results).toHaveNoViolations();
   });
 
   it("returns to the same desktop row if the mobile trigger can no longer take focus", async () => {

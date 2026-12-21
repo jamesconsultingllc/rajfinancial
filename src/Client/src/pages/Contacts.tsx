@@ -307,7 +307,8 @@ function MobileCards({
           >
             <span className="sr-only">{t("contacts.edit", { name: contact.displayName })}</span>
           </button>
-          <CardContent className="p-4">
+          {/* Paint the visible text above the transparent button so contrast checks can see it; clicks pass through to the button. */}
+          <CardContent className="pointer-events-none relative p-4">
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-3 min-w-0">
                 <ContactIcon type={contact.contactType} />
