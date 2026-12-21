@@ -235,7 +235,7 @@ passes.
 | A frame that has not received its first document when the scan ends (e.g. a slow embed, or a `loading="lazy"` frame still far from the viewport), that does not finish parsing its document within 10 s, or that shows Chromium's own error page instead of its document (e.g. a blocked or unreachable embed; Chromium only, see **Engines**) | **Fail** with a fixed message (axe would only have scanned its placeholder, part of its document or the error page) |
 | Any frame in the page when the step runs on Firefox or WebKit (see **Engines**) | **Fail** with a fixed message (the step can confirm that each frame loaded its document only on Chromium) |
 | A document shown through an `<object>` or `<embed>` element, or through an `iframe` inside a closed shadow root (see **Frames** and **Closed shadow roots**) | **Fail** with a fixed message (axe-core scans only the `iframe` and `frame` documents it can reach, and would skip it without reporting it as untested). A PDF or other plugin content shown through `<object>` or `<embed>` is not detected in default headless runs (see **Frames**) |
-| Finite animations still running or paused, or style sheets still loading (whatever their media), after 10 s in the page, in an open shadow root or in any frame with a document | **Fail** ("did not settle"; if the page or a frame also changed during that wait, e.g. a client-side route change, the step fails with the "navigated ... or a frame was added or removed" message of the page-closes row above instead) |
+| Finite animations still running or paused, or style sheets still loading (whatever their media), after 10 s in the page, in an open shadow root or in any frame with a document, or that finished only by the time a check resumed with its time used up (see **Repeated checks** under **Waits**) | **Fail** ("did not settle"; if the page or a frame also changed during that wait, e.g. a client-side route change, the step fails with the "navigated ... or a frame was added or removed" message of the page-closes row above instead) |
 | Frame wait, settle wait and scan together not finished within 45 s (step timeout 60 s) | **Fail** (reported instead of any other failure handled once the limit is reached; see **45 s limit** under **Waits**) |
 | `moderate` / `minor` violations | The step **passes**. Listed under "Non-blocking violations" and printed with a notice on stderr. They may still be WCAG A/AA failures (see below): fix them or track them in a work item. |
 | Incomplete results | The step **passes**. Listed under "Needs manual review" and printed with a notice on stderr. They are unverified, **never counted as passed**, and need a manual check recorded in the adopting work item or PR (rule ID and outcome only, no page content). |
@@ -315,7 +315,18 @@ as PDFs; see [Limits to know](#limits-to-know)).
   **Playwright debugging output** below). Never retry the step, catch its failure or
   remove it.
 - "Did not settle": the message counts finite animations and style sheets still loading,
-  in the page, its open shadow roots and every frame with a document.
+  in the page, its open shadow roots and every frame with a document. A check that resumes
+  from its wait only once its time is used up (for example in a busy browser) fails too,
+  even if everything has finished meanwhile. Both counts are then 0.
+  - If both counts are 0, the failure usually means the page's animations or style sheets
+    finished close to the 10 s limit, or the browser was busy. Removing a style sheet link
+    while it loads, within about 250 ms of that limit (the interval at which the check looks
+    again), has the same effect. Make the scenario wait for the page's end state before the
+    scan step; never raise timeouts or retry.
+  - If a count is above 0 only sometimes, the failure usually means an animation or style
+    sheet sometimes finishes after the 10 s limit, or a style sheet's request sometimes
+    stays open. Handle it like any other count above 0, as the next bullets describe; never
+    raise timeouts or retry.
   - If the app's own markup has none, check its frames (e.g. an embedded widget) and web
     components.
   - For content you own, bring it to its end state before the scan step or fix the page
@@ -323,11 +334,14 @@ as PDFs; see [Limits to know](#limits-to-know)).
   - A style sheet that never finishes loading, whatever its media (e.g. a print style
     sheet), usually means a request that stays open (e.g. a slow or held response); fix the
     page or the environment.
-  - If no request is open, look for either of these:
+  - If no request is open, look for any of these:
     - a path-relative style sheet address after a client-side route change (see
       **Relative style sheet addresses** under **Waits**);
     - a circular `@import` the step cannot recognise (see **Circular imports that do hold
-      the wait** under **Waits**).
+      the wait** under **Waits**);
+    - a style sheet link whose load event never reaches the check, because a page script
+      stops that event or adds an `@import` to the link's style sheet after the link has
+      loaded (see **Media** under **Waits**).
   - For a third-party frame, scan the state with the embed in its end state, or track it in
     a work item.
   - Never raise timeouts, retry, or remove the embed or the step just for the test.
@@ -376,12 +390,15 @@ as PDFs; see [Limits to know](#limits-to-know)).
     intentionally visible, track it in a work item (any change to this gate needs an ADR).
   - **Style sheets:** the same wait covers style sheets the page has started loading, in the
     page, its open shadow roots and every frame that has a document. It covers
-    `<link rel="stylesheet">` elements (not disabled, with a loadable type and an address)
-    and `@import`s in style sheets whose rules the page can read. For example, the page
-    cannot read the rules of a cross-origin style sheet served without cross-origin resource
-    sharing (CORS). A page can look ready before they apply (e.g. a single-page app adds a
-    route's style sheet on navigation, and neither `DOMContentLoaded` nor a visible heading
-    waits for it). axe would then check colours that users never see.
+    `<link rel="stylesheet">` elements (not disabled, with a loadable type and an address),
+    including every `@import` in a linked style sheet. Chromium adds a linked style sheet to
+    its document's or shadow root's list of style sheets (`styleSheets`) only once all its
+    imports have loaded. Other `@import`s (e.g. in a `<style>` element) are covered only in
+    style sheets whose rules the page can read. For example, the page cannot read the rules
+    of a cross-origin style sheet served without cross-origin resource sharing (CORS). A
+    page can look ready before its style sheets apply (e.g. a single-page app adds a route's
+    style sheet on navigation, and neither `DOMContentLoaded` nor a visible heading waits
+    for it). axe would then check colours that users never see.
   - **Replaced style sheets:** when a script points a link at another style sheet (e.g. a
     theme switch), Chromium and WebKit keep the previous style sheet on the link until the
     new one loads. Chromium may already have stopped applying it. The wait therefore also
@@ -401,7 +418,26 @@ as PDFs; see [Limits to know](#limits-to-know)).
     never finishes loading therefore fails the step as "did not settle", even a print-only
     one: serve it in the test environment, or stub it with a local synthetic response (e.g.
     through Playwright routing), never from a production host.
+    - The browser gives a link its style sheet before the link's load event fires. These
+      async-CSS loaders switch the media only in that event's handler, so for a moment the
+      style sheet has arrived but still applies only to print. A link the check saw loading
+      (its own style sheet or an `@import` in it) therefore counts as loading until its load
+      or error event has run. A page's own script can stop that load event before the
+      check's listener on the link receives it (for example with
+      `stopImmediatePropagation()` in a capturing listener). The link then never stops
+      counting as loading, and the step fails as "did not settle". The step also fails
+      that way when a script adds an `@import` to the link's style sheet after the link has
+      loaded and that style sheet already has rules. Chromium then stops applying the whole
+      style sheet, even once the import has loaded. It drops the style sheet from the
+      page's list of style sheets and fires no further load event (verified by the
+      self-test). If the style sheet is empty, Chromium instead fires another load event
+      and applies the import (seen in a one-off manual check on Chromium; the self-test
+      does not cover it).
   - **What does not hold the wait:**
+    - a link whose address is empty or ASCII whitespace alone (spaces, tabs, line feeds,
+      form feeds or carriage returns), for which Chromium loads nothing. Other whitespace,
+      such as a no-break space, makes a real address that Chromium loads, so that link
+      does hold the wait (both verified on Chromium only);
     - an `@import` the browser never loads: its `supports()` condition does not hold, its
       address does not parse, or it is circular with an absolute address. Chromium never
       loads an `@import` whose absolute address (ignoring any fragment) is the address first
@@ -423,15 +459,29 @@ as PDFs; see [Limits to know](#limits-to-know)).
   - **Not waited for:** style sheets a script has not added yet, fonts, and a
     `<link rel="preload" as="style">` that a script turns into a style sheet once it has
     loaded (e.g. `onload="this.rel='stylesheet'"`): until then it is not a style sheet.
-    Assert before the scan step that the styles the page depends on are applied.
+    A settle check also does not wait for the load event of a `<style>` element. Nor does
+    it wait for the load event of a link whose style sheet, imports included, had already
+    arrived when the check first saw the link, since the check cannot tell whether that
+    event has run. The scan can then run before those load-event handlers do, for example
+    before an async-CSS loader switches a style sheet to all media. Assert before the scan
+    step that the styles the page depends on are applied (for an async-CSS link, that its
+    media is `all`).
   - **Repeated checks:** while one document is waited for, another that had settled can
     start an animation or load a style sheet. The checks therefore repeat in every document
     until one round finds nothing to wait for. Together they get 10 s to wait for
     rendering, measured on the step's monotonic clock (setting the system clock does not
     change it) when each check is sent. Each document times its share from when it runs
     the check, so a slow browser can stretch the wait, but not past the reply limit below.
-    A check sent once those 10 s are used up does not wait. A frame added, removed or
-    navigated during the settle wait fails the step.
+    A check that resumes from its wait only once its share is used up (for example in a
+    busy browser) fails the step as "did not settle", even if what it waited for has
+    finished meanwhile. A check sent once those 10 s are used up does not wait: it settles
+    only if nothing is pending. A frame added, removed or navigated during the settle wait
+    fails the step.
+    - Each check also sets a timer to look again on its own after at most 250 ms, or sooner
+      when its share runs out. It sets the timer again each time it still has something to
+      wait for, and a busy browser may run the timer late. A style sheet link removed while
+      it loads fires no event, so the timer lets the check stop waiting for that style sheet
+      with time left.
   - **Settle check replies:** each check ends its own wait in time, using the document's
     timers. A document whose timers never run (e.g. a frame that blocks scripts) cannot end
     it. The step therefore waits for replies until 12 s after the first check started: the
@@ -532,7 +582,9 @@ as PDFs; see [Limits to know](#limits-to-know)).
   `X-Frame-Options` keeps its URL and could be scanned as an empty document and pass, and
   Firefox is not verified. On engines other than Chromium (or one Playwright does not
   report), the step therefore fails any page that has a frame. Pages without frames are
-  scanned on every engine, but other engines can still treat content differently.
+  scanned on every engine, but other engines can still treat content differently. For
+  example, in a one-off manual check, WebKit and Firefox did not let the step wait for an
+  `@import` in a `<style>` element.
 - **Temporary page:** while merging results, `@axe-core/playwright` opens a blank page in the
   same browser context and closes it once the merge completes. If the scan fails before
   then, that page can stay open until the context closes. Do not count `context.pages()` or
@@ -584,10 +636,10 @@ self-test's own `tsconfig.json`, so `TS_NODE_PROJECT` cannot select another one.
 verifier refuses to run without the bootstrap.
 
 The guard covers only modules loaded through Node's CommonJS loader. Other `--require`
-preloads in `NODE_OPTIONS` run before the bootstrap, and `--import` preloads run after it;
-neither is under its control. Node's own debugging output (`NODE_DEBUG`, which can print
-local module paths) also starts before the bootstrap. Unset `NODE_OPTIONS` and `NODE_DEBUG`
-before running the verifier.
+preloads in `NODE_OPTIONS` (for example `dotenv/config`, which reads `.env`) run before the
+bootstrap, and `--import` preloads run after it; neither is under its control. Node's own
+debugging output (`NODE_DEBUG`, which can print local module paths) also starts before the
+bootstrap. Unset `NODE_OPTIONS` and `NODE_DEBUG` before running the verifier.
 
 If Chromium cannot be launched, the verifier shows only a fixed message with an install
 hint (`npx playwright install chromium`), because Playwright's own launch error names local
@@ -608,8 +660,9 @@ reproduce the launch outside the verifier and keep that output local. The verifi
   - results from another axe-core version, and rule IDs outside the installed catalog. Rule
     IDs are compared as listed, so two different unrecognized rules, one applied and one
     inapplicable, are accepted, and neither ID is shown;
-  - settle check results other than an explicit "settled": they fail before axe starts,
-    showing only non-negative whole-number counts;
+  - settle check results other than an explicit "settled" with both counts exactly 0: they
+    fail before axe starts, and the failure message shows only counts that are
+    non-negative whole numbers;
   - settle checks repeating until none reports a wait, and one that still claims a wait
     with no time left failing, with the 10 s measured on a monotonic clock that a system
     clock change does not affect;
@@ -703,27 +756,65 @@ reproduce the launch outside the verifier and keep that output local. The verifi
       - with a type parameter or a mixed-case link type;
       - in an open shadow root;
       - loaded as print and switched to all media once loaded (the async-CSS pattern);
+      - whose address is a no-break space alone, which the browser resolves and loads;
       - whose absolute or relative address a script replaced once their first style sheet
         loaded. A replaced relative address counts even when it is the end of the previous
         one;
-    - `@import`ed style sheets, including ones under a `supports()` condition that holds
-      and ones whose address a client-side route change then gave to the page, and nested
-      `@import`ed ones;
+    - `@import`ed style sheets, including ones:
+      - under a `supports()` condition that holds;
+      - whose address a client-side route change then gave to the page;
+      - nested in another `@import`ed style sheet;
+      - imported by a linked cross-origin style sheet whose rules the page cannot read,
+        in the page and in an open shadow root;
     - a style sheet a frame starts loading after its first check, while the page's check
       still waits (the checks run again), and a frame removed during that check, which
       fails the scan as a change;
   - **style sheets that do not hold the scan, or fail it:** style sheets that failed or are
-    never loaded do not hold it (e.g. an aborted request, an unparsable address, an
-    unsupported type, or an `@import` left without a style sheet because its `supports()`
-    condition does not hold or its address does not parse, as Firefox and WebKit leave
-    them). Nor do circular `@import`s by absolute address, which Chromium never loads: a
-    style sheet that imports itself (ignoring any fragment), and one that imports the style
-    sheet that imports it; the scan then reports the page's styles as applied. Nor do links
-    whose address differs from their style sheet's only by a fragment.
+    never loaded do not hold it. Examples are an aborted request, an unparsable address,
+    an address that is empty or ASCII whitespace alone, an unsupported type, and an
+    `@import` left without a style sheet because its `supports()` condition does not hold
+    or its address does not parse, as Firefox and WebKit leave them. Nor do circular
+    `@import`s by absolute address, which Chromium never loads: a style sheet that imports
+    itself (ignoring any fragment), and one that imports the style sheet that imports it;
+    the scan then reports the page's styles as applied. Nor do links whose address differs
+    from their style sheet's only by a fragment.
     A circular `@import` by relative address fails it as not settled. So does a link whose
     path-relative address a client-side route change re-resolved. Links and `@import`s for
     media the page does not match (print, or a width the viewport does not have) that never
     finish loading fail it the same way;
+  - **a settle check that resumes late:** the test holds the style sheet and the page's
+    timers, and controls the page's clock. As the style sheet loads, the clock moves to
+    the check's deadline (or 1 ms before it) and the timers are released, so only that load
+    resumes the check. A check that resumes at its deadline fails the scan as not settled,
+    counting nothing pending, since the style sheet has applied. One that resumes 1 ms
+    before its deadline settles. The later check, sent with no time left, then finds
+    nothing pending and settles, and the scan checks the applied styles;
+  - **a style sheet link removed while it loads:** the test gives the check a share of time
+    that runs past the step's 12 s reply limit, so the check's own deadline cannot end the
+    check's wait in time. The test holds the style sheet until the check has seen it loading
+    and still waits, then removes the link and keeps the style sheet held. No load or error
+    event fires (the test counts them), so only the check's own 250 ms timer can end the
+    check's wait in time (the test records the timer's delay). The check then finds nothing
+    pending, with time left, and the scan runs with nothing blocking;
+  - **a style sheet that arrives before its link's load handler runs:** a script on the
+    page stops the link's load event at the document level, before the link's own handler
+    sees it. The style sheet has therefore arrived, but the handler that switches the link
+    from print to all media has not run. The page dispatches a new load event on the link
+    only when the check sets another 250 ms timer, which it does only while still waiting
+    for that link. The scan then checks the style sheet in all media. The test covers a
+    link to the held style sheet and a link to a style sheet that `@import`s the held
+    style sheet. That second link's own style sheet loads first, and Chromium leaves it
+    out of `document.styleSheets` until its imports have loaded, so the check counts the
+    link as loading until then;
+  - **a link whose load event never reaches the check:** a script on the page stops the
+    link's load event permanently (the test counts the events it stops), or adds an
+    `@import` to the link's style sheet after the link has loaded. In the `@import` case,
+    that style sheet has rules, so Chromium then stops applying the whole style sheet,
+    drops it from `document.styleSheets` and fires no further load event. The check
+    looks again once the style sheet and its imports have arrived (and, when the script
+    stops the load event, once the page has stopped it), but still counts the link as
+    loading. The test then moves the page's clock past the check's deadline, so the step
+    fails as "did not settle" with one style sheet still loading, without scanning;
   - **scroll-driven animations:** a scroll-driven animation does not hold the scan, whose
     result follows the scroll position (a reveal below the fold is skipped, and checked
     once scrolled into view);
@@ -742,13 +833,15 @@ reproduce the launch outside the verifier and keep that output local. The verifi
   - how many requests and WebSockets the isolation blocked in each scenario (counts only,
     not which ones). The outbound page tries an image, a fetch, a WebSocket, a second page
     it opens and a service worker registration. It must show three requests blocked (the
-    image, the fetch and the second page's navigation) and one WebSocket. A step waits, 10 s
-    at most, until those are refused, so teardown cannot close the page first. The blocked
-    registration requests nothing, so another step checks that Playwright's service worker
-    block is in place. The hidden After hook passes only if every counted request failed
-    with the routing error, not a resolver failure. For WebSockets it only reports how many
-    were routed: the route closes each one without connecting it to a server, and nothing
-    confirms a routing error for them;
+    image, the fetch and the second page's navigation) and one WebSocket. A step waits
+    until those are refused, so teardown cannot close the page first. It waits 10 s at
+    most, on a monotonic clock that it reads before each check. No check is made at or
+    after the 10 s, so the step then fails, even if the counts were reached just before.
+    The blocked registration requests nothing, so another step checks that Playwright's
+    service worker block is in place. The hidden After hook passes only if every counted
+    request failed with the routing error, not a resolver failure. For WebSockets it only
+    reports how many were routed: the route closes each one without connecting it to a
+    server, and nothing confirms a routing error for them;
   - the exact keyboard steps around the scan in the focus scenario (it proves focus
     retention, not a drawn focus indicator);
   - that no planted canary value, and no form of the checkout, home or temp directory,
@@ -818,9 +911,10 @@ reproduce the launch outside the verifier and keep that output local. The verifi
     directory;
   - a browser that cannot launch is reported by a fixed message, and a child that cannot
     start or finish, or a report it did not write, by its error code alone. (A failing
-    verifier test still shows the error that failed it and node:test's own stack frames,
-    which name the checkout. An error from Playwright after the browser launched can include
-    the browser's own log, which names its install folder and temporary profile.) Keep a
+    verifier test still shows the error that failed it. That error can include a synthetic
+    page's address or text. The test also shows node:test's own stack frames, which name
+    the checkout. An error from Playwright after the browser launched can include the
+    browser's own log, which names its install folder and temporary profile.) Keep a
     failing verifier's output local, or replace every local path in it (the checkout, home
     and temp directories and the browser's install folder) before sharing it in a work item,
     PR or chat.

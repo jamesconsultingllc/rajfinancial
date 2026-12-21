@@ -349,8 +349,8 @@ function replyTimeLeft(replyBy: number, watch: FrameWatch): number {
  * can stretch the wait, but not the reply limit); checks sent once those are
  * used up do not wait, and every reply must arrive within one grace after
  * them. The results come from the pages, so anything but an explicit
- * "settled" counts as not settled, and anything but an explicit "did not
- * wait" as a wait.
+ * "settled" with both counts exactly 0 counts as not settled, and anything
+ * but an explicit "did not wait" as a wait.
  */
 async function settleFrames(page: Page, watch: FrameWatch, expired: () => boolean): Promise<SettleResult> {
   const startedAt = performance.now();
@@ -367,7 +367,9 @@ async function settleFrames(page: Page, watch: FrameWatch, expired: () => boolea
     const settle: SettleResult = {
       pending: reported.reduce((total, result) => total + reportedCount(result.pending), 0),
       loadingStyleSheets: reported.reduce((total, result) => total + reportedCount(result.loadingStyleSheets), 0),
-      timedOut: reported.some((result) => result.timedOut !== false),
+      timedOut: reported.some(
+        (result) => result.timedOut !== false || result.pending !== 0 || result.loadingStyleSheets !== 0
+      ),
       waited: reported.some((result) => result.waited !== false),
     };
     if (settle.timedOut || !settle.waited) {
@@ -571,16 +573,29 @@ function roundTrip(): boolean {
  * address a client-side route change re-resolved, which never loads and so
  * fails as not settled), re-checking for any started meanwhile, within one
  * deadline, timed from when the document runs it (the step's reply limit
- * bounds the delay before that).
+ * bounds the delay before that). Each time it waits, it also sets a timer to
+ * check again on its own after at most 250 ms (a busy browser can run it
+ * later), as what it waits for can stop being pending without an event (a
+ * style sheet link removed while it loads fires none). A link it saw loading
+ * stays pending until its own load or error event has run, as the page may
+ * still act on that event (an async-CSS loader switches it to all media), so
+ * a page that stops that event before it reaches the check's listener fails
+ * as not settled. A check that resumes from a wait only at or after the
+ * deadline does not settle, even if everything finished meanwhile; it
+ * reports what is still pending (nothing, in that case).
  * It covers open shadow roots (closed ones are out of reach, for axe too).
  * Infinite animations and
  * scroll-driven ones (timed by the scroll position, not the clock) are
- * ignored, and @imports are checked only in style sheets whose rules the
+ * ignored. A link counts as loading until its style sheet is listed in its
+ * root's style sheets, which Chromium does only once all its @imports have
+ * loaded; other @imports are checked only in style sheets whose rules the
  * page can read (not e.g. cross-origin ones). Reports whether it had to wait,
  * so the caller can check the other documents again.
  */
 async function waitForSettledRendering(timeoutMs: number): Promise<SettleResult> {
   const deadline = performance.now() + timeoutMs;
+  // This runs in the page, so it cannot read the module's constants.
+  const recheckMs = 250;
   // document.getAnimations() and document.styleSheets leave out shadow trees,
   // and axe scans open ones.
   const scopes = () => {
@@ -642,14 +657,19 @@ async function waitForSettledRendering(timeoutMs: number): Promise<SettleResult>
   // address that does not parse) never get one, so they are left out.
   // Link types match case-insensitively (rel="StyleSheet" loads too). Media
   // is not considered: async-CSS loaders start a sheet as media="print" and
-  // switch it to "all" once it has loaded.
+  // switch it to "all" once it has loaded. An address is empty only when it
+  // is ASCII whitespace alone, which is all browsers strip from it
+  // (String.prototype.trim also strips others, such as a no-break space,
+  // which the browser resolves to %C2%A0 and loads). The URL parser strips
+  // the same ASCII whitespace, so the address is passed to it as it is.
+  const asciiWhitespaceOnly = /^[\t\n\f\r ]*$/;
   const loadsStyleSheet = (link: HTMLLinkElement) => {
-    const href = (link.getAttribute("href") ?? "").trim();
+    const href = link.getAttribute("href") ?? "";
     const type = link.type.split(";")[0].trim().toLowerCase();
     return (
       Array.from(link.relList).some((token) => token.toLowerCase() === "stylesheet") &&
       !link.disabled &&
-      href !== "" &&
+      !asciiWhitespaceOnly.test(href) &&
       (type === "" || type === "text/css") &&
       URL.canParse(href, link.baseURI)
     );
@@ -664,28 +684,61 @@ async function waitForSettledRendering(timeoutMs: number): Promise<SettleResult>
   // scan until it fails as not settled.
   const loadsReplacement = (link: HTMLLinkElement, sheet: CSSStyleSheet) =>
     sheet.href !== null && withoutFragment(sheet.href) !== withoutFragment(link.href);
+  // A link gets its style sheet before its load event, which the browser
+  // dispatches as a separate task, and async-CSS loaders switch print media
+  // to all only in that event's handler. A link this check saw loading (its
+  // own style sheet or an @import) therefore stays pending, while it still
+  // loads a style sheet, until its load or error event has reached the
+  // check's listener; one the page removed is no longer found. A link whose
+  // style sheet arrived before the check first looked cannot be told apart
+  // from one whose event has run. Only links are held, as async-CSS loaders
+  // use them: a <style> element's load handler is not waited for. If a
+  // script gives a loaded link's style sheet an @import and that style sheet
+  // already has rules, Chromium stops applying it, leaves it out of
+  // styleSheets for good and fires no further load event, so such a link
+  // fails as not settled, as a stopped event does.
+  const awaitingEvent = new WeakSet<Element>();
+  // Chromium (and WebKit) leaves a linked style sheet out of its root's
+  // styleSheets until all its @imports have loaded, even ones in style
+  // sheets whose rules the page cannot read (Firefox gives the link no sheet
+  // until then), so a link whose sheet is not listed counts as loading.
+  // Listed style sheets are checked for @imports still loading below.
   const loadingStyleSheets = (roots: (Document | ShadowRoot)[]) => {
     const loading = new Set<Element>();
     for (const root of roots) {
+      const listed = new Set(Array.from(root.styleSheets));
       for (const link of Array.from(root.querySelectorAll("link"))) {
         // An SVG <link> also matches, but has no sheet property.
         const sheet: CSSStyleSheet | null | undefined = link.sheet;
-        if (sheet !== undefined && loadsStyleSheet(link) && (sheet === null || loadsReplacement(link, sheet))) {
+        if (
+          sheet !== undefined &&
+          loadsStyleSheet(link) &&
+          (sheet === null || !listed.has(sheet) || loadsReplacement(link, sheet) || awaitingEvent.has(link))
+        ) {
           loading.add(link);
         }
       }
-      for (const sheet of Array.from(root.styleSheets)) {
+      for (const sheet of listed) {
         if (sheet.ownerNode instanceof Element && hasLoadingImport(sheet)) {
           loading.add(sheet.ownerNode);
         }
+      }
+    }
+    for (const element of loading) {
+      if (element instanceof HTMLLinkElement) {
+        awaitingEvent.add(element);
       }
     }
     return [...loading];
   };
   const loaded = (element: Element) =>
     new Promise((resolve) => {
-      element.addEventListener("load", resolve, { once: true });
-      element.addEventListener("error", resolve, { once: true });
+      const fired = () => {
+        awaitingEvent.delete(element);
+        resolve(undefined);
+      };
+      element.addEventListener("load", fired, { once: true });
+      element.addEventListener("error", fired, { once: true });
     });
 
   let waited = false;
@@ -693,17 +746,22 @@ async function waitForSettledRendering(timeoutMs: number): Promise<SettleResult>
     const roots = scopes();
     const animations = pendingAnimations(roots);
     const styleSheets = loadingStyleSheets(roots);
-    if (animations.length === 0 && styleSheets.length === 0) {
+    const settled = animations.length === 0 && styleSheets.length === 0;
+    // Read before a settled state is accepted after a wait: a check that
+    // resumes only at or after its deadline (e.g. in a busy browser) cannot
+    // accept rendering that finished only by then. It reports what is still
+    // pending (nothing, if all of it finished meanwhile).
+    const remaining = deadline - performance.now();
+    if (settled && (!waited || remaining > 0)) {
       return { pending: 0, loadingStyleSheets: 0, timedOut: false, waited };
     }
-    const remaining = deadline - performance.now();
     if (remaining <= 0) {
       return { pending: animations.length, loadingStyleSheets: styleSheets.length, timedOut: true, waited: true };
     }
     waited = true;
     await Promise.race([
       Promise.all([Promise.allSettled(animations.map((animation) => animation.finished)), ...styleSheets.map(loaded)]),
-      new Promise((resolve) => setTimeout(resolve, remaining)),
+      new Promise((resolve) => setTimeout(resolve, Math.min(remaining, recheckMs))),
     ]);
   }
 }

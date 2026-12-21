@@ -11,9 +11,10 @@
 //      or a node's checks removed, and rule IDs compared as listed, so two
 //      different unrecognized rules are not taken for one,
 //      sanitized errors, settle check results other than an explicit
-//      "settled", settle checks repeated until none reports a wait, 10 s
-//      together to wait for rendering, measured on a monotonic clock when
-//      each check is sent (one claiming a wait with no time left fails),
+//      "settled" with both counts exactly 0, settle checks repeated until
+//      none reports a wait, 10 s together to wait for rendering, measured
+//      on a monotonic clock when each check is sent (one claiming a wait
+//      with no time left fails),
 //      settle checks with no reply 12 s after the first started, the 10 s
 //      plus 2 s that every reply and every check started later share (one
 //      limit for every round, also when the reply is handled before its
@@ -72,20 +73,44 @@
 //      end state of an animation its settle check saw running, in the page,
 //      in an open shadow root and in a frame, and the page once a linked
 //      (any-case link type, type parameter, open shadow root, one loaded as
-//      print and switched to all media once loaded, one whose absolute or
+//      print and switched to all media once loaded, one whose address is a
+//      no-break space alone, which the browser loads, one whose absolute or
 //      relative address a script replaced, including with the end of its
 //      previous address) or imported style sheet (also once a script gave the
-//      page the import's address)
+//      page the import's address, or imported by a linked cross-origin style
+//      sheet whose rules the page cannot read)
 //      it saw loading has applied, including one a frame starts
 //      loading after its first check while another document still waits
 //      (held, then released by the test, without wall-clock timing), while a
-//      frame removed during that check fails it as a change, style sheets
+//      frame removed during that check fails it as a change; a check whose
+//      waited-for link a script removed while its style sheet was still held
+//      (no load or error event fires) looks again on its own after 250 ms and
+//      settles with time left, well before the step's reply limit, although
+//      given a budget past that limit; a check whose waited-for print-media
+//      link (to the style sheet, or to one importing it, whose own style
+//      sheet Chromium leaves out of document.styleSheets until its imports
+//      load) got its style sheet while the page stopped the link's load event
+//      at the document looks again after 250 ms, keeps waiting until the page
+//      dispatches a new load event on the link, and then scans the style sheet
+//      the link's handler switched to all media; a check whose waited-for link
+//      got its style sheet and imports but whose load event never reaches it
+//      (the page stops it for good, or a script adds an @import to its style
+//      sheet, which has a rule, once the link has loaded) looks again, keeps
+//      waiting and fails as not settled once the page's clock is moved past
+//      its deadline;
+//      a check that resumes from its wait
+//      only at its deadline (on a page clock moved as the style sheet loads,
+//      with the page's timers held until then) fails as not settled although
+//      the style sheet loaded meanwhile (counting nothing pending; one
+//      resuming 1 ms before does not, nor does a later check, sent with no
+//      time left, that finds nothing pending); style sheets
 //      still loading for media the page does not match hold it until it fails
 //      as not settled (media is not considered), as do links whose relative
 //      address a client-side route change re-resolved (they cannot be told
 //      apart from replaced ones) and circular @imports by relative address,
 //      and style sheets that failed
-//      or are never loaded (including @imports left without a style sheet,
+//      or are never loaded (including links whose address is empty once its
+//      ASCII whitespace is stripped, and @imports left without a style sheet,
 //      circular ones by absolute address among them),
 //      and links whose address differs from their style sheet's only by a
 //      fragment, do not hold it, nor does a scroll-driven animation (its
@@ -105,8 +130,10 @@
 //      completed (the After hook also confirms that routing, not the host
 //      resolver, denied each counted request; WebSockets are only counted as
 //      routed and closed), every scenario's outcome and report, how many requests and
-//      WebSockets the isolation blocked (a step waits until the outbound
-//      page's attempts were refused, before the scan and teardown), that
+//      WebSockets the isolation blocked (a step waits, 10 s at most on a
+//      monotonic clock read before each check, until the outbound page's
+//      attempts were refused, before the scan and teardown; the wait itself
+//      is unit-checked), that
 //      Playwright's service worker block is in place, that each failing scan
 //      step records exactly its approved error message with no stack frames,
 //      that each scenario's own context closed, that Cucumber printed nothing
@@ -166,6 +193,7 @@ import {
   FLAGS_NOT_REPORTED_MESSAGE,
   ISOLATED_CHROMIUM_ARGS,
   launchChromiumReportingFlags,
+  pollWithinLimit,
   withinLimit,
 } from "./browser-isolation";
 import { CANARY_ID, CANARY_TEXT, CANARY_VALUES, FIXTURE_ORIGIN, FIXTURES } from "./fixtures";
@@ -1051,8 +1079,8 @@ test("scanner failures are sanitized and never pass", async () => {
 
 test("a settle check result other than an explicit settled one fails the scan before axe starts", async () => {
   // The settle check runs in the page, so its result is untrusted: only
-  // `timedOut: false` counts as settled, and the counts shown are only ever
-  // non-negative whole numbers.
+  // `timedOut: false` with both counts exactly 0 counts as settled, and the
+  // counts shown are only ever non-negative whole numbers.
   const malformed: [unknown, number, number][] = [
     [undefined, 0, 0],
     [null, 0, 0],
@@ -1066,6 +1094,10 @@ test("a settle check result other than an explicit settled one fails the scan be
     [{ pending: Number.POSITIVE_INFINITY, loadingStyleSheets: Number.POSITIVE_INFINITY, timedOut: true }, 0, 0],
     [{ pending: 2, timedOut: true }, 2, 0],
     [{ loadingStyleSheets: 3, timedOut: true }, 0, 3],
+    [{ pending: 1, loadingStyleSheets: 0, timedOut: false, waited: false }, 1, 0],
+    [{ pending: 0, loadingStyleSheets: 1, timedOut: false, waited: true }, 0, 1],
+    [{ pending: "1", loadingStyleSheets: 0, timedOut: false, waited: false }, 0, 0],
+    [{ loadingStyleSheets: 0, timedOut: false, waited: false }, 0, 0],
   ];
   for (const [index, [result, pending, loadingStyleSheets]] of malformed.entries()) {
     let calls = 0;
@@ -2329,7 +2361,39 @@ const CLOSED_OUTER_SHADOW_FRAMED_URL = `${FIXTURE_ORIGIN}/closed-outer-shadow-fr
 const SYNTHETIC_SVG_URL = `${FIXTURE_ORIGIN}/synthetic.svg`;
 const HELD_STYLE_URL = `${FIXTURE_ORIGIN}/held-style`;
 const HELD_CSS_URL = `${FIXTURE_ORIGIN}/held-style.css`;
+/**
+ * Where a link on the held-style page whose address is a no-break space
+ * alone points: browsers strip only ASCII whitespace from an address.
+ */
+const NO_BREAK_SPACE_CSS_URL = `${FIXTURE_ORIGIN}/%C2%A0`;
+/**
+ * A page with the held style sheet whose link's load handler moves its clock
+ * to a time the test gives (see PAGE_CLOCK_SCRIPT).
+ */
+const LATE_SETTLE_URL = `${FIXTURE_ORIGIN}/late-settle`;
+/** A page whose script removes its link to the held style sheet while it loads. */
+const REMOVED_LINK_URL = `${FIXTURE_ORIGIN}/removed-link`;
+/**
+ * A page whose link's load event a script stops at the document (see
+ * HOLD_LINK_LOAD_SCRIPT), or whose link's style sheet a script gives an
+ * @import once the link has loaded.
+ */
+const HELD_LOAD_URL = `${FIXTURE_ORIGIN}/held-load`;
+/**
+ * A first settle check budget past the step's 12 s reply limit: only the
+ * check's own timer can then end its wait before the step stops waiting.
+ * Also how far a test moves the page's clock to put a check past its
+ * deadline, whatever its budget.
+ */
+const BEYOND_REPLY_LIMIT_MS = 60_000;
+/** The delay of the timer the helper's settle check sets to look again. */
+const SETTLE_RECHECK_MS = 250;
 const OUTER_CSS_URL = `${FIXTURE_ORIGIN}/outer-style.css`;
+/**
+ * A style sheet on another origin than the page's, served without CORS
+ * headers, so the page cannot read its rules.
+ */
+const CROSS_ORIGIN_CSS_URL = `${CROSS_SITE_ORIGIN}/outer-style.css`;
 const REPLACED_CSS_URL = `${FIXTURE_ORIGIN}/replaced-style.css`;
 /** A previous style sheet whose address ends with the held one's path. */
 const THEMED_CSS_URL = `${FIXTURE_ORIGIN}/themes/held-style.css`;
@@ -3706,6 +3770,20 @@ const STYLED_TEXT = "rgb(119, 119, 119)";
 /** A style sheet that changes no colour; a paragraph's top margin shows it applied. */
 const NEUTRAL_CSS = "p{margin:0}";
 const NEUTRAL_MARGIN = "0px";
+/**
+ * Replaces the page's `performance.now`, which the helper's settle check
+ * reads for its deadline, with a clock the page sets through
+ * `window.pageClock` (it starts at 0 and stays put until then); the test
+ * gives the time to move it to through `window.pageClockOnLoad`. Until the
+ * page sets `window.timersHeld` to false, its `setTimeout` timers are held: a
+ * timer set meanwhile (such as the settle check's own) never runs, and
+ * `window.heldTimers` counts them.
+ */
+const PAGE_CLOCK_SCRIPT =
+  "<script>window.pageClock = 0; window.pageClockOnLoad = 0; window.timersHeld = true; window.heldTimers = 0;" +
+  " performance.now = () => window.pageClock; const pageSetTimeout = window.setTimeout;" +
+  " window.setTimeout = (callback, ...rest) => { if (window.timersHeld) { window.heldTimers += 1; return 0; }" +
+  " return pageSetTimeout(callback, ...rest); };</script>";
 
 /**
  * A script that resolves window.settleSawLoading the first time a read of
@@ -3720,16 +3798,33 @@ const loadingObserver = (prototype: string, property: string, stillLoading = "sh
   `const sheet = descriptor.get.call(this); if (${stillLoading}) resolve(true); return sheet; } }); });</script>`;
 
 /**
- * Statements that add a link to the held style sheet to `parent` (an
- * expression); `onLoad` (statements) becomes the link's load handler,
- * attached before the link is added.
+ * For loadingObserver on HTMLLinkElement.sheet: a style sheet that has
+ * arrived but is not yet listed in its root's style sheets (Chromium lists a
+ * linked one once its imports have loaded).
  */
-const addHeldLink = (parent: string, rel = "stylesheet", type = "", media = "", onLoad = "") =>
+const UNLISTED_SHEET = "sheet !== null && !Array.from(this.getRootNode().styleSheets).includes(sheet)";
+
+/**
+ * Statements that add a link to `href` (by default the held style sheet) to
+ * `parent` (an expression); `onLoad` (statements) becomes the link's load
+ * handler, attached before the link is added.
+ */
+const addHeldLink = (parent: string, rel = "stylesheet", type = "", media = "", onLoad = "", href = HELD_CSS_URL) =>
   `const link = document.createElement("link"); link.rel = ${JSON.stringify(rel)};` +
   (type === "" ? "" : ` link.type = ${JSON.stringify(type)};`) +
   (media === "" ? "" : ` link.media = ${JSON.stringify(media)};`) +
   (onLoad === "" ? "" : ` link.onload = () => { ${onLoad} };`) +
-  ` link.href = ${JSON.stringify(HELD_CSS_URL)}; ${parent}.append(link);`;
+  ` link.href = ${JSON.stringify(href)}; ${parent}.append(link);`;
+
+/**
+ * Stops every link's load event at the document, before any listener on the
+ * link, until the page sets `window.linkLoadReleased`; `window.linkLoadsHeld`
+ * counts the events stopped. Load events do not reach the window.
+ */
+const HOLD_LINK_LOAD_SCRIPT =
+  "<script>window.linkLoadsHeld = 0; window.linkLoadReleased = false;" +
+  ' document.addEventListener("load", (event) => { if (event.target instanceof HTMLLinkElement && !window.linkLoadReleased) {' +
+  " event.stopImmediatePropagation(); window.linkLoadsHeld += 1; } }, true);</script>";
 
 /**
  * Statements that add a link to `from` and, once that has loaded, point it
@@ -3741,15 +3836,15 @@ const replaceLink = (from: string, to: string) =>
   ` link.href = ${JSON.stringify(from)}; document.head.append(link);`;
 
 /**
- * Routes the page's requests for the held style sheet (from any of its
- * frames). The first request after a call to the returned function is held
- * for the caller to release; any other is answered at once (axe fetches
+ * Routes the page's requests for the held style sheet, at `url` (from any of
+ * its frames). The first request after a call to the returned function is
+ * held for the caller to release; any other is answered at once (axe fetches
  * imported style sheets again). Waiting fails after 30 s with a fixed
  * message.
  */
-async function routeHeldStyleSheet(page: Page): Promise<() => Promise<Route>> {
+async function routeHeldStyleSheet(page: Page, url = HELD_CSS_URL): Promise<() => Promise<Route>> {
   let holdNext: ((route: Route) => void) | undefined;
-  await page.route(HELD_CSS_URL, (route) => {
+  await page.route(url, (route) => {
     if (holdNext === undefined) {
       return route.fulfill({ status: 200, contentType: "text/css", body: LOW_CONTRAST_CSS });
     }
@@ -3770,6 +3865,69 @@ async function routeHeldStyleSheet(page: Page): Promise<() => Promise<Route>> {
   };
 }
 
+/**
+ * Wraps `page` so that the helper's first settle check runs with the budget
+ * `firstBudget` gives for the helper's (by default the same) but returns only
+ * once the test has seen it find the held style sheet loading and still wait,
+ * has run `beforeRelease` with that check's time budget, and has released
+ * `heldRoute` with the low-contrast style sheet (unless `keepHeld` is set:
+ * the style sheet then stays held). Later settle checks get the budget
+ * `laterBudget` gives for the helper's (by default the same); every other
+ * evaluation passes through.
+ */
+function releaseWhileSettleWaits(
+  page: Page,
+  heldRoute: Route,
+  hooks: {
+    beforeRelease?: (budgetMs: number) => Promise<unknown>;
+    firstBudget?: (budgetMs: number) => number;
+    laterBudget?: (budgetMs: number) => number;
+    keepHeld?: boolean;
+  } = {}
+): { page: Page; sawLoading: () => boolean; stillWaiting: () => boolean } {
+  let settleChecks = 0;
+  let sawLoading = false;
+  let stillWaiting = false;
+  const wrapped = intercept(page, {
+    evaluate: async (...args: unknown[]) => {
+      if (evaluationPhase(args[0]) !== "settle") {
+        return Reflect.apply(page.evaluate, page, args);
+      }
+      settleChecks += 1;
+      if (settleChecks > 1) {
+        const budgetMs = hooks.laterBudget?.(Number(args[1])) ?? args[1];
+        return Reflect.apply(page.evaluate, page, [args[0], budgetMs]);
+      }
+      const budgetMs = hooks.firstBudget?.(Number(args[1])) ?? Number(args[1]);
+      const result = Reflect.apply(page.evaluate, page, [args[0], budgetMs]) as Promise<unknown>;
+      let settleReturned = false;
+      const returned = result.then(
+        () => {
+          settleReturned = true;
+          return false;
+        },
+        () => {
+          settleReturned = true;
+          return false;
+        }
+      );
+      const seenLoading = page.evaluate(
+        () => (window as unknown as { settleSawLoading: Promise<boolean> }).settleSawLoading
+      );
+      sawLoading = await Promise.race([seenLoading, returned]);
+      // One more round trip delivers a settle result the page already sent.
+      await page.evaluate(() => true);
+      stillWaiting = !settleReturned;
+      await hooks.beforeRelease?.(budgetMs);
+      if (hooks.keepHeld !== true) {
+        await heldRoute.fulfill({ status: 200, contentType: "text/css", body: LOW_CONTRAST_CSS });
+      }
+      return result;
+    },
+  });
+  return { page: wrapped, sawLoading: () => sawLoading, stillWaiting: () => stillWaiting };
+}
+
 test("the settle wait covers style sheets: it scans a page once a linked or imported style sheet still loading has applied", async () => {
   // Script-inserted style sheets (as a single-page app adds them on a route
   // change) do not delay DOMContentLoaded or rendering: the page looks ready
@@ -3784,8 +3942,17 @@ test("the settle wait covers style sheets: it scans a page once a linked or impo
     );
   const watchLinks = loadingObserver("HTMLLinkElement", "sheet");
   const watchImports = loadingObserver("CSSImportRule", "styleSheet");
+  const watchUnlisted = loadingObserver("HTMLLinkElement", "sheet", UNLISTED_SHEET);
   const watchReplaced = loadingObserver("HTMLLinkElement", "sheet", "sheet === null || sheet.href !== this.href");
-  const cases: { name: string; body: string; watched: string; replaced?: string; pageAddress?: string }[] = [
+  const cases: {
+    name: string;
+    body: string;
+    watched: string;
+    replaced?: string;
+    pageAddress?: string;
+    heldUrl?: string;
+    unreadable?: boolean;
+  }[] = [
     { name: "a linked style sheet", body: text + script(addHeldLink("document.head")), watched: watchLinks },
     {
       name: "a linked style sheet with a type parameter",
@@ -3796,6 +3963,18 @@ test("the settle wait covers style sheets: it scans a page once a linked or impo
       name: "a linked style sheet with a mixed-case link type",
       body: text + script(addHeldLink("document.head", "StyleSheet")),
       watched: watchLinks,
+    },
+    {
+      // Browsers strip only ASCII whitespace from an address, so an address
+      // of a no-break space alone is not empty: it resolves and loads.
+      name: "a linked style sheet whose address is a no-break space alone",
+      body:
+        text +
+        script(
+          'const link = document.createElement("link"); link.rel = "stylesheet"; link.href = "\\u00a0"; document.head.append(link);'
+        ),
+      watched: watchLinks,
+      heldUrl: NO_BREAK_SPACE_CSS_URL,
     },
     {
       // The async-CSS pattern (loadCSS, Critters, Angular's inlined critical
@@ -3856,22 +4035,46 @@ test("the settle wait covers style sheets: it scans a page once a linked or impo
       watched: watchImports,
     },
     { name: "a style sheet imported by an imported one", body: text + imported(OUTER_CSS_URL), watched: watchImports },
+    {
+      // The page cannot read the rules of a cross-origin style sheet served
+      // without CORS, so not its imports either; Chromium leaves the link's
+      // style sheet out of document.styleSheets until they have loaded.
+      name: "a style sheet imported by a linked cross-origin one whose rules the page cannot read",
+      body: text + script(addHeldLink("document.head", "stylesheet", "", "", "", CROSS_ORIGIN_CSS_URL)),
+      watched: watchUnlisted,
+      unreadable: true,
+    },
+    {
+      // Chromium also leaves the link's style sheet out of its shadow root's
+      // styleSheets until its imports have loaded.
+      name: "a style sheet imported by a linked cross-origin one in an open shadow root whose rules the page cannot read",
+      body:
+        '<div id="style-host"></div>' +
+        script(
+          'const root = document.getElementById("style-host").attachShadow({ mode: "open" });' +
+            ` root.innerHTML = ${JSON.stringify(text)}; ${addHeldLink("root", "stylesheet", "", "", "", CROSS_ORIGIN_CSS_URL)}`
+        ),
+      watched: watchUnlisted,
+      unreadable: true,
+    },
   ];
   const browser = await launchLocalChromium(ISOLATED_CHROMIUM_ARGS);
   try {
-    for (const { name, body, watched, replaced, pageAddress } of cases) {
+    for (const { name, body, watched, replaced, pageAddress, heldUrl, unreadable } of cases) {
       const page = await inMemoryPage(browser, {
         [HELD_STYLE_URL]: syntheticPage("Held style", body).replace("</head>", `${watched}</head>`),
       });
-      await page.route(OUTER_CSS_URL, (route) =>
-        route.fulfill({ status: 200, contentType: "text/css", body: `@import url("${HELD_CSS_URL}");` })
-      );
+      for (const outer of [OUTER_CSS_URL, CROSS_ORIGIN_CSS_URL]) {
+        await page.route(outer, (route) =>
+          route.fulfill({ status: 200, contentType: "text/css", body: `@import url("${HELD_CSS_URL}");` })
+        );
+      }
       for (const previous of [REPLACED_CSS_URL, THEMED_CSS_URL]) {
         await page.route(previous, (route) =>
           route.fulfill({ status: 200, contentType: "text/css", body: NEUTRAL_CSS })
         );
       }
-      const holdStyleSheet = await routeHeldStyleSheet(page);
+      const holdStyleSheet = await routeHeldStyleSheet(page, heldUrl);
       const loadHeld = async () => {
         const held = holdStyleSheet();
         await page.goto(HELD_STYLE_URL, { waitUntil: "domcontentloaded" });
@@ -3907,52 +4110,414 @@ test("the settle wait covers style sheets: it scans a page once a linked or impo
           `${name}: the page took the import's address before the scan`
         );
       }
+      if (unreadable === true) {
+        // The import is requested once the link's own style sheet has arrived.
+        assert.deepEqual(
+          await page.evaluate(() => {
+            const link = (document.getElementById("style-host")?.shadowRoot ?? document).querySelector("link");
+            const sheet = link?.sheet ?? null;
+            let readable: boolean;
+            try {
+              readable = sheet !== null && sheet.cssRules.length >= 0;
+            } catch {
+              readable = false;
+            }
+            return {
+              arrived: sheet !== null,
+              listed:
+                sheet !== null && Array.from((link?.getRootNode() as Document | ShadowRoot).styleSheets).includes(sheet),
+              readable,
+            };
+          }),
+          { arrived: true, listed: false, readable: false },
+          `${name}: the link's style sheet has arrived, is not listed while its import loads, and its rules cannot be read`
+        );
+      }
       const immediate = summarizeAxeResults(await analyzeWithin(browser, page));
       assert.equal(await textColor(), UNSTYLED_TEXT, `${name}: control scan ended before the styles applied`);
       assert.equal(hasBlockingFindings(immediate), false, `${name}: scanned before the styles apply, nothing blocks`);
       await controlRoute.abort();
 
       const heldRoute = await loadHeld();
-      let checked = false;
-      let settleSawLoading = false;
-      let settleStillWaiting = false;
-      const wrapped = intercept(page, {
-        evaluate: async (...args: unknown[]) => {
-          if (checked) {
-            return Reflect.apply(page.evaluate, page, args);
-          }
-          checked = true;
-          const result = Reflect.apply(page.evaluate, page, args) as Promise<unknown>;
-          let settleReturned = false;
-          const returned = result.then(
-            () => {
-              settleReturned = true;
-              return false;
-            },
-            () => {
-              settleReturned = true;
-              return false;
-            }
-          );
-          const sawLoading = page.evaluate(
-            () => (window as unknown as { settleSawLoading: Promise<boolean> }).settleSawLoading
-          );
-          settleSawLoading = await Promise.race([sawLoading, returned]);
-          // One more round trip delivers a settle result the page already sent.
-          await page.evaluate(() => true);
-          settleStillWaiting = !settleReturned;
-          await heldRoute.fulfill({ status: 200, contentType: "text/css", body: LOW_CONTRAST_CSS });
-          return result;
-        },
-      });
-      const summary = await runAccessibilityScan(wrapped);
-      assert.equal(settleSawLoading, true, `${name}: the settle check saw the style sheet loading`);
-      assert.equal(settleStillWaiting, true, `${name}: the settle check was still waiting when the test released it`);
+      const released = releaseWhileSettleWaits(page, heldRoute);
+      const summary = await runAccessibilityScan(released.page);
+      assert.equal(released.sawLoading(), true, `${name}: the settle check saw the style sheet loading`);
+      assert.equal(released.stillWaiting(), true, `${name}: the settle check was still waiting when the test released it`);
       assert.equal(await textColor(), STYLED_TEXT, `${name}: the styles have applied`);
       assert.equal(
         formatAccessibilityScanReport(summary),
         report({ blocking: ["color-contrast [serious] x1"] }),
         name
+      );
+      await page.context().close();
+    }
+  } finally {
+    await browser.close();
+  }
+});
+
+test("a settle check that resumes from its wait only at its deadline fails as not settled although nothing is pending any more, while after one that resumes 1 ms before its deadline the scan checks the applied styles", async () => {
+  // The page's own clock times its settle check, and the test sets where it
+  // goes: it holds the style sheet until the check has seen it loading and
+  // still waits, gives the page the check's deadline (or 1 ms before) and
+  // only then releases the style sheet. The link's load handler, which runs
+  // before the check's own listener, moves the clock there and releases the
+  // page's timers. That is what a busy browser does when it resumes the check
+  // only at its deadline, after the style sheet finished loading. Until then
+  // the check sees no time pass, and its own timer is held, so only the load
+  // can resume it. No wall-clock timing is involved. A check resuming at its
+  // deadline reports what is still pending: nothing, since the style sheet
+  // has applied. Only the 1 ms case makes a later check: sent with no time
+  // left, it finds nothing pending and does not wait.
+  const body =
+    '<p class="faint">Synthetic styled text.</p>' +
+    PAGE_CLOCK_SCRIPT +
+    `<script>${addHeldLink("document.head", "stylesheet", "", "", "window.pageClock = window.pageClockOnLoad; window.timersHeld = false;")}</script>`;
+  const cases = [
+    {
+      name: "at its deadline",
+      beforeDeadlineMs: 0,
+      failure: `${NOT_SETTLED_PREFIX} (0 finite animation(s) still running or paused, 0 style sheet(s) still loading).`,
+      laterChecks: 0,
+    },
+    { name: "1 ms before its deadline", beforeDeadlineMs: 1, failure: undefined, laterChecks: 1 },
+  ];
+  const browser = await launchLocalChromium(ISOLATED_CHROMIUM_ARGS);
+  try {
+    for (const { name, beforeDeadlineMs, failure, laterChecks } of cases) {
+      const page = await inMemoryPage(browser, {
+        [LATE_SETTLE_URL]: syntheticPage("Late settle", body).replace(
+          "</head>",
+          `${loadingObserver("HTMLLinkElement", "sheet")}</head>`
+        ),
+      });
+      const holdStyleSheet = await routeHeldStyleSheet(page);
+      const held = holdStyleSheet();
+      await page.goto(LATE_SETTLE_URL, { waitUntil: "domcontentloaded" });
+      let laterBudgets = 0;
+      let clockTarget: number | undefined;
+      const released = releaseWhileSettleWaits(page, await held, {
+        // The check started at page clock 0, so its deadline is its budget.
+        beforeRelease: (budgetMs) => {
+          clockTarget = budgetMs - beforeDeadlineMs;
+          return page.evaluate((onLoad) => {
+            (window as unknown as { pageClockOnLoad: number }).pageClockOnLoad = onLoad;
+          }, clockTarget);
+        },
+        laterBudget: () => {
+          laterBudgets += 1;
+          return 0;
+        },
+      });
+      const scan = runAccessibilityScan(released.page);
+      if (failure === undefined) {
+        assert.equal(
+          formatAccessibilityScanReport(await scan),
+          report({ blocking: ["color-contrast [serious] x1"] }),
+          `${name}: the scan checked the applied styles`
+        );
+      } else {
+        await assert.rejects(scan, { message: failure }, `${name}: the scan fails as not settled`);
+      }
+      assert.equal(released.sawLoading(), true, `${name}: the settle check saw the style sheet loading`);
+      assert.equal(released.stillWaiting(), true, `${name}: the settle check was still waiting when the test released it`);
+      assert.equal(laterBudgets, laterChecks, `${name}: later settle checks sent with no time left`);
+      assert.ok(clockTarget !== undefined && clockTarget > 0, `${name}: the test gave the page a time to move its clock to`);
+      assert.equal(
+        await page.evaluate(() => (window as unknown as { pageClock: number }).pageClock),
+        clockTarget,
+        `${name}: the link's load handler moved the page clock`
+      );
+      assert.equal(
+        await page.evaluate(() => (window as unknown as { heldTimers: number }).heldTimers),
+        1,
+        `${name}: the settle check's own timer was held, so only the load resumed it`
+      );
+      assert.equal(
+        await page.evaluate(() => getComputedStyle(document.querySelector(".faint") ?? document.body).color),
+        STYLED_TEXT,
+        `${name}: the style sheet had applied`
+      );
+      await page.context().close();
+    }
+  } finally {
+    await browser.close();
+  }
+});
+
+test("a settle check whose waited-for style sheet link a script removed while it loaded looks again on its own after 250 ms and settles with time left", async () => {
+  // A link removed while its style sheet loads fires neither load nor error
+  // (the test counts them), so nothing wakes the check. The test gives the
+  // check a budget past the step's reply limit, so a check that only woke at
+  // its deadline would fail the scan as a page that could not be checked. It
+  // records the page's timer delays (the timers still run), holds the style
+  // sheet until the check has seen it loading and still waits, then removes
+  // the link and keeps the style sheet held. The check's own 250 ms timer
+  // wakes it; it finds nothing pending with time left and settles.
+  const body =
+    '<p class="faint">Synthetic styled text.</p>' + `<script>${addHeldLink("document.head")}</script>`;
+  const browser = await launchLocalChromium(ISOLATED_CHROMIUM_ARGS);
+  try {
+    const page = await inMemoryPage(browser, {
+      [REMOVED_LINK_URL]: syntheticPage("Removed link", body).replace(
+        "</head>",
+        `${loadingObserver("HTMLLinkElement", "sheet")}</head>`
+      ),
+    });
+    const holdStyleSheet = await routeHeldStyleSheet(page);
+    const held = holdStyleSheet();
+    await page.goto(REMOVED_LINK_URL, { waitUntil: "domcontentloaded" });
+    await page.evaluate(() => {
+      const recorded = window as unknown as { timerDelays: unknown[] };
+      recorded.timerDelays = [];
+      const pageSetTimeout = window.setTimeout;
+      window.setTimeout = ((handler: TimerHandler, delay?: number, ...rest: unknown[]) => {
+        recorded.timerDelays.push(delay);
+        return pageSetTimeout(handler, delay, ...rest);
+      }) as typeof window.setTimeout;
+    });
+    const released = releaseWhileSettleWaits(page, await held, {
+      firstBudget: () => BEYOND_REPLY_LIMIT_MS,
+      beforeRelease: () =>
+        page.evaluate(() => {
+          const counted = window as unknown as { linkEvents: number };
+          counted.linkEvents = 0;
+          const link = document.querySelector("link");
+          for (const type of ["load", "error"]) {
+            link?.addEventListener(type, () => {
+              counted.linkEvents += 1;
+            });
+          }
+          link?.remove();
+        }),
+      keepHeld: true,
+    });
+    const summary = await runAccessibilityScan(released.page);
+    assert.equal(formatAccessibilityScanReport(summary), report({}), "the scan ran with nothing blocking");
+    assert.equal(released.sawLoading(), true, "the settle check saw the style sheet loading");
+    assert.equal(released.stillWaiting(), true, "the settle check was still waiting when the test removed the link");
+    assert.equal(
+      await page.evaluate(() => document.querySelectorAll("link").length),
+      0,
+      "the link was removed before the scan"
+    );
+    assert.equal(
+      await page.evaluate(() => (window as unknown as { linkEvents: number }).linkEvents),
+      0,
+      "no load or error event fired for the removed link"
+    );
+    assert.equal(
+      await page.evaluate(() => (window as unknown as { timerDelays: unknown[] }).timerDelays[0]),
+      SETTLE_RECHECK_MS,
+      "the settle check's first timer was set to look again after 250 ms, not at its deadline"
+    );
+    assert.equal(
+      await page.evaluate(() => getComputedStyle(document.querySelector(".faint") ?? document.body).color),
+      UNSTYLED_TEXT,
+      "the held style sheet never applied"
+    );
+    await page.context().close();
+  } finally {
+    await browser.close();
+  }
+});
+
+test("a settle check that looks again after a link's style sheet arrived, but before the link's load handler ran, waits for that handler and scans the style sheet it switched to all media", async () => {
+  // The browser gives a link its style sheet, then dispatches its load event
+  // as a separate task; async-CSS loaders switch print media to all in that
+  // event's handler. The page stops the link's load event at the document,
+  // before any listener on the link, so the style sheet arrives but the
+  // handler does not run. The page dispatches a new load event on the link
+  // only when the settle check sets another 250 ms timer (axe sets none with
+  // that delay), which the check does only while it still waits for the
+  // link. A check that stopped counting the link once its style sheet
+  // arrived would settle with the style sheet still for print only, and the
+  // scan would report nothing.
+  // The test holds the style sheet itself, or an @import of it in the link's
+  // own style sheet, which has loaded before the scan starts (Chromium leaves
+  // that style sheet out of document.styleSheets until its imports load, and
+  // the check counts the link as loading until then).
+  const cases = [
+    { name: "a link to the style sheet", href: HELD_CSS_URL, watched: loadingObserver("HTMLLinkElement", "sheet") },
+    {
+      name: "a link to a style sheet that imports it",
+      href: OUTER_CSS_URL,
+      watched: loadingObserver("HTMLLinkElement", "sheet", UNLISTED_SHEET),
+    },
+  ];
+  const browser = await launchLocalChromium(ISOLATED_CHROMIUM_ARGS);
+  try {
+    for (const { name, href, watched } of cases) {
+      const body =
+        '<p class="faint">Synthetic styled text.</p>' +
+        HOLD_LINK_LOAD_SCRIPT +
+        `<script>${addHeldLink("document.head", "stylesheet", "", "print", 'link.media = "all";', href)}</script>`;
+      const page = await inMemoryPage(browser, {
+        [HELD_LOAD_URL]: syntheticPage("Held load event", body).replace("</head>", `${watched}</head>`),
+      });
+      await page.route(OUTER_CSS_URL, (route) =>
+        route.fulfill({ status: 200, contentType: "text/css", body: `@import url("${HELD_CSS_URL}");` })
+      );
+      const holdStyleSheet = await routeHeldStyleSheet(page);
+      const held = holdStyleSheet();
+      await page.goto(HELD_LOAD_URL, { waitUntil: "domcontentloaded" });
+      // For the link to a style sheet that imports it, the held request is
+      // the import's, made once the link's own style sheet has arrived (the
+      // style sheets test checks this for a cross-origin one), so only the
+      // import is then still loading when the check first looks.
+      const heldRoute = await held;
+      await page.evaluate((recheckMs) => {
+        const state = window as unknown as { linkLoadsHeld: number; linkLoadReleased: boolean };
+        const pageSetTimeout = window.setTimeout;
+        window.setTimeout = ((handler: TimerHandler, delay?: number, ...rest: unknown[]) => {
+          if (delay === recheckMs && state.linkLoadsHeld > 0 && !state.linkLoadReleased) {
+            state.linkLoadReleased = true;
+            pageSetTimeout(() => document.querySelector("link")?.dispatchEvent(new Event("load")), 0);
+          }
+          return pageSetTimeout(handler, delay, ...rest);
+        }) as typeof window.setTimeout;
+      }, SETTLE_RECHECK_MS);
+      const released = releaseWhileSettleWaits(page, heldRoute);
+      const summary = await runAccessibilityScan(released.page);
+      assert.equal(released.sawLoading(), true, `${name}: the settle check saw the style sheet loading`);
+      assert.equal(released.stillWaiting(), true, `${name}: the settle check was still waiting when the test released it`);
+      assert.deepEqual(
+        await page.evaluate(() => {
+          const state = window as unknown as { linkLoadsHeld: number; linkLoadReleased: boolean };
+          return { held: state.linkLoadsHeld, released: state.linkLoadReleased, media: document.querySelector("link")?.media };
+        }),
+        { held: 1, released: true, media: "all" },
+        `${name}: the page stopped the link's load event, the check looked again while still waiting, and the handler then ran`
+      );
+      assert.equal(
+        formatAccessibilityScanReport(summary),
+        report({ blocking: ["color-contrast [serious] x1"] }),
+        `${name}: the scan checked the style sheet in all media`
+      );
+      assert.equal(
+        await page.evaluate(() => getComputedStyle(document.querySelector(".faint") ?? document.body).color),
+        STYLED_TEXT,
+        `${name}: the style sheet had applied`
+      );
+      await page.context().close();
+    }
+  } finally {
+    await browser.close();
+  }
+});
+
+test("a settle check that saw a link loading fails as not settled once the link's style sheet and imports have arrived if the link's load event never reaches it", async () => {
+  // The check keeps a link it saw loading pending until the link's load or
+  // error event reaches the check. In the first case the page stops that
+  // event for good (and counts it); in the second a script adds an @import
+  // to the link's style sheet, which has a rule, after the link has loaded,
+  // and Chromium then fires no further load event, stops applying that style
+  // sheet and leaves it out of document.styleSheets (for an empty style
+  // sheet it fires one and applies the import, as seen in a one-off manual
+  // check; this test does not cover that). The page counts each 250 ms timer
+  // the check sets once the style sheet and its imports have arrived (and,
+  // in the first case, once the page has stopped the load event), which
+  // shows that the check looked again and still waited for the link.
+  // Setting the first such timer moves the page's clock past the check's
+  // deadline, so that timer ends the wait: no wall-clock budget is involved.
+  const cases = [
+    {
+      name: "the page stops the link's load event",
+      href: HELD_CSS_URL,
+      media: "print",
+      script: HOLD_LINK_LOAD_SCRIPT,
+      watched: loadingObserver("HTMLLinkElement", "sheet"),
+      expected: { linkLoads: 0, stopped: 1, listed: true, media: "print", color: UNSTYLED_TEXT },
+    },
+    {
+      name: "a script adds an @import after the link has loaded",
+      href: OUTER_CSS_URL,
+      media: "",
+      script: "",
+      watched: loadingObserver("HTMLLinkElement", "sheet", UNLISTED_SHEET),
+      expected: { linkLoads: 1, stopped: 0, listed: false, media: "", color: UNSTYLED_TEXT },
+    },
+  ];
+  const browser = await launchLocalChromium(ISOLATED_CHROMIUM_ARGS);
+  try {
+    for (const { name, href, media, script, watched, expected } of cases) {
+      const body =
+        '<p class="faint">Synthetic styled text.</p>' +
+        script +
+        `<script>window.linkLoads = 0; ${addHeldLink("document.head", "stylesheet", "", media, "window.linkLoads += 1;", href)}</script>`;
+      const page = await inMemoryPage(browser, {
+        [HELD_LOAD_URL]: syntheticPage("Stopped load event", body).replace("</head>", `${watched}</head>`),
+      });
+      await page.route(OUTER_CSS_URL, (route) =>
+        route.fulfill({ status: 200, contentType: "text/css", body: LOW_CONTRAST_CSS })
+      );
+      const holdStyleSheet = await routeHeldStyleSheet(page);
+      let held: Promise<Route>;
+      if (href === OUTER_CSS_URL) {
+        await page.goto(HELD_LOAD_URL, { waitUntil: "domcontentloaded" });
+        await page.waitForFunction(() => (window as unknown as { linkLoads: number }).linkLoads === 1);
+        assert.equal(
+          await page.evaluate(() => getComputedStyle(document.querySelector(".faint") ?? document.body).color),
+          STYLED_TEXT,
+          `${name}: the link's own style sheet applied before the script added the import`
+        );
+        held = holdStyleSheet();
+        await page.evaluate((url) => {
+          document.querySelector("link")?.sheet?.insertRule(`@import url("${url}");`, 0);
+        }, HELD_CSS_URL);
+      } else {
+        held = holdStyleSheet();
+        await page.goto(HELD_LOAD_URL, { waitUntil: "domcontentloaded" });
+      }
+      await page.evaluate(
+        ({ recheckMs, skipMs }) => {
+          const counted = window as unknown as { rechecksAfterArrival: number };
+          counted.rechecksAfterArrival = 0;
+          const arrived = () => {
+            const sheet = document.querySelector("link")?.sheet ?? null;
+            return (
+              sheet !== null &&
+              Array.from(sheet.cssRules).every((rule) => !(rule instanceof CSSImportRule) || rule.styleSheet !== null) &&
+              ((window as unknown as { linkLoadsHeld?: number }).linkLoadsHeld ?? 1) > 0
+            );
+          };
+          const realNow = performance.now.bind(performance);
+          let skipped = 0;
+          performance.now = () => realNow() + skipped;
+          const pageSetTimeout = window.setTimeout;
+          window.setTimeout = ((handler: TimerHandler, delay?: number, ...rest: unknown[]) => {
+            if (delay === recheckMs && arrived()) {
+              counted.rechecksAfterArrival += 1;
+              skipped = skipMs;
+            }
+            return pageSetTimeout(handler, delay, ...rest);
+          }) as typeof window.setTimeout;
+        },
+        { recheckMs: SETTLE_RECHECK_MS, skipMs: BEYOND_REPLY_LIMIT_MS }
+      );
+      const released = releaseWhileSettleWaits(page, await held);
+      await assert.rejects(
+        runAccessibilityScan(released.page),
+        { message: `${NOT_SETTLED_PREFIX} (0 finite animation(s) still running or paused, 1 style sheet(s) still loading).` },
+        `${name}: the step failed as not settled, counting the link, without scanning`
+      );
+      assert.equal(released.sawLoading(), true, `${name}: the settle check saw the style sheet loading`);
+      assert.equal(released.stillWaiting(), true, `${name}: the settle check was still waiting when the test released it`);
+      assert.equal(
+        await page.evaluate(() => (window as unknown as { rechecksAfterArrival: number }).rechecksAfterArrival),
+        1,
+        `${name}: the settle check looked again after the style sheet and its imports had arrived, and still waited`
+      );
+      assert.deepEqual(
+        await page.evaluate(() => ({
+          linkLoads: (window as unknown as { linkLoads: number }).linkLoads,
+          stopped: (window as unknown as { linkLoadsHeld?: number }).linkLoadsHeld ?? 0,
+          listed: Array.from(document.styleSheets).includes(document.querySelector("link")?.sheet as CSSStyleSheet),
+          media: document.querySelector("link")?.media,
+          color: getComputedStyle(document.querySelector(".faint") ?? document.body).color,
+        })),
+        expected,
+        `${name}: no load event reached the link after the check first looked (the page stopped the one it fired, if any), and the low-contrast style sheet did not apply on screen afterwards`
       );
       await page.context().close();
     }
@@ -4092,9 +4657,10 @@ test("settle checks run again after a wait: a style sheet a frame starts loading
 test("style sheets that failed or are never loaded do not hold the scan", async () => {
   // Each of these ends with no style sheet, or never starts loading one: an
   // aborted or wrongly typed response, an address that does not parse, a type
-  // the browser does not load, a disabled or empty link, an SVG link element
-  // and an aborted @import. Waiting on any of them would fail the scan as not
-  // settled.
+  // the browser does not load, a disabled link, links whose address is empty
+  // once its ASCII whitespace (spaces, tabs, line feeds, form feeds and
+  // carriage returns) is stripped, an SVG link element and an aborted @import.
+  // Waiting on any of them would fail the scan as not settled.
   const browser = await launchLocalChromium(ISOLATED_CHROMIUM_ARGS);
   try {
     const page = await inMemoryPage(browser, {
@@ -4106,6 +4672,7 @@ test("style sheets that failed or are never loaded do not hold the scan", async 
           `<link rel="stylesheet" type="text/plain" href="${FIXTURE_ORIGIN}/plain.css">` +
           `<link rel="stylesheet" disabled href="${FIXTURE_ORIGIN}/disabled.css">` +
           '<link rel="stylesheet" href="  ">' +
+          '<link rel="stylesheet" href="&#9;&#10;&#12;&#13; ">' +
           '<svg aria-hidden="true"><link/></svg>' +
           `<style>@import url("${FIXTURE_ORIGIN}/aborted-import.css");</style>`
       ),
@@ -4119,8 +4686,8 @@ test("style sheets that failed or are never loaded do not hold the scan", async 
           (link) => link instanceof HTMLLinkElement && link.sheet === null
         ).length,
       })),
-      { svgLinks: 1, nullSheets: 4 },
-      "the page has the SVG link and four links that never get a style sheet"
+      { svgLinks: 1, nullSheets: 5 },
+      "the page has the SVG link and five links that never get a style sheet"
     );
     assert.equal(hasBlockingFindings(await runAccessibilityScan(page)), false, "scanned without waiting on them");
   } finally {
@@ -5648,6 +6215,122 @@ test("a limited wait takes its timer firing as the limit before the clock shows 
     timers.map((timer) => cleared.mock.calls.some((call) => call.arguments[0] === timer)),
     [true, true, true, true],
     "and clears it however the wait ends"
+  );
+});
+
+test("a polled wait returns once its condition holds before its limit, and otherwise fails with its own message, even when a late check would find it holding", async (t) => {
+  // The clock and the timer between checks are mocked. The test moves the
+  // clock to each listed time in turn, and the timer on by the time since the
+  // previous one, so time moves only while the wait sleeps, as when Node
+  // resumes it late, and a longer sleep does not end. A check at a time
+  // listed without `holds` fails the wait. Nothing happens past the last
+  // listed time, so a wait still going on then is reported as not ended.
+  const message = "The synthetic condition did not hold in time.";
+  const intervalMs = 50;
+  let clock = 0;
+  t.mock.method(performance, "now", () => clock);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const turns = async () => {
+    for (let turn = 0; turn < 20; turn += 1) {
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    }
+  };
+  /** Each time (ms after the start) and, if a check is due then, whether the condition holds. */
+  const polled = async (start: number, steps: readonly { at: number; holds?: boolean }[]) => {
+    clock = start;
+    let made = 0;
+    let outcome: string | undefined;
+    let endedAt: number | undefined;
+    const end = (result: string) => {
+      outcome = result;
+      endedAt = clock - start;
+    };
+    void pollWithinLimit(
+      () => {
+        made += 1;
+        const holds = steps.find((step) => start + step.at === clock)?.holds;
+        if (holds === undefined) {
+          throw new Error("The polled wait checked its condition at a time listed without a check.");
+        }
+        return holds;
+      },
+      1_000,
+      intervalMs,
+      message
+    ).then(
+      () => end("held"),
+      (error: unknown) => end(error instanceof Error ? error.message : "rejected without an Error")
+    );
+    for (let next = 1; next < steps.length; next += 1) {
+      await turns();
+      if (outcome !== undefined) {
+        break;
+      }
+      clock = start + steps[next].at;
+      t.mock.timers.tick(steps[next].at - steps[next - 1].at);
+    }
+    await turns();
+    return { outcome: outcome ?? "the polled wait did not end", made, endedAt };
+  };
+  for (const start of [0, 5_000]) {
+    assert.deepEqual(
+      await polled(start, [{ at: 0, holds: true }]),
+      { outcome: "held", made: 1, endedAt: 0 },
+      `from ${start} ms: holding at the first check`
+    );
+    assert.deepEqual(
+      await polled(start, [
+        { at: 0, holds: false },
+        { at: 400, holds: false },
+        { at: 999, holds: true },
+      ]),
+      { outcome: "held", made: 3, endedAt: 999 },
+      `from ${start} ms: holding at a check just before the limit`
+    );
+    for (const late of [1_000, 1_001]) {
+      assert.deepEqual(
+        await polled(start, [
+          { at: 0, holds: false },
+          { at: late, holds: true },
+        ]),
+        { outcome: message, made: 1, endedAt: late },
+        `from ${start} ms: no check once the wait resumes at +${late} ms, where the condition would hold`
+      );
+    }
+    assert.deepEqual(
+      await polled(start, [
+        { at: 0, holds: false },
+        { at: 980, holds: false },
+        { at: 999 },
+        { at: 1_000 },
+      ]),
+      { outcome: message, made: 2, endedAt: 1_000 },
+      `from ${start} ms: after a check 20 ms before the limit the wait sleeps those 20 ms (no check at +999 ms), then fails without checking`
+    );
+    assert.deepEqual(
+      await polled(start, [
+        { at: 0, holds: false },
+        { at: 300, holds: false },
+        { at: 600, holds: false },
+        { at: 900, holds: false },
+        { at: 1_200, holds: false },
+      ]),
+      { outcome: message, made: 4, endedAt: 1_200 },
+      `from ${start} ms: never holding`
+    );
+  }
+  const failure = new Error("synthetic condition failure");
+  await assert.rejects(
+    pollWithinLimit(
+      () => {
+        throw failure;
+      },
+      1_000,
+      1,
+      message
+    ),
+    (error: unknown) => error === failure,
+    "the condition's own error is thrown as it is"
   );
 });
 

@@ -38,7 +38,7 @@ import {
 } from "@cucumber/cucumber";
 import type { Browser, Request } from "playwright";
 import { CustomWorld } from "../../support/world";
-import { ISOLATED_CHROMIUM_ARGS, launchChromiumReportingFlags } from "./browser-isolation";
+import { ISOLATED_CHROMIUM_ARGS, launchChromiumReportingFlags, pollWithinLimit } from "./browser-isolation";
 
 /** Tag on every self-test scenario; the self-test's Before and After hooks run only for it. */
 export const SELFTEST_TAG = "@accessibility-scan-selftest";
@@ -167,19 +167,24 @@ AfterAll(async function () {
  *
  * @param world - The scenario's world.
  * @param minimum - The requests and WebSockets that must have been refused.
- * @throws Error with TRAFFIC_NOT_REFUSED_MESSAGE when that has not happened
- *   within TRAFFIC_WAIT_LIMIT_MS (or the scenario has no isolation).
+ * @throws Error with TRAFFIC_NOT_REFUSED_MESSAGE when no check made within
+ *   TRAFFIC_WAIT_LIMIT_MS has seen that (a monotonic clock is read before
+ *   each check, and a check due at or after the limit is not made, even if
+ *   the counts were reached just before it; see pollWithinLimit), or when the
+ *   scenario has no isolation.
  */
 export async function waitForRefusedTraffic(
   world: CustomWorld,
   minimum: { requests: number; webSockets: number }
 ): Promise<void> {
   const blocked = blockedTraffic.get(world);
-  const deadline = Date.now() + TRAFFIC_WAIT_LIMIT_MS;
-  while (blocked === undefined || blocked.deniedByRouting < minimum.requests || blocked.webSockets < minimum.webSockets) {
-    if (blocked === undefined || Date.now() >= deadline) {
-      throw new Error(TRAFFIC_NOT_REFUSED_MESSAGE);
-    }
-    await new Promise((resolve) => setTimeout(resolve, TRAFFIC_POLL_INTERVAL_MS));
+  if (blocked === undefined) {
+    throw new Error(TRAFFIC_NOT_REFUSED_MESSAGE);
   }
+  await pollWithinLimit(
+    () => blocked.deniedByRouting >= minimum.requests && blocked.webSockets >= minimum.webSockets,
+    TRAFFIC_WAIT_LIMIT_MS,
+    TRAFFIC_POLL_INTERVAL_MS,
+    TRAFFIC_NOT_REFUSED_MESSAGE
+  );
 }

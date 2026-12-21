@@ -6,6 +6,7 @@
 // that does not report the flags it was given. The verifier checks only that
 // the isolated launch refuses 127.0.0.1 and localhost navigations to a
 // loopback server it owns. Defence in depth, not a general network guarantee.
+// The limited waits both use are here too.
 // ============================================================================
 
 import { chromium, type Browser, type LaunchOptions } from "playwright";
@@ -114,6 +115,40 @@ export async function withinLimit<T>(
     throw outcome.error;
   }
   return outcome.result;
+}
+
+/**
+ * Checks `reached` every `intervalMs` until it returns true. A monotonic
+ * clock is read before each check, and once it is at or past the deadline
+ * `limitMs` after the start, the wait fails without checking again: a check
+ * that runs late, after Node stalled, cannot accept a state reached only
+ * after the limit. Each sleep between checks is set to end no later than the
+ * deadline, so the wait fails as soon as Node resumes it there.
+ *
+ * @param reached - Whether the awaited state has been reached.
+ * @param limitMs - How long to wait for it.
+ * @param intervalMs - How long to wait between checks.
+ * @param message - The message of the error thrown when the limit is reached.
+ * @throws Error with `message` once the limit is reached, or `reached`'s own
+ *   error.
+ */
+export async function pollWithinLimit(
+  reached: () => boolean,
+  limitMs: number,
+  intervalMs: number,
+  message: string
+): Promise<void> {
+  const deadline = performance.now() + limitMs;
+  for (;;) {
+    if (performance.now() >= deadline) {
+      throw new Error(message);
+    }
+    if (reached()) {
+      return;
+    }
+    const sleepMs = Math.min(intervalMs, deadline - performance.now());
+    await new Promise((resolve) => setTimeout(resolve, sleepMs));
+  }
 }
 
 /**
