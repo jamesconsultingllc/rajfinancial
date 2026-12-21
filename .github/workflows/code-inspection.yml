@@ -66,14 +66,25 @@ jobs:
         id: targets
         shell: bash
         run: |
-          set -e
+          set -eo pipefail
           base="${{ github.event.pull_request.base.sha }}"
           head="${{ github.event.pull_request.head.sha }}"
           smoke_sample=src/Shared/DtoDateTime.cs
           # Only the PR's own changes determine smoke eligibility, not changes on the base branch.
-          workflow=$(git diff --name-only --diff-filter=ACMR "$base...$head" -- .github/workflows/code-inspection.yml)
+          workflow=$(git diff --name-only --diff-filter=ACMR "$base...$head" -- .github/workflows/code-inspection.yml) || {
+            echo "::error::git diff failed for $base...$head (workflow)."
+            exit 1
+          }
           cs_paths=(':(icase)*.cs' ':(exclude).github/**')
-          pr_cs=$(git diff --name-only --diff-filter=ACMR "$base...$head" -- "${cs_paths[@]}")
+          pr_cs=$(git diff --name-only --diff-filter=ACMR "$base...$head" -- "${cs_paths[@]}") || {
+            echo "::error::git diff failed for $base...$head (C# files)."
+            exit 1
+          }
+          sln_dir=$(dirname "$SOLUTION")
+          # Written inside the solution's directory so relative project paths resolve correctly.
+          base_sln="$sln_dir/.base-$$.sln"
+          diff_nul=$(mktemp)
+          trap 'rm -f "$diff_nul" "$base_sln"' EXIT
           use_smoke=false
           if [ -n "$workflow" ] && [ -z "$pr_cs" ]; then
             use_smoke=true
@@ -81,16 +92,27 @@ jobs:
             # Preserve the normal comparison and exclude .github scripts outside the solution.
             # NUL-delimited so quoted, non-ASCII or unusual names cannot be mangled or silently dropped.
             files=""
+            git -c core.quotePath=false diff -z --name-only --diff-filter=ACMR "$base" "$head" > "$diff_nul" || {
+              echo "::error::git diff failed for $base..$head."
+              exit 1
+            }
             while IFS= read -r -d '' f; do
               case "$f" in
                 *$'\n'*) echo "::error::A changed file name contains a newline; refusing to select inspection targets."; exit 1 ;;
               esac
               [[ "${f,,}" == *.cs && "$f" != .github/* ]] || continue
               files+="$f"$'\n'
-            done < <(git -c core.quotePath=false diff -z --name-only --diff-filter=ACMR "$base" "$head")
+            done < "$diff_nul"
             files=${files%$'\n'}
             if [ -z "$files" ]; then
-              if [ -n "$workflow" ] && ! git diff --quiet --diff-filter=ACMR "$base" "$head" -- "${cs_paths[@]}"; then
+              # git diff --quiet exits 1 when there are differences and >1 on error.
+              quiet_rc=0
+              git diff --quiet --diff-filter=ACMR "$base" "$head" -- "${cs_paths[@]}" || quiet_rc=$?
+              if [ "$quiet_rc" -gt 1 ]; then
+                echo "::error::git diff failed for $base..$head (C# check)."
+                exit 1
+              fi
+              if [ -n "$workflow" ] && [ "$quiet_rc" -eq 1 ]; then
                 echo "::error::Cannot confirm an empty C# diff; no inspection targets were selected."
                 exit 1
               fi
@@ -104,13 +126,13 @@ jobs:
             # directory are not covered.
             # The base solution is trusted, not the PR's. If the PR edits the solution itself, do not
             # filter: inspect every changed .cs file.
-            if [ -n "$(git diff --name-only "$base" "$head" -- "$SOLUTION")" ]; then
+            sln_changed=$(git diff --name-only "$base" "$head" -- "$SOLUTION") || {
+              echo "::error::git diff failed for $SOLUTION."
+              exit 1
+            }
+            if [ -n "$sln_changed" ]; then
               echo "::warning::$SOLUTION changed in this PR; inspecting all changed C# files without solution filtering."
             else
-              sln_dir=$(dirname "$SOLUTION")
-              # Written inside the solution's directory so relative project paths resolve correctly.
-              base_sln="$sln_dir/.base-$$.sln"
-              trap 'rm -f "$base_sln"' EXIT
               git show "$base:$SOLUTION" > "$base_sln" || {
                 echo "::error::Could not read $SOLUTION at the base commit."
                 exit 1
@@ -122,9 +144,12 @@ jobs:
               project_dirs=()
               while IFS= read -r line; do
                 line=${line%"${line##*[![:space:]]}"}
-                case "$line" in *proj) ;; *) continue ;; esac
+                case "${line,,}" in *proj) ;; *) continue ;; esac
                 # 'dotnet sln list' prints paths relative to the solution directory, possibly with backslashes.
-                dir=$(realpath -m -s --relative-to="$PWD" "$sln_dir/$(dirname "${line//\\//}")") || {
+                proj_path=${line//\\//}
+                proj_dir=.
+                if [[ "$proj_path" == */* ]]; then proj_dir=${proj_path%/*}; fi
+                dir=$(realpath -m -s --relative-to="$PWD" "$sln_dir/$proj_dir") || {
                   echo "::error::Could not resolve the project directory for '$line'."
                   exit 1
                 }
