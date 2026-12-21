@@ -63,11 +63,9 @@ internal static class SerializedRouteScanner
         }
 
         var routes = new List<(string Method, string Route)>();
-        foreach (var invocation in root.DescendantNodes().OfType<InvocationExpressionSyntax>())
+        foreach (var invocation in root.DescendantNodes().OfType<InvocationExpressionSyntax>()
+                     .Where(invocation => GetInvokedName(invocation.Expression) == "CreateSerializedResponseAsync"))
         {
-            if (GetInvokedName(invocation.Expression) != "CreateSerializedResponseAsync")
-                continue;
-
             var line = (invocation.GetLocation().GetLineSpan().StartLinePosition.Line + 1)
                 .ToString(CultureInfo.InvariantCulture);
             var method = invocation.Ancestors().OfType<MethodDeclarationSyntax>().FirstOrDefault();
@@ -89,7 +87,20 @@ internal static class SerializedRouteScanner
                 throw new InvalidOperationException(
                     $"{sourceName}:{line}: HttpTrigger Route for method '{method!.Identifier.ValueText}' must be a single string literal.");
 
-            var verbArguments = arguments.Where(argument => argument.NameEquals is null).Skip(1).ToArray();
+            // HttpTrigger has (params string[] methods) and
+            // (AuthorizationLevel authLevel, params string[] methods) constructors.
+            // A leading string literal is a verb; any other leading argument must be
+            // an AuthorizationLevel, so a verb constant is never silently skipped.
+            var positional = arguments.Where(argument => argument.NameEquals is null).ToArray();
+            var leadingIsVerb = positional.Length > 0 &&
+                positional[0].Expression is LiteralExpressionSyntax leadingLiteral &&
+                leadingLiteral.IsKind(SyntaxKind.StringLiteralExpression);
+            if (positional.Length > 0 && !leadingIsVerb && !IsAuthorizationLevel(positional[0].Expression))
+                throw new InvalidOperationException(
+                    $"{sourceName}:{line}: the first HttpTrigger argument for method '{method!.Identifier.ValueText}' "
+                    + "must be an AuthorizationLevel member or a string literal HTTP verb.");
+
+            var verbArguments = leadingIsVerb ? positional : positional.Skip(1).ToArray();
             if (verbArguments.Any(argument =>
                     argument.Expression is not LiteralExpressionSyntax literal ||
                     !literal.IsKind(SyntaxKind.StringLiteralExpression)))
@@ -118,6 +129,16 @@ internal static class SerializedRouteScanner
             MemberAccessExpressionSyntax member => member.Name.Identifier.ValueText,
             MemberBindingExpressionSyntax binding => binding.Name.Identifier.ValueText,
             _ => null
+        };
+
+    private static bool IsAuthorizationLevel(ExpressionSyntax expression) =>
+        expression is MemberAccessExpressionSyntax { Expression: var owner } &&
+        owner switch
+        {
+            SimpleNameSyntax simple => simple.Identifier.ValueText == "AuthorizationLevel",
+            MemberAccessExpressionSyntax qualified => qualified.Name.Identifier.ValueText == "AuthorizationLevel",
+            AliasQualifiedNameSyntax alias => alias.Name.Identifier.ValueText == "AuthorizationLevel",
+            _ => false
         };
 
     private static string? GetAttributeName(NameSyntax name) =>

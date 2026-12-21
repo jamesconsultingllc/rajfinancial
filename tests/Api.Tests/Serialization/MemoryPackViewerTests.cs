@@ -412,7 +412,7 @@ public sealed class SerializedRouteScannerTests
         var source = $$"""
             class C
             {
-                void Get([HttpTrigger(Auth.Anonymous, {{verbs}}, Route = "assets")] object request)
+                void Get([HttpTrigger(AuthorizationLevel.Anonymous, {{verbs}}, Route = "assets")] object request)
                     => ctx.CreateSerializedResponseAsync(request);
             }
             """;
@@ -424,6 +424,41 @@ public sealed class SerializedRouteScannerTests
     }
 
     [Fact]
+    public void FindSerializedRoutes_keeps_every_verb_of_a_methods_only_trigger()
+    {
+        const string source = """
+            class C
+            {
+                void Save([HttpTrigger("patch", "post", Route = "assets")] object request)
+                    => ctx.CreateSerializedResponseAsync(request);
+            }
+            """;
+
+        var routes = SerializedRouteScanner.FindSerializedRoutes(source, "snippet.cs");
+
+        routes.Should().BeEquivalentTo(new[] { ("PATCH", "assets"), ("POST", "assets") });
+    }
+
+    [Theory]
+    [InlineData("Verbs.Patch, \"post\"")]
+    [InlineData("Auth.Anonymous, \"get\"")]
+    public void FindSerializedRoutes_rejects_a_leading_argument_that_is_neither_a_verb_nor_an_authorization_level(string arguments)
+    {
+        var source = $$"""
+            class C
+            {
+                void Save([HttpTrigger({{arguments}}, Route = "assets")] object request)
+                    => ctx.CreateSerializedResponseAsync(request);
+            }
+            """;
+
+        var act = () => SerializedRouteScanner.FindSerializedRoutes(source, "snippet.cs");
+
+        act.Should().Throw<InvalidOperationException>()
+            .WithMessage("*snippet.cs:*first HttpTrigger argument*AuthorizationLevel*");
+    }
+
+    [Fact]
     public void FindSerializedRoutesInFiles_scans_outside_functions_and_skips_build_directories()
     {
         var files = new Dictionary<string, string>
@@ -431,7 +466,7 @@ public sealed class SerializedRouteScannerTests
             ["Endpoints/Other.cs"] = """
                 class C
                 {
-                    void Get([HttpTrigger(Auth.Anonymous, "get", Route = "outside")] object req)
+                    void Get([HttpTrigger(AuthorizationLevel.Anonymous, "get", Route = "outside")] object req)
                         => ctx.CreateSerializedResponseAsync(req);
                 }
                 """,
@@ -931,10 +966,9 @@ public sealed class MemoryPackViewerFixtureTests
 
         var result = new Dictionary<string, object?>();
         result["$type"] = type.Name;
-        foreach (var property in type.GetProperties(BindingFlags.Instance | BindingFlags.Public))
+        foreach (var property in type.GetProperties(BindingFlags.Instance | BindingFlags.Public)
+                     .Where(property => property.CanRead))
         {
-            if (!property.CanRead)
-                continue;
             var jsonName = char.ToLowerInvariant(property.Name[0]) + property.Name[1..];
             result[jsonName] = ToJsonValue(property.GetValue(value));
         }
