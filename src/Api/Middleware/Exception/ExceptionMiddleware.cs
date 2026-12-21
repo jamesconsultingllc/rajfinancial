@@ -199,14 +199,6 @@ public partial class ExceptionMiddleware(
         var httpRequest = await context.GetHttpRequestDataAsync();
         if (httpRequest == null) return;
 
-        var response = httpRequest.CreateResponse(statusCode);
-
-        // Remove the existing Content-Type header to prevent FormatException
-        if (response.Headers.Contains(HttpHeaderNames.ContentType))
-        {
-            response.Headers.Remove(HttpHeaderNames.ContentType);
-        }
-
         var error = new ApiErrorResponse
         {
             Code = code,
@@ -216,21 +208,9 @@ public partial class ExceptionMiddleware(
         };
 
         // Error bodies are always JSON, even when the request negotiated MemoryPack:
-        // ApiErrorResponse has no MemoryPack formatter (see ApiErrorResponseSerializer).
-        var bytes = await ApiErrorResponseSerializer.SerializeAsync(serializationFactory, error);
-        response.Headers.Add(HttpHeaderNames.ContentType, ApiErrorResponseSerializer.ContentType);
-
-        if (additionalHeaders is not null)
-        {
-            foreach (var header in additionalHeaders)
-            {
-                if (response.Headers.Contains(header.Key))
-                    response.Headers.Remove(header.Key);
-                response.Headers.Add(header.Key, header.Value);
-            }
-        }
-
-        await response.Body.WriteAsync(bytes);
+        // ApiErrorResponse has no MemoryPack formatter (see ApiErrorResponseWriter).
+        var response = await ApiErrorResponseWriter.CreateResponseAsync(
+            httpRequest, statusCode, error, serializationFactory, additionalHeaders);
 
         // Set the response on the context
         var invocationResult = context.GetInvocationResult();
