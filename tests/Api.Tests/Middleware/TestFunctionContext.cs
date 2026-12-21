@@ -1,6 +1,7 @@
 using System.Collections;
 using System.Collections.Specialized;
 using System.Net;
+using System.Reflection;
 using System.Text.Json;
 using Microsoft.Azure.Functions.Worker;
 using Microsoft.Azure.Functions.Worker.Http;
@@ -29,9 +30,42 @@ internal class TestFunctionContext : FunctionContext
         features.Set<IHttpRequestDataFeature>(new NullHttpRequestDataFeature());
     }
 
+    /// <summary>Enables tracing and the worker's mutable invocation result for pipeline tests.</summary>
+    /// <param name="traceContext">Trace metadata supplied by the simulated host.</param>
+    /// <param name="definition">Definition available to the worker during binding setup.</param>
+    /// <param name="services">Services for this invocation.</param>
+    /// <exception cref="InvalidOperationException">The worker SDK changed its internal binding types.</exception>
+    public TestFunctionContext(TraceContext traceContext, FunctionDefinition definition, IServiceProvider services) : this()
+    {
+        TraceContext = traceContext;
+        FunctionDefinitionValue = definition;
+        InstanceServices = services;
+
+        // GetInvocationResult() uses an internal worker feature. Construct the real gRPC
+        // implementation only for tests that need it, keeping SDK internals in one place.
+        const string BINDINGS = "Microsoft.Azure.Functions.Worker.Grpc.Features.GrpcFunctionBindingsFeature, Microsoft.Azure.Functions.Worker.Grpc";
+        const string REQUEST = "Microsoft.Azure.Functions.Worker.Grpc.Messages.InvocationRequest, Microsoft.Azure.Functions.Worker.Grpc";
+        const string PROVIDER = "Microsoft.Azure.Functions.Worker.OutputBindings.DefaultOutputBindingsInfoProvider";
+        const string FEATURE = "Microsoft.Azure.Functions.Worker.Context.Features.IFunctionBindingsFeature";
+        var core = typeof(FunctionContext).Assembly;
+        try
+        {
+            var request = Activator.CreateInstance(Type.GetType(REQUEST, throwOnError: true)!);
+            var provider = Activator.CreateInstance(core.GetType(PROVIDER, throwOnError: true)!);
+            var bindings = Activator.CreateInstance(Type.GetType(BINDINGS, throwOnError: true)!, this, request, provider);
+            features.Set(core.GetType(FEATURE, throwOnError: true)!, bindings!);
+        }
+        catch (Exception ex) when (ex is TypeLoadException or MissingMethodException or FileNotFoundException
+                                   or FileLoadException or TargetInvocationException)
+        {
+            throw new InvalidOperationException(
+                $"Update {nameof(TestFunctionContext)} binding setup for {core.FullName}.", ex);
+        }
+    }
+
     public override string InvocationId => Guid.NewGuid().ToString();
     public override string FunctionId => "test-function";
-    public override TraceContext TraceContext => null!;
+    public override TraceContext TraceContext { get; } = null!;
     public override BindingContext BindingContext => null!;
 #pragma warning disable CS8764 // Nullability of return type doesn't match overridden member
     public override RetryContext? RetryContext => null;
@@ -290,10 +324,9 @@ internal class TestInvocationFeatures : IInvocationFeatures
 {
     private readonly Dictionary<Type, object> features = new();
 
-    public void Set<T>(T instance)
-    {
-        features[typeof(T)] = instance!;
-    }
+    internal void Set(Type type, object instance) => features[type] = instance;
+
+    public void Set<T>(T instance) => Set(typeof(T), instance!);
 
     public T? Get<T>()
     {
