@@ -16,9 +16,12 @@ name: Azure Static Web Apps CI/CD
 # preview; it is rejected on main, because only a push to main deploys production.
 #
 # develop and branch previews link func-rajfinancial-dev. Static Web Apps can't link a backend to pull request
-# previews, so their /api calls don't reach a Function app. Each preview deploy and each closed pull request
-# also syncs the Entra SPA redirect URIs: the deployed preview is added, and previews that were closed, deleted
-# or evicted are removed.
+# previews, so their /api calls don't reach a Function app. Before a deploy that links a backend, the backend-auth
+# job checks that the Function app has App Service authentication, because linking one without it would block
+# every direct call to it.
+#
+# Each preview deploy and each closed pull request also syncs the Entra SPA redirect URIs: the deployed preview is
+# added, and previews that were closed, deleted or evicted are removed.
 
 on:
   push:
@@ -68,6 +71,11 @@ env:
   # Preview origins are https://<prefix><environment name><suffix>/
   PREVIEW_HOST_PREFIX: gray-cliff-072f3b510-
   PREVIEW_HOST_SUFFIX: .centralus.azurestaticapps.net
+  # Must match the swa job's production-backend-resource-id and preview-backend-resource-id inputs.
+  PRODUCTION_BACKEND_RESOURCE_ID: >-
+    /subscriptions/3f3156c6-94bc-4752-a9d7-0d43fe99c92a/resourceGroups/raj-financial-prod-rg/providers/Microsoft.Web/sites/func-rajfinancial-prod
+  PREVIEW_BACKEND_RESOURCE_ID: >-
+    /subscriptions/3f3156c6-94bc-4752-a9d7-0d43fe99c92a/resourceGroups/raj-financial-dev-rg/providers/Microsoft.Web/sites/func-rajfinancial-dev
 
 jobs:
   plan:
@@ -334,15 +342,61 @@ jobs:
       - name: Test the preview redirect URI planner
         run: node --test .github/scripts/preview-redirect-uris.tests.cjs
 
+  # Linking a Function app that has no App Service authentication gives the Static Web App exclusive access to it,
+  # so direct calls, such as the Functions workflow's health checks, get 401. The swa job links the backend on
+  # every deploy except pull request previews, so check the backend first and fail instead of locking it.
+  backend-auth:
+    name: Check the API backend's authentication
+    needs: plan
+    if: needs.plan.outputs.deploy == 'true' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    # The swa job's Azure sign-in environments, which the federated credentials name. deployment: false creates
+    # no GitHub deployment.
+    environment:
+      name: ${{ needs.plan.outputs.production == 'true' && 'production' || 'preview' }}
+      deployment: false
+    permissions:
+      id-token: write
+    steps:
+      - name: Azure Login with OIDC
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Require App Service authentication on the backend
+        env:
+          PRODUCTION: ${{ needs.plan.outputs.production }}
+        run: |
+          set -euo pipefail
+          shopt -s inherit_errexit
+          backend="$PREVIEW_BACKEND_RESOURCE_ID"
+          if [[ "$PRODUCTION" == true ]]; then
+            backend="$PRODUCTION_BACKEND_RESOURCE_ID"
+          fi
+          # Read-only. Fail closed: a failed read stops here.
+          enabled=$(az rest --method GET \
+            --uri "https://management.azure.com$backend/config/authsettingsV2?api-version=2023-12-01" \
+            --query properties.platform.enabled -o tsv)
+          if [[ "$enabled" != true ]]; then
+            echo "::error::${backend##*/} has no App Service authentication, so linking it would block every direct" \
+              "call to it. Set up its authentication, or link it yourself. See the CI/CD section of" \
+              "docs/features/01-platform-infrastructure.md."
+            exit 1
+          fi
+          echo "${backend##*/} has App Service authentication, so linking it keeps direct calls working."
+
   swa:
     name: Static Web App
-    needs: [plan, build, unit-tests]
-    # Deploy only after a successful build and tests. Clean up every closed same-repository pull request, when
-    # build is skipped. Never run after cancellation.
+    needs: [plan, build, unit-tests, backend-auth]
+    # Deploy only after a successful build, tests and backend check; pull request previews skip the check. Clean
+    # up every closed same-repository pull request, when build is skipped. Never run after cancellation.
     if: >-
       ${{ !cancelled() &&
           (needs.plan.outputs.cleanup == 'true' ||
-           (needs.build.result == 'success' && needs.unit-tests.result == 'success')) }}
+           (needs.build.result == 'success' && needs.unit-tests.result == 'success' &&
+            (needs.backend-auth.result == 'success' || needs.backend-auth.result == 'skipped'))) }}
     # One lock for every run's Azure changes: deploys, preview eviction, cleanup and redirect URI updates never
     # overlap, so they can't evict or delete each other's previews mid-change.
     concurrency:
@@ -369,6 +423,8 @@ jobs:
       # entra-redirects job removes an evicted preview's redirect URI on its next run.
       preview-limit-policy: delete-oldest
       protected-environments: develop
+      # Must match PRODUCTION_BACKEND_RESOURCE_ID and PREVIEW_BACKEND_RESOURCE_ID, which the backend-auth job
+      # checks. Linking is skipped when the backend is already linked.
       production-backend-resource-id: /subscriptions/3f3156c6-94bc-4752-a9d7-0d43fe99c92a/resourceGroups/raj-financial-prod-rg/providers/Microsoft.Web/sites/func-rajfinancial-prod
       preview-backend-resource-id: /subscriptions/3f3156c6-94bc-4752-a9d7-0d43fe99c92a/resourceGroups/raj-financial-dev-rg/providers/Microsoft.Web/sites/func-rajfinancial-dev
       backend-region: centralus
