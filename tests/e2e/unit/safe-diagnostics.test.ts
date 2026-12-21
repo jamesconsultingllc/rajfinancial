@@ -823,6 +823,14 @@ async function withMockedTimeouts(body: (unhandled: unknown[]) => Promise<void>)
   }
 }
 
+/**
+ * The documented 10-second deadline on best-effort mailbox sign-out (SIGN_OUT_DEADLINE_MS in
+ * email-helper.ts). Pinned here rather than imported, so changing the helper's deadline fails a test.
+ */
+const DOCUMENTED_SIGN_OUT_DEADLINE_MS = 10_000;
+/** A slow LOGOUT that answers well after the best-effort deadline, but within the step timeout. */
+const SLOW_SIGN_OUT_MS = DOCUMENTED_SIGN_OUT_DEADLINE_MS + 5_000;
+
 function signInPage(overrides: Partial<PageSetup> = {}): FakePage {
   return new FakePage({
     url: SIGN_IN_URL,
@@ -1362,7 +1370,7 @@ describe("email helper", () => {
         }
       );
       await settleUntil(() => lastImapClient?.logoutCalls === 1, "sign-out started");
-      mock.timers.tick(9_999);
+      mock.timers.tick(DOCUMENTED_SIGN_OUT_DEADLINE_MS - 1);
       for (let turn = 0; turn < 10; turn += 1) {
         await new Promise((resolve) => setImmediate(resolve));
       }
@@ -1384,7 +1392,7 @@ describe("email helper", () => {
   it("waits for sign-out after the code was found with no deadline of its own, as before", async () => {
     await withMockedTimeouts(async (unhandled) => {
       // A slow server that answers after the cleanup deadline still passes, as it did before.
-      imapScript = { deliverOnPoll: 1, logoutAnswersAfterMs: 15_000 };
+      imapScript = { deliverOnPoll: 1, logoutAnswersAfterMs: SLOW_SIGN_OUT_MS };
       const output = captureConsole();
       let settled = false;
       const retrieval = emailHelper.getVerificationCodeFromEmail(MARKERS.recipient, 30);
@@ -1397,7 +1405,7 @@ describe("email helper", () => {
         }
       );
       await settleUntil(() => lastImapClient?.logoutCalls === 1, "slow sign-out started");
-      mock.timers.tick(14_999);
+      mock.timers.tick(SLOW_SIGN_OUT_MS - 1);
       for (let turn = 0; turn < 10; turn += 1) {
         await new Promise((resolve) => setImmediate(resolve));
       }
@@ -1431,7 +1439,8 @@ describe("email helper", () => {
       }
       assert.equal(settled, false, "the helper gave up on sign-out by itself");
       assert.equal(lastImapClient?.closeCalls, 0, "the helper closed the connection during sign-out");
-      // Once the connection goes, the LOGOUT failure still fails the step under its own stage.
+      // This fake is stricter than ImapFlow 1.3 (see logoutHangs) and rejects the pending LOGOUT on
+      // close; that rejection still fails the step under its own stage, and is handled.
       lastImapClient?.close();
       await assert.rejects(retrieval, (error: unknown) => {
         assert.match((error as Error).message, /^Verification email retrieval \(sign-out\) failed \(Error: NoConnection\)$/);
