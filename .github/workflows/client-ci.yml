@@ -1,0 +1,50 @@
+name: Client CI
+
+on:
+  pull_request:
+    branches:
+      - main
+      - develop
+      - 'release/**'
+    paths:
+      - 'src/Client/**'
+      - 'src/Shared/**'
+      # The Shared build generates client DTOs before both tests and production builds.
+      - 'Directory.Build.props'
+      - '.editorconfig'
+      - '.github/workflows/client-ci.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: client-ci-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  test-and-build:
+    name: React tests and production build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: src/Client
+    steps:
+      - uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: src/Client/package-lock.json
+
+      - name: Setup .NET SDK for MemoryPack DTO generation
+        uses: actions/setup-dotnet@2016bd2012dba4e32de620c46fe006a3ac9f0602 # v5.0.1
+        with:
+          dotnet-version: '10.0.x'
+
+      - run: npm ci
+      - run: npm test
+      - run: npm run build

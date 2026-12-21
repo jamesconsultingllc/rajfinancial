@@ -268,7 +268,7 @@ AB#1137 has no dependency and ships first. The spikes AB#1126 and AB#1128 run in
 
 Before starting each spike or implementation task, reconcile the earlier feature and task checklists with this plan:
 
-- AB#1126: verify the upload route's size and time limits, the format allow-list and equivalent controls on any alternative host. Compare H2 and H4 costs (sections 4 and 5.1).
+- AB#1126: [local hosting findings](../spikes/platform-anonymize-hosting-spike.md) compare H2/H4 migration costs and define candidate route budgets, format checks and equivalent host controls (sections 4 and 5.1). AB#1126 remains open for deployed proof (RAJ owner approval required for an isolated environment and costs) and text target qualification (engine owner supplies H4 or RAJ owner authorizes a separate H2 migration). These findings do not select a host or satisfy the dependency for AB#1130 infrastructure, AB#1129 integration, AB#1127 uploads or AB#1138 tokenization.
 - AB#1124, AB#1129 and AB#1127: refuse zero-redaction results even with a notice, and reject all warnings. Spike evidence alone cannot authorize an exception (section 5.1).
 - AB#1125, AB#1128 and AB#1138: use section 6.2's full acceptance criteria, including normalized variant matching, scoped history, streaming refusal and no citation exemptions without verified ranges.
 - AB#1129 registers the domain; AB#1127 reuses it (section 7). AB#1130 deployment waits for the engine owner to release the host-level `/health/live` and `/health/ready` aliases; the existing short paths alone do not meet the repository gate.
