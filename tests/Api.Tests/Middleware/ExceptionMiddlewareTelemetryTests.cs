@@ -45,7 +45,12 @@ public class ExceptionMiddlewareTelemetryTests
             activityListener = new ActivityListener
             {
                 ShouldListenTo = source => source.Name is INVOCATION_SOURCE or MiddlewareTelemetry.SourceName,
-                Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
+                // Sample only this test's own activities: creating spans for tests running in
+                // parallel would change their behaviour (activity?.SetTag(...) arguments would
+                // start being evaluated).
+                Sample = (ref ActivityCreationOptions<ActivityContext> _) => ReferenceEquals(CurrentTest.Value, marker)
+                    ? ActivitySamplingResult.AllDataAndRecorded
+                    : ActivitySamplingResult.None,
                 ActivityStopped = activity =>
                 {
                     if (ReferenceEquals(CurrentTest.Value, marker))
