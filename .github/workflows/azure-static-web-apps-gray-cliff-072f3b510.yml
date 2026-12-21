@@ -7,12 +7,18 @@ name: Azure Static Web Apps CI/CD
 # - Push to develop: the "develop" preview, https://gray-cliff-072f3b510-develop.centralus.azurestaticapps.net
 # - Push to feature/**, bugfix/**, hotfix/** or release/**: a preview named after the branch (non-alphanumerics
 #   removed, lowercase, first 16 characters).
-# - Same-repository pull request to main or develop from any other branch: a pull request preview.
+# - Same-repository pull request to main, develop or release/** from a branch that doesn't deploy on push: a
+#   pull request preview.
 # - Closed pull request: its pull request preview is closed and, if it merged, its branch preview is deleted.
 #   develop is never deleted.
 #
+# Pushes deploy only when a path listed under on.push.paths changes. A manual run deploys the chosen branch's
+# preview; it is rejected on main, because only a push to main deploys production.
+#
 # develop and branch previews link func-rajfinancial-dev. Static Web Apps can't link a backend to pull request
-# previews, so their /api calls don't reach a Function app.
+# previews, so their /api calls don't reach a Function app. Each preview deploy and each closed pull request
+# also syncs the Entra SPA redirect URIs: the deployed preview is added, and previews that were closed, deleted
+# or evicted are removed.
 
 on:
   push:
@@ -30,30 +36,35 @@ on:
       - 'Directory.Build.props'
       - '.editorconfig'
       - '.github/workflows/azure-static-web-apps-gray-cliff-072f3b510.yml'
-      - '.github/actions/manage-entra-redirect-uris/**'
+      - '.github/scripts/preview-redirect-uris.cjs'
+      - '.github/scripts/preview-redirect-uris.tests.cjs'
   pull_request:
     # No paths filter: every closed pull request must run cleanup.
     types: [opened, synchronize, reopened, closed]
     branches:
       - main
       - develop
+      - 'release/**'
   workflow_dispatch:
 
 permissions: {}
 
-# One run per branch at a time, never cancelled, so deploys finish in order and a merged pull request's cleanup
-# waits for that branch's in-flight deploy. Other pull request events are grouped per pull request, so a run that
-# deploys nothing can't replace a pending branch deploy.
+# Runs for the same branch wait in order and are never cancelled or replaced, so deploys finish in order and a
+# closed pull request's cleanup waits for that branch's deploys. Fork pull requests, which never deploy, get
+# their own group.
 concurrency:
   group: >-
     ${{ format('swa-{0}',
         github.event_name != 'pull_request' && format('branch-{0}', github.ref_name) ||
-        (github.event.action == 'closed' && github.event.pull_request.head.repo.full_name == github.repository)
-          && format('branch-{0}', github.head_ref) ||
-        format('pull-request-{0}', github.event.pull_request.number)) }}
+        github.event.pull_request.head.repo.full_name == github.repository && format('branch-{0}', github.head_ref) ||
+        format('fork-pull-request-{0}', github.event.pull_request.number)) }}
+  queue: max
   cancel-in-progress: false
 
 env:
+  # Must match the swa job's static-web-app-name and resource-group inputs.
+  STATIC_WEB_APP_NAME: rajfinancial
+  STATIC_WEB_APP_RESOURCE_GROUP: rajfinancial
   # Preview origins are https://<prefix><environment name><suffix>/
   PREVIEW_HOST_PREFIX: gray-cliff-072f3b510-
   PREVIEW_HOST_SUFFIX: .centralus.azurestaticapps.net
@@ -65,10 +76,11 @@ jobs:
     permissions: {}
     outputs:
       deploy: ${{ steps.plan.outputs.deploy }}
+      cleanup: ${{ steps.plan.outputs.cleanup }}
       github-environment: ${{ steps.plan.outputs.github-environment }}
       production: ${{ steps.plan.outputs.production }}
     steps:
-      - name: Decide what this run builds and deploys
+      - name: Decide what this run builds, deploys and cleans up
         id: plan
         env:
           EVENT: ${{ github.event_name }}
@@ -79,9 +91,26 @@ jobs:
           REPOSITORY: ${{ github.repository }}
           HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
           HEAD_REF: ${{ github.head_ref }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          # Only whether each credential is set; the values never enter this job.
+          HAS_SWA_TOKEN: ${{ secrets.AZURE_STATIC_WEB_APPS_API_TOKEN_GRAY_CLIFF_072F3B510 != '' }}
+          HAS_AZURE_LOGIN: >-
+            ${{ secrets.AZURE_CLIENT_ID != '' && secrets.AZURE_TENANT_ID != '' && secrets.AZURE_SUBSCRIPTION_ID != '' }}
+          HAS_ENTRA_LOGIN: >-
+            ${{ secrets.ENTRA_CLIENT_ID != '' && secrets.ENTRA_DEV_TENANT_ID != '' &&
+                secrets.ENTRA_SPA_APP_OBJECT_ID != '' }}
         run: |
           set -euo pipefail
           deploy=false
+          cleanup=false
+          # Fork and Dependabot pull requests run no deployment code with secrets. Dependabot is identified by
+          # its author and branch, because github.actor is whoever last acted on the pull request.
+          untrusted=false
+          if [[ "$EVENT" == pull_request &&
+                ( "$HEAD_REPOSITORY" != "$REPOSITORY" || "$PR_AUTHOR" == 'dependabot[bot]' ||
+                  "$ACTOR" == 'dependabot[bot]' || "$HEAD_REF" == dependabot/* ) ]]; then
+            untrusted=true
+          fi
           case "$EVENT" in
             push)
               deploy=true
@@ -100,10 +129,10 @@ jobs:
               deploy=true
               ;;
             pull_request)
-              if [[ "$ACTION" == closed ]]; then
-                echo "Closed pull request: cleanup only."
-              elif [[ "$HEAD_REPOSITORY" != "$REPOSITORY" || "$ACTOR" == 'dependabot[bot]' ]]; then
-                echo "No pull request preview: fork and Dependabot pull requests get no deployment secrets."
+              if [[ "$untrusted" == true ]]; then
+                echo "No pull request preview or cleanup: fork and Dependabot pull requests never deploy."
+              elif [[ "$ACTION" == closed ]]; then
+                cleanup=true
               else
                 case "$HEAD_REF" in
                   main | develop | feature/* | bugfix/* | hotfix/* | release/*)
@@ -131,12 +160,29 @@ jobs:
           else
             environment=preview
           fi
+
+          # Fail closed: without these, swa-workflows would skip backend linking and preview deletion with only
+          # a notice, and redirect URIs couldn't be synced.
+          missing=()
+          if [[ "$deploy" == true || "$cleanup" == true ]]; then
+            [[ "$HAS_SWA_TOKEN" == true ]] || missing+=(AZURE_STATIC_WEB_APPS_API_TOKEN_GRAY_CLIFF_072F3B510)
+            [[ "$HAS_AZURE_LOGIN" == true ]] || missing+=(AZURE_CLIENT_ID/AZURE_TENANT_ID/AZURE_SUBSCRIPTION_ID)
+          fi
+          if [[ "$cleanup" == true || ( "$deploy" == true && "$production" == false ) ]]; then
+            [[ "$HAS_ENTRA_LOGIN" == true ]] || missing+=(ENTRA_CLIENT_ID/ENTRA_DEV_TENANT_ID/ENTRA_SPA_APP_OBJECT_ID)
+          fi
+          if (( ${#missing[@]} > 0 )); then
+            echo "::error::Missing required repository secrets: ${missing[*]}"
+            exit 1
+          fi
+
           {
             echo "deploy=$deploy"
+            echo "cleanup=$cleanup"
             echo "github-environment=$environment"
             echo "production=$production"
           } >> "$GITHUB_OUTPUT"
-          echo "Deploy: $deploy (build settings from the $environment environment)"
+          echo "Deploy: $deploy. Cleanup: $cleanup. Build settings from the $environment environment."
 
   build:
     name: Build client
@@ -215,36 +261,39 @@ jobs:
       - name: Stage and inspect deployment output
         run: |
           set -euo pipefail
-          rm -rf .swa-deploy
-          mkdir -p .swa-deploy/app
-          cp -R src/Client/dist/. .swa-deploy/app/
+          # Outside the checkout, and not a hidden directory, which upload-artifact would skip entirely.
+          stage="$RUNNER_TEMP/swa-deploy"
+          rm -rf "$stage"
+          mkdir -p "$stage/app"
+          cp -R src/Client/dist/. "$stage/app/"
 
           # Fail closed: upload only the deploy-ready site, never credentials or local settings.
-          test -f .swa-deploy/app/index.html
-          test -f .swa-deploy/app/staticwebapp.config.json
-          hidden=$(find .swa-deploy/app -name '.*' -print)
+          test -f "$stage/app/index.html"
+          test -f "$stage/app/staticwebapp.config.json"
+          hidden=$(find "$stage/app" -name '.*' -print)
           if [[ -n "$hidden" ]]; then
             echo "::error::The build output has hidden files, which the artifact upload would drop: $hidden"
             exit 1
           fi
-          sensitive=$(find .swa-deploy/app -type f \( -name 'local.settings.json' -o -name '*.pem' \
+          sensitive=$(find "$stage/app" -type f \( -name 'local.settings.json' -o -name '*.pem' \
             -o -name '*.pfx' -o -name '*.p12' -o -name '*.key' \) -print)
           if [[ -n "$sensitive" ]]; then
             echo "::error::The build output has credential or local settings files: $sensitive"
             exit 1
           fi
-          echo "Staged $(find .swa-deploy/app -type f | wc -l) files ($(du -sh .swa-deploy/app | cut -f1)):"
-          (cd .swa-deploy/app && find . -type f -printf '%P  %s bytes\n' | sort)
+          echo "Staged $(find "$stage/app" -type f | wc -l) files ($(du -sh "$stage/app" | cut -f1)):"
+          (cd "$stage/app" && find . -type f -printf '%P  %s bytes\n' | sort)
 
       - name: Upload deployment output
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          # Must match the swa job's artifact-name.
+          # Must match the swa job's artifact-name. The artifact root holds app/, the swa job's app-location.
           name: swa-app
-          path: .swa-deploy/
+          path: ${{ runner.temp }}/swa-deploy/
           include-hidden-files: false
           if-no-files-found: error
-          retention-days: 1
+          # Long enough to re-run a failed deploy job without rebuilding.
+          retention-days: 7
           # A re-run of this job replaces the earlier attempt's artifact.
           overwrite: true
 
@@ -281,17 +330,24 @@ jobs:
         run: npm test
         working-directory: src/Client
 
+      - name: Test the preview redirect URI planner
+        run: node --test .github/scripts/preview-redirect-uris.tests.cjs
+
   swa:
     name: Static Web App
-    needs: [build, unit-tests]
+    needs: [plan, build, unit-tests]
     # Deploy only after a successful build and tests. Clean up every closed same-repository pull request, when
     # build is skipped. Never run after cancellation.
     if: >-
       ${{ !cancelled() &&
-          ((github.event_name == 'pull_request' && github.event.action == 'closed' &&
-            github.event.pull_request.head.repo.full_name == github.repository &&
-            github.actor != 'dependabot[bot]') ||
+          (needs.plan.outputs.cleanup == 'true' ||
            (needs.build.result == 'success' && needs.unit-tests.result == 'success')) }}
+    # One lock for every run's Azure changes: deploys, preview eviction, cleanup and redirect URI updates never
+    # overlap, so they can't evict or delete each other's previews mid-change.
+    concurrency:
+      group: swa-rajfinancial-azure
+      queue: max
+      cancel-in-progress: false
     permissions:
       contents: read
       pull-requests: write # pull request preview comments
@@ -304,10 +360,12 @@ jobs:
       api-location: ''
       # Must match the plan job's production test.
       production-branch: main
+      # Must match STATIC_WEB_APP_NAME and STATIC_WEB_APP_RESOURCE_GROUP; inputs can't read the env context.
       static-web-app-name: rajfinancial
       resource-group: rajfinancial
       # The Standard plan allows 10 preview environments, and a branch preview is deleted only when its pull
-      # request merges. When all are in use, delete the least recently updated preview instead of failing.
+      # request merges. When all are in use, delete the least recently updated preview instead of failing. The
+      # entra-redirects job removes an evicted preview's redirect URI on its next run.
       preview-limit-policy: delete-oldest
       protected-environments: develop
       production-backend-resource-id: /subscriptions/3f3156c6-94bc-4752-a9d7-0d43fe99c92a/resourceGroups/raj-financial-prod-rg/providers/Microsoft.Web/sites/func-rajfinancial-prod
@@ -324,79 +382,25 @@ jobs:
       azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
       azure-subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
-  entra-redirect-add:
-    name: Register preview sign-in redirect
-    needs: swa
-    if: needs.swa.outputs.environment == 'preview' && needs.swa.outputs.url != ''
+  entra-redirects:
+    name: Sync preview sign-in redirects
+    needs: [plan, swa]
+    # Register a deployed preview. For a closed pull request, remove its previews' redirect URIs even if the swa
+    # job failed. Production deploys don't change redirect URIs.
+    if: >-
+      ${{ !cancelled() &&
+          (needs.plan.outputs.cleanup == 'true' ||
+           (needs.swa.result == 'success' && needs.swa.outputs.environment == 'preview' &&
+            needs.swa.outputs.url != '')) }}
     runs-on: ubuntu-latest
-    # Matches the Entra External ID federated credential subject
-    # repo:jamesconsultingllc/rajfinancial:environment:preview.
+    # Matches the federated credential subject repo:jamesconsultingllc/rajfinancial:environment:preview in both
+    # the Azure and the Entra External ID tenants.
     environment: preview
-    permissions:
-      contents: read
-      id-token: write
-    steps:
-      - name: Validate the preview origin
-        id: origin
-        env:
-          SITE_URL: ${{ needs.swa.outputs.url }}
-        run: |
-          set -euo pipefail
-          # Register only this Static Web App's preview hostnames.
-          url="${SITE_URL%/}"
-          name="${url#"https://$PREVIEW_HOST_PREFIX"}"
-          name="${name%"$PREVIEW_HOST_SUFFIX"}"
-          expected="https://$PREVIEW_HOST_PREFIX$name$PREVIEW_HOST_SUFFIX"
-          if [[ ! "$name" =~ ^[a-z0-9]{1,16}$ || "$url" != "$expected" ]]; then
-            echo "::error::The deployed URL isn't a preview of this Static Web App, so it won't be registered."
-            exit 1
-          fi
-          echo "origin=https://$PREVIEW_HOST_PREFIX$name$PREVIEW_HOST_SUFFIX/" >> "$GITHUB_OUTPUT"
-
-      - name: Check out the redirect URI action
-        uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
-        with:
-          persist-credentials: false
-          sparse-checkout: .github/actions/manage-entra-redirect-uris
-
-      - name: Azure Login with OIDC (Entra External ID)
-        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
-        with:
-          client-id: ${{ secrets.ENTRA_CLIENT_ID }}
-          tenant-id: ${{ secrets.ENTRA_DEV_TENANT_ID }}
-          allow-no-subscriptions: true
-
-      - name: Add the preview redirect URI
-        uses: ./.github/actions/manage-entra-redirect-uris
-        with:
-          action: add
-          app-object-id: ${{ secrets.ENTRA_SPA_APP_OBJECT_ID }}
-          origin: ${{ steps.origin.outputs.origin }}
-          callback-path: '/'
-          uri-type: 'spa'
-
-      - name: Confirm the redirect URI is registered
-        env:
-          APP_OBJECT_ID: ${{ secrets.ENTRA_SPA_APP_OBJECT_ID }}
-          REDIRECT_URI: ${{ steps.origin.outputs.origin }}
-        run: |
-          set -euo pipefail
-          # The action rewrites the whole list, so a concurrent update from another run can drop this entry.
-          uris=$(az ad app show --id "$APP_OBJECT_ID" --query "spa.redirectUris[]" -o tsv)
-          if ! grep -qxF -- "$REDIRECT_URI" <<<"$uris"; then
-            echo "::error::$REDIRECT_URI isn't registered; another run may have changed the list. Re-run this job."
-            exit 1
-          fi
-          echo "Registered $REDIRECT_URI"
-
-  entra-redirect-remove:
-    name: Remove closed preview sign-in redirects
-    needs: swa
-    if: github.event_name == 'pull_request' && github.event.action == 'closed'
-    runs-on: ubuntu-latest
-    # Matches the Entra External ID federated credential subject
-    # repo:jamesconsultingllc/rajfinancial:environment:preview.
-    environment: preview
+    # The same lock as the swa job: the redirect URI list is read, changed and written back as a whole.
+    concurrency:
+      group: swa-rajfinancial-azure
+      queue: max
+      cancel-in-progress: false
     permissions:
       contents: read
       id-token: write
@@ -404,46 +408,85 @@ jobs:
       # The same action and version swa-workflows uses to name the branch preview.
       - name: Resolve the branch preview name
         id: resolve
+        if: needs.plan.outputs.cleanup == 'true'
         uses: jamesconsultingllc/resolve-swa-environment-action@bd0e10cb45e4472b8eebf4b9d936c9590a974979 # v1.0.2
         with:
           branch: ${{ github.event.pull_request.head.ref }}
           detect-source: 'false'
 
-      - name: Choose the redirect URIs to remove
-        id: origins
+      - name: Choose the previews to add and remove
+        id: targets
         env:
+          CLEANUP: ${{ needs.plan.outputs.cleanup }}
+          SITE_URL: ${{ needs.swa.outputs.url }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           MERGED: ${{ github.event.pull_request.merged }}
           HEAD_REF: ${{ github.event.pull_request.head.ref }}
           BRANCH_ENV: ${{ steps.resolve.outputs.sanitized-branch }}
         run: |
           set -euo pipefail
-          origin_for() {
-            if [[ ! "$1" =~ ^[a-z0-9]{1,16}$ ]]; then
-              echo "::error::Unexpected preview environment name." >&2
-              return 1
+          add=""
+          remove=""
+          if [[ "$CLEANUP" == true ]]; then
+            # swa-workflows closes the pull request preview whether or not the pull request merged. It deletes
+            # the branch preview only after a merge, and never main (production) or develop.
+            remove="$PR_NUMBER"
+            if [[ "$MERGED" == true && "$HEAD_REF" != main && "$BRANCH_ENV" != develop ]]; then
+              remove+=" $BRANCH_ENV"
             fi
-            printf 'https://%s%s%s/\n' "$PREVIEW_HOST_PREFIX" "$1" "$PREVIEW_HOST_SUFFIX"
-          }
-          # swa-workflows closes the pull request preview whether or not the pull request merged.
-          pull_request_origin=$(origin_for "$PR_NUMBER")
-          # It deletes the branch preview only after a merge, and never main (production) or develop.
-          branch_origin=""
-          if [[ "$MERGED" == true && "$HEAD_REF" != main && "$BRANCH_ENV" != develop ]]; then
-            branch_origin=$(origin_for "$BRANCH_ENV")
+          else
+            # Register only this Static Web App's preview hostnames.
+            url="${SITE_URL%/}"
+            add="${url#"https://$PREVIEW_HOST_PREFIX"}"
+            add="${add%"$PREVIEW_HOST_SUFFIX"}"
+            expected="https://$PREVIEW_HOST_PREFIX$add$PREVIEW_HOST_SUFFIX"
+            if [[ ! "$add" =~ ^[a-z0-9]{1,16}$ || "$url" != "$expected" ]]; then
+              echo "::error::The deployed URL isn't a preview of this Static Web App, so it won't be registered."
+              exit 1
+            fi
           fi
+          for name in $remove; do
+            if [[ ! "$name" =~ ^[a-z0-9]{1,16}$ ]]; then
+              echo "::error::Unexpected preview environment name."
+              exit 1
+            fi
+          done
           {
-            echo "pull-request=$pull_request_origin"
-            echo "branch=$branch_origin"
+            echo "add=$add"
+            echo "remove=$remove"
           } >> "$GITHUB_OUTPUT"
+          echo "Add: ${add:-none}. Remove: ${remove:-none}."
 
-      - name: Check out the redirect URI action
+      - name: Check out the redirect URI planner
         uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
         with:
           # A closed pull request's merge ref may no longer exist; use the base branch's copy.
-          ref: ${{ github.event.pull_request.base.sha }}
+          ref: ${{ needs.plan.outputs.cleanup == 'true' && github.event.pull_request.base.sha || '' }}
           persist-credentials: false
-          sparse-checkout: .github/actions/manage-entra-redirect-uris
+          sparse-checkout: .github/scripts
+          sparse-checkout-cone-mode: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+
+      - name: Azure Login with OIDC
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      # Previews that no longer exist, such as evicted ones, lose their redirect URIs too.
+      - name: List the Static Web App environments
+        id: environments
+        run: |
+          set -euo pipefail
+          names=$(az staticwebapp environment list --name "$STATIC_WEB_APP_NAME" \
+            --resource-group "$STATIC_WEB_APP_RESOURCE_GROUP" --query "[].name" -o json | jq -c .)
+          echo "names=$names" >> "$GITHUB_OUTPUT"
+          echo "Environments: $names"
 
       - name: Azure Login with OIDC (Entra External ID)
         uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
@@ -452,24 +495,48 @@ jobs:
           tenant-id: ${{ secrets.ENTRA_DEV_TENANT_ID }}
           allow-no-subscriptions: true
 
-      - name: Remove the pull request preview redirect URI
-        uses: ./.github/actions/manage-entra-redirect-uris
-        with:
-          action: remove
-          app-object-id: ${{ secrets.ENTRA_SPA_APP_OBJECT_ID }}
-          origin: ${{ steps.origins.outputs.pull-request }}
-          callback-path: '/'
-          uri-type: 'spa'
+      - name: Update the SPA redirect URIs
+        env:
+          APP_OBJECT_ID: ${{ secrets.ENTRA_SPA_APP_OBJECT_ID }}
+          LIVE_ENVIRONMENTS: ${{ steps.environments.outputs.names }}
+          ADD_ENVIRONMENT: ${{ steps.targets.outputs.add }}
+          REMOVE_ENVIRONMENTS: ${{ steps.targets.outputs.remove }}
+        run: |
+          set -euo pipefail
+          # Command substitutions stop at the first failure too.
+          shopt -s inherit_errexit
+          planner=.github/scripts/preview-redirect-uris.cjs
+          # Fail closed: a failed read stops here instead of being treated as an empty list.
+          plan_uris() {
+            local current
+            current=$(az ad app show --id "$APP_OBJECT_ID" --query "spa.redirectUris" -o json)
+            CURRENT_URIS="$current" node "$planner"
+          }
 
-      - name: Remove the branch preview redirect URI
-        if: steps.origins.outputs.branch != ''
-        uses: ./.github/actions/manage-entra-redirect-uris
-        with:
-          action: remove
-          app-object-id: ${{ secrets.ENTRA_SPA_APP_OBJECT_ID }}
-          origin: ${{ steps.origins.outputs.branch }}
-          callback-path: '/'
-          uri-type: 'spa'
+          plan=$(plan_uris)
+          jq -r '.added[] | "Adding \(.)"' <<<"$plan"
+          jq -r '.removed[] | "Removing \(.)"' <<<"$plan"
+          if [[ $(jq -r .changed <<<"$plan") != true ]]; then
+            echo "The SPA redirect URIs are already up to date."
+            exit 0
+          fi
+
+          body="$RUNNER_TEMP/spa-redirect-uris.json"
+          jq '{spa: {redirectUris: .uris}}' <<<"$plan" > "$body"
+          az rest --method PATCH --uri "https://graph.microsoft.com/v1.0/applications/$APP_OBJECT_ID" \
+            --headers Content-Type=application/json --body "@$body" > /dev/null
+
+          # Microsoft Graph is eventually consistent; confirm the change is visible before finishing.
+          for attempt in 1 2 3 4 5 6; do
+            if [[ $(plan_uris | jq -r .changed) == false ]]; then
+              echo "The SPA redirect URIs are up to date."
+              exit 0
+            fi
+            echo "Waiting for the redirect URI change to be visible ($attempt of 6)."
+            sleep 10
+          done
+          echo "::error::The SPA redirect URIs still differ from the plan. Re-run this job."
+          exit 1
 
 # Post-deploy E2E tests (tests/e2e) were drafted, commented out, in this file before AB#1225. They stay disabled
 # until the CIAM test credentials are stable.

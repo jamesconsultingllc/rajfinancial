@@ -96,24 +96,24 @@ After the script completes, it will output values to add to GitHub.
 
 ## Step 5: Verify Setup
 
-The [Static Web Apps workflow](../.github/workflows/azure-static-web-apps-gray-cliff-072f3b510.yml) manages the SPA redirect URIs with OIDC:
+The [Static Web Apps workflow](../.github/workflows/azure-static-web-apps-gray-cliff-072f3b510.yml) manages the SPA redirect URIs with OIDC in its **Sync preview sign-in redirects** job:
 
-- The **Register preview sign-in redirect** job runs after each preview deploy, including `develop`. It signs in to Entra External ID with OIDC and adds the preview URL as a SPA redirect URI.
-- The **Remove closed preview sign-in redirects** job runs when a pull request closes. It removes the pull request preview's redirect URI and, if the pull request merged, the branch preview's.
-- Both jobs run in the `preview` GitHub environment, so they sign in with the `github-oidc-preview` federated credential.
-- Both use [the redirect URI action](../.github/actions/manage-entra-redirect-uris/action.yml), which relies on the calling job's OIDC sign-in instead of an interactive `az login`.
+- After each preview deploy, including `develop`, the job adds the preview URL as a SPA redirect URI.
+- When a pull request closes, it removes the pull request preview's redirect URI. If the pull request merged, it also removes the branch preview's.
+- Each run also removes redirect URIs for previews that no longer exist, such as evicted ones. Redirect URIs that aren't this Static Web App's previews are never changed.
+- The job runs in the `preview` GitHub environment, so it signs in with the `github-oidc-preview` federated credential in both the Azure and the Entra External ID tenants.
+- [The redirect URI planner](../.github/scripts/preview-redirect-uris.cjs) works out the new list. If the current list or the environment list can't be read, the job fails without changing anything.
 
 ## Step 6: Test the Workflow
 
-Push a feature branch to trigger the workflow:
+A push deploys only when the client, the Shared project or the workflow changes. To test the sign-in without a code change, push a branch and run the workflow manually from it:
 
 ```bash
 git checkout develop
 git pull
 git checkout -b feature/test-oidc-setup
-git add .
-git commit -m "test: verify Entra OIDC authentication setup"
 git push -u origin feature/test-oidc-setup
+gh workflow run azure-static-web-apps-gray-cliff-072f3b510.yml --ref feature/test-oidc-setup
 ```
 
 ### Expected Behavior
@@ -152,9 +152,9 @@ Check that the redirect URI was added:
 3. Find **rajfinancial-spa-dev**
 4. Click **API permissions > Grant admin consent for [tenant]**
 
-### Error: "Couldn't find 'web' in ''"
+### Error: "Couldn't find 'web' in ''" or the redirect URI sync can't read the app
 
-**Cause:** This error should be fixed by the updated action, but if it persists:
+**Cause:** The `ENTRA_SPA_APP_OBJECT_ID` secret doesn't identify the SPA app registration.
 
 **Fix:** Verify that the `ENTRA_SPA_APP_OBJECT_ID` secret is the **Object ID** (not Client ID) of your app registration.
 
@@ -182,16 +182,15 @@ The Static Web Apps workflow signs in to Entra External ID only from the `previe
 
 ### Permissions
 
-Your app registration (`rajfinancial-spa-dev`) has **Application.ReadWrite.All** permission, which allows it to:
+Your app registration (`rajfinancial-spa-dev`) has **Application.ReadWrite.All** permission. The workflow uses it only to read and update the SPA app registration's redirect URIs.
 
-- ✅ Read app registrations (including itself)
-- ✅ Update redirect URIs (on itself)
-- ✅ Manage app configuration
+**Note:** Application.ReadWrite.All lets this identity change any app registration in the tenant, not only its own. Only this repository's `preview` GitHub environment can sign in as it, through the federated credential. No long-lived secret is stored in GitHub.
 
-**Note:** The app manages its own redirect URIs via GitHub Actions. This is a secure pattern because:
-- Only your GitHub repository can authenticate (via federated credentials)
-- The app cannot modify other apps in the tenant
-- No long-lived secrets are stored in GitHub
+To narrow it:
+
+- Grant **Application.ReadWrite.OwnedBy** instead.
+- Make the service principal an owner of the SPA app registration.
+- Add a branch policy to the `preview` environment.
 
 ## Additional Resources
 

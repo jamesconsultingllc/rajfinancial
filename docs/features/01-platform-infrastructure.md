@@ -458,15 +458,19 @@ The table lists the GitHub Actions workflows that build and deploy the web clien
 
 | Workflow | Trigger | Purpose |
 |----------|---------|---------|
-| [Static Web Apps CI/CD](../../.github/workflows/azure-static-web-apps-gray-cliff-072f3b510.yml) | Client changes pushed to `main`, `develop`, `feature/**`, `bugfix/**`, `hotfix/**` or `release/**`; pull requests to `main` or `develop`; manual runs | Build and test the client, then deploy it through the reusable [swa-workflows](https://github.com/jamesconsultingllc/swa-workflows) Standard-plan workflow |
+| [Static Web Apps CI/CD](../../.github/workflows/azure-static-web-apps-gray-cliff-072f3b510.yml) | Client changes pushed to `main`, `develop`, `feature/**`, `bugfix/**`, `hotfix/**` or `release/**`; pull requests to `main`, `develop` or `release/**`; manual runs | Build and test the client, then deploy it through the reusable [swa-workflows](https://github.com/jamesconsultingllc/swa-workflows) Standard-plan workflow |
 | `infra-deploy.yml` | Changes to `infra/` | Deploy Bicep templates |
 
 Features:
-- A push to `main` deploys production. A push to `develop` deploys the `develop` preview environment (`https://gray-cliff-072f3b510-develop.centralus.azurestaticapps.net`). Other branches and same-repository pull requests get their own preview environments.
+- A push to `main` deploys production. A push to `develop` deploys the `develop` preview environment (`https://gray-cliff-072f3b510-develop.centralus.azurestaticapps.net`). Pushes to other listed branches deploy branch previews.
+- A same-repository pull request gets its own preview only when its branch doesn't deploy on push. Fork and Dependabot pull requests never deploy.
 - Closing a pull request closes its preview, and merging it deletes its branch preview. The `develop` preview is never deleted. When all 10 Standard-plan preview environments are in use, the least recently updated one is deleted.
 - Production links `func-rajfinancial-prod` as its API backend. `develop` and branch previews link `func-rajfinancial-dev`. Pull request previews can't link a backend.
 - Azure sign-in uses OIDC federated credentials. The Static Web Apps deployment token is the only stored deployment credential.
-- Entra redirect URIs are added for each preview URL and removed when the preview is cleaned up.
+- Entra redirect URIs are added for each preview URL. They are removed when the preview is closed, deleted or evicted.
+- Runs for the same branch queue in order. Deploys, cleanups and redirect URI updates from all runs take turns, so they never overlap.
+- Production deploys only from a push to `main`; a manual run on `main` is rejected. To roll back, push a revert to `main`. Re-running an older run's deploy job redeploys its build, which is kept for 7 days.
+- Preview names keep only the first 16 letters and digits of the branch name, in lowercase. Branches whose names match up to that point share one preview.
 
 ---
 

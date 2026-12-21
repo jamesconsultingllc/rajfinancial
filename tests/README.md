@@ -156,6 +156,7 @@ The [Static Web Apps workflow](../.github/workflows/azure-static-web-apps-gray-c
 
 1. **Build client** and **Client unit tests**
    - Run in parallel, before any deployment
+   - Client unit tests also runs the tests for the preview redirect URI planner (`.github/scripts/preview-redirect-uris.tests.cjs`)
    - Both must pass for deployment to proceed
 
 2. **Static Web App**
