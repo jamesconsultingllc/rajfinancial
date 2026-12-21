@@ -33,11 +33,11 @@ internal static class ApiErrorResponseWriter
     /// <param name="statusCode">The response status.</param>
     /// <param name="error">The body.</param>
     /// <param name="serializationFactory">Serializes the body as JSON.</param>
-    /// <param name="additionalHeaders">Extra headers. One whose name is not an HTTP token or is
-    /// reserved (see <see cref="HttpHeaderValidator.IsReservedName"/>), whose value is not visible
-    /// ASCII, or that the response refuses, is dropped rather than written.</param>
-    /// <param name="onHeaderRejected">Called with the loggable name (see
-    /// <see cref="HttpHeaderValidator.ToLoggableName"/>) of each dropped header.</param>
+    /// <param name="additionalHeaders">Extra headers. One whose name is not an HTTP token or not
+    /// allowed on an error response (see <see cref="HttpHeaderValidator.IsAllowedErrorHeader"/>),
+    /// whose value is not visible ASCII, or that the response refuses, is dropped rather than
+    /// written.</param>
+    /// <param name="onHeaderRejected">Called with each dropped header and why it was dropped.</param>
     /// <param name="cancellationToken">Cancels serialization and the body write.</param>
     internal static async Task<HttpResponseData> CreateResponseAsync(
         HttpRequestData request,
@@ -45,7 +45,7 @@ internal static class ApiErrorResponseWriter
         ApiErrorResponse error,
         ISerializationFactory serializationFactory,
         IReadOnlyDictionary<string, string>? additionalHeaders = null,
-        Action<string>? onHeaderRejected = null,
+        Action<HeaderRejection>? onHeaderRejected = null,
         CancellationToken cancellationToken = default)
     {
         var response = request.CreateResponse(statusCode);
@@ -55,11 +55,15 @@ internal static class ApiErrorResponseWriter
 
         if (additionalHeaders is not null)
         {
-            // TrySetHeader writes each header, in order, as the filter reaches it.
-            foreach (var rejected in additionalHeaders.Where(h => !TrySetHeader(response, h.Key, h.Value)))
+#pragma warning disable S3267 // Loops should be simplified with LINQ: a side-effecting filter hides the write.
+            foreach (var (name, value) in additionalHeaders)
             {
-                onHeaderRejected?.Invoke(HttpHeaderValidator.ToLoggableName(rejected.Key));
+                if (TrySetHeader(response, name, value) is { } rejection)
+                {
+                    onHeaderRejected?.Invoke(rejection);
+                }
             }
+#pragma warning restore S3267
         }
 
         await response.Body.WriteAsync(bytes, cancellationToken);
@@ -70,18 +74,30 @@ internal static class ApiErrorResponseWriter
     /// Sets one extra header, replacing any value already there.
     /// </summary>
     /// <returns>
-    /// <c>false</c> when the header was not written: its name is not a token or is reserved, its
-    /// value is not visible ASCII, or the header collection refused it (for example a typed header
-    /// such as <c>Retry-After</c> whose value does not parse). One bad header never costs the
-    /// error response its status or its other headers.
+    /// <c>null</c> when the header was written; otherwise why it was not: its name is not a token
+    /// or not allowed on an error response, its value is not visible ASCII, or the header
+    /// collection refused it (for example a typed header such as <c>Retry-After</c> whose value
+    /// does not parse). One bad header never costs the error response its status or its other
+    /// headers.
     /// </returns>
-    private static bool TrySetHeader(HttpResponseData response, string name, string value)
+    /// <exception cref="InvalidOperationException">The collection refused the header because the
+    /// response has started: that is not one bad header, so the write fails and the caller's
+    /// started-response handling takes over.</exception>
+    private static HeaderRejection? TrySetHeader(HttpResponseData response, string name, string value)
     {
-        if (!HttpHeaderValidator.IsValidName(name)
-            || HttpHeaderValidator.IsReservedName(name)
-            || !HttpHeaderValidator.IsValidValue(value))
+        if (!HttpHeaderValidator.IsValidName(name))
         {
-            return false;
+            return new HeaderRejection(HttpHeaderValidator.InvalidNamePlaceholder, HeaderRejectionReason.InvalidName);
+        }
+
+        if (!HttpHeaderValidator.IsAllowedErrorHeader(name))
+        {
+            return new HeaderRejection(name, HeaderRejectionReason.NotAllowed);
+        }
+
+        if (!HttpHeaderValidator.IsValidValue(value))
+        {
+            return new HeaderRejection(name, HeaderRejectionReason.InvalidValue);
         }
 
         try
@@ -92,12 +108,15 @@ internal static class ApiErrorResponseWriter
             }
 
             response.Headers.Add(name, value);
-            return true;
+            return null;
         }
-        catch (System.Exception ex) when (ex is FormatException or InvalidOperationException or ArgumentException)
+        catch (System.Exception ex) when (
+            ex is FormatException or InvalidOperationException or ArgumentException
+            && !PendingHttpResponse.HasStarted(response.FunctionContext))
         {
             // The collection validates before it stores, so nothing of this header was written.
-            return false;
+            // Only the exception's type is kept: its message can echo the value.
+            return new HeaderRejection(name, HeaderRejectionReason.Refused, ex.GetType().Name);
         }
     }
 

@@ -5,7 +5,7 @@ namespace RajFinancial.Api.Tests.Middleware;
 
 /// <summary>
 /// Tests for <see cref="HttpHeaderValidator"/>: header names must be RFC 9110 tokens, values only
-/// visible ASCII, SP and HTAB, and framing, session and redirect headers are reserved.
+/// visible ASCII, SP and HTAB, and only rate-limit headers may be set on an error response.
 /// </summary>
 public class HttpHeaderValidatorTests
 {
@@ -87,24 +87,37 @@ public class HttpHeaderValidatorTests
         HttpHeaderValidator.IsValidValue(value).Should().BeFalse();
 
     [Theory]
-    [InlineData("Content-Type")]
-    [InlineData("content-type")]
-    [InlineData("CONTENT-LENGTH")]
-    [InlineData("Transfer-Encoding")]
-    [InlineData("Set-Cookie")]
-    [InlineData("set-cookie")]
-    [InlineData("Location")]
-    [InlineData("Connection")]
-    public void IsReservedName_WithFramingSessionOrRedirectHeader_ReturnsTrue(string name) =>
-        HttpHeaderValidator.IsReservedName(name).Should().BeTrue();
+    [InlineData("Retry-After")]
+    [InlineData("retry-after")]
+    [InlineData("RateLimit-Policy")]
+    [InlineData("ratelimit-limit")]
+    [InlineData("X-RateLimit-Remaining")]
+    [InlineData("X-RATELIMIT-RESET")]
+    public void IsAllowedErrorHeader_WithRateLimitHeader_ReturnsTrue(string name) =>
+        HttpHeaderValidator.IsAllowedErrorHeader(name).Should().BeTrue();
 
     [Theory]
-    [InlineData("Retry-After")]
+    [InlineData("Content-Type")]
+    [InlineData("Content-Length")]
+    [InlineData("Content-Encoding")]
+    [InlineData("Transfer-Encoding")]
+    [InlineData("Set-Cookie")]
+    [InlineData("Location")]
+    [InlineData("Refresh")]
+    [InlineData("Connection")]
+    [InlineData("Access-Control-Allow-Origin")]
+    [InlineData("Strict-Transport-Security")]
+    [InlineData("Content-Security-Policy")]
+    [InlineData("X-Content-Type-Options")]
+    [InlineData("Cache-Control")]
     [InlineData("WWW-Authenticate")]
-    [InlineData("X-Error-Detail")]
-    [InlineData("Content-Type-Extra")]
-    public void IsReservedName_WithOtherHeader_ReturnsFalse(string name) =>
-        HttpHeaderValidator.IsReservedName(name).Should().BeFalse();
+    [InlineData("RateLimit")]
+    [InlineData("RateLimit-")]
+    [InlineData("X-RateLimit")]
+    [InlineData("Retry-After-Extra")]
+    [InlineData("X-Retry-After")]
+    public void IsAllowedErrorHeader_WithAnyOtherHeader_ReturnsFalse(string name) =>
+        HttpHeaderValidator.IsAllowedErrorHeader(name).Should().BeFalse();
 
     [Theory]
     [InlineData(null)]

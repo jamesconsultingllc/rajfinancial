@@ -145,7 +145,7 @@ public class ExceptionMiddlewareTelemetryTests
     }
 
     [Fact]
-    public async Task Invoke_WhenInvocationCancelled_RecordsNothingOnInvocationSpanAndTagsCancelledOutcome()
+    public async Task Invoke_WhenInvocationCancelled_RecordsNothingOnInvocationSpanAndCountsCancelledOutcome()
     {
         using var capture = new Capture();
         var (context, _, _) = CreateContext(CreateMemoryPackNegotiatingFactory());
@@ -164,7 +164,10 @@ public class ExceptionMiddlewareTelemetryTests
             expectRethrow: true);
 
         capture.ExceptionSpan.GetTagItem(MiddlewareTelemetry.OutcomeTag).Should().Be(OUTCOME_CANCELLED);
-        capture.Exceptions.Should().BeEmpty("a cancellation is not an exception outcome");
+        var counted = capture.Exceptions.Should().ContainSingle("cancellations are counted, and told apart by their outcome").Subject;
+        counted[MiddlewareTelemetry.OutcomeTag].Should().Be(OUTCOME_CANCELLED);
+        counted[MiddlewareTelemetry.ExceptionTypeTag].Should().Be(nameof(OperationCanceledException));
+        counted.Should().NotContainKey(MiddlewareTelemetry.HttpStatusCodeTag, "no response is written for a cancelled invocation");
         capture.Durations.Should().Be(1);
     }
 
@@ -186,6 +189,7 @@ public class ExceptionMiddlewareTelemetryTests
             .Should().Be(nameof(InvalidOperationException));
         var exception = capture.Exceptions.Should().ContainSingle().Subject;
         exception.Should().NotContainKey(MiddlewareTelemetry.HttpStatusCodeTag);
+        exception.Should().NotContainKey(MiddlewareTelemetry.OutcomeTag, "only cancellations carry an outcome");
         exception[MiddlewareTelemetry.ExceptionTypeTag].Should().Be(nameof(InvalidOperationException));
         capture.Durations.Should().Be(1);
     }

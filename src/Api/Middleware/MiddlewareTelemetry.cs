@@ -49,9 +49,12 @@ internal static class MiddlewareTelemetry
     // Uses TagList (struct) to avoid per-call KeyValuePair array allocation on the hot path.
     /// <summary>
     ///     Counts one exception. <paramref name="statusCode"/> is tagged only when given: a non-HTTP
-    ///     invocation (queue, timer) has no HTTP status.
+    ///     invocation (queue, timer) has no HTTP status. <paramref name="outcome"/> (an
+    ///     <see cref="OutcomeTag"/> value such as <see cref="OutcomeCancelled"/>) is tagged only when
+    ///     given, so an error count can leave cancelled invocations out.
     /// </summary>
-    internal static void RecordException(string middlewareName, string? exceptionType, int? statusCode)
+    internal static void RecordException(
+        string middlewareName, string? exceptionType, int? statusCode, string? outcome = null)
     {
         var tags = new TagList
         {
@@ -60,6 +63,8 @@ internal static class MiddlewareTelemetry
         };
         if (statusCode is { } status)
             tags.Add(HttpStatusCodeTag, status);
+        if (outcome is not null)
+            tags.Add(OutcomeTag, outcome);
         Exceptions.Add(1, tags);
     }
 

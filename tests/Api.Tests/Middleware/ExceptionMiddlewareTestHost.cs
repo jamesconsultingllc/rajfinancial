@@ -203,3 +203,38 @@ internal sealed class FailingMidWriteStream(int failures = int.MaxValue) : Memor
     public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
         WriteAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
 }
+
+/// <summary>
+/// A response that refuses every header after its Content-Type, as a server refuses a value it
+/// cannot parse or a header set on a response that has started.
+/// </summary>
+internal sealed class HeaderRefusingResponseData(FunctionContext context) : HttpResponseData(context)
+{
+    private HttpHeadersCollection headers = new();
+
+    public bool RefuseHeaders { get; set; } = true;
+
+    /// <summary>Runs just before each refusal.</summary>
+    public Action? OnRefusal { get; init; }
+
+    public override HttpStatusCode StatusCode { get; set; }
+
+    public override HttpHeadersCollection Headers
+    {
+        get
+        {
+            if (!RefuseHeaders || !headers.Contains(HttpHeaderNames.ContentType))
+            {
+                return headers;
+            }
+
+            OnRefusal?.Invoke();
+            throw new InvalidOperationException("headers are read-only");
+        }
+        set => headers = value;
+    }
+
+    public override Stream Body { get; set; } = new MemoryStream();
+
+    public override HttpCookies Cookies => throw new NotSupportedException();
+}

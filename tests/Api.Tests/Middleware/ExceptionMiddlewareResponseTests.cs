@@ -256,34 +256,9 @@ public class ExceptionMiddlewareResponseTests
             "a header the response refuses must not turn the 503 into the fallback 500");
         response.Headers.Contains(HttpHeaderNames.RetryAfter).Should().BeFalse();
         logger.VerifyLogged(LogLevel.Warning, ERROR_HEADER_DROPPED_EVENT_ID);
-        logger.LoggedStatesFor(ERROR_HEADER_DROPPED_EVENT_ID)
-            .Should().ContainSingle().Which.Should().Contain(HttpHeaderNames.RetryAfter);
+        logger.LoggedStatesFor(ERROR_HEADER_DROPPED_EVENT_ID).Should().ContainSingle().Which.Should().Be(
+            $"Dropped header {HttpHeaderNames.RetryAfter} from an error response: Refused {nameof(InvalidOperationException)}");
         logger.VerifyNotLogged(ERROR_RESPONSE_WRITE_FAILED_EVENT_ID);
-    }
-
-    /// <summary>
-    /// A response that refuses every header after its Content-Type, as a server refuses a value
-    /// it cannot parse.
-    /// </summary>
-    private sealed class HeaderRefusingResponseData(FunctionContext context) : HttpResponseData(context)
-    {
-        private HttpHeadersCollection headers = new();
-
-        public bool RefuseHeaders { get; set; } = true;
-
-        public override HttpStatusCode StatusCode { get; set; }
-
-        public override HttpHeadersCollection Headers
-        {
-            get => RefuseHeaders && headers.Contains(HttpHeaderNames.ContentType)
-                ? throw new InvalidOperationException("headers are read-only")
-                : headers;
-            set => headers = value;
-        }
-
-        public override Stream Body { get; set; } = new MemoryStream();
-
-        public override HttpCookies Cookies => throw new NotSupportedException();
     }
 
     // =========================================================================
@@ -609,6 +584,37 @@ public class ExceptionMiddlewareResponseTests
         using var json = await ReadJsonBodyAsync(response);
         json.RootElement.GetProperty(CODE_PROPERTY).GetString().Should().Be(MiddlewareErrorCodes.InternalError);
         logger.VerifyLogged(testCase.ExpectedLevel, testCase.ExpectedEventId);
+    }
+
+    [Fact]
+    public async Task Invoke_WhenTheTokenIsCancelledWhileTheExceptionIsHandled_ClassifiesItOnce()
+    {
+        var factory = CreateMemoryPackNegotiatingFactory();
+        var (context, request, invocationResult) = CreateContext(factory);
+        using var cts = new CancellationTokenSource();
+        context.SetCancellationToken(cts.Token);
+        // The client goes away after the middleware caught the exception, as it reads the request.
+        context.Features.Set<IHttpRequestDataFeature>(new CancellingHttpRequestDataFeature(request!.Object, cts));
+        var logger = CreateEnabledLogger();
+        var middleware = new ExceptionMiddleware(logger.Object, factory);
+
+        await middleware.Invoke(context, _ => throw new InvalidOperationException("failed"));
+
+        invocationResult().Should().BeAssignableTo<HttpResponseData>()
+            .Which.StatusCode.Should().Be(HttpStatusCode.InternalServerError);
+        logger.VerifyLogged(LogLevel.Error, UNHANDLED_EXCEPTION_EVENT_ID);
+        logger.VerifyNotLogged(UNHANDLED_AFTER_CANCELLATION_EVENT_ID);
+    }
+
+    /// <summary>A request-data feature that cancels the invocation as it returns the request.</summary>
+    private sealed class CancellingHttpRequestDataFeature(HttpRequestData request, CancellationTokenSource cts)
+        : IHttpRequestDataFeature
+    {
+        public ValueTask<HttpRequestData?> GetHttpRequestDataAsync(FunctionContext context)
+        {
+            cts.Cancel();
+            return ValueTask.FromResult<HttpRequestData?>(request);
+        }
     }
 
     /// <summary>A request-data feature that fails, as a broken binding would.</summary>

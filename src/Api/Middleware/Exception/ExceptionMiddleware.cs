@@ -52,6 +52,8 @@ public partial class ExceptionMiddleware(
 {
     private const string MiddlewareName = "ExceptionMiddleware";
 
+    private readonly ErrorResponsePublisher publisher = new(logger, serializationFactory);
+
     public async Task Invoke(FunctionContext context, FunctionExecutionDelegate next)
     {
         // Capture the outer invocation span BEFORE starting our own activity, so
@@ -68,16 +70,23 @@ public partial class ExceptionMiddleware(
         {
             await next(context);
         }
-        catch (OperationCanceledException) when (context.CancellationToken.IsCancellationRequested)
-        {
-            // The invocation itself was cancelled (client disconnect, host shutdown): not an error.
-            activity?.SetTag(MiddlewareTelemetry.OutcomeTag, MiddlewareTelemetry.OutcomeCancelled);
-            LogInvocationCancelled(context.FunctionDefinition.Name);
-            throw;
-        }
         catch (System.Exception ex)
         {
-            if (!await HandleExceptionAsync(context, ex, invocationActivity, activity))
+            // Read once: the token can be cancelled while the exception is handled, and every
+            // decision below must agree on whether this invocation was cancelled.
+            var invocationCancelled = context.CancellationToken.IsCancellationRequested;
+            if (ex is OperationCanceledException && invocationCancelled)
+            {
+                // The invocation itself was cancelled (client disconnect, host shutdown): not an
+                // error, but still counted so cancellations stay visible.
+                activity?.SetTag(MiddlewareTelemetry.OutcomeTag, MiddlewareTelemetry.OutcomeCancelled);
+                MiddlewareTelemetry.RecordException(
+                    MiddlewareName, ex.GetType().Name, statusCode: null, MiddlewareTelemetry.OutcomeCancelled);
+                LogInvocationCancelled(context.FunctionDefinition.Name);
+                throw;
+            }
+
+            if (!await HandleExceptionAsync(context, ex, invocationCancelled, invocationActivity, activity))
             {
                 // No response was published (non-HTTP trigger, a response that had already started,
                 // or every write failed). Rethrow the original exception with its stack so the host
@@ -100,6 +109,7 @@ public partial class ExceptionMiddleware(
     private async Task<bool> HandleExceptionAsync(
         FunctionContext context,
         System.Exception ex,
+        bool invocationCancelled,
         Activity? invocationActivity,
         Activity? activity)
     {
@@ -109,7 +119,7 @@ public partial class ExceptionMiddleware(
         // been disposed by the time execution reaches this middleware.
         // An OperationCanceledException reaching this point is not a
         // cancellation of the invocation, so it is recorded as a server error.
-        invocationActivity?.RecordExceptionOutcome(ex, context.CancellationToken.IsCancellationRequested);
+        invocationActivity?.RecordExceptionOutcome(ex, invocationCancelled);
 
         var httpRequest = await TryGetHttpRequestAsync(context, ex);
         var statusCode = MapStatusCode(ex);
@@ -125,8 +135,9 @@ public partial class ExceptionMiddleware(
 
         MiddlewareTelemetry.RecordException(MiddlewareName, exceptionType, reportedStatus);
 
-        var body = DescribeAndLog(context, ex);
-        return httpRequest is not null && await TryWriteErrorResponseAsync(context, httpRequest, statusCode, body, ex);
+        var body = DescribeAndLog(context, ex, invocationCancelled);
+        return httpRequest is not null
+            && await publisher.TryPublishAsync(context, httpRequest, statusCode, body, exceptionType);
     }
 
     /// <summary>
@@ -159,13 +170,6 @@ public partial class ExceptionMiddleware(
         _ => HttpStatusCode.InternalServerError,
     };
 
-    /// <summary>The code, client-facing message, details and extra headers of an error response.</summary>
-    private readonly record struct ErrorBody(
-        string Code,
-        string Message,
-        Dictionary<string, object>? Details = null,
-        Dictionary<string, string>? Headers = null);
-
     /// <summary>
     /// Logs <paramref name="ex"/> and describes the body the client receives for it.
     /// </summary>
@@ -175,7 +179,7 @@ public partial class ExceptionMiddleware(
     /// the error code and the client-facing message only. The exception's own message is always
     /// logged; it reaches the client only where it is client-facing by contract.
     /// </remarks>
-    private ErrorBody DescribeAndLog(FunctionContext context, System.Exception ex)
+    private ErrorBody DescribeAndLog(FunctionContext context, System.Exception ex, bool invocationCancelled)
     {
         switch (ex)
         {
@@ -214,7 +218,7 @@ public partial class ExceptionMiddleware(
                 LogConfigurationError(confex, LogText.Sanitize(confex.Message));
                 return new ErrorBody(MiddlewareErrorCodes.ConfigurationError, ClientErrorMessages.ConfigurationError);
             default:
-                LogUnhandled(context, ex);
+                LogUnhandled(context, ex, invocationCancelled);
                 return new ErrorBody(MiddlewareErrorCodes.InternalError, ClientErrorMessages.InternalError);
         }
     }
@@ -223,9 +227,9 @@ public partial class ExceptionMiddleware(
     /// Logs an unhandled exception: as an error, or as a warning when the invocation was cancelled
     /// and the exception is most likely a consequence of that (for example a closed connection).
     /// </summary>
-    private void LogUnhandled(FunctionContext context, System.Exception ex)
+    private void LogUnhandled(FunctionContext context, System.Exception ex, bool invocationCancelled)
     {
-        if (context.CancellationToken.IsCancellationRequested)
+        if (invocationCancelled)
         {
             LogUnhandledExceptionAfterCancellation(ex, context.FunctionDefinition.Name, LogText.Sanitize(ex.Message));
         }
@@ -233,98 +237,6 @@ public partial class ExceptionMiddleware(
         {
             LogUnhandledException(ex, context.FunctionDefinition.Name, LogText.Sanitize(ex.Message));
         }
-    }
-
-    /// <summary>
-    /// Publishes the error response as the invocation result. If building or writing it fails,
-    /// publishes the fixed fallback 500 body instead.
-    /// </summary>
-    /// <remarks>
-    /// Under the ASP.NET Core integration the response is the request's single
-    /// <c>HttpContext.Response</c>: whatever the function set on it is cleared first, and if its
-    /// headers have already been sent no error response can replace it.
-    /// </remarks>
-    /// <returns>
-    /// <c>false</c> when nothing was published: the response had already started, or the fallback
-    /// failed too. The caller then rethrows the original exception (fail closed).
-    /// </returns>
-    private async Task<bool> TryWriteErrorResponseAsync(
-        FunctionContext context,
-        HttpRequestData httpRequest,
-        HttpStatusCode statusCode,
-        ErrorBody body,
-        System.Exception original)
-    {
-        if (ResponseAlreadyStarted(context, original))
-        {
-            return false;
-        }
-
-        var traceId = context.TraceContext.TraceParent;
-        try
-        {
-            PendingHttpResponse.Clear(context);
-            var error = new ApiErrorResponse
-            {
-                Code = body.Code,
-                Message = body.Message,
-                Details = body.Details,
-                TraceId = traceId
-            };
-
-            // Error bodies are always JSON, even when the request negotiated MemoryPack:
-            // ApiErrorResponse has no MemoryPack formatter (see ApiErrorResponseWriter).
-            var response = await ApiErrorResponseWriter.CreateResponseAsync(
-                httpRequest, statusCode, error, serializationFactory, body.Headers, LogErrorResponseHeaderDropped);
-
-            context.GetInvocationResult().Value = response;
-            return true;
-        }
-        catch (System.Exception writeException)
-        {
-            // Log the failure with the original exception's type only: its message stays in the
-            // original log entry and never reaches the client.
-            LogErrorResponseWriteFailed(writeException, original.GetType().Name);
-        }
-
-        return await TryWriteFallbackResponseAsync(context, httpRequest, traceId, original);
-    }
-
-    private async Task<bool> TryWriteFallbackResponseAsync(
-        FunctionContext context,
-        HttpRequestData httpRequest,
-        string? traceId,
-        System.Exception original)
-    {
-        if (ResponseAlreadyStarted(context, original))
-        {
-            return false;
-        }
-
-        try
-        {
-            // Drop what the failed attempt left (its status, headers, a partial body).
-            PendingHttpResponse.Clear(context);
-            var response = await ApiErrorResponseWriter.CreateFallbackResponseAsync(httpRequest, traceId);
-            context.GetInvocationResult().Value = response;
-            return true;
-        }
-        catch (System.Exception fallbackException)
-        {
-            LogFallbackResponseFailed(fallbackException, original.GetType().Name);
-            return false;
-        }
-    }
-
-    private bool ResponseAlreadyStarted(FunctionContext context, System.Exception original)
-    {
-        if (!PendingHttpResponse.HasStarted(context))
-        {
-            return false;
-        }
-
-        LogResponseAlreadyStarted(context.FunctionDefinition.Name, original.GetType().Name);
-        return true;
     }
 
     [LoggerMessage(EventId = 5001, Level = LogLevel.Warning, Message = "Resource not found: {Message}")]
@@ -358,25 +270,9 @@ public partial class ExceptionMiddleware(
         Message = "Rate limit triggered: window={Window} storeUnavailable={StoreUnavailable} retryAfterSeconds={RetryAfterSeconds}")]
     private partial void LogRateLimited(System.Exception ex, string window, bool storeUnavailable, int retryAfterSeconds);
 
-    [LoggerMessage(EventId = 5010, Level = LogLevel.Error,
-        Message = "Failed to write the error response for {ExceptionType}; sending the fallback 500 body")]
-    private partial void LogErrorResponseWriteFailed(System.Exception ex, string exceptionType);
-
-    [LoggerMessage(EventId = 5011, Level = LogLevel.Error,
-        Message = "Failed to write the fallback error response for {ExceptionType}; rethrowing to the host")]
-    private partial void LogFallbackResponseFailed(System.Exception ex, string exceptionType);
-
-    [LoggerMessage(EventId = 5012, Level = LogLevel.Warning,
-        Message = "Dropped invalid header {HeaderName} from an error response")]
-    private partial void LogErrorResponseHeaderDropped(string headerName);
-
     [LoggerMessage(EventId = 5013, Level = LogLevel.Error,
         Message = "Could not read the HTTP request of {FunctionName} to answer {ExceptionType}; rethrowing to the host")]
     private partial void LogHttpRequestUnavailable(System.Exception ex, string functionName, string exceptionType);
-
-    [LoggerMessage(EventId = 5014, Level = LogLevel.Error,
-        Message = "The response of {FunctionName} had already started, so no error response can be written for {ExceptionType}; rethrowing to the host")]
-    private partial void LogResponseAlreadyStarted(string functionName, string exceptionType);
 
     [LoggerMessage(EventId = 5015, Level = LogLevel.Debug, Message = "Invocation of {FunctionName} was cancelled")]
     private partial void LogInvocationCancelled(string functionName);

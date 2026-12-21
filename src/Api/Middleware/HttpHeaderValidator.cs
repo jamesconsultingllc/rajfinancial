@@ -1,5 +1,3 @@
-using System.Collections.Frozen;
-
 namespace RajFinancial.Api.Middleware;
 
 /// <summary>
@@ -28,19 +26,12 @@ internal static class HttpHeaderValidator
     private const char FIRST_VALUE_CHAR = ' ';
     private const char LAST_VALUE_CHAR = '~';
 
-    /// <summary>
-    ///     Headers that frame the message, set session state or redirect the client. They are
-    ///     owned by the writer or the server and are never taken from a caller's extra headers.
-    /// </summary>
-    private static readonly FrozenSet<string> ReservedNames = new[]
-    {
-        HttpHeaderNames.ContentType,
-        HttpHeaderNames.ContentLength,
-        HttpHeaderNames.TransferEncoding,
-        HttpHeaderNames.SetCookie,
-        HttpHeaderNames.Location,
-        HttpHeaderNames.Connection,
-    }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+    /// <summary>The prefixes of the rate-limit headers an error response may carry.</summary>
+    private static readonly string[] AllowedErrorHeaderPrefixes =
+    [
+        HttpHeaderNames.RateLimitPrefix,
+        HttpHeaderNames.LegacyRateLimitPrefix
+    ];
 
     /// <summary>Returns <c>true</c> when <paramref name="name"/> is a non-empty RFC 9110 token.</summary>
     public static bool IsValidName(string? name) =>
@@ -54,11 +45,28 @@ internal static class HttpHeaderValidator
         value is not null && value.All(IsValueChar);
 
     /// <summary>
-    ///     Returns <c>true</c> for <c>Content-Type</c>, <c>Content-Length</c>,
-    ///     <c>Transfer-Encoding</c>, <c>Set-Cookie</c>, <c>Location</c> and <c>Connection</c>, in any
-    ///     case.
+    ///     Returns <c>true</c> only for the headers an error response may take from a caller:
+    ///     <c>Retry-After</c> and the rate-limit headers (<c>RateLimit-*</c>, <c>X-RateLimit-*</c>),
+    ///     in any case. Everything else (framing, session, redirect, CORS, caching and security
+    ///     headers among them) is owned by the writer, the server or other middleware.
     /// </summary>
-    public static bool IsReservedName(string name) => ReservedNames.Contains(name);
+    public static bool IsAllowedErrorHeader(string name)
+    {
+        if (string.Equals(name, HttpHeaderNames.RetryAfter, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        foreach (var prefix in AllowedErrorHeaderPrefixes)
+        {
+            if (name.Length > prefix.Length && name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     /// <summary>
     ///     Returns <paramref name="name"/> when it is a valid token, otherwise

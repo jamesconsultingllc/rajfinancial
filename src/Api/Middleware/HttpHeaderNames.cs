@@ -19,19 +19,10 @@ internal static class HttpHeaderNames
     /// <summary>HTTP <c>Retry-After</c> header (RFC 7231 §7.1.3).</summary>
     public const string RetryAfter = "Retry-After";
 
-    /// <summary>HTTP <c>Content-Length</c> header.</summary>
-    public const string ContentLength = "Content-Length";
+    /// <summary>Prefix of the IETF <c>RateLimit-*</c> headers (for example <c>RateLimit-Policy</c>).</summary>
+    public const string RateLimitPrefix = "RateLimit-";
 
-    /// <summary>HTTP <c>Transfer-Encoding</c> header.</summary>
-    public const string TransferEncoding = "Transfer-Encoding";
-
-    /// <summary>HTTP <c>Set-Cookie</c> header.</summary>
-    public const string SetCookie = "Set-Cookie";
-
-    /// <summary>HTTP <c>Location</c> header.</summary>
-    public const string Location = "Location";
-
-    /// <summary>HTTP <c>Connection</c> header.</summary>
-    public const string Connection = "Connection";
+    /// <summary>Prefix of the older <c>X-RateLimit-*</c> headers (for example <c>X-RateLimit-Remaining</c>).</summary>
+    public const string LegacyRateLimitPrefix = "X-RateLimit-";
 }
 

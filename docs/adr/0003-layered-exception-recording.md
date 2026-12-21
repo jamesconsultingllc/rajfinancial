@@ -50,9 +50,10 @@ The rule above treated every `OperationCanceledException` as cooperative cancell
 
 So `RecordExceptionOutcome` now has an overload that takes `invocationCancelled`:
 
-- `ExceptionMiddleware` passes `context.CancellationToken.IsCancellationRequested`. On the outer Invoke span, an `OperationCanceledException` is skipped only when the invocation was cancelled. Otherwise it is recorded and sets the status to `Error`, like any other 5xx.
+- `ExceptionMiddleware` reads `context.CancellationToken.IsCancellationRequested` once, when it catches the exception, and uses that one value for the span, the log level and the response. On the outer Invoke span, an `OperationCanceledException` is skipped only when the invocation was cancelled. Otherwise it is recorded and sets the status to `Error`, like any other 5xx.
 - Layers that do not hold the invocation's token (service, function and authorization spans) keep the one-argument overload. It still treats every `OperationCanceledException` as a cancellation, because those layers cannot tell the two apart. Their spans can therefore still show a timeout as unrecorded; the Invoke span and the 500 response are authoritative.
-- When the invocation is cancelled, `ExceptionMiddleware` tags its own `Middleware.Exception` span `middleware.outcome=cancelled` and logs at Debug. It records no exception metric for it.
+- When the invocation is cancelled, `ExceptionMiddleware` tags its own `Middleware.Exception` span `middleware.outcome=cancelled`, logs at Debug, and counts it on `middleware.exceptions.count` with `middleware.outcome=cancelled` (and no `http.status_code`), so cancellations stay visible and an error count can filter them out.
+- Any cancellation token used in the API must be linked to `FunctionContext.CancellationToken` (for example with `CancellationTokenSource.CreateLinkedTokenSource`), or its cancellation is classified as a server error and answered with a 500.
 
 ## Alternatives considered
 
