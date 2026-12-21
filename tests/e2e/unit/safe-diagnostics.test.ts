@@ -1374,7 +1374,7 @@ describe("email helper", () => {
         assert.equal((error as Error).message, "Verification email retrieval (polling) failed (Error)");
         return assertSafeError(error, "best-effort sign-out deadline");
       });
-      assert.ok((lastImapClient?.closeCalls ?? 0) >= 1, "the hung connection was not closed");
+      assert.equal(lastImapClient?.closeCalls, 1, "the hung connection was not closed exactly once");
       assert.deepEqual(unhandled, [], "the late LOGOUT failure was unhandled");
       assertSafeText(output(), "best-effort sign-out deadline output");
       mock.restoreAll();
@@ -1460,7 +1460,7 @@ describe("email helper", () => {
     }
   });
 
-  it("leaves no pending deadline after a best-effort sign-out that answers", async () => {
+  it("does not close the connection after a best-effort sign-out that answers", async () => {
     const cases: Array<[string, ImapScript, number, string]> = [
       ["missing email", { deliverOnPoll: Number.MAX_SAFE_INTEGER }, 0, "Verification email not received within 0 seconds."],
       ["fetch failure", { deliverOnPoll: 1, fetchError: rawError() }, 30, "Verification email retrieval (polling) failed (Error)"],
@@ -1475,12 +1475,28 @@ describe("email helper", () => {
         });
         assert.equal(lastImapClient?.logoutCalls, 1, `${name}: sign-out was not attempted`);
         mock.timers.tick(60_000);
-        assert.equal(lastImapClient?.closeCalls, 0, `${name}: the deadline fired after sign-out finished`);
+        assert.equal(lastImapClient?.closeCalls, 0, `${name}: the connection was closed after sign-out finished`);
         assert.deepEqual(unhandled, [], name);
         assertSafeText(output(), `${name}: best-effort sign-out answered output`);
         mock.restoreAll();
       });
     }
+  });
+
+  it("leaves no timer pending after a best-effort sign-out that answers", async () => {
+    // Real timers: a sign-out deadline left pending would hold the process open after a failure.
+    const pendingTimeouts = (): number =>
+      process.getActiveResourcesInfo().filter((resource) => resource === "Timeout").length;
+    imapScript = { deliverOnPoll: Number.MAX_SAFE_INTEGER };
+    const output = captureConsole();
+    const before = pendingTimeouts();
+    await assert.rejects(emailHelper.getVerificationCodeFromEmail(MARKERS.recipient, 0), (error: unknown) => {
+      assert.equal((error as Error).message, "Verification email not received within 0 seconds.");
+      return assertSafeError(error, "best-effort sign-out timers");
+    });
+    assert.equal(lastImapClient?.logoutCalls, 1, "sign-out was not attempted");
+    assert.equal(pendingTimeouts(), before, "a sign-out timer was left pending");
+    assertSafeText(output(), "best-effort sign-out timers output");
   });
 
   it("reports missing mailbox settings without the settings", async () => {

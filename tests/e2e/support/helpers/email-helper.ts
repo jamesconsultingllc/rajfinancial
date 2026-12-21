@@ -209,26 +209,25 @@ async function pollForVerificationCode(
 }
 
 /**
- * Best-effort sign-out after a failure. Closes the connection when LOGOUT
- * fails, or when the server has not answered within
+ * Best-effort sign-out after a failure. Closes the connection, once, when
+ * LOGOUT fails or the server has not answered within
  * {@link SIGN_OUT_DEADLINE_MS}. Never rejects, so it cannot replace the
- * failure being reported, and a LOGOUT that fails after the deadline is still
- * handled.
+ * failure being reported; a LOGOUT that fails after the deadline is still
+ * handled. ImapFlow's close() catches its own errors, and logout() is async.
  */
 async function signOutBestEffort(client: ImapFlow): Promise<void> {
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const deadline = new Promise<void>((resolve) => {
-    timer = setTimeout(() => {
-      client.close();
-      resolve();
-    }, SIGN_OUT_DEADLINE_MS);
+  const deadline = new Promise<boolean>((resolve) => {
+    timer = setTimeout(() => resolve(false), SIGN_OUT_DEADLINE_MS);
   });
   const signOut = client.logout().then(
-    () => undefined,
-    () => client.close()
+    () => true,
+    () => false
   );
   try {
-    await Promise.race([signOut, deadline]);
+    if (!(await Promise.race([signOut, deadline]))) {
+      client.close();
+    }
   } finally {
     clearTimeout(timer);
   }
