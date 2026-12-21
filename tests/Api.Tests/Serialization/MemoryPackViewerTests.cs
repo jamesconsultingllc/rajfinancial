@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Reflection;
 using System.Text.Json.Nodes;
 using System.Text.Json;
@@ -20,8 +21,8 @@ public sealed class MemoryPackViewerTripwireTests
     {
         var repoRoot = FindRepositoryRoot();
         var callSitePairs = ScanSerializedCallSites(repoRoot);
-        var routePath = Path.Combine(repoRoot, "tools", "insomnia", "memorypack-viewer", "routes.json");
-        var allowlistPath = Path.Combine(repoRoot, "tools", "insomnia", "memorypack-viewer", "allowlist.json");
+        var routePath = Path.Join(repoRoot, "tools", "insomnia", "memorypack-viewer", "routes.json");
+        var allowlistPath = Path.Join(repoRoot, "tools", "insomnia", "memorypack-viewer", "allowlist.json");
 
         using var routeDocument = JsonDocument.Parse(File.ReadAllText(routePath));
         using var allowlistDocument = JsonDocument.Parse(File.ReadAllText(allowlistPath));
@@ -65,7 +66,7 @@ public sealed class MemoryPackViewerTripwireTests
             + "add supported routes to tools/insomnia/memorypack-viewer/routes.json "
             + "or keep unsupported routes in allowlist.json with a reason");
 
-        var hostPath = Path.Combine(repoRoot, "src", "Api", "host.json");
+        var hostPath = Path.Join(repoRoot, "src", "Api", "host.json");
         using var hostDocument = JsonDocument.Parse(File.ReadAllText(hostPath));
         var hostRoutePrefix = GetPropertyOrDefault(
             GetPropertyOrDefault(
@@ -85,11 +86,11 @@ public sealed class MemoryPackViewerTripwireTests
 
     private static HashSet<RoutePair> ScanSerializedCallSites(string repoRoot)
     {
-        var apiRoot = Path.Combine(repoRoot, "src", "Api");
+        var apiRoot = Path.Join(repoRoot, "src", "Api");
         var paths = Directory.EnumerateFiles(apiRoot, "*.cs", SearchOption.AllDirectories)
             .Select(file => Path.GetRelativePath(repoRoot, file));
         return SerializedRouteScanner.FindSerializedRoutesInFiles(paths,
-                path => File.ReadAllText(Path.Combine(repoRoot, path)))
+                path => File.ReadAllText(Path.Join(repoRoot, path)))
             .Select(pair => new RoutePair(pair.Method, pair.Route))
             .ToHashSet();
     }
@@ -114,9 +115,9 @@ public sealed class MemoryPackViewerTripwireTests
         var directory = new DirectoryInfo(AppContext.BaseDirectory);
         while (directory is not null)
         {
-            if ((Directory.Exists(Path.Combine(directory.FullName, ".git")) ||
-                 File.Exists(Path.Combine(directory.FullName, ".git"))) &&
-                File.Exists(Path.Combine(directory.FullName, "src", "RajFinancial.sln")))
+            if ((Directory.Exists(Path.Join(directory.FullName, ".git")) ||
+                 File.Exists(Path.Join(directory.FullName, ".git"))) &&
+                File.Exists(Path.Join(directory.FullName, "src", "RajFinancial.sln")))
                 return directory.FullName;
             directory = directory.Parent;
         }
@@ -467,12 +468,51 @@ public sealed class MemoryPackViewerFixtureTests
 {
     private const string REGENERATE_FIXTURES = "REGENERATE_MEMORYPACK_FIXTURES";
 
+    [Theory]
+    [InlineData("th-TH")]
+    [InlineData("ar-SA")]
+    public void ToJsonValue_formats_dates_invariantly(string cultureName)
+    {
+        var originalCulture = CultureInfo.CurrentCulture;
+        var originalUiCulture = CultureInfo.CurrentUICulture;
+        try
+        {
+            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo(cultureName);
+            CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(cultureName);
+            var date = new DateTime(2026, 5, 4, 10, 30, 0, DateTimeKind.Utc);
+            var offsetDate = new DateTimeOffset(2026, 5, 4, 12, 30, 0, TimeSpan.FromHours(2));
+
+            ToJsonValue(date).Should().Be("2026-05-04T10:30:00.000Z");
+            ToJsonValue(offsetDate).Should().Be("2026-05-04T10:30:00.000Z");
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = originalCulture;
+            CultureInfo.CurrentUICulture = originalUiCulture;
+        }
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("../fixture")]
+    [InlineData("..\\fixture")]
+    [InlineData("fixture/part")]
+    [InlineData("fixture\\part")]
+    [InlineData("fixture..json")]
+    [InlineData("/absolute")]
+    public void ValidateFixtureFileName_rejects_unsafe_paths(string fileName)
+    {
+        var act = () => ValidateFixtureFileName(fileName);
+
+        act.Should().Throw<ArgumentException>();
+    }
+
     [Fact]
     public void SerializedRouteDtos_MatchCheckedInFixtures()
     {
         var repoRoot = FindRepositoryRoot();
-        var fixtureDirectory = Path.Combine(repoRoot, "tools", "insomnia", "memorypack-viewer", "fixtures");
-        var routesPath = Path.Combine(repoRoot, "tools", "insomnia", "memorypack-viewer", "routes.json");
+        var fixtureDirectory = Path.Join(repoRoot, "tools", "insomnia", "memorypack-viewer", "fixtures");
+        var routesPath = Path.Join(repoRoot, "tools", "insomnia", "memorypack-viewer", "routes.json");
         var shouldRegenerate = string.Equals(
             Environment.GetEnvironmentVariable(REGENERATE_FIXTURES),
             "1",
@@ -493,7 +533,7 @@ public sealed class MemoryPackViewerFixtureTests
             WriteIndented = true
         };
         var serializedManifest = JsonSerializer.Serialize(manifest, jsonOptions);
-        var manifestPath = Path.Combine(fixtureDirectory, "manifest.json");
+        var manifestPath = Path.Join(fixtureDirectory, "manifest.json");
 
         if (shouldRegenerate)
             WriteAllTextFixture(fixtureDirectory, "manifest.json", serializedManifest);
@@ -532,12 +572,13 @@ public sealed class MemoryPackViewerFixtureTests
 
         foreach (var fixture in cases)
         {
+            ValidateFixtureFileName(fixture.Name);
             var bytes = fixture.Serialize();
-            var binPath = Path.Combine(fixtureDirectory, $"{fixture.Name}.bin");
+            var binPath = Path.Join(fixtureDirectory, $"{fixture.Name}.bin");
             var expectedJson = JsonSerializer.Serialize(
                 ToJsonValue(fixture.Value),
                 new JsonSerializerOptions { WriteIndented = true });
-            var expectedPath = Path.Combine(fixtureDirectory, $"{fixture.Name}.expected.json");
+            var expectedPath = Path.Join(fixtureDirectory, $"{fixture.Name}.expected.json");
 
             if (shouldRegenerate)
             {
@@ -877,9 +918,9 @@ public sealed class MemoryPackViewerFixtureTests
         if (value is Enum enumValue)
             return Convert.ToInt32(enumValue);
         if (value is DateTime dateTime)
-            return dateTime.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'");
+            return dateTime.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture);
         if (value is DateTimeOffset dateTimeOffset)
-            return dateTimeOffset.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'");
+            return dateTimeOffset.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture);
         if (value is bool or byte or sbyte or short or ushort or int or uint or long or ulong or float or double or decimal)
             return value;
 
@@ -901,9 +942,19 @@ public sealed class MemoryPackViewerFixtureTests
         return result;
     }
 
+    private static void ValidateFixtureFileName(string fileName)
+    {
+        if (string.IsNullOrEmpty(fileName) ||
+            Path.IsPathRooted(fileName) ||
+            fileName.Contains("..", StringComparison.Ordinal) ||
+            fileName.Contains('/') || fileName.Contains('\\'))
+            throw new ArgumentException("Fixture file names must be single relative path segments.", nameof(fileName));
+    }
+
     private static void WriteAllTextFixture(string directory, string fileName, string content)
     {
-        var path = Path.Combine(directory, fileName);
+        ValidateFixtureFileName(fileName);
+        var path = Path.Join(directory, fileName);
         File.WriteAllText(path, content + "\n");
     }
 
@@ -934,9 +985,9 @@ public sealed class MemoryPackViewerFixtureTests
         var directory = new DirectoryInfo(AppContext.BaseDirectory);
         while (directory is not null)
         {
-            if ((Directory.Exists(Path.Combine(directory.FullName, ".git")) ||
-                 File.Exists(Path.Combine(directory.FullName, ".git"))) &&
-                File.Exists(Path.Combine(directory.FullName, "src", "RajFinancial.sln")))
+            if ((Directory.Exists(Path.Join(directory.FullName, ".git")) ||
+                 File.Exists(Path.Join(directory.FullName, ".git"))) &&
+                File.Exists(Path.Join(directory.FullName, "src", "RajFinancial.sln")))
                 return directory.FullName;
             directory = directory.Parent;
         }

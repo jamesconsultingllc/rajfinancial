@@ -36,12 +36,18 @@ project and writes `dist/memorypack-bundle.cjs`.
 
 ## Run the API with MemoryPack
 
-Set `AZURE_FUNCTIONS_ENVIRONMENT` to an environment other than `Development`
-in the API's `local.settings.json`. `Serialization:UseMemoryPackInProduction`
-defaults to true.
+Local `func start` runs in `Development` and always returns JSON, so the viewer
+cannot be used against it today. Functions Core Tools sets the environment and
+`local.settings.json` cannot override it.
 
-Send the `Accept: application/x-memorypack` header with requests. The API uses
-JSON in the `Development` environment regardless of this header.
+To receive MemoryPack, use an API host with `AZURE_FUNCTIONS_ENVIRONMENT`
+explicitly set to a non-`Development` value, such as `Production`. Verify the
+target host's app settings first: an unset value also defaults to `Development`
+and returns JSON. `Serialization:UseMemoryPackInProduction` must be true (the
+default), and requests must include `Accept: application/x-memorypack` and a
+real signed bearer token.
+
+The viewer's tests need no running API; they use the checked-in fixtures.
 
 ## Decoded output
 

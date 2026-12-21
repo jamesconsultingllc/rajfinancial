@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -27,7 +28,8 @@ internal static class SerializedRouteScanner
             .FirstOrDefault(node => node is IfDirectiveTriviaSyntax or ElifDirectiveTriviaSyntax);
         if (conditional is not null)
         {
-            var line = conditional.GetLocation().GetLineSpan().StartLinePosition.Line + 1;
+            var line = (conditional.GetLocation().GetLineSpan().StartLinePosition.Line + 1)
+                .ToString(CultureInfo.InvariantCulture);
             throw new InvalidOperationException(
                 $"{sourceName}:{line}: the tripwire does not support conditional compilation in API source files, including Functions files.");
         }
@@ -53,7 +55,8 @@ internal static class SerializedRouteScanner
                     invocation.ArgumentList.Arguments.Any(argument => argument.Span.Contains(name.Span))))
                 continue;
 
-            var line = name.GetLocation().GetLineSpan().StartLinePosition.Line + 1;
+            var line = (name.GetLocation().GetLineSpan().StartLinePosition.Line + 1)
+                .ToString(CultureInfo.InvariantCulture);
             throw new InvalidOperationException(
                 $"{sourceName}:{line}: CreateSerializedResponseAsync is referenced without a direct invocation; "
                 + "the tripwire cannot determine its route.");
@@ -65,7 +68,8 @@ internal static class SerializedRouteScanner
             if (GetInvokedName(invocation.Expression) != "CreateSerializedResponseAsync")
                 continue;
 
-            var line = invocation.GetLocation().GetLineSpan().StartLinePosition.Line + 1;
+            var line = (invocation.GetLocation().GetLineSpan().StartLinePosition.Line + 1)
+                .ToString(CultureInfo.InvariantCulture);
             var method = invocation.Ancestors().OfType<MethodDeclarationSyntax>().FirstOrDefault();
             var trigger = method?.ParameterList.Parameters
                 .SelectMany(parameter => parameter.AttributeLists)
