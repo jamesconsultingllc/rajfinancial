@@ -38,6 +38,7 @@ jobs:
         uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Setup .NET
         uses: actions/setup-dotnet@2016bd2012dba4e32de620c46fe006a3ac9f0602 # v5.0.1
@@ -68,25 +69,26 @@ jobs:
           set -e
           base="${{ github.event.pull_request.base.sha }}"
           head="${{ github.event.pull_request.head.sha }}"
+          smoke_sample=src/Shared/DtoDateTime.cs
           # Only the PR's own changes determine smoke eligibility, not changes on the base branch.
           workflow=$(git diff --name-only --diff-filter=ACMR "$base...$head" -- .github/workflows/code-inspection.yml)
-          cs_paths=('*.cs' ':(exclude).github/**')
+          cs_paths=(':(icase)*.cs' ':(exclude).github/**')
           pr_cs=$(git diff --name-only --diff-filter=ACMR "$base...$head" -- "${cs_paths[@]}")
+          use_smoke=false
           if [ -n "$workflow" ] && [ -z "$pr_cs" ]; then
-            files=src/Shared/DtoDateTime.cs
-            file_list=.smoke-files.txt
-            if [ ! -s "$files" ]; then
-              echo "::error::InspectCode smoke sample $files is missing or empty."
-              exit 1
-            fi
-            message="Workflow smoke test: inspecting unchanged $files, not a C# change."
-            echo "::notice::$message"
-            echo "$message" >> "$GITHUB_STEP_SUMMARY"
+            use_smoke=true
           else
             # Preserve the normal comparison and exclude .github scripts outside the solution.
-            changed=$(git diff --name-only --diff-filter=ACMR "$base" "$head")
-            files=$(grep -E '\.cs$' <<< "$changed" | grep -v '^\.github/' || true)
-            file_list=.changed-files.txt
+            # NUL-delimited so quoted, non-ASCII or unusual names cannot be mangled or silently dropped.
+            files=""
+            while IFS= read -r -d '' f; do
+              case "$f" in
+                *$'\n'*) echo "::error::A changed file name contains a newline; refusing to select inspection targets."; exit 1 ;;
+              esac
+              [[ "${f,,}" == *.cs && "$f" != .github/* ]] || continue
+              files+="$f"$'\n'
+            done < <(git -c core.quotePath=false diff -z --name-only --diff-filter=ACMR "$base" "$head")
+            files=${files%$'\n'}
             if [ -z "$files" ]; then
               if [ -n "$workflow" ] && ! git diff --quiet --diff-filter=ACMR "$base" "$head" -- "${cs_paths[@]}"; then
                 echo "::error::Cannot confirm an empty C# diff; no inspection targets were selected."
@@ -96,47 +98,87 @@ jobs:
               echo "count=0" >> "$GITHUB_OUTPUT"
               exit 0
             fi
-            # InspectCode only sees files that belong to a project in the solution. Keep changed files
-            # under a project directory listed in the solution; files in out-of-solution projects
-            # (for example opt-in spikes) make InspectCode exit 3 with "No files to inspect were found."
-            if ! sln_projects=$(dotnet sln "$SOLUTION" list) || [ -z "$sln_projects" ]; then
-              echo "::error::Could not read the project list of $SOLUTION."
-              exit 1
-            fi
-            project_dirs=()
-            while IFS= read -r line; do
-              line=${line%$'\r'}
-              case "$line" in *.csproj | *.fsproj | *.vbproj) ;; *) continue ;; esac
-              # 'dotnet sln list' prints paths relative to the solution directory, possibly with backslashes.
-              project_dirs+=("$(realpath -m --relative-to="$PWD" "$(dirname "$SOLUTION")/$(dirname "${line//\\//}")")")
-            done <<< "$sln_projects"
-            if [ "${#project_dirs[@]}" -eq 0 ]; then
-              echo "::error::No projects found in $SOLUTION; refusing to skip inspection."
-              exit 1
-            fi
-            in_solution=""
-            while IFS= read -r file; do
-              [ -n "$file" ] || continue
-              for dir in "${project_dirs[@]}"; do
-                if [ "$dir" = . ] || [[ "$file" == "$dir"/* ]]; then
-                  in_solution+="$file"$'\n'
-                  break
+            # InspectCode only sees files that belong to a project in the solution, and exits 3 with
+            # "No files to inspect were found." otherwise (for example opt-in, out-of-solution spikes).
+            # Membership is by project directory: files linked into a project from outside its
+            # directory are not covered.
+            # The base solution is trusted, not the PR's. If the PR edits the solution itself, do not
+            # filter: inspect every changed .cs file.
+            if [ -n "$(git diff --name-only "$base" "$head" -- "$SOLUTION")" ]; then
+              echo "::warning::$SOLUTION changed in this PR; inspecting all changed C# files without solution filtering."
+            else
+              sln_dir=$(dirname "$SOLUTION")
+              # Written inside the solution's directory so relative project paths resolve correctly.
+              base_sln="$sln_dir/.base-$$.sln"
+              trap 'rm -f "$base_sln"' EXIT
+              git show "$base:$SOLUTION" > "$base_sln" || {
+                echo "::error::Could not read $SOLUTION at the base commit."
+                exit 1
+              }
+              if ! sln_projects=$(dotnet sln "$base_sln" list) || [ -z "$sln_projects" ]; then
+                echo "::error::Could not read the project list of $SOLUTION."
+                exit 1
+              fi
+              project_dirs=()
+              while IFS= read -r line; do
+                line=${line%"${line##*[![:space:]]}"}
+                case "$line" in *proj) ;; *) continue ;; esac
+                # 'dotnet sln list' prints paths relative to the solution directory, possibly with backslashes.
+                dir=$(realpath -m -s --relative-to="$PWD" "$sln_dir/$(dirname "${line//\\//}")") || {
+                  echo "::error::Could not resolve the project directory for '$line'."
+                  exit 1
+                }
+                if [ -z "$dir" ]; then
+                  echo "::error::Empty project directory for '$line'."
+                  exit 1
                 fi
-              done
-            done <<< "$files"
-            files=${in_solution%$'\n'}
-            if [ -z "$files" ]; then
-              message="Changed C# files are outside the solution $SOLUTION — skipping inspection."
-              echo "$message"
-              echo "$message" >> "$GITHUB_STEP_SUMMARY"
-              echo "count=0" >> "$GITHUB_OUTPUT"
-              exit 0
+                project_dirs+=("$dir")
+              done <<< "$sln_projects"
+              if [ "${#project_dirs[@]}" -eq 0 ]; then
+                echo "::error::No projects found in $SOLUTION; refusing to skip inspection."
+                exit 1
+              fi
+              in_solution=""
+              while IFS= read -r file; do
+                [ -n "$file" ] || continue
+                for dir in "${project_dirs[@]}"; do
+                  if [ "$dir" = . ] || [[ "$file" == "$dir"/* ]]; then
+                    in_solution+="$file"$'\n'
+                    break
+                  fi
+                done
+              done <<< "$files"
+              files=${in_solution%$'\n'}
+              if [ -z "$files" ]; then
+                if [ -n "$workflow" ]; then
+                  # The workflow changed but no changed C# is inspectable: still exercise it.
+                  use_smoke=true
+                else
+                  message="Changed C# files are outside the solution $SOLUTION — skipping inspection."
+                  echo "$message"
+                  echo "$message" >> "$GITHUB_STEP_SUMMARY"
+                  echo "count=0" >> "$GITHUB_OUTPUT"
+                  exit 0
+                fi
+              fi
             fi
+            file_list=.changed-files.txt
+          fi
+          if [ "$use_smoke" = true ]; then
+            files=$smoke_sample
+            file_list=.smoke-files.txt
+            if [ ! -s "$files" ]; then
+              echo "::error::InspectCode smoke sample $files is missing or empty."
+              exit 1
+            fi
+            message="Workflow smoke test: inspecting unchanged $files, not a C# change."
+            echo "::notice::$message"
+            echo "$message" >> "$GITHUB_STEP_SUMMARY"
           fi
           count=$(printf '%s\n' "$files" | wc -l | tr -d ' ')
           echo "count=$count" >> "$GITHUB_OUTPUT"
           # Build include mask from file leafs, joined with ';'
-          mask=$(printf '%s\n' "$files" | xargs -d '\n' -n1 basename | sort -u | sed 's#^#**/#' | paste -sd ';' -)
+          mask=$(printf '%s\n' "$files" | xargs -d '\n' basename -a -- | sort -u | sed 's#^#**/#' | paste -sd ';' -)
           echo "mask=$mask" >> "$GITHUB_OUTPUT"
           printf '%s\n' "$files" > "$file_list"
           echo "file_list=$file_list" >> "$GITHUB_OUTPUT"
