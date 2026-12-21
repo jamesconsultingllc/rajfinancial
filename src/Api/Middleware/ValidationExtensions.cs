@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using FluentValidation;
+using MemoryPack;
 using Microsoft.Azure.Functions.Worker;
 using Microsoft.Extensions.DependencyInjection;
 using RajFinancial.Api.Middleware.Content;
@@ -21,6 +22,9 @@ namespace RajFinancial.Api.Middleware;
 /// </remarks>
 public static class ValidationExtensions
 {
+    /// <summary>The error key for a body that cannot be attributed to one field.</summary>
+    private const string BODY_FIELD = "body";
+
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNameCaseInsensitive = true,
@@ -134,14 +138,30 @@ public static class ValidationExtensions
             return null;
         }
 
-        return await factory.DeserializeAsync<T>(bodyBytes, contentType);
+        try
+        {
+            return await factory.DeserializeAsync<T>(bodyBytes, contentType);
+        }
+        catch (MemoryPackSerializationException ex)
+        {
+            // A malformed or truncated MemoryPack body is the client's error (400), and the
+            // serializer's message names CLR types, so the client gets the fixed message.
+            throw ToValidationException(ex, BODY_FIELD);
+        }
+        catch (JsonException ex)
+        {
+            // Other non-JSON content types fall back to JSON deserialization.
+            throw ToValidationException(ex);
+        }
     }
 
-    private static ValidationException ToValidationException(JsonException ex)
+    private static ValidationException ToValidationException(JsonException ex) =>
+        ToValidationException(ex, ExtractFieldFromJsonPath(ex.Path) ?? BODY_FIELD);
+
+    private static ValidationException ToValidationException(System.Exception ex, string field)
     {
-        // JsonException.Message names CLR types and byte positions, so the client gets a fixed
-        // message; the JsonException travels as the inner exception and is logged.
-        var field = ExtractFieldFromJsonPath(ex.Path) ?? "body";
+        // Serializer messages name CLR types and byte positions, so the client gets a fixed
+        // message; the serializer's exception travels as the inner exception and is logged.
         var message = ClientErrorMessages.InvalidRequestBody;
         var errors = new Dictionary<string, object>
         {
