@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Net;
+using System.Net.Mime;
 using System.Text.Json;
 using FluentAssertions;
 using Microsoft.Azure.Functions.Worker;
@@ -9,6 +10,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Net.Http.Headers;
 using Moq;
 using RajFinancial.Api.Middleware;
 using RajFinancial.Api.Middleware.Content;
@@ -21,14 +23,12 @@ namespace RajFinancial.Api.Tests.Middleware;
 public class ExceptionMiddlewarePipelineTests
 {
     private const string INTERNAL_DIAGNOSTIC = "synthetic internal diagnostic";
+    private const string INNER_DIAGNOSTIC = "inner diagnostic";
+    private const string UNEXPECTED_FAILURE = "An unexpected error occurred";
     private const string CODE = "code";
     private const string MESSAGE = "message";
     private const string TRACE_ID = "traceId";
     private const string DETAILS = "details";
-    private const string CONTENT_TYPE = "Content-Type";
-    private const string RETRY_AFTER = "Retry-After";
-    private const string JSON = "application/json";
-    private const string PLAIN_TEXT = "text/plain";
     private const string DB_CONCURRENCY_CONFLICT = "DB_CONCURRENCY_CONFLICT";
     private const string INTERNAL_ERROR = "INTERNAL_ERROR";
     private const string CONFIGURATION_ERROR = "CONFIGURATION_ERROR";
@@ -45,9 +45,14 @@ public class ExceptionMiddlewarePipelineTests
             "The resource was modified concurrently. Please reload and retry.");
 
     [Fact]
+    public Task Failed_database_update_hides_EF_and_inner_exception() =>
+        AssertResponseAsync(new DbUpdateException(INTERNAL_DIAGNOSTIC, new Exception(INNER_DIAGNOSTIC)),
+            HttpStatusCode.InternalServerError, INTERNAL_ERROR, UNEXPECTED_FAILURE);
+
+    [Fact]
     public Task Unexpected_failure_hides_exception_and_inner_exception() =>
-        AssertResponseAsync(new InvalidOperationException(INTERNAL_DIAGNOSTIC, new Exception("inner diagnostic")),
-            HttpStatusCode.InternalServerError, INTERNAL_ERROR, "An unexpected error occurred");
+        AssertResponseAsync(new InvalidOperationException(INTERNAL_DIAGNOSTIC, new Exception(INNER_DIAGNOSTIC)),
+            HttpStatusCode.InternalServerError, INTERNAL_ERROR, UNEXPECTED_FAILURE);
 
     [Fact]
     public Task Configuration_failure_hides_configuration_details() =>
@@ -141,8 +146,8 @@ public class ExceptionMiddlewarePipelineTests
         {
             // A pre-populated response must not produce duplicate or stale headers.
             var initial = new TestHttpResponseData(context, HttpStatusCode.OK);
-            initial.Headers.Add(CONTENT_TYPE, PLAIN_TEXT);
-            initial.Headers.Add(RETRY_AFTER, "99");
+            initial.Headers.Add(HeaderNames.ContentType, MediaTypeNames.Text.Plain);
+            initial.Headers.Add(HeaderNames.RetryAfter, "99");
             request.Setup(r => r.CreateResponse()).Returns(initial);
         }
 
@@ -170,11 +175,13 @@ public class ExceptionMiddlewarePipelineTests
 
         var response = context.GetInvocationResult().Value.Should().BeAssignableTo<HttpResponseData>().Subject;
         response.StatusCode.Should().Be(status);
-        string[] headers = retryAfter is null ? [CONTENT_TYPE] : [CONTENT_TYPE, RETRY_AFTER];
+        string[] headers = retryAfter is null
+            ? [HeaderNames.ContentType]
+            : [HeaderNames.ContentType, HeaderNames.RetryAfter];
         response.Headers.Select(header => header.Key).Should().BeEquivalentTo(headers);
-        response.Headers.GetValues(CONTENT_TYPE).Should().Equal(JSON);
+        response.Headers.GetValues(HeaderNames.ContentType).Should().Equal(MediaTypeNames.Application.Json);
         if (retryAfter is not null)
-            response.Headers.GetValues(RETRY_AFTER).Should().Equal(retryAfter);
+            response.Headers.GetValues(HeaderNames.RetryAfter).Should().Equal(retryAfter);
 
         using var stream = response.Body;
         stream.Position = 0;
