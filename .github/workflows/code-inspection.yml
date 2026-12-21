@@ -96,11 +96,47 @@ jobs:
               echo "count=0" >> "$GITHUB_OUTPUT"
               exit 0
             fi
+            # InspectCode only sees files that belong to a project in the solution. Keep changed files
+            # under a project directory listed in the solution; files in out-of-solution projects
+            # (for example opt-in spikes) make InspectCode exit 3 with "No files to inspect were found."
+            if ! sln_projects=$(dotnet sln "$SOLUTION" list) || [ -z "$sln_projects" ]; then
+              echo "::error::Could not read the project list of $SOLUTION."
+              exit 1
+            fi
+            project_dirs=()
+            while IFS= read -r line; do
+              line=${line%$'\r'}
+              case "$line" in *.csproj | *.fsproj | *.vbproj) ;; *) continue ;; esac
+              # 'dotnet sln list' prints paths relative to the solution directory, possibly with backslashes.
+              project_dirs+=("$(realpath -m --relative-to="$PWD" "$(dirname "$SOLUTION")/$(dirname "${line//\\//}")")")
+            done <<< "$sln_projects"
+            if [ "${#project_dirs[@]}" -eq 0 ]; then
+              echo "::error::No projects found in $SOLUTION; refusing to skip inspection."
+              exit 1
+            fi
+            in_solution=""
+            while IFS= read -r file; do
+              [ -n "$file" ] || continue
+              for dir in "${project_dirs[@]}"; do
+                if [ "$dir" = . ] || [[ "$file" == "$dir"/* ]]; then
+                  in_solution+="$file"$'\n'
+                  break
+                fi
+              done
+            done <<< "$files"
+            files=${in_solution%$'\n'}
+            if [ -z "$files" ]; then
+              message="Changed C# files are outside the solution $SOLUTION — skipping inspection."
+              echo "$message"
+              echo "$message" >> "$GITHUB_STEP_SUMMARY"
+              echo "count=0" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
           fi
           count=$(printf '%s\n' "$files" | wc -l | tr -d ' ')
           echo "count=$count" >> "$GITHUB_OUTPUT"
           # Build include mask from file leafs, joined with ';'
-          mask=$(printf '%s\n' "$files" | xargs -n1 basename | sort -u | sed 's#^#**/#' | paste -sd ';' -)
+          mask=$(printf '%s\n' "$files" | xargs -d '\n' -n1 basename | sort -u | sed 's#^#**/#' | paste -sd ';' -)
           echo "mask=$mask" >> "$GITHUB_OUTPUT"
           printf '%s\n' "$files" > "$file_list"
           echo "file_list=$file_list" >> "$GITHUB_OUTPUT"
