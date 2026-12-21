@@ -125,6 +125,46 @@ public class AiOptionsValidatorTests
         result.Failures.Should().Contain(f => f.Contains(":ApiKeyEnvVar is required"));
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void Validate_passes_when_keyless_Ollama_default_omits_ApiKeyEnvVar(string? envVar)
+    {
+        const string model = "synthetic-ollama-model:1b";
+        var options = new AiOptions
+        {
+            DefaultProvider = AiProviderId.Ollama,
+            Providers = new Dictionary<AiProviderId, AiProviderOptions>
+            {
+                [AiProviderId.Ollama] = new() { Model = model, ApiKeyEnvVar = envVar },
+            },
+            ProviderCapabilities = new Dictionary<AiProviderId, List<AiProviderCapabilityRow>>
+            {
+                [AiProviderId.Ollama] =
+                [
+                    new AiProviderCapabilityRow
+                    {
+                        Model = model,
+                        StructuredOutputMode = AiStructuredOutputMode.JsonModeWithValidationRetry,
+                    },
+                ],
+            },
+            Safety =
+            {
+                Confirm =
+                {
+                    Storage = { Type = AiConfirmTokenStorageType.InMemory },
+                },
+            },
+        };
+
+        var result = _validator.Validate(name: null, options);
+
+        result.Failures.Should().BeNullOrEmpty();
+        result.Succeeded.Should().BeTrue();
+    }
+
     [Fact]
     public void Validate_collects_all_failures_in_one_pass()
     {
