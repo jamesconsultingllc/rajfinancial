@@ -10,9 +10,11 @@
     "test:webkit": "cross-env BROWSER=webkit cucumber-js",
     "test:headed": "cross-env HEADED=true cucumber-js",
     "playwright:install": "playwright install --with-deps",
+    "test:accessibility-scan-selftest": "node --no-experimental-strip-types --require ./self-tests/accessibility-scan/bootstrap.js --test self-tests/accessibility-scan/verify.ts",
     "report": "echo 'Reports generated in reports/'"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
     "@cucumber/cucumber": "^11.2.0",
     "@playwright/test": "^1.52.0",
     "@types/mailparser": "^3.4.6",
