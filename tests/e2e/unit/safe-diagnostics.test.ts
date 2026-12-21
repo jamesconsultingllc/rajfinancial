@@ -870,6 +870,11 @@ function runBeforeAll(): Promise<unknown> {
   return Promise.resolve(registeredBeforeAll[0].call({}));
 }
 
+/** Escapes every regular-expression metacharacter so the text matches literally. */
+function escapeForPattern(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
 // ── Tests ───────────────────────────────────────────────────────────────────
 
 describe("offline isolation", () => {
@@ -1678,10 +1683,6 @@ describe("sign-in step boundaries", () => {
   const AUTHENTICATION_STEPS = String.raw`step-definitions/authentication\.steps\.ts`;
   const NAVIGATION_STEPS = String.raw`step-definitions/navigation\.steps\.ts`;
 
-  function escapeForPattern(text: string): string {
-    return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  }
-
   it("fails each sign-in step on a raw page error with its own stage only", async () => {
     mock.method(fs, "existsSync", () => false);
     const signInShown = [SELECTORS.navigationSignIn, SELECTORS.signInUsername, SELECTORS.signInPasswordProbe, SELECTORS.signInPassword];
@@ -2161,7 +2162,7 @@ describe("pre-authentication hook", () => {
     assert.equal(mkdir.mock.callCount(), 1, "the state folder is created through the mocked fs only");
     assert.equal(activeBrowser.savedStatePaths.length, 1);
     assert.equal(hooks.getStorageStatePath("Client"), activeBrowser.savedStatePaths[0]);
-    assert.match(output(), new RegExp(`Base URL origin: ${APP_ORIGIN.replace(/[.]/g, "\\.")}`));
+    assert.match(output(), new RegExp(`Base URL origin: ${escapeForPattern(APP_ORIGIN)}`));
     assertSafeText(output(), "pre-auth success output", { allowedOrigins: [APP_ORIGIN] });
   });
 
