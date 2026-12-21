@@ -179,16 +179,17 @@ The setup script creates three federated credentials:
 | `github-oidc-development` | `repo:jamesconsultingllc/rajfinancial:environment:development` | Development deployments |
 | `github-oidc-preview` | `repo:jamesconsultingllc/rajfinancial:environment:preview` | Preview environments |
 
-The Static Web Apps workflow signs in to Entra External ID only from the `preview` environment, including for `develop`, so it uses only `github-oidc-preview`.
+The Static Web Apps workflow signs in to Entra External ID only from the `preview` environment, including for `develop`, so it uses only `github-oidc-preview`. No other workflow uses this identity. The other two credentials still let any job in this repository's `production` or `development` GitHub environment sign in as it.
 
 ### Permissions
 
 Your app registration (`rajfinancial-spa-dev`) has **Application.ReadWrite.All** permission. The workflow uses it only to read and update the SPA app registration's redirect URIs.
 
-**Note:** Application.ReadWrite.All lets this identity change any app registration in the tenant, not only its own. Only this repository's `preview` GitHub environment can sign in as it, through the federated credential. No long-lived secret is stored in GitHub.
+**Note:** Application.ReadWrite.All lets this identity change any app registration in the tenant, not only its own. No long-lived secret is stored in GitHub, but each federated credential in the table lets jobs in its GitHub environment sign in as this identity. That is the `production`, `development` and `preview` environments, although only `preview` needs to.
 
 To narrow it:
 
+- Delete the unused `github-oidc-production` and `github-oidc-development` credentials, so only `preview` can sign in. Running `add-entra-federated-credentials.ps1` again, directly or through `scripts/infra/deploy-environment.ps1`, re-creates them.
 - Grant **Application.ReadWrite.OwnedBy** instead.
 - Make the service principal an owner of the SPA app registration.
 - Add a branch policy to the `preview` environment.
