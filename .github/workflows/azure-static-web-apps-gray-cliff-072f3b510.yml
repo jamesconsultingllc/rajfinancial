@@ -15,10 +15,11 @@ name: Azure Static Web Apps CI/CD
 # Pushes deploy only when a path listed under on.push.paths changes. A manual run deploys the chosen branch's
 # preview; it is rejected on main, because only a push to main deploys production.
 #
-# develop and branch previews link func-rajfinancial-dev. Static Web Apps can't link a backend to pull request
-# previews, so their /api calls don't reach a Function app. Before a deploy that links a backend, the backend-auth
-# job checks that the Function app's App Service authentication lets direct calls through, because linking one
-# without authentication would block every direct call to it.
+# develop links func-rajfinancial-dev. Branch previews link no backend, because a Function app can be linked to
+# only one Static Web App environment, and Static Web Apps can't link one to pull request previews; their /api
+# calls don't reach a Function app. Before a deploy that links a backend, the backend-auth job checks that the
+# Function app's App Service authentication lets direct calls through, because linking one without authentication
+# would block every direct call to it.
 #
 # Each preview deploy and each closed pull request also syncs the Entra SPA redirect URIs: the deployed preview is
 # added, and previews that were closed, deleted or evicted are removed.
@@ -76,8 +77,13 @@ env:
   # the subscription ID is also the AZURE_SUBSCRIPTION_ID secret.
   PRODUCTION_BACKEND_RESOURCE_ID: &production-backend-resource-id >-
     /subscriptions/3f3156c6-94bc-4752-a9d7-0d43fe99c92a/resourceGroups/raj-financial-prod-rg/providers/Microsoft.Web/sites/func-rajfinancial-prod
+  # Only develop links a preview backend. A Function app can be linked to only one Static Web App environment:
+  # Azure refuses a second link with "Cannot link backend with a preexisting Azure Static Web Apps configuration".
+  # This is '' for every other branch, so branch previews link no backend.
   PREVIEW_BACKEND_RESOURCE_ID: &preview-backend-resource-id >-
-    /subscriptions/3f3156c6-94bc-4752-a9d7-0d43fe99c92a/resourceGroups/raj-financial-dev-rg/providers/Microsoft.Web/sites/func-rajfinancial-dev
+    ${{ github.ref == 'refs/heads/develop' &&
+        '/subscriptions/3f3156c6-94bc-4752-a9d7-0d43fe99c92a/resourceGroups/raj-financial-dev-rg/providers/Microsoft.Web/sites/func-rajfinancial-dev'
+        || '' }}
 
 jobs:
   plan:
@@ -188,9 +194,9 @@ jobs:
             exit 1
           fi
 
-          # Which backend this run's deploy links: production, preview, or none for pull request previews, which
-          # can't link one, and when linking is turned off by clearing its resource ID above. Only this name is
-          # output, never the resource ID.
+          # Which backend this run's deploy links: production, preview (only develop has a preview backend ID), or
+          # none for pull request previews, which can't link one, and when a resource ID above is ''. Only this name
+          # is output, never the resource ID.
           link_backend=""
           if [[ "$deploy" == true && "$production" == true ]]; then
             [[ -z "${PRODUCTION_BACKEND_RESOURCE_ID:-}" ]] || link_backend=production
