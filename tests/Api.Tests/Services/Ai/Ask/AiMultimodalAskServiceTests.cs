@@ -13,6 +13,7 @@ using RajFinancial.Api.Observability;
 using RajFinancial.Api.Services.Ai.Abstractions;
 using RajFinancial.Api.Services.Ai.Ask;
 using RajFinancial.Api.Services.Ai.Safety;
+using RajFinancial.Api.Tests.Services.Ai.Fakes;
 using RajFinancial.Shared.Contracts.Ai;
 
 namespace RajFinancial.Api.Tests.Services.Ai.Ask;
@@ -89,19 +90,34 @@ public class AiMultimodalAskServiceTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void Invalid_setting_with_warning_IO_failure_still_allows_only_text(bool denied)
+    public void Invalid_setting_and_attachment_refusal_survive_failed_warning_writes(bool denied)
     {
-        var logger = new Mock<ILogger<AiAskAttachmentGate>>();
         Exception failure = denied ? new UnauthorizedAccessException() : new IOException();
-        logger.Setup(l => l.IsEnabled(LogLevel.Warning)).Throws(failure);
+        var logger = new FailingWarningLogger<AiAskAttachmentGate>(failure);
         var invalid = new AiAskMultimodalOptions { AllowAttachments = "invalid" };
 
-        var gate = new AiAskAttachmentGate(Options.Create(invalid), logger.Object);
+        var gate = new AiAskAttachmentGate(Options.Create(invalid), logger);
+        logger.WriteAttempts.Should().Be(1);
         gate.EnsureAllowed(0);
         var withFile = () => gate.EnsureAllowed(1);
 
         withFile.Should().Throw<AiSafetyInvariantViolationException>().Which.ErrorCode
             .Should().Be(AiSafetyErrorCodes.AskAttachmentsDisabled);
+        logger.WriteAttempts.Should().Be(2);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Explicit_opt_in_fails_construction_when_the_activation_warning_write_fails(bool denied)
+    {
+        Exception failure = denied ? new UnauthorizedAccessException() : new IOException();
+        var logger = new FailingWarningLogger<AiAskAttachmentGate>(failure);
+
+        var create = () => new AiAskAttachmentGate(Options.Create(AttachmentsAllowed()), logger);
+
+        create.Should().Throw<Exception>().Which.Should().BeSameAs(failure);
+        logger.WriteAttempts.Should().Be(1);
     }
 
     [Fact]

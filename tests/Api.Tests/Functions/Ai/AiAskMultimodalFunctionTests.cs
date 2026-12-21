@@ -26,6 +26,7 @@ using RajFinancial.Api.Services.Ai.Ask;
 using RajFinancial.Api.Services.Ai.Safety;
 using RajFinancial.Api.Services.Ai.Telemetry;
 using RajFinancial.Api.Tests.Middleware;
+using RajFinancial.Api.Tests.Services.Ai.Fakes;
 using RajFinancial.Shared.Contracts.Ai;
 
 namespace RajFinancial.Api.Tests.Functions.Ai;
@@ -385,30 +386,30 @@ public class AiAskMultimodalFunctionTests
     }
 
     [Theory]
-    [InlineData(true, false)]
-    [InlineData(true, true)]
-    [InlineData(false, false)]
-    public async Task Faulty_diagnostics_cannot_replace_a_refusal_or_reach_the_provider(bool failLogging, bool aggregate)
+    [InlineData(true, false, false)]
+    [InlineData(true, true, false)]
+    [InlineData(true, false, true)]
+    [InlineData(false, false, false)]
+    public async Task Faulty_diagnostics_cannot_replace_a_refusal_or_reach_the_provider(
+        bool failLogging, bool aggregate, bool denied)
     {
         var factory = new Mock<IChatClientFactory>(MockBehavior.Strict);
-        var gateLog = new Mock<ILogger<AiAskAttachmentGate>>();
-        if (failLogging)
-        {
-            Exception failure = new IOException(Marker);
-            if (aggregate) failure = new AggregateException(failure, new UnauthorizedAccessException(Marker));
-            gateLog.Setup(l => l.IsEnabled(LogLevel.Warning)).Throws(failure);
-        }
-        var (function, request, context) = await CreateAskAsync(factory.Object, gateLogger: gateLog.Object);
+        Exception failure = denied ? new UnauthorizedAccessException(Marker) : new IOException(Marker);
+        if (aggregate) failure = new AggregateException(failure, new UnauthorizedAccessException(Marker));
+        var gateLog = failLogging ? new FailingWarningLogger<AiAskAttachmentGate>(failure) : null;
+        var (function, request, context) = await CreateAskAsync(factory.Object, gateLogger: gateLog);
         var outcomes = new List<Dictionary<string, object?>>();
         using var meter = CaptureOutcomes(outcomes, fail: !failLogging);
 
         var (error, _) = await CaptureMiddlewareFailureAsync(() => function.Ask(request, context));
 
+        if (gateLog is not null) gateLog.WriteAttempts.Should().Be(1);
         error.Should().BeOfType<AiSafetyInvariantViolationException>().Which.ErrorCode
             .Should().Be(AiSafetyErrorCodes.AskAttachmentsDisabled);
         error.ToString().Should().NotContain(Marker);
-        outcomes.Should().ContainSingle().Which[AiAskMultimodalTelemetry.TagErrorCode]
-            .Should().Be(AiSafetyErrorCodes.AskAttachmentsDisabled);
+        var outcome = outcomes.Should().ContainSingle().Which;
+        outcome[AiAskMultimodalTelemetry.TagOutcome].Should().Be(AiAskMultimodalTelemetry.OutcomeRejected);
+        outcome[AiAskMultimodalTelemetry.TagErrorCode].Should().Be(AiSafetyErrorCodes.AskAttachmentsDisabled);
         factory.VerifyNoOtherCalls();
     }
 
@@ -537,6 +538,66 @@ public class AiAskMultimodalFunctionTests
     }
 
     public enum NonIoObserver { Logger, Span, Metric }
+
+    public enum MixedFailure { Flat, Nested, EmptyBranch }
+
+    [Theory]
+    [InlineData(false, false, false)]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(true, true, false)]
+    [InlineData(true, true, true)]
+    public async Task Parser_warning_sink_write_failure_preserves_one_validation_rejection_without_a_provider_call(
+        bool aggregate, bool denied, bool nested)
+    {
+        var factory = new Mock<IChatClientFactory>(MockBehavior.Strict);
+        Exception failure = denied ? new UnauthorizedAccessException(Marker) : new IOException(Marker);
+        if (aggregate) failure = new AggregateException(failure, new IOException(Marker));
+        if (nested) failure = new AggregateException(failure);
+        var logger = new FailingWarningLogger<AiAskMultimodalFunction>(failure);
+        var (function, request, context) = await CreateAskAsync(factory.Object, functionLogger: logger);
+        context.Items[FunctionContextKeys.RequestBodyBytes] = Array.Empty<byte>();
+        var outcomes = new List<Dictionary<string, object?>>();
+        using var meter = CaptureOutcomes(outcomes);
+
+        await function.Ask(request, context);
+
+        logger.WriteAttempts.Should().Be(1);
+        var outcome = outcomes.Should().ContainSingle().Which;
+        outcome[AiAskMultimodalTelemetry.TagOutcome].Should().Be(AiAskMultimodalTelemetry.OutcomeRejected);
+        outcome[AiAskMultimodalTelemetry.TagErrorCode].Should().Be(AiSafetyErrorCodes.AskMultimodalMalformedRequest);
+        Mock.Get(request).Verify(r => r.CreateResponse(), Times.Once);
+        factory.VerifyNoOtherCalls();
+    }
+
+    [Theory]
+    [InlineData(MixedFailure.Flat)]
+    [InlineData(MixedFailure.Nested)]
+    [InlineData(MixedFailure.EmptyBranch)]
+    public async Task Parser_warning_mixed_failure_still_propagates_sanitized_without_a_provider_call(MixedFailure shape)
+    {
+        var factory = new Mock<IChatClientFactory>(MockBehavior.Strict);
+        var failure = new AggregateException(new IOException(Marker), new InvalidOperationException(Marker));
+        var logger = new FailingWarningLogger<AiAskMultimodalFunction>(shape switch
+        {
+            MixedFailure.Nested => new AggregateException(failure),
+            MixedFailure.EmptyBranch => new AggregateException(new IOException(Marker), new AggregateException()),
+            _ => failure,
+        });
+        var (function, request, context) = await CreateAskAsync(factory.Object, functionLogger: logger);
+        context.Items[FunctionContextKeys.RequestBodyBytes] = Array.Empty<byte>();
+        var outcomes = new List<Dictionary<string, object?>>();
+        using var meter = CaptureOutcomes(outcomes);
+
+        var act = () => function.Ask(request, context);
+
+        var error = (await act.Should().ThrowAsync<InvalidOperationException>()).Which;
+        logger.WriteAttempts.Should().Be(1);
+        error.ToString().Should().NotContain(Marker);
+        outcomes.Should().ContainSingle().Which[AiAskMultimodalTelemetry.TagErrorCode].Should().Be(MiddlewareErrorCodes.InternalError);
+        Mock.Get(request).Verify(r => r.CreateResponse(), Times.Never);
+        factory.VerifyNoOtherCalls();
+    }
 
     [Fact]
     public async Task Faulty_counter_cannot_mask_caller_cancellation()

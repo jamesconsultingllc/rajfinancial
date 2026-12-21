@@ -1,5 +1,5 @@
 // Launch the local Functions host with a loopback-only Ollama stand-in (AB#1137).
-const { spawn } = require('node:child_process');
+const { spawn, spawnSync } = require('node:child_process');
 const { createServer } = require('node:http');
 const { resolve } = require('node:path');
 const { createInterface } = require('node:readline');
@@ -9,6 +9,7 @@ const functionsUrlSetting = 'FunctionsHost__BaseUrl';
 const defaultFunctionsUrl = 'https://localhost:7071';
 const maxPort = 65535;
 const hostLeaseMessage = 'Host lock lease acquired';
+const shutdownGraceMs = 5000;
 
 // Readiness protocol consumed by AskStubHost.cs.
 const stubPortSetting = 'RAJFIN_ASK_STUB_PORT';
@@ -114,17 +115,99 @@ function startFunctions() {
         cwd: resolve(__dirname, '..', '..', '..', 'src', 'Api'),
         env: { ...Object.fromEntries(inherited), ...overrides },
         stdio: ['inherit', 'pipe', 'inherit'],
+        detached: !windows, // On POSIX, give only this host and its workers a process group.
     });
+    let stopping = false;
+    let canRetry = false;
+    let exited = false;
+    let shutdownTimer;
+    function removeHandlers() {
+        process.off('SIGINT', stopHost);
+        process.off('SIGTERM', stopHost);
+        process.off('SIGHUP', stopHost);
+        process.off('exit', stopOnLauncherExit);
+    }
+    function stopOnLauncherExit() {
+        // Node runs no timers once exit begins, so finish a pending escalation or make one final stop now.
+        if (!windows) {
+            stopHost();
+            if (shutdownTimer) finishGroup();
+            return;
+        }
+        const owed = !stopping || canRetry || shutdownTimer !== undefined;
+        clearTimeout(shutdownTimer);
+        shutdownTimer = undefined;
+        if (owed && host.pid && !exited && !stopWindowsTree()) {
+            console.error('Ask stub: could not stop the Functions process tree before exit.');
+        }
+    }
+    function stopWindowsTree() {
+        // The npm shim runs under cmd.exe; terminating only cmd would orphan its workers.
+        const result = spawnSync(resolve(process.env.SystemRoot, 'System32', 'taskkill.exe'),
+            ['/PID', String(host.pid), '/T', '/F'], { windowsHide: true, timeout: shutdownGraceMs });
+        return result.status === 0;
+    }
+    function signalGroup(signal) {
+        try {
+            process.kill(-host.pid, signal);
+        } catch (error) {
+            if (error.code !== 'ESRCH') console.error('Ask stub: could not signal the Functions process group.');
+        }
+    }
+    function finishGroup() {
+        clearTimeout(shutdownTimer);
+        shutdownTimer = undefined;
+        signalGroup('SIGKILL');
+    }
+    function retryWindowsStop() {
+        shutdownTimer = undefined;
+        if (!exited && !stopWindowsTree()) {
+            console.error('Ask stub: could not stop the Functions process tree. Press Ctrl+C to retry.');
+            canRetry = true;
+        }
+    }
+    function stopHost() {
+        if ((stopping && !canRetry) || !host.pid || (windows && exited)) return;
+        stopping = true;
+        canRetry = false;
+        ready = false;
+        if (windows) {
+            if (!stopWindowsTree()) shutdownTimer = setTimeout(retryWindowsStop, shutdownGraceMs);
+        } else {
+            signalGroup('SIGTERM');
+            shutdownTimer = setTimeout(finishGroup, shutdownGraceMs);
+        }
+    }
+    process.on('SIGINT', stopHost);
+    process.on('SIGTERM', stopHost);
+    process.on('SIGHUP', stopHost);
+    process.once('exit', stopOnLauncherExit);
     createInterface({ input: host.stdout }).on('line', line => {
         console.log(line);
-        if (!ready && line.includes(hostLeaseMessage)) {
+        if (!stopping && !exited && !ready && line.includes(hostLeaseMessage)) {
             ready = true;
             console.log(`In the test terminal: $env:${stubPortSetting} = '${port}'`);
             console.log(`Or in a POSIX shell: export ${stubPortSetting}=${port}`);
         }
     });
-    host.once('exit', code => {
+    host.once('exit', () => {
+        exited = true;
         ready = false;
+        if (windows) {
+            // No live PID to retry. Restore Ctrl+C even if a worker still holds the pipe.
+            clearTimeout(shutdownTimer);
+            removeHandlers();
+            if (canRetry) console.error('Ask stub: host exited after the failed stop. Press Ctrl+C to exit if needed.');
+        } else {
+            stopHost();
+        }
+    });
+    // The host can exit before its workers close their inherited output pipe.
+    host.once('close', code => {
+        clearTimeout(shutdownTimer);
+        // A worker with redirected output can outlive both the host and its pipe.
+        if (!windows && shutdownTimer) finishGroup();
+        removeHandlers();
         server.close();
         process.exitCode = code ?? 1;
     });

@@ -87,10 +87,13 @@ public partial class AiAskMultimodalFunction(
             if (!parseResult.IsSuccess)
             {
                 failureStage = AiAskMultimodalTelemetry.RejectionResponse;
-                LogAskRejected(callerSubjectHash, parseResult.FailureCode!, (int)parseResult.FailureStatus!.Value);
+                var status = parseResult.FailureStatus!.Value;
+                AiAskMultimodalTelemetry.Observe(
+                    () => LogAskRejected(callerSubjectHash, parseResult.FailureCode!, (int)status),
+                    sinkWriteFailuresOnly: true);
                 var failure = await FunctionHelpers.WriteErrorResponse(
                     req,
-                    parseResult.FailureStatus.Value,
+                    status,
                     parseResult.FailureCode!,
                     parseResult.FailureMessage ?? "Multimodal Ask request was rejected.");
                 responseWritten = true;

@@ -62,19 +62,27 @@ internal sealed partial class AiAskMultimodalTelemetry(ILogger<AiMultimodalAskSe
         return instrument;
     }
 
-    internal static void Observe(Action emit)
+    internal static void Observe(Action emit, bool sinkWriteFailuresOnly = false)
     {
         try
         {
             emit();
         }
-        catch (Exception error) when (error is not OutOfMemoryException)
+        catch (Exception error) when (sinkWriteFailuresOnly ? IsSinkWriteFailure(error) : error is not OutOfMemoryException)
         {
             // Diagnostics are best-effort: never let an observer replace an outcome already decided or written.
             // Count only; never log, retry or rethrow observer data.
             Interlocked.Increment(ref diagnosticFailures);
         }
     }
+
+    // LoggerFactory aggregates provider exceptions, possibly nested. Walk them directly: Flatten() drops empty
+    // branches and reads Message. An empty or non-write branch is a mixed failure and must still propagate.
+    private static bool IsSinkWriteFailure(Exception error) => error is AggregateException aggregate
+        ? aggregate.InnerExceptions is { Count: > 0 } inner && inner.All(IsSinkWriteFailure)
+        : IsWriteFailure(error);
+
+    private static bool IsWriteFailure(Exception error) => error is IOException or UnauthorizedAccessException;
 
     internal static Activity? StartActivity(int attachmentCount)
     {
