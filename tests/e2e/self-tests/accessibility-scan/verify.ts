@@ -8,12 +8,24 @@
 //      results that fail the shape checks, including a genuine result with a
 //      whole rule removed, moved or listed twice or a node's checks removed,
 //      sanitized errors, settle check results other than an explicit
-//      "settled", settle checks repeated until none reports a wait (one
-//      claiming a wait with no time left fails), the frame wait's settings
-//      and share of the 45 s
-//      limit, that a settle check or scan returning after that limit
-//      starts nothing more on the page, and that a phase or the results check
-//      ending at or after that limit fails even before its timer has run);
+//      "settled", settle checks repeated until none reports a wait, 10 s
+//      together to wait for rendering, measured on a monotonic clock when
+//      each check is sent (one claiming a wait with no time left fails),
+//      settle checks with no reply 12 s after the first started, the 10 s
+//      plus 2 s that every reply and every check started later share (one
+//      limit for every round, also when the reply is handled before its
+//      timer runs, and no further check sent once a limit passed after a
+//      reply), a change or close already reported stopping the next phase
+//      (and reported instead of an object element axe skips), the frame
+//      wait's settings and share of the 45 s limit, that a wait failing once
+//      that limit is reached reports it, that a scan returning after that
+//      limit starts nothing more on the page, and that a phase or the results
+//      check ending at or after that limit fails even before its timer has
+//      run, with neither the frame document check nor the results check
+//      started after a late phase, and any failure handled then (an axe run,
+//      final frame check, frame document check, results check or a read that
+//      finds an object element, or a change reported then) reporting the
+//      limit);
 //   2. shows, against a test-owned loopback server only, that the isolated
 //      launch refuses 127.0.0.1 and localhost navigations that routing
 //      demonstrably continued (host resolver failure), while the same launch
@@ -25,8 +37,8 @@
 //      collected the frames' results (and a cross-site frame in its own
 //      process changing its address then, which Chromium reports on that
 //      frame's own connection, so it can arrive after the page's reply), or a
-//      closed page during the scan (also one reported only with the reply to
-//      the final check) fails the scan
+//      closed page or a same-document route change during the scan (also one
+//      reported only with the reply to the final check) fails the scan
 //      (and that axe never starts once such a change was reported during the
 //      frame wait or the settle check, while a document navigation during the
 //      scan is reported as one, not as a scanner error),
@@ -43,8 +55,10 @@
 //      scanned (a frame whose element cannot be read fails too,
 //      as a change if it was removed), that a frame still parsing its document is
 //      scanned only once parsed, one that never finishes in time fails it and
-//      one removed during that wait fails it as a change, that an axe asset
-//      preload failure keeps the other results and sends autoplay media it
+//      one removed during that wait fails it as a change, that an iframe with
+//      an empty sandbox is reported as untested and, while it holds an
+//      animation, fails at the 12 s reply limit before axe starts, that an
+//      axe asset preload failure keeps the other results and sends autoplay media it
 //      could not read to manual review, and that the settle wait scans the
 //      end state of an animation its settle check saw running, in the page,
 //      in an open shadow root and in a frame, and the page once a linked
@@ -259,6 +273,8 @@ const UNSCANNED_FRAME =
 const LOAD_GUARD_REFUSAL =
   "The accessibility scan self-test refused to load the suite's support code or the .env loader.";
 const SCAN_TIMEOUT_MS = 45_000;
+// The helper's 10 s settle limit plus its 2 s reply grace, from the first check.
+const SETTLE_REPLY_LIMIT_MS = 12_000;
 const HOST_RESOLVER_FLAG = "--host-resolver-rules=";
 
 const LEAK_MARKERS = [
@@ -991,16 +1007,134 @@ test("a change during a settle check that timed out is reported as the change", 
   }
 });
 
+test("a change or close already reported stops the next phase: no axe, final round trip or frame element read after it", async () => {
+  // Playwright reports a closed page without a frame event, so the watch
+  // also asks the page. On a stand-in page without frames: the settle check,
+  // the three @axe-core/playwright calls (the last runs the analysis), then
+  // the round trip that confirms no frame changed. A change reported with
+  // the round trip's reply fails the scan too.
+  const ANALYSIS_CALL = 4;
+  const ROUND_TRIP_CALL = 5;
+  const cases = [
+    { what: "a frame navigation during the settle check", at: 1, change: "event", calls: 1 },
+    { what: "a close during the settle check", at: 1, change: "close", calls: 1 },
+    { what: "a frame navigation during the analysis", at: ANALYSIS_CALL, change: "event", calls: ANALYSIS_CALL },
+    { what: "a close during the analysis", at: ANALYSIS_CALL, change: "close", calls: ANALYSIS_CALL },
+    { what: "a frame navigation during the round trip", at: ROUND_TRIP_CALL, change: "event", calls: ROUND_TRIP_CALL },
+    { what: "a close during the round trip", at: ROUND_TRIP_CALL, change: "close", calls: ROUND_TRIP_CALL },
+  ];
+  for (const { what, at, change, calls: expectedCalls } of cases) {
+    let calls = 0;
+    let closed = false;
+    const changes = fakePage(async () => {
+      calls += 1;
+      if (calls === at) {
+        if (change === "close") closed = true;
+        else changes.emit("framenavigated");
+      }
+      if (calls === 1) return SETTLED;
+      if (calls === ANALYSIS_CALL) return { results: axeResults() };
+      return calls === ROUND_TRIP_CALL;
+    });
+    Object.assign(changes.page, { isClosed: () => closed });
+    await assert.rejects(runAccessibilityScan(changes.page), { message: NAVIGATED }, what);
+    assert.equal(calls, expectedCalls, `nothing started after the change (${what})`);
+    assert.deepEqual(changes.listeners(), [], `frame listeners removed (${what})`);
+  }
+
+  // A change reported while the element that shows a frame was looked up:
+  // the element is not read (it is still released).
+  for (const change of ["event", "close"]) {
+    let closed = false;
+    const counts = { ownerReads: 0, ownerDisposals: 0 };
+    const owner = {
+      evaluate: async () => {
+        counts.ownerReads += 1;
+        return "iframe";
+      },
+      dispose: async () => {
+        counts.ownerDisposals += 1;
+      },
+    };
+    const frame = {
+      url: () => `${FIXTURE_ORIGIN}/changing-frame`,
+      parentFrame: () => ({}),
+      waitForLoadState: async () => undefined,
+      evaluate: async () => SETTLED,
+      frameElement: async () => {
+        if (change === "close") closed = true;
+        else framed.emit("framenavigated");
+        return owner;
+      },
+    };
+    const framed = fakePage(async () => SETTLED, [frame]);
+    Object.assign(framed.page, {
+      isClosed: () => closed,
+      context: () => ({ browser: () => ({ browserType: () => ({ name: () => "chromium" }) }) }),
+    });
+    await assert.rejects(runAccessibilityScan(framed.page), { message: NAVIGATED }, change);
+    assert.deepEqual(counts, { ownerReads: 0, ownerDisposals: 1 }, `the element is released, not read (${change})`);
+    assert.deepEqual(framed.listeners(), [], `frame listeners removed (${change})`);
+  }
+
+  // An element axe skips (here an object), with a change reported while it
+  // was read or released: the change is reported. Without one, the skipped
+  // element is.
+  for (const [changeAt, expected] of [
+    ["read", NAVIGATED],
+    ["release", NAVIGATED],
+    ["none", UNSCANNED_FRAME],
+  ] as const) {
+    let axeStarted = false;
+    const owner = {
+      evaluate: async () => {
+        if (changeAt === "read") framed.emit("framenavigated");
+        return "object";
+      },
+      dispose: async () => {
+        if (changeAt === "release") framed.emit("framenavigated");
+      },
+    };
+    const frame = {
+      url: () => `${FIXTURE_ORIGIN}/object-frame`,
+      parentFrame: () => ({}),
+      waitForLoadState: async () => undefined,
+      evaluate: async () => SETTLED,
+      frameElement: async () => owner,
+    };
+    const framed = fakePage(async (script: unknown) => {
+      if (typeof script === "string") axeStarted = true;
+      return SETTLED;
+    }, [frame]);
+    Object.assign(framed.page, {
+      context: () => ({ browser: () => ({ browserType: () => ({ name: () => "chromium" }) }) }),
+    });
+    const what = changeAt === "none" ? "an object element, no change reported" : `an object element, change reported during its ${changeAt}`;
+    await assert.rejects(runAccessibilityScan(framed.page), { message: expected }, what);
+    assert.equal(axeStarted, false, `axe never started (${what})`);
+    assert.deepEqual(framed.listeners(), [], `frame listeners removed (${what})`);
+  }
+});
+
 test("settle checks run again until none had to wait, and one claiming to wait with no time left fails", async (t) => {
   // A document that waited may have let another one change meanwhile, so the
-  // checks run again; only an explicit `waited: false` ends them.
-  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  // checks run again; only an explicit `waited: false` ends them. The 10 s
+  // are measured by the monotonic clock: setting the system clock back does
+  // not give the checks more time.
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_000_000 });
+  let monotonic = 0;
+  t.mock.method(performance, "now", () => monotonic);
+  const advance = (ms: number) => {
+    monotonic += ms;
+    t.mock.timers.tick(ms);
+  };
   const answers: unknown[] = [{ ...SETTLED, waited: true }, { ...SETTLED, waited: "CANARY-TEXT-7f3a" }, SETTLED];
   const timeouts: unknown[] = [];
   const repeats = fakePage(async (_check: unknown, timeoutMs: unknown) => {
     timeouts.push(timeoutMs);
     if (timeouts.length <= answers.length) {
-      t.mock.timers.tick(3_000);
+      advance(3_000);
+      t.mock.timers.setTime(Date.now() - 60_000);
       return answers[timeouts.length - 1];
     }
     throw new Error("the scanner started");
@@ -1027,10 +1161,10 @@ test("settle checks run again until none had to wait, and one claiming to wait w
   );
   await flush();
   assert.deepEqual(claims, [10_000], "the first check may use the whole 10 s");
-  t.mock.timers.tick(10_000);
+  advance(10_000);
   await flush();
   assert.deepEqual(claims, [10_000, 0], "the next check has no time left");
-  t.mock.timers.tick(0);
+  advance(0);
   await flush();
   assert.equal(
     outcome,
@@ -1060,31 +1194,36 @@ test("a scan that never finishes fails at its time limit without a late unhandle
   t.after(() => process.off("unhandledRejection", onUnhandled));
   t.mock.timers.enable({ apis: ["setTimeout"] });
 
+  // On a stand-in page @axe-core/playwright makes three calls after the
+  // settle check: inject axe, ask for runPartial (false selects its legacy
+  // path) and run the analysis, which never returns here.
+  const ANALYSIS_CALL = 4;
   let rejectPending: (reason: unknown) => void = () => undefined;
   let evaluations = 0;
-  const hangs = fakePage(
-    () =>
-      new Promise((_, reject) => {
-        evaluations += 1;
-        rejectPending = reject;
-      })
-  );
+  const hangs = fakePage(() => {
+    evaluations += 1;
+    if (evaluations === 1) return Promise.resolve(SETTLED);
+    if (evaluations < ANALYSIS_CALL) return Promise.resolve(false);
+    return new Promise((_, reject) => {
+      rejectPending = reject;
+    });
+  });
 
   const scan = runAccessibilityScan(hangs.page);
   assert.deepEqual(hangs.listeners(), [...WATCHED_EVENTS].sort(), "frames are watched from the start of the scan");
-  // The limit is reached while the settle check is pending (a bounded wait,
-  // so a check that never starts fails here instead of hanging).
-  for (let turn = 0; turn < 100 && evaluations === 0; turn += 1) {
+  // The limit is reached while the analysis is pending (a bounded wait, so
+  // an analysis that never starts fails here instead of hanging).
+  for (let turn = 0; turn < 100 && evaluations < ANALYSIS_CALL; turn += 1) {
     await new Promise((resolve) => setImmediate(resolve));
   }
-  assert.equal(evaluations, 1, "the settle check started before the limit");
+  assert.equal(evaluations, ANALYSIS_CALL, "the analysis started before the limit");
   t.mock.timers.tick(SCAN_TIMEOUT_MS);
   await assert.rejects(scan, (error: Error) => {
     assert.equal(error.message, SCAN_TIMEOUT);
     assert.equal(error.name, "Error");
     return true;
   });
-  assert.equal(evaluations, 1, "no further check after the limit");
+  assert.equal(evaluations, ANALYSIS_CALL, "no further page call after the limit");
   assert.deepEqual(hangs.listeners(), [], "frame listeners removed when the time limit is reached");
 
   // The abandoned evaluation rejects later, e.g. when an After hook closes
@@ -1131,7 +1270,10 @@ test("the settle wait and the scan share one 45 s limit", async (t) => {
 
 test("the frame wait uses DOMContentLoaded with a 10 s limit and counts towards the 45 s limit", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
-  const FRAME_WAIT_TAKES_MS = 9_000;
+  // The stand-in's wait ignores its own 10 s limit (Playwright enforces it),
+  // so the frame wait alone uses most of the 45 s and the settle check that
+  // never returns is still within its own 12 s when the 45 s are up.
+  const FRAME_WAIT_TAKES_MS = 34_000;
   const waitArgs: unknown[][] = [];
   const parsingFrame = {
     url: () => `${FIXTURE_ORIGIN}/parsing-frame`,
@@ -1171,33 +1313,229 @@ test("the frame wait uses DOMContentLoaded with a 10 s limit and counts towards 
   assert.deepEqual(slowFrameThenStall.listeners(), [], "frame listeners removed");
 });
 
-test("a settle check that returns after the 45 s limit does not start the scan or another check", async (t) => {
+test("a settle check that has not replied 2 s after its 10 s fails, and its late reply starts nothing", async (t) => {
+  // E.g. in a frame that blocks scripts the check's own timer never runs, so
+  // it cannot end its wait; the step stops waiting for its reply.
+  const unhandled: unknown[] = [];
+  const onUnhandled = (reason: unknown) => unhandled.push(reason);
+  process.on("unhandledRejection", onUnhandled);
+  t.after(() => process.off("unhandledRejection", onUnhandled));
   t.mock.timers.enable({ apis: ["setTimeout"] });
-  for (const late of [SETTLED, { ...SETTLED, waited: true }]) {
+  t.mock.method(performance, "now", () => 0);
+  const flush = () => new Promise((resolve) => setImmediate(resolve));
+  const cases = [
+    { what: "a settled reply", late: SETTLED, changes: false, expected: SETTLE_CHECK_FAILED },
+    { what: "a reply that waited", late: { ...SETTLED, waited: true }, changes: false, expected: SETTLE_CHECK_FAILED },
+    { what: "a frame change while it waits", late: SETTLED, changes: true, expected: NAVIGATED },
+    { what: "a late failure", late: undefined, changes: false, expected: SETTLE_CHECK_FAILED },
+  ];
+  for (const { what, late, changes, expected } of cases) {
     let calls = 0;
     let releaseSettle: (result: unknown) => void = () => undefined;
-    const lateSettle = fakePage(() => {
+    let rejectSettle: (reason: unknown) => void = () => undefined;
+    const stalls = fakePage(() => {
       calls += 1;
       if (calls === 1) {
-        return new Promise((resolve) => {
+        return new Promise((resolve, reject) => {
           releaseSettle = resolve;
+          rejectSettle = reject;
         });
       }
       return new Promise(() => undefined);
     });
-    const flush = () => new Promise((resolve) => setImmediate(resolve));
+    let outcome: unknown = "pending";
+    runAccessibilityScan(stalls.page).then(
+      () => (outcome = "passed"),
+      (error: Error) => (outcome = error.message)
+    );
+    await flush();
+    assert.equal(calls, 1, `the settle check started (${what})`);
+    if (changes) stalls.emit("framenavigated");
+    t.mock.timers.tick(SETTLE_REPLY_LIMIT_MS - 1);
+    await flush();
+    assert.equal(outcome, "pending", `still waiting just before 12 s (${what})`);
+    t.mock.timers.tick(1);
+    await flush();
+    assert.equal(outcome, expected, what);
+    assert.deepEqual(stalls.listeners(), [], `frame listeners removed (${what})`);
+    // The check replies, or fails (e.g. once an After hook closes the page),
+    // only after the step failed: neither the scanner nor another settle
+    // check (each calls evaluate) may start, and nothing goes unhandled.
+    if (late === undefined) {
+      rejectSettle(new Error("Target page, context or browser has been closed CANARY-TEXT-7f3a"));
+    } else {
+      releaseSettle(late);
+    }
+    await flush();
+    await flush();
+    assert.equal(calls, 1, `nothing started after the failure (${what})`);
+  }
+  assert.deepEqual(unhandled, []);
+});
 
-    const scan = runAccessibilityScan(lateSettle.page);
+test("the settle checks of every round share one reply limit, 12 s after the first started", async (t) => {
+  const flush = () => new Promise((resolve) => setImmediate(resolve));
+
+  // A first check replies "waited" late, just before the limit; the second
+  // never replies. The step fails at 12 s in all, not 2 s after the second
+  // check started.
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const monotonic = t.mock.method(performance, "now", () => Date.now());
+  const LATE_REPLY_MS = 11_900;
+  let calls = 0;
+  let releaseFirst: (result: unknown) => void = () => undefined;
+  const lateThenStall = fakePage(() => {
+    calls += 1;
+    if (calls === 1) return new Promise((resolve) => (releaseFirst = resolve));
+    return new Promise(() => undefined);
+  });
+  let outcome: unknown = "pending";
+  runAccessibilityScan(lateThenStall.page).then(
+    () => (outcome = "passed"),
+    (error: Error) => (outcome = error.message)
+  );
+  await flush();
+  t.mock.timers.tick(LATE_REPLY_MS);
+  releaseFirst({ ...SETTLED, waited: true });
+  await flush();
+  assert.equal(calls, 2, "the late reply that waited started a second check");
+  t.mock.timers.tick(SETTLE_REPLY_LIMIT_MS - LATE_REPLY_MS - 1);
+  await flush();
+  assert.equal(outcome, "pending", "still waiting just before 12 s in all");
+  t.mock.timers.tick(1);
+  await flush();
+  assert.equal(outcome, SETTLE_CHECK_FAILED, "failed at 12 s in all");
+  assert.equal(calls, 2, "nothing started after that");
+  assert.deepEqual(lateThenStall.listeners(), [], "frame listeners removed");
+
+  // A reply handled once the clock has reached the limit, before the overdue
+  // timer has run, is late all the same (reported as the change if one was);
+  // one just before it is accepted (the stand-in scanner then fails).
+  for (const [at, change, expected] of [
+    [SETTLE_REPLY_LIMIT_MS - 1, false, SCANNER_ERROR],
+    [SETTLE_REPLY_LIMIT_MS, false, SETTLE_CHECK_FAILED],
+    [SETTLE_REPLY_LIMIT_MS, true, NAVIGATED],
+  ] as const) {
+    let clock = 0;
+    monotonic.mock.mockImplementation(() => clock);
+    let replies = 0;
+    const lateReply = fakePage(async () => {
+      replies += 1;
+      if (replies === 1) {
+        clock = at;
+        if (change) lateReply.emit("framenavigated");
+        return SETTLED;
+      }
+      throw new Error("the scanner started");
+    });
+    const what = `a reply at ${at} ms${change ? " after a frame change" : ""}`;
+    await assert.rejects(runAccessibilityScan(lateReply.page), { message: expected }, what);
+    assert.equal(replies, expected === SCANNER_ERROR ? 2 : 1, `the scanner started only after an accepted reply (${what})`);
+    assert.deepEqual(lateReply.listeners(), [], `frame listeners removed (${what})`);
+  }
+
+  // A reply that waited, accepted before both limits, after which the clock
+  // reaches one before the next round's checks are sent (while the reply is
+  // read, or while the step asks the page whether it closed, just before the
+  // checks are sent): no further check is sent. The settle wait starts at 0,
+  // or at 34 s (after a slow frame wait), so that only the 45 s limit has
+  // been reached at 45 s.
+  for (const { settleStartsAt, moveDuring, moveTo, expected } of [
+    { settleStartsAt: 0, moveDuring: "reply read", moveTo: SETTLE_REPLY_LIMIT_MS, expected: SETTLE_CHECK_FAILED },
+    { settleStartsAt: 0, moveDuring: "close check", moveTo: SETTLE_REPLY_LIMIT_MS, expected: SETTLE_CHECK_FAILED },
+    { settleStartsAt: 0, moveDuring: "reply read", moveTo: SCAN_TIMEOUT_MS, expected: SCAN_TIMEOUT },
+    { settleStartsAt: 34_000, moveDuring: "reply read", moveTo: SCAN_TIMEOUT_MS, expected: SCAN_TIMEOUT },
+    { settleStartsAt: 34_000, moveDuring: "close check", moveTo: SCAN_TIMEOUT_MS, expected: SCAN_TIMEOUT },
+  ] as const) {
+    let clock = 0;
+    monotonic.mock.mockImplementation(() => clock);
+    let checks = 0;
+    let replied = false;
+    const slowRead = fakePage(async () => {
+      checks += 1;
+      const waited: Record<string, unknown> = { ...SETTLED, waited: true };
+      Object.defineProperty(waited, "pending", {
+        enumerable: true,
+        get: () => {
+          replied = true;
+          if (moveDuring === "reply read") clock = moveTo;
+          return 0;
+        },
+      });
+      return waited;
+    });
+    let framesRead = false;
+    Object.assign(slowRead.page, {
+      // First read by the frame wait, before the settle wait starts.
+      frames: () => {
+        if (!framesRead) clock = settleStartsAt;
+        framesRead = true;
+        return [];
+      },
+      isClosed: () => {
+        if (replied && moveDuring === "close check") clock = moveTo;
+        return false;
+      },
+    });
+    const what = `settle wait from ${settleStartsAt} ms, clock at ${moveTo} ms during the ${moveDuring}`;
+    await assert.rejects(runAccessibilityScan(slowRead.page), { message: expected }, what);
+    assert.equal(checks, 1, `no further check sent (${what})`);
+    assert.deepEqual(slowRead.listeners(), [], `frame listeners removed (${what})`);
+  }
+});
+
+test("a wait that fails once the 45 s limit is reached, before its timer has run, reports the limit", async (t) => {
+  // Node can stall until both limits have passed and then handle a wait's
+  // own earlier limit first (the settle checks' 12 s, or Playwright's 10 s
+  // for a frame's document): the step reports the 45 s limit, as it does for
+  // a phase that ends late, even when a frame change was also reported.
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let clock = 0;
+  t.mock.method(performance, "now", () => clock);
+  const flush = () => new Promise((resolve) => setImmediate(resolve));
+  for (const change of [false, true]) {
+    const after = change ? " after a frame change" : "";
+
+    // The settle check never replies; its 12 s limit is handled at 45 s.
+    clock = 0;
+    let settleCalls = 0;
+    const stalls = fakePage(() => {
+      settleCalls += 1;
+      return new Promise(() => undefined);
+    });
+    let outcome: unknown = "pending";
+    runAccessibilityScan(stalls.page).then(
+      () => (outcome = "passed"),
+      (error: Error) => (outcome = error.message)
+    );
     await flush();
-    assert.equal(calls, 1, "the settle check started");
-    t.mock.timers.tick(SCAN_TIMEOUT_MS);
-    await assert.rejects(scan, { message: SCAN_TIMEOUT });
-    // The settle check returns only after the step failed; neither the
-    // scanner nor another settle check (each calls evaluate) may start.
-    releaseSettle(late);
+    assert.equal(settleCalls, 1, `the settle check started${after}`);
+    if (change) stalls.emit("framenavigated");
+    clock = SCAN_TIMEOUT_MS;
+    t.mock.timers.tick(SETTLE_REPLY_LIMIT_MS);
     await flush();
-    await flush();
-    assert.equal(calls, 1, `nothing started after the time limit (waited: ${String(late.waited)})`);
+    assert.equal(outcome, SCAN_TIMEOUT, `the settle checks' limit handled late${after}`);
+    assert.deepEqual(stalls.listeners(), [], `frame listeners removed (settle check${after})`);
+
+    // A frame's document wait fails at Playwright's limit, handled at 45 s.
+    clock = 0;
+    let pageCalls = 0;
+    const frame = {
+      url: () => `${FIXTURE_ORIGIN}/slow-frame`,
+      parentFrame: () => ({}),
+      waitForLoadState: async () => {
+        clock = SCAN_TIMEOUT_MS;
+        if (change) framed.emit("framenavigated");
+        throw new Error(`Timeout at ${FIXTURE_ORIGIN}/canary CANARY-TEXT-7f3a`);
+      },
+    };
+    const framed = fakePage(() => {
+      pageCalls += 1;
+      return new Promise(() => undefined);
+    }, [frame]);
+    await assert.rejects(runAccessibilityScan(framed.page), { message: SCAN_TIMEOUT }, `the frame wait's limit handled late${after}`);
+    assert.equal(pageCalls, 0, `no settle check started (frame wait${after})`);
+    assert.deepEqual(framed.listeners(), [], `frame listeners removed (frame wait${after})`);
   }
 });
 
@@ -1303,17 +1641,101 @@ test("a phase or result that ends at or after the 45 s limit, before its timer h
       calls: ROUND_TRIP_CALL,
       what: "a result whose last frame check ends at the limit fails as late, whatever its shape",
     },
+    {
+      lateAt: FRAMES_CHECK,
+      settle: SETTLED,
+      takesMs: SCAN_TIMEOUT_MS,
+      outcome: SCAN_TIMEOUT,
+      calls: ROUND_TRIP_CALL,
+      what: "a valid result whose last frame check ends at the limit fails as late, without being checked",
+    },
+    {
+      lateAt: FRAMES_CHECK,
+      settle: SETTLED,
+      takesMs: SCAN_TIMEOUT_MS,
+      unloadedFrameAppears: true,
+      outcome: SCAN_TIMEOUT,
+      calls: ROUND_TRIP_CALL,
+      what: "a last frame check that finds a frame without a document at the limit fails as late",
+    },
+    {
+      lateAt: FRAMES_CHECK,
+      settle: SETTLED,
+      takesMs: SCAN_TIMEOUT_MS - 1,
+      unloadedFrameAppears: true,
+      outcome: FRAME_NOT_LOADED,
+      calls: ROUND_TRIP_CALL,
+      what: "a last frame check that finds a frame without a document just before the limit fails as not loaded",
+    },
     { lateAt: RESULTS_CHECK, settle: SETTLED, takesMs: SCAN_TIMEOUT_MS, outcome: SCAN_TIMEOUT, calls: ROUND_TRIP_CALL, what: "a result whose check ends at the limit fails" },
     { lateAt: ROUND_TRIP_CALL, settle: SETTLED, takesMs: SCAN_TIMEOUT_MS - 1, outcome: "passed", calls: ROUND_TRIP_CALL, what: "a result completed just before the limit passes" },
+    // A phase that fails, or reports a change, at the limit reports the limit;
+    // just before it, the same phase reports its own failure.
+    { lateAt: ANALYSIS_CALL, settle: SETTLED, takesMs: SCAN_TIMEOUT_MS, fails: true, outcome: SCAN_TIMEOUT, calls: ANALYSIS_CALL, what: "an analysis that fails at the limit fails as late, not as a scanner error" },
+    {
+      lateAt: ANALYSIS_CALL,
+      settle: SETTLED,
+      takesMs: SCAN_TIMEOUT_MS,
+      fails: true,
+      changes: true,
+      outcome: SCAN_TIMEOUT,
+      calls: ANALYSIS_CALL,
+      what: "an analysis that fails at the limit after a frame change fails as late",
+    },
+    { lateAt: ANALYSIS_CALL, settle: SETTLED, takesMs: SCAN_TIMEOUT_MS - 1, fails: true, outcome: SCANNER_ERROR, calls: ANALYSIS_CALL, what: "an analysis that fails just before the limit fails as a scanner error" },
+    { lateAt: ROUND_TRIP_CALL, settle: SETTLED, takesMs: SCAN_TIMEOUT_MS, fails: true, outcome: SCAN_TIMEOUT, calls: ROUND_TRIP_CALL, what: "a round trip that fails at the limit fails as late, not as a change" },
+    { lateAt: ROUND_TRIP_CALL, settle: SETTLED, takesMs: SCAN_TIMEOUT_MS - 1, fails: true, outcome: NAVIGATED, calls: ROUND_TRIP_CALL, what: "a round trip that fails just before the limit fails as a change" },
+    {
+      lateAt: ROUND_TRIP_CALL,
+      settle: SETTLED,
+      takesMs: SCAN_TIMEOUT_MS,
+      changes: true,
+      outcome: SCAN_TIMEOUT,
+      calls: ROUND_TRIP_CALL,
+      what: "a round trip that replies at the limit with a frame change fails as late",
+    },
+    {
+      lateAt: RESULTS_CHECK,
+      settle: SETTLED,
+      takesMs: SCAN_TIMEOUT_MS,
+      invalidOnceRead: true,
+      outcome: SCAN_TIMEOUT,
+      calls: ROUND_TRIP_CALL,
+      what: "a results check that rejects the results at the limit fails as late",
+    },
+    {
+      lateAt: RESULTS_CHECK,
+      settle: SETTLED,
+      takesMs: SCAN_TIMEOUT_MS - 1,
+      invalidOnceRead: true,
+      outcome: MALFORMED,
+      calls: ROUND_TRIP_CALL,
+      what: "a results check that rejects the results just before the limit fails as malformed",
+    },
   ];
-  for (const { lateAt, settle, takesMs, malformed, unloadedFrameAppears, outcome, calls: expectedCalls, what } of cases) {
+  for (const { lateAt, settle, takesMs, malformed, unloadedFrameAppears, fails, changes, invalidOnceRead, outcome, calls: expectedCalls, what } of cases) {
     now = CLOCK_START_MS;
     startedLate = 0;
     let calls = 0;
+    let roundTripReplied = false;
+    // Whether the check that every frame has a document, and the helper's
+    // check of the results, started after the round trip.
+    let framesChecked = false;
+    let resultsChecked = false;
     const results: Record<string, unknown> = malformed ? {} : axeResults();
+    // The helper's check of the results reads this first.
+    const testEngine = results.testEngine;
+    Object.defineProperty(results, "testEngine", {
+      enumerable: true,
+      get: () => {
+        if (roundTripReplied) resultsChecked = true;
+        return testEngine;
+      },
+    });
     if (lateAt === RESULTS_CHECK) {
-      // The helper reads this group while it checks the results.
-      const inapplicable = results.inapplicable;
+      // The helper reads this group while it checks the results. Every rule
+      // listed as inapplicable, including the one that passed, is invalid.
+      const inapplicable = invalidOnceRead ? allRulesInapplicable() : results.inapplicable;
       Object.defineProperty(results, "inapplicable", {
         enumerable: true,
         get: () => {
@@ -1323,24 +1745,27 @@ test("a phase or result that ends at or after the 45 s limit, before its timer h
       });
     }
     const frames: unknown[] = [];
-    let roundTripReplied = false;
     const scanned = fakePage(() => {
       calls += 1;
-      const takes = calls === lateAt ? takesMs : 0;
-      if (calls === SETTLE_CALL) return browserCall(settle, takes);
-      if (calls === ANALYSIS_CALL) return browserCall({ results }, takes);
-      if (calls !== ROUND_TRIP_CALL) return browserCall(false, takes);
-      return browserCall(true, takes).then((reply) => {
-        roundTripReplied = true;
-        // A frame without a document, there only for the last frame check.
-        if (unloadedFrameAppears) frames.push({ url: () => "", parentFrame: () => ({}) });
-        return reply;
+      const call = calls;
+      const late = call === lateAt;
+      const reply = call === SETTLE_CALL ? settle : call === ANALYSIS_CALL ? { results } : call === ROUND_TRIP_CALL;
+      return browserCall(reply, late ? takesMs : 0).then((value) => {
+        if (call === ROUND_TRIP_CALL) {
+          roundTripReplied = true;
+          // A frame without a document, there only for the last frame check.
+          if (unloadedFrameAppears) frames.push({ url: () => "", parentFrame: () => ({}) });
+        }
+        if (late && changes) scanned.emit("framenavigated");
+        if (late && fails) throw new Error(`Failed at ${FIXTURE_ORIGIN}/canary CANARY-TEXT-7f3a`);
+        return value;
       });
     }, frames);
     // After the round trip, the page's frames are read only by the check that
     // every frame has a document.
     Object.assign(scanned.page, {
       frames: () => {
+        if (roundTripReplied) framesChecked = true;
         if (lateAt === FRAMES_CHECK && roundTripReplied) now += takesMs;
         return frames;
       },
@@ -1352,6 +1777,12 @@ test("a phase or result that ends at or after the 45 s limit, before its timer h
     assert.equal(result, outcome, what);
     assert.equal(calls, expectedCalls, `no page call after the late one (${what})`);
     assert.equal(startedLate, 0, `no browser call started at or after the limit (${what})`);
+    // A phase that ends at the limit stops the checks after it from starting,
+    // even those that make no browser call.
+    const reachesFramesCheck = lateAt === FRAMES_CHECK || lateAt === RESULTS_CHECK || outcome === "passed";
+    const reachesResultsCheck = lateAt === RESULTS_CHECK || outcome === "passed";
+    assert.equal(framesChecked, reachesFramesCheck, `frame document check ${reachesFramesCheck ? "ran" : "not started"} (${what})`);
+    assert.equal(resultsChecked, reachesResultsCheck, `results check ${reachesResultsCheck ? "ran" : "not started"} (${what})`);
     assert.deepEqual(scanned.listeners(), [], `frame listeners removed (${what})`);
   }
 
@@ -1406,6 +1837,37 @@ test("a phase or result that ends at or after the 45 s limit, before its timer h
     assert.deepEqual(counts, expected, `nothing started after the late ${late}; a found element is still released`);
     assert.equal(startedLate, 0, `no browser call started at or after the limit (${late})`);
     assert.deepEqual(framed.listeners(), [], `frame listeners removed (${late})`);
+  }
+
+  // An element axe skips, found by an owner read that ends at the limit,
+  // reports the limit; just before it, the skipped element. axe never starts.
+  for (const [takesMs, outcome] of [
+    [SCAN_TIMEOUT_MS, SCAN_TIMEOUT],
+    [SCAN_TIMEOUT_MS - 1, UNSCANNED_FRAME],
+  ] as const) {
+    now = CLOCK_START_MS;
+    startedLate = 0;
+    let pageCalls = 0;
+    const owner = { evaluate: () => browserCall("object", takesMs), dispose: async () => undefined };
+    const frame = {
+      url: () => `${FIXTURE_ORIGIN}/late-object`,
+      parentFrame: () => ({}),
+      waitForLoadState: () => browserCall(undefined),
+      evaluate: () => browserCall(SETTLED),
+      frameElement: () => browserCall(owner),
+    };
+    const framed = fakePage(() => {
+      pageCalls += 1;
+      return browserCall(SETTLED);
+    }, [frame]);
+    Object.assign(framed.page, {
+      context: () => ({ browser: () => ({ browserType: () => ({ name: () => "chromium" }) }) }),
+    });
+    const what = `an object found by an owner read that ends ${takesMs === SCAN_TIMEOUT_MS ? "at" : "just before"} the limit`;
+    await assert.rejects(runAccessibilityScan(framed.page), { message: outcome }, what);
+    assert.equal(pageCalls, 1, `only the settle check ran in the page (${what})`);
+    assert.equal(startedLate, 0, `no browser call started at or after the limit (${what})`);
+    assert.deepEqual(framed.listeners(), [], `frame listeners removed (${what})`);
   }
 });
 
@@ -1782,12 +2244,12 @@ test("a navigation of the page or a frame, a frame added or removed, or a closed
     // Each change is made twice: once already reported when the settle check
     // returns, so axe must never start; and once axe is running. Then a
     // document change removes the injected scanner, which fails and is
-    // reported as the change; a same-document change in the page is caught
-    // by the final check. A frame change can be caught by either, depending
-    // on how far axe has got with that frame; the final check alone catching
-    // frame changes made after axe collected the frames is shown by the next
-    // test.
-    type CaughtBy = "scanner" | "final check" | "either";
+    // reported as the change; a same-document change in the page is reported
+    // before axe returns, so the helper fails the scan without its final
+    // check. A frame change can be caught by either, depending on how far
+    // axe has got with that frame. Changes reported only with the final
+    // check's reply are shown below and by the cross-site frame test.
+    type CaughtBy = "scanner" | "helper" | "either";
     const changes: [string, string, () => Promise<unknown>, CaughtBy][] = [
       ["another document", FIRST_URL, () => page.goto(SECOND_URL), "scanner"],
       // A client-side route change (e.g. a router redirect) keeps the document.
@@ -1795,13 +2257,13 @@ test("a navigation of the page or a frame, a frame added or removed, or a closed
         "same-document route change",
         FIRST_URL,
         () => page.evaluate(() => history.pushState(null, "", "/second-view")),
-        "final check",
+        "helper",
       ],
       [
         "same-document fragment change",
         FIRST_URL,
         () => page.evaluate(() => (location.hash = "details")),
-        "final check",
+        "helper",
       ],
       [
         "same-document route change back to the same URL",
@@ -1811,7 +2273,7 @@ test("a navigation of the page or a frame, a frame added or removed, or a closed
             history.pushState(null, "", "/second-view");
             history.replaceState(null, "", "/first");
           }),
-        "final check",
+        "helper",
       ],
       ["a child frame navigates", FRAMED_URL, () => childFrame(page).goto(FRAME_B_URL), "either"],
       [
@@ -1852,11 +2314,24 @@ test("a navigation of the page or a frame, a frame added or removed, or a closed
       assert.equal(other, 0, `every evaluation is the settle check, axe's or the final check (${what})`);
       if (caughtBy === "scanner") {
         assert.equal(final, 0, `the scanner failed, no final check (${what})`);
-      } else if (caughtBy === "final check") {
-        assert.equal(final, 1, `the final check caught the change (${what})`);
+      } else if (caughtBy === "helper") {
+        assert.equal(final, 0, `the change was reported before axe returned, no final check (${what})`);
       }
       assertListenersRemoved(`${what} during the scan`);
     }
+
+    // A same-document route change reported only with the final check's
+    // reply fails the scan too.
+    await page.goto(FIRST_URL);
+    const atFinalCheck = recordsPhases(page, {
+      phase: "final",
+      nth: 1,
+      act: () => page.evaluate(() => history.pushState(null, "", "/second-view")),
+    });
+    await assert.rejects(runAccessibilityScan(atFinalCheck.page), { message: NAVIGATED }, "a change at the final check");
+    assert.equal(atFinalCheck.acted(), true, "the route changed once the final check returned");
+    assert.equal(atFinalCheck.phases().final, 1, "the final check ran and caught the change");
+    assertListenersRemoved("a change at the final check");
 
     // The page closes after the scanner collected its results and closed its
     // temporary page, before the helper's final check: never a pass.
@@ -1969,7 +2444,9 @@ test("a frame replaced by a failing document, added without loading or removed a
     await (await heldRequest).abort();
 
     // A frame removed at the same point leaves results for a frame that is
-    // gone, and axe no longer touches the page: the final check catches it.
+    // gone, and axe no longer touches the page: the removal is reported
+    // before axe returns, so the helper fails the scan without its final
+    // check.
     await page.goto(FRAMED_URL);
     const recorded = recordsPhases(page);
     let removed = false;
@@ -1986,7 +2463,7 @@ test("a frame replaced by a failing document, added without loading or removed a
     await assert.rejects(runAccessibilityScan(removesBeforeMerge), { message: NAVIGATED }, "a frame removed before the merge");
     assert.equal(removed, true, "the frame was removed after axe collected the frames' results");
     assert.equal(page.frames().length, 1, "the page has no frame left");
-    assert.equal(recorded.phases().final, 1, "the final check caught the removal");
+    assert.equal(recorded.phases().final, 0, "the removal was reported before axe returned, no final check");
   } finally {
     await browser.close();
   }
@@ -3734,6 +4211,37 @@ test("a frame removed while the settle check waits on it fails the scan as a cha
     });
     await assert.rejects(runAccessibilityScan(wrapped), { message: NAVIGATED });
     assert.equal(removed, true, "the frame was removed during its settle check");
+  } finally {
+    await browser.close();
+  }
+});
+
+test("a frame that blocks scripts fails the scan: as untested, or, while it holds an animation, as a page that could not be checked, before axe starts", async () => {
+  // The fade-in fixture as a frame document, held for 600 s, in an iframe
+  // whose empty sandbox blocks scripts: the settle check there cannot end its
+  // own wait, so the step stops waiting for its reply at the reply limit.
+  const held = FIXTURES["fade-in"].replace("ease-in 3s both", "ease-in 600s both");
+  const unsandboxed = framedPage("Sandboxed fade", FADE_FRAME_URL);
+  const sandboxed = unsandboxed.replace("<iframe ", '<iframe sandbox="" ');
+  assert.notEqual(sandboxed, unsandboxed, "the frame blocks scripts");
+  const browser = await launchLocalChromium(ISOLATED_CHROMIUM_ARGS);
+  try {
+    const animated = await inMemoryPage(browser, { [FADE_FRAMED_URL]: sandboxed, [FADE_FRAME_URL]: held });
+    await animated.goto(FADE_FRAMED_URL);
+    const animatedPhases = recordsPhases(animated);
+    const startedAt = performance.now();
+    await assert.rejects(runAccessibilityScan(animatedPhases.page), { message: SETTLE_CHECK_FAILED });
+    const tookMs = performance.now() - startedAt;
+    assert.ok(tookMs >= SETTLE_REPLY_LIMIT_MS - 50, `the step waited for the reply limit, not failing at once (${Math.round(tookMs)} ms)`);
+    assert.deepEqual(animatedPhases.phases(), { settle: 1, axe: 0, final: 0, other: 0 }, "one settle check and no axe");
+
+    // Control: with nothing to wait for, the settle check replies and axe
+    // reports the frame as untested; the frame's unnamed button is not found.
+    const plain = await inMemoryPage(browser, { [FADE_FRAMED_URL]: sandboxed, [FADE_FRAME_URL]: FAILING_FRAME });
+    await plain.goto(FADE_FRAMED_URL);
+    const summary = await runAccessibilityScan(plain);
+    assert.equal(formatAccessibilityScanReport(summary), report({ untested: ["frame-tested [critical] x1"] }));
+    assert.equal(hasBlockingFindings(summary), true, "the untested frame fails the step");
   } finally {
     await browser.close();
   }

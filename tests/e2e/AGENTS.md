@@ -230,13 +230,13 @@ passes.
 | `serious`, `critical` or unknown-impact violations | **Fail** (best-practice rules included) |
 | A frame the scanner could not test (`frame-tested`, e.g. a sandboxed frame, or one too slow to accept the scanner script) | **Fail** (coverage gap, not a pass) |
 | A rule that errored inside axe-core | **Fail**, listed under "Rules the scanner could not run" (coverage gap, never a review item) |
-| Scanner error, closed page, page that could not be checked for running animations or loading style sheets; results missing a result group, the checked nodes or at least one check result on each of them, missing from every group a rule the installed axe-core runs by default, listing as inapplicable a rule with checked nodes or one that also applied, reported by a different axe-core version than the installed one, or in which no rule applied | **Fail** with a fixed message |
+| Scanner error, closed page, page that could not be checked for running animations or loading style sheets (including settle checks that have not replied 12 s after the first started, e.g. in a frame that blocks scripts); results missing a result group, the checked nodes or at least one check result on each of them, missing from every group a rule the installed axe-core runs by default, listing as inapplicable a rule with checked nodes or one that also applied, reported by a different axe-core version than the installed one, or in which no rule applied | **Fail** with a fixed message |
 | The page closes; the page or a frame in it navigates (to another document, or to another route, history entry or fragment in the same document); or a frame is added or removed, between the start of the frame wait and the end of the scan | **Fail** with a fixed message (the results could describe another page state; a navigation to another document reported only after the scanner failed shows as a scanner error) |
 | A frame that has not received its first document when the scan ends (e.g. a slow embed, or a `loading="lazy"` frame still far from the viewport), that does not finish parsing its document within 10 s, or that shows Chromium's own error page instead of its document (e.g. a blocked or unreachable embed; Chromium only, see **Engines**) | **Fail** with a fixed message (axe would only have scanned its placeholder, part of its document or the error page) |
 | Any frame in the page when the step runs on Firefox or WebKit (see **Engines**) | **Fail** with a fixed message (the step can confirm that each frame loaded its document only on Chromium) |
 | A document shown through an `<object>` or `<embed>` element, or through an `iframe` inside a closed shadow root (see **Frames** and **Closed shadow roots**) | **Fail** with a fixed message (axe-core scans only the `iframe` and `frame` documents it can reach, and would skip it without reporting it as untested). A PDF or other plugin content shown through `<object>` or `<embed>` is not detected in default headless runs (see **Frames**) |
 | Finite animations still running or paused, or style sheets still loading (whatever their media), after 10 s in the page, in an open shadow root or in any frame with a document | **Fail** ("did not settle"; if the page or a frame also changed during that wait, e.g. a client-side route change, the step fails with the "navigated ... or a frame was added or removed" message of the page-closes row above instead) |
-| Frame wait, settle wait and scan together not finished within 45 s (step timeout 60 s) | **Fail** |
+| Frame wait, settle wait and scan together not finished within 45 s (step timeout 60 s) | **Fail** (reported instead of any other failure handled once the limit is reached; see **45 s limit** under **Waits**) |
 | `moderate` / `minor` violations | The step **passes**. Listed under "Non-blocking violations" and printed with a notice on stderr. They may still be WCAG A/AA failures (see below): fix them or track them in a work item. |
 | Incomplete results | The step **passes**. Listed under "Needs manual review" and printed with a notice on stderr. They are unverified, **never counted as passed**, and need a manual check recorded in the adopting work item or PR (rule ID and outcome only, no page content). |
 
@@ -296,6 +296,15 @@ as PDFs; see [Limits to know](#limits-to-know)).
   frame shows Chromium's error page (its request was blocked or failed, e.g. by the
   embedding policy or a service missing from the test environment), fix the frame or the
   test environment; never raise timeouts, retry, or remove the frame just for the test.
+- "Could not be checked for running animations or loading style sheets": a settle check
+  failed, or did not reply in time, and no frame change was reported. For example, the page
+  or a frame closed or navigated before the browser reported it (see the "navigated" bullet
+  above). In another example, a frame that blocks scripts (e.g. a sandboxed frame without
+  `allow-scripts`) still had an animation running (see **Settle check replies** under
+  **Waits**). axe cannot scan a frame that blocks scripts either (see **Frames**). Scan a
+  state without that frame, track the frame in a work item and record a manual check of its
+  content (see **Recording a manual check**). Never raise timeouts, retry, or remove the
+  frame or the step just for the test.
 - "Did not settle": the message counts finite animations and style sheets still loading,
   in the page, its open shadow roots and every frame with a document.
   - If the app's own markup has none, check its frames (e.g. an embedded widget) and web
@@ -407,12 +416,24 @@ as PDFs; see [Limits to know](#limits-to-know)).
     Assert before the scan step that the styles the page depends on are applied.
   - **Repeated checks:** while one document is waited for, another that had settled can
     start an animation or load a style sheet. The checks therefore repeat in every document
-    until one round finds nothing to wait for, within the same 10 s. A frame added, removed
-    or navigated during the settle wait fails the step.
-  - **45 s limit:** once that limit is reached, the step fails and no later phase starts. A
-    scan already running inside `@axe-core/playwright` cannot be cancelled: it can keep
-    making browser calls, including on its temporary page (see **Temporary page**), until
-    it finishes or the browser context closes.
+    until one round finds nothing to wait for. Together they get 10 s to wait for
+    rendering, measured on the step's monotonic clock (setting the system clock does not
+    change it) when each check is sent. Each document times its share from when it runs
+    the check, so a slow browser can stretch the wait, but not past the reply limit below.
+    A check sent once those 10 s are used up does not wait. A frame added, removed or
+    navigated during the settle wait fails the step.
+  - **Settle check replies:** each check ends its own wait in time, using the document's
+    timers. A document whose timers never run (e.g. a frame that blocks scripts) cannot end
+    it. The step therefore waits for replies until 12 s after the first check started: the
+    10 s for rendering, plus 2 s shared by every reply and by any check started after the
+    10 s. Past that limit, the step sends no further check and fails as a page that could
+    not be checked, or as a page change if one was reported.
+  - **45 s limit:** once that limit is reached, the step fails and no later phase starts. Any
+    failure handled from then on (e.g. after Node stalled) reports the 45 s limit too, even a
+    page change or an element axe skips. A scan already running inside
+    `@axe-core/playwright` cannot be cancelled: it can keep making browser calls, including
+    on its temporary page (see **Temporary page**), until it finishes or the browser context
+    closes.
   - **Infinite and script-driven animations:** the settle wait ignores infinite animations
     (spinners), including paused ones, and script-driven (JS timer) animations. It never
     finishes, cancels or restyles them. An infinite animation that changes opacity or colour
@@ -438,29 +459,32 @@ as PDFs; see [Limits to know](#limits-to-know)).
   steps or a recorded manual check (see **Recording a manual check** above).
 - **Frames:** `@axe-core/playwright` allows about 1 s to inject axe-core into each frame. A
   frame it cannot inject into (e.g. a sandboxed frame, or one too slow to accept the script)
-  is reported as untested and fails the step. A frame left on Chromium's own error page
-  (e.g. a blocked or unreachable embed) fails it too. An error or fallback page that a server
-  sends instead of the intended embed is a document like any other: it is scanned as it is
-  and can pass. A frame that accepts the script but then stalls holds up the whole scan
-  until the 45 s limit, which also fails it. axe scans each frame before merging the results,
-  so a frame that navigates, appears or disappears during the scan fails the step, including
-  hidden frames that load in the background (e.g. silent token renewal). So does a frame
-  that has not received its first document by the end of the scan, or that has not finished
-  parsing it within 10 s. Only those cases are
-  detected: a frame that shows a blank or earlier document while it loads another (e.g. one
-  created empty and then given a `src`) is scanned as it is. The scan cannot tell whether a
-  frame shows the document you meant to check, so assert each frame's intended content (e.g.
-  through `frameLocator`) before the scan step. axe-core scans only documents shown by
-  `iframe` and `frame` elements and skips one shown by `<object>` or `<embed>` without
-  reporting it, so on Chromium the step fails any page that shows a document that way
-  (verified for HTML and SVG). A PDF or other plugin content shown through `<object>` or
-  `<embed>` is a document only where Chromium has a viewer for it. Playwright's default
-  headless Chromium (its headless shell) has no PDF viewer: the embed shows no document
-  there and the step cannot detect it. Full Chromium, which headed runs use, shows a PDF
-  through its viewer, and the step fails as above (verified with Playwright's `chromium`
-  channel). Record a manual check of such content (see **Recording a manual check**; with
-  synthetic data only, never a real account document) whichever way the step ran. An
-  `iframe` inside a closed shadow root fails the step too (see **Closed shadow roots**).
+  is reported as untested and fails the step. A frame that blocks scripts and still has an
+  animation running can fail earlier, as a page that could not be checked (verified with
+  one that outlasts the reply limit; see **Settle check replies** under **Waits**). A frame
+  left on Chromium's own error page (e.g. a blocked or unreachable embed) fails the step
+  too. An error or fallback page that a server sends instead of the intended embed is a
+  document like any other: it is scanned as it is and can pass. A frame that accepts the
+  script but then stalls holds up the whole scan until the 45 s limit, which also fails it.
+  axe scans each frame before merging the results, so a frame that navigates, appears or
+  disappears during the scan fails the step, including hidden frames that load in the
+  background (e.g. silent token renewal). So does a frame that has not received its first
+  document by the end of the scan, or that has not finished parsing it within 10 s. Only
+  those cases are detected: a frame that shows a blank or earlier document while it loads
+  another (e.g. one created empty and then given a `src`) is scanned as it is. The scan
+  cannot tell whether a frame shows the document you meant to check, so assert each frame's
+  intended content (e.g. through `frameLocator`) before the scan step. axe-core scans only
+  documents shown by `iframe` and `frame` elements and skips one shown by `<object>` or
+  `<embed>` without reporting it, so on Chromium the step fails any page that shows a
+  document that way (verified for HTML and SVG). A PDF or other plugin content shown
+  through `<object>` or `<embed>` is a document only where Chromium has a viewer for it.
+  Playwright's default headless Chromium (its headless shell) has no PDF viewer: the embed
+  shows no document there and the step cannot detect it. Full Chromium, which headed runs
+  use, shows a PDF through its viewer, and the step fails as above (verified with
+  Playwright's `chromium` channel). Record a manual check of such content (see
+  **Recording a manual check**; with synthetic data only, never a real account document)
+  whichever way the step ran. An `iframe` inside a closed shadow root fails the step too
+  (see **Closed shadow roots**).
 - **Closed shadow roots:** axe-core cannot see inside a closed shadow root (one created with
   `attachShadow({ mode: "closed" })` or `shadowrootmode="closed"`). It skips everything there
   without reporting it as untested. Use open shadow roots in components you own; otherwise
@@ -571,13 +595,32 @@ reproduce the launch outside the verifier and keep that output local. The verifi
   - settle check results other than an explicit "settled": they fail before axe starts,
     showing only non-negative whole-number counts;
   - settle checks repeating until none reports a wait, and one that still claims a wait
-    with no time left failing;
+    with no time left failing, with the 10 s measured on a monotonic clock that a system
+    clock change does not affect;
+  - settle checks that have not replied 12 s after the first started failing as a page
+    that could not be checked (or as the change, if one was reported meanwhile). One limit
+    covers every round, and a reply handled at or after it, before its timer has run, fails
+    too. A late reply or failure starts nothing and raises no unhandled rejection. No
+    further check is sent once either limit has passed after a reply, including when the
+    clock passes it just before the next checks are sent;
+  - a frame change or a close already reported stopping the next phase: no scan after the
+    settle check, no final round trip after the scan, and no read of the element that
+    shows a frame after its lookup. Playwright reports a closed page without a frame event,
+    so the step also asks the page. A change reported while an `<object>` element is read
+    or released is reported as the change, not as an element axe skips;
   - the frame wait's settings and share of the 45 s limit;
-  - a settle check or scan that returns once the 45 s limit has already failed the step,
-    with nothing more started on the page;
+  - a settle check or frame wait that fails once the 45 s limit is reached, before its
+    timer has run (e.g. after Node stalled), reporting that limit, even after a frame change;
+  - a scan that returns once the 45 s limit has already failed the step, with nothing more
+    started on the page;
   - a phase, or the helper's check of the scan's results, that ends at or after that limit
     but before its timer has fired: the step fails all the same, with no later phase
-    started and no result accepted;
+    started (not even the two checks that make no browser call: the check that every frame
+    has a document and the check of the results) and no result accepted. An axe run or
+    final frame check that fails or reports a change at that limit reports the limit. So do
+    results that fail their checks then, a last check that finds a frame without a document
+    then, and a read of a frame's element that finds an `<object>` then. Just before the
+    limit, each reports its own failure;
 - shows, against a test-owned loopback server only, that the isolated browser refuses
   `127.0.0.1` and `localhost` navigations that routing demonstrably continued (the host
   resolver refuses them), while the same launch with only 127.0.0.1 exempted from the
@@ -589,7 +632,8 @@ reproduce the launch outside the verifier and keep that output local. The verifi
     also timed out), and the scan fails if one happens while it runs:
     - the page navigates to another document (reported as a navigation, not as a scanner
       error, even while axe runs);
-    - the page makes a same-document route change, even one back to the same URL;
+    - the page makes a same-document route change, even one back to the same URL or one
+      reported only with the reply to the helper's final check;
     - a frame navigates, or a frame is added or removed, including after axe collected the
       frames' results: for example, a frame replaced by a failing document, a frame added
       that never loads, or a frame removed. This includes a cross-site frame in its own
@@ -619,6 +663,10 @@ reproduce the launch outside the verifier and keep that output local. The verifi
     the helper is waiting on it) is scanned only once parsed. One that does not finish
     parsing in time (a simulated stall) fails the scan, and one removed during that wait
     fails it as a change;
+  - **frames that block scripts:** an `iframe` with an empty `sandbox` is scanned and
+    reported as untested. While it holds a finite animation, its settle check cannot end
+    its wait, and the step fails at the 12 s reply limit as a page that could not be
+    checked, before axe starts;
   - **asset preload:** an axe-core asset preload failure (an unreachable `@import`ed style
     sheet, or autoplay audio whose source is refused) keeps the other results and lists the
     autoplay media under "Needs manual review";

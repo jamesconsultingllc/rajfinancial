@@ -59,6 +59,12 @@ export const ACCESSIBILITY_SCAN_STEP_TEXT =
 export const ACCESSIBILITY_SCAN_STEP_TIMEOUT_MS = 60_000;
 
 const SETTLE_TIMEOUT_MS = 10_000;
+/**
+ * How long past the settle limit the settle checks, all rounds together, may
+ * take to reply. A document whose timers never run (e.g. a frame that blocks
+ * scripts) cannot end its own wait, so the step stops waiting for it here.
+ */
+const SETTLE_REPLY_GRACE_MS = 2_000;
 const FRAME_LOAD_TIMEOUT_MS = 10_000;
 const SCAN_TIMEOUT_MS = 45_000;
 const MS_PER_SECOND = 1_000;
@@ -153,7 +159,7 @@ interface SettleResult {
   waited: boolean;
 }
 
-/** Records whether any frame of the page navigated or was added or removed. */
+/** Records whether any frame of the page navigated or was added or removed, or the page closed. */
 interface FrameWatch {
   readonly changed: () => boolean;
   readonly stop: () => void;
@@ -170,16 +176,18 @@ interface FrameWatch {
  *   received one when the scan ends or shows Chromium's error page instead,
  *   shows a document through an element axe skips, has any frame on an
  *   engine other than Chromium, cannot be checked for running animations or
- *   loading style sheets, does not settle within 10 s, navigates, has a
- *   frame that
+ *   loading style sheets (including settle checks that have not replied
+ *   12 s after the first started, e.g. in a frame that blocks scripts), does
+ *   not settle within 10 s, navigates, has a frame that
  *   navigates or is added or removed, or closes before the scan's results are
  *   collected, the waits and scan together take longer than 45 s, the scanner
  *   fails, or its results are malformed. No page content or raw error is
  *   included. Once the 45 s limit is reached (even before its timer has run)
- *   no later phase starts and a result returned or checked from then on
- *   fails; a scan already inside @axe-core/playwright cannot be cancelled
- *   and can keep making browser calls (including on the blank page it opens
- *   to merge results) until it finishes or the browser context closes.
+ *   no later phase starts, a result returned or checked from then on fails,
+ *   and any failure handled from then on reports the limit; a scan already
+ *   inside @axe-core/playwright cannot be cancelled and can keep making
+ *   browser calls (including on the blank page it opens to merge results)
+ *   until it finishes or the browser context closes.
  */
 export async function runAccessibilityScan(page: Page): Promise<AccessibilityScanSummary> {
   if (typeof page?.isClosed !== "function" || page.isClosed()) {
@@ -206,12 +214,19 @@ export async function runAccessibilityScan(page: Page): Promise<AccessibilitySca
   // an After hook closes the page).
   try {
     const results = await Promise.race([scan, deadline]);
-    // A result that arrives at or after the limit fails, even if it won the
-    // race, and so does one whose checks below end there.
+    // A result that arrives at or after the limit fails without being
+    // checked, even if it won the race, and so does one whose checks end
+    // there, valid or not.
     stopIfExpired(expired);
     const summary = summarizeAxeResults(results);
     stopIfExpired(expired);
     return summary;
+  } catch (error) {
+    // Whatever failed, a failure handled at or after the limit reports the
+    // limit: Node can stall and then handle a phase's own failure, a page
+    // change or an earlier timer before the 45 s timer has run.
+    stopIfExpired(expired);
+    throw error;
   } finally {
     clearTimeout(timer);
     watch.stop();
@@ -222,7 +237,9 @@ export async function runAccessibilityScan(page: Page): Promise<AccessibilitySca
  * Records any navigation of the main frame or a child frame (including
  * same-document route, history and fragment changes) and any frame added or
  * removed: axe collects each frame's results before merging them, so any of
- * these can leave the results describing another page state.
+ * these can leave the results describing another page state. A page that
+ * Playwright already reports as closed counts too: it emits no frame event
+ * for that.
  */
 function watchFrames(page: Page): FrameWatch {
   let changed = false;
@@ -233,7 +250,7 @@ function watchFrames(page: Page): FrameWatch {
   page.on("frameattached", onChange);
   page.on("framedetached", onChange);
   return {
-    changed: () => changed,
+    changed: () => changed || page.isClosed(),
     stop: () => {
       page.off("framenavigated", onChange);
       page.off("frameattached", onChange);
@@ -276,6 +293,9 @@ async function settleAndAnalyze(page: Page, watch: FrameWatch, expired: () => bo
     throw new Error(watch.changed() ? NAVIGATED_MESSAGE : SCANNER_ERROR_MESSAGE);
   }
   stopIfExpired(expired);
+  // A change already reported during the scan fails it now; the round trips
+  // below deliver any frame event sent before their replies.
+  stopIfFramesChanged(watch);
   // The settle check, each frame's scan and the merge are separate steps, so
   // a navigation or frame change in between would otherwise produce a clean
   // result for another page state.
@@ -305,21 +325,41 @@ function stopIfFramesChanged(watch: FrameWatch): void {
 }
 
 /**
- * Runs settle checks until one finds nothing to wait for in any document, all
- * within one 10 s limit: a document that settled early can start an
- * animation or load a style sheet while another is still waited for. The
- * results come from the pages, so anything but an explicit "settled" counts
- * as not settled, and anything but an explicit "did not wait" as a wait.
+ * The time left until the settle checks' shared reply limit, measured by the
+ * monotonic clock; fails the step once the limit has been reached.
+ */
+function replyTimeLeft(replyBy: number, watch: FrameWatch): number {
+  const left = replyBy - performance.now();
+  if (left <= 0) {
+    throw new Error(watch.changed() ? NAVIGATED_MESSAGE : SETTLE_CHECK_FAILED_MESSAGE);
+  }
+  return left;
+}
+
+/**
+ * Runs settle checks until one finds nothing to wait for in any document: a
+ * document that settled early can start an animation or load a style sheet
+ * while another is still waited for. Together they get 10 s to wait for
+ * rendering, measured by the monotonic clock when each check is sent (each
+ * document times its share from when it runs the check, so a slow browser
+ * can stretch the wait, but not the reply limit); checks sent once those are
+ * used up do not wait, and every reply must arrive within one grace after
+ * them. The results come from the pages, so anything but an explicit
+ * "settled" counts as not settled, and anything but an explicit "did not
+ * wait" as a wait.
  */
 async function settleFrames(page: Page, watch: FrameWatch, expired: () => boolean): Promise<SettleResult> {
-  const deadline = Date.now() + SETTLE_TIMEOUT_MS;
+  const startedAt = performance.now();
+  const replyBy = startedAt + SETTLE_TIMEOUT_MS + SETTLE_REPLY_GRACE_MS;
   for (let pass = 0; ; pass++) {
     if (pass > 0) {
-      stopIfExpired(expired);
       stopIfFramesChanged(watch);
     }
-    const remaining = Math.max(0, deadline - Date.now());
-    const reported = await checkSettled(page, watch, remaining);
+    const remaining = Math.max(0, SETTLE_TIMEOUT_MS - (performance.now() - startedAt));
+    const reported = await checkSettled(page, watch, expired, remaining, replyBy);
+    // A reply handled once the reply limit has been reached, before the
+    // overdue timer has run, is late all the same.
+    replyTimeLeft(replyBy, watch);
     const settle: SettleResult = {
       pending: reported.reduce((total, result) => total + reportedCount(result.pending), 0),
       loadingStyleSheets: reported.reduce((total, result) => total + reportedCount(result.loadingStyleSheets), 0),
@@ -338,18 +378,42 @@ async function settleFrames(page: Page, watch: FrameWatch, expired: () => boolea
 /**
  * Runs one settle check in the main document and, in parallel so that all
  * share the time left, in every child frame showing a document: axe scans
- * those frames too.
+ * those frames too. Each check ends its own wait in time, unless its
+ * document's timers never run; the step stops waiting for the replies at
+ * `replyBy` (monotonic clock), shared by every round, and fails as unable to
+ * check the page. No check is sent once the 45 s limit or that reply limit
+ * has been reached; the reply limit is judged by the same clock reading that
+ * sets the timer.
  */
-async function checkSettled(page: Page, watch: FrameWatch, timeoutMs: number): Promise<Partial<SettleResult>[]> {
+async function checkSettled(
+  page: Page,
+  watch: FrameWatch,
+  expired: () => boolean,
+  timeoutMs: number,
+  replyBy: number
+): Promise<Partial<SettleResult>[]> {
+  stopIfExpired(expired);
+  const replyIn = replyTimeLeft(replyBy, watch);
+  let timer: NodeJS.Timeout | undefined;
   try {
-    const results: unknown[] = await Promise.all([
-      page.evaluate(waitForSettledRendering, timeoutMs),
-      ...childDocumentFrames(page).map((frame) => frame.evaluate(waitForSettledRendering, timeoutMs)),
+    const replyLimit = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(SETTLE_CHECK_FAILED_MESSAGE)), replyIn);
+    });
+    // Promise.race subscribes to the checks, so one abandoned here cannot
+    // surface later as an unhandled rejection.
+    const results: unknown[] = await Promise.race([
+      Promise.all([
+        page.evaluate(waitForSettledRendering, timeoutMs),
+        ...childDocumentFrames(page).map((frame) => frame.evaluate(waitForSettledRendering, timeoutMs)),
+      ]),
+      replyLimit,
     ]);
     return results.map((result) => (result ?? {}) as Partial<SettleResult>);
   } catch {
     // A frame removed during the check makes its evaluation fail.
     throw new Error(watch.changed() ? NAVIGATED_MESSAGE : SETTLE_CHECK_FAILED_MESSAGE);
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -409,11 +473,13 @@ async function assertFramesScannable(page: Page, watch: FrameWatch, expired: () 
   }
   let owners: unknown[];
   try {
-    owners = await Promise.all(childFrames.map((frame) => frameOwnerName(frame, expired)));
+    owners = await Promise.all(childFrames.map((frame) => frameOwnerName(frame, watch, expired)));
   } catch {
-    stopIfExpired(expired);
     throw new Error(watch.changed() ? NAVIGATED_MESSAGE : UNSCANNED_FRAME_MESSAGE);
   }
+  // A change reported while the elements were read or released explains the
+  // scan's failure better than an element axe skips.
+  stopIfFramesChanged(watch);
   if (!owners.every((owner) => typeof owner === "string" && SCANNED_FRAME_OWNERS.has(owner))) {
     throw new Error(UNSCANNED_FRAME_MESSAGE);
   }
@@ -423,13 +489,15 @@ async function assertFramesScannable(page: Page, watch: FrameWatch, expired: () 
  * The tag name of the element that shows the frame, read in its parent
  * document, or undefined when that element is inside a closed shadow root at
  * any depth: axe finds frames by searching documents and open shadow roots,
- * so it would never reach that frame. If the 45 s limit is reached while the
- * element is being looked up, it is not read (it is still released).
+ * so it would never reach that frame. If the 45 s limit is reached, or a
+ * frame change is reported, while the element is being looked up, it is not
+ * read (it is still released).
  */
-async function frameOwnerName(frame: Frame, expired: () => boolean): Promise<unknown> {
+async function frameOwnerName(frame: Frame, watch: FrameWatch, expired: () => boolean): Promise<unknown> {
   const owner = await frame.frameElement();
   try {
     stopIfExpired(expired);
+    stopIfFramesChanged(watch);
     return await owner.evaluate((element) => {
       if (!(element instanceof Element)) {
         return undefined;
@@ -479,9 +547,7 @@ async function assertFramesUnchanged(page: Page, watch: FrameWatch): Promise<voi
   } catch {
     throw new Error(NAVIGATED_MESSAGE);
   }
-  if (watch.changed() || page.isClosed()) {
-    throw new Error(NAVIGATED_MESSAGE);
-  }
+  stopIfFramesChanged(watch);
 }
 
 /** Runs in each document; only the completed round trip matters. */
@@ -497,7 +563,8 @@ function roundTrip(): boolean {
  * matches its style sheet's: a replacement it is loading, or a relative
  * address a client-side route change re-resolved, which never loads and so
  * fails as not settled), re-checking for any started meanwhile, within one
- * deadline.
+ * deadline, timed from when the document runs it (the step's reply limit
+ * bounds the delay before that).
  * It covers open shadow roots (closed ones are out of reach, for axe too).
  * Infinite animations and
  * scroll-driven ones (timed by the scroll position, not the clock) are
