@@ -33,8 +33,9 @@ internal static class ApiErrorResponseWriter
     /// <param name="statusCode">The response status.</param>
     /// <param name="error">The body.</param>
     /// <param name="serializationFactory">Serializes the body as JSON.</param>
-    /// <param name="additionalHeaders">Extra headers. One whose name is not an HTTP token, or whose
-    /// value holds CR, LF or another control character, is dropped rather than written.</param>
+    /// <param name="additionalHeaders">Extra headers. One whose name is not an HTTP token or is
+    /// reserved (see <see cref="HttpHeaderValidator.IsReservedName"/>), whose value is not visible
+    /// ASCII, or that the response refuses, is dropped rather than written.</param>
     /// <param name="onHeaderRejected">Called with the loggable name (see
     /// <see cref="HttpHeaderValidator.ToLoggableName"/>) of each dropped header.</param>
     /// <param name="cancellationToken">Cancels serialization and the body write.</param>
@@ -54,25 +55,50 @@ internal static class ApiErrorResponseWriter
 
         if (additionalHeaders is not null)
         {
-            foreach (var header in additionalHeaders)
+            // TrySetHeader writes each header, in order, as the filter reaches it.
+            foreach (var rejected in additionalHeaders.Where(h => !TrySetHeader(response, h.Key, h.Value)))
             {
-                if (!HttpHeaderValidator.IsValidName(header.Key) || !HttpHeaderValidator.IsValidValue(header.Value))
-                {
-                    onHeaderRejected?.Invoke(HttpHeaderValidator.ToLoggableName(header.Key));
-                    continue;
-                }
-
-                if (response.Headers.Contains(header.Key))
-                {
-                    response.Headers.Remove(header.Key);
-                }
-
-                response.Headers.Add(header.Key, header.Value);
+                onHeaderRejected?.Invoke(HttpHeaderValidator.ToLoggableName(rejected.Key));
             }
         }
 
         await response.Body.WriteAsync(bytes, cancellationToken);
         return response;
+    }
+
+    /// <summary>
+    /// Sets one extra header, replacing any value already there.
+    /// </summary>
+    /// <returns>
+    /// <c>false</c> when the header was not written: its name is not a token or is reserved, its
+    /// value is not visible ASCII, or the header collection refused it (for example a typed header
+    /// such as <c>Retry-After</c> whose value does not parse). One bad header never costs the
+    /// error response its status or its other headers.
+    /// </returns>
+    private static bool TrySetHeader(HttpResponseData response, string name, string value)
+    {
+        if (!HttpHeaderValidator.IsValidName(name)
+            || HttpHeaderValidator.IsReservedName(name)
+            || !HttpHeaderValidator.IsValidValue(value))
+        {
+            return false;
+        }
+
+        try
+        {
+            if (response.Headers.Contains(name))
+            {
+                response.Headers.Remove(name);
+            }
+
+            response.Headers.Add(name, value);
+            return true;
+        }
+        catch (System.Exception ex) when (ex is FormatException or InvalidOperationException or ArgumentException)
+        {
+            // The collection validates before it stores, so nothing of this header was written.
+            return false;
+        }
     }
 
     /// <summary>

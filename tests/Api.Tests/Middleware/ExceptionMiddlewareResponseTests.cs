@@ -219,6 +219,56 @@ public class ExceptionMiddlewareResponseTests
         ReadBodyText(response).Should().NotContain(FAKE_SECRET);
     }
 
+    [Fact]
+    public async Task Invoke_WhenTheResponseRefusesAHeader_DropsItLogsItAndKeepsTheStatus()
+    {
+        var factory = CreateMemoryPackNegotiatingFactory();
+        var (context, request, invocationResult) = CreateContext(factory);
+        var response = new HeaderRefusingResponseData(context);
+        request!.Setup(r => r.CreateResponse()).Returns(response);
+        var logger = CreateEnabledLogger();
+        var middleware = new ExceptionMiddleware(logger.Object, factory);
+        var thrown = new RateLimitedException(
+            TimeSpan.FromSeconds(RETRY_AFTER_SECONDS), storeUnavailable: true, RateLimitWindow.Minute);
+
+        await middleware.Invoke(context, _ => throw thrown);
+
+        response.RefuseHeaders = false;
+        invocationResult().Should().BeSameAs(response);
+        response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable,
+            "a header the response refuses must not turn the 503 into the fallback 500");
+        response.Headers.Contains(HttpHeaderNames.RetryAfter).Should().BeFalse();
+        logger.VerifyLogged(LogLevel.Warning, ERROR_HEADER_DROPPED_EVENT_ID);
+        logger.LoggedStatesFor(ERROR_HEADER_DROPPED_EVENT_ID)
+            .Should().ContainSingle().Which.Should().Contain(HttpHeaderNames.RetryAfter);
+        logger.VerifyNotLogged(ERROR_RESPONSE_WRITE_FAILED_EVENT_ID);
+    }
+
+    /// <summary>
+    /// A response that refuses every header after its Content-Type, as a server refuses a value
+    /// it cannot parse.
+    /// </summary>
+    private sealed class HeaderRefusingResponseData(FunctionContext context) : HttpResponseData(context)
+    {
+        private HttpHeadersCollection headers = new();
+
+        public bool RefuseHeaders { get; set; } = true;
+
+        public override HttpStatusCode StatusCode { get; set; }
+
+        public override HttpHeadersCollection Headers
+        {
+            get => RefuseHeaders && headers.Contains(HttpHeaderNames.ContentType)
+                ? throw new InvalidOperationException("headers are read-only")
+                : headers;
+            set => headers = value;
+        }
+
+        public override Stream Body { get; set; } = new MemoryStream();
+
+        public override HttpCookies Cookies => throw new NotSupportedException();
+    }
+
     // =========================================================================
     // 500 bodies never carry the exception's message or type
     // =========================================================================

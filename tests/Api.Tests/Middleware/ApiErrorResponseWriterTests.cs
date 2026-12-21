@@ -124,11 +124,26 @@ public class ApiErrorResponseWriterTests
         // Other control characters are not valid field-value characters either.
         { "X-Error-Detail", "null\0byte" },
         { "X-Error-Detail", "delete\u007Fchar" },
+        { "X-Error-Detail", "next\u0085line" }, // C1 control (NEL)
+        // Only visible ASCII, SP and HTAB are allowed: Kestrel rejects anything else, and a line
+        // separator can still break log and proxy parsing.
+        { "X-Error-Detail", "caf\u00e9" },
+        { "X-Error-Detail", "line\u2028separator" },
+        { "X-Error-Detail", "emoji\U0001F600" },
         // Names must be RFC 9110 tokens.
         { "X-Error-Detail\r\nSet-Cookie", "1" },
         { "X Error Detail", "1" },
         { "X-Error-Detail:", "1" },
         { "", "1" },
+        { " ", "1" },
+        { "X-Caf\u00e9", "1" },
+        // Framing, session and redirect headers are never taken from an error's extra headers.
+        { "Content-Type", "text/html" },
+        { "content-length", "0" },
+        { "Transfer-Encoding", "chunked" },
+        { "Set-Cookie", "session=injected" },
+        { "Location", "https://attacker.example/injected" },
+        { "Connection", "close" },
     };
 
     [Theory]
@@ -155,10 +170,122 @@ public class ApiErrorResponseWriterTests
         response.Headers.Select(h => h.Key).Should().BeEquivalentTo(
             [HttpHeaderNames.ContentType, HttpHeaderNames.RetryAfter], "the invalid header must not be emitted");
         response.Headers.SelectMany(h => h.Value).Should().NotContain(v => v.Contains("injected"));
+        response.Headers.GetValues(HttpHeaderNames.ContentType)
+            .Should().ContainSingle().Which.Should().Be(SerializationFactory.JsonContentType);
         rejected.Should().ContainSingle("the dropped header is reported so the caller can log it");
 
         using var json = await ReadJsonBodyAsync(response);
         json.RootElement.GetProperty("code").GetString().Should().Be(ERROR_CODE);
+    }
+
+    [Fact]
+    public async Task CreateResponseAsync_WithInvalidHeaderName_ReportsPlaceholderNotTheName()
+    {
+        var (request, factory) = CreateRequest();
+        var rejected = new List<string>();
+
+        await ApiErrorResponseWriter.CreateResponseAsync(
+            request,
+            HttpStatusCode.TooManyRequests,
+            CreateError(),
+            factory,
+            new Dictionary<string, string> { { "X-Detail\r\nSet-Cookie: injected", "1" } },
+            onHeaderRejected: rejected.Add);
+
+        rejected.Should().Equal(HttpHeaderValidator.InvalidNamePlaceholder);
+    }
+
+    [Fact]
+    public async Task CreateResponseAsync_WithReservedHeaderName_ReportsTheName()
+    {
+        var (request, factory) = CreateRequest();
+        var rejected = new List<string>();
+
+        await ApiErrorResponseWriter.CreateResponseAsync(
+            request,
+            HttpStatusCode.TooManyRequests,
+            CreateError(),
+            factory,
+            new Dictionary<string, string> { { "Set-Cookie", "session=injected" } },
+            onHeaderRejected: rejected.Add);
+
+        rejected.Should().Equal("Set-Cookie");
+    }
+
+    [Fact]
+    public async Task CreateResponseAsync_WhenTypedHeaderRejectsTheValue_DropsOnlyThatHeader()
+    {
+        var (request, factory) = CreateRequest();
+        var rejected = new List<string>();
+
+        // "soon" is visible ASCII but not a valid Retry-After (delta-seconds or HTTP-date): the
+        // typed header parser throws FormatException from Add.
+        var response = await ApiErrorResponseWriter.CreateResponseAsync(
+            request,
+            HttpStatusCode.ServiceUnavailable,
+            CreateError(),
+            factory,
+            new Dictionary<string, string>
+            {
+                { HttpHeaderNames.RetryAfter, "soon" },
+                { "X-Error-Detail", "kept" }
+            },
+            onHeaderRejected: rejected.Add);
+
+        response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable, "one bad header must not turn a 503 into a 500");
+        response.Headers.Contains(HttpHeaderNames.RetryAfter).Should().BeFalse();
+        response.Headers.GetValues("X-Error-Detail").Should().ContainSingle().Which.Should().Be("kept");
+        rejected.Should().Equal(HttpHeaderNames.RetryAfter);
+
+        using var json = await ReadJsonBodyAsync(response);
+        json.RootElement.GetProperty("code").GetString().Should().Be(ERROR_CODE);
+    }
+
+    [Fact]
+    public async Task CreateResponseAsync_WithInvalidHeaderBeforeValidOnes_WritesEveryValidHeader()
+    {
+        var (request, factory) = CreateRequest();
+        var rejected = new List<string>();
+
+        var response = await ApiErrorResponseWriter.CreateResponseAsync(
+            request,
+            HttpStatusCode.TooManyRequests,
+            CreateError(),
+            factory,
+            new Dictionary<string, string>
+            {
+                { "X-Error-Detail", "bad\r\nSet-Cookie: injected" },
+                { HttpHeaderNames.RetryAfter, RETRY_AFTER_SECONDS },
+                { "X-Second", "2" }
+            },
+            onHeaderRejected: rejected.Add);
+
+        response.Headers.Select(h => h.Key).Should().BeEquivalentTo(
+            HttpHeaderNames.ContentType, HttpHeaderNames.RetryAfter, "X-Second");
+        rejected.Should().Equal("X-Error-Detail");
+    }
+
+    [Fact]
+    public async Task CreateResponseAsync_WithTwoInvalidHeaders_ReportsBoth()
+    {
+        var (request, factory) = CreateRequest();
+        var rejected = new List<string>();
+
+        var response = await ApiErrorResponseWriter.CreateResponseAsync(
+            request,
+            HttpStatusCode.TooManyRequests,
+            CreateError(),
+            factory,
+            new Dictionary<string, string>
+            {
+                { "X-First", "bad\nvalue" },
+                { HttpHeaderNames.RetryAfter, RETRY_AFTER_SECONDS },
+                { "X-Second", "bad\u0000value" }
+            },
+            onHeaderRejected: rejected.Add);
+
+        response.Headers.Select(h => h.Key).Should().BeEquivalentTo(HttpHeaderNames.ContentType, HttpHeaderNames.RetryAfter);
+        rejected.Should().Equal("X-First", "X-Second");
     }
 
     [Fact]
