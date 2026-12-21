@@ -84,6 +84,7 @@ jobs:
           # Written inside the solution's directory so relative project paths resolve correctly.
           base_sln="$sln_dir/.base-$$.sln"
           diff_nul=$(mktemp)
+          physical_pwd=$(pwd -P)
           trap 'rm -f "$diff_nul" "$base_sln"' EXIT
           use_smoke=false
           if [ -n "$workflow" ] && [ -z "$pr_cs" ]; then
@@ -98,7 +99,7 @@ jobs:
             }
             while IFS= read -r -d '' f; do
               case "$f" in
-                *$'\n'*) echo "::error::A changed file name contains a newline; refusing to select inspection targets."; exit 1 ;;
+                *[[:cntrl:]]*) echo "::error::A changed file name contains a control character; refusing to select inspection targets."; exit 1 ;;
               esac
               [[ "${f,,}" == *.cs && "$f" != .github/* ]] || continue
               files+="$f"$'\n'
@@ -112,7 +113,7 @@ jobs:
                 echo "::error::git diff failed for $base..$head (C# check)."
                 exit 1
               fi
-              if [ -n "$workflow" ] && [ "$quiet_rc" -eq 1 ]; then
+              if [ "$quiet_rc" -eq 1 ]; then
                 echo "::error::Cannot confirm an empty C# diff; no inspection targets were selected."
                 exit 1
               fi
@@ -149,7 +150,7 @@ jobs:
                 proj_path=${line//\\//}
                 proj_dir=.
                 if [[ "$proj_path" == */* ]]; then proj_dir=${proj_path%/*}; fi
-                dir=$(realpath -m -s --relative-to="$PWD" "$sln_dir/$proj_dir") || {
+                dir=$(realpath -m -s --relative-to="$physical_pwd" "$sln_dir/$proj_dir") || {
                   echo "::error::Could not resolve the project directory for '$line'."
                   exit 1
                 }
