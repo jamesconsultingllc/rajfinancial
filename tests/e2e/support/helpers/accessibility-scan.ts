@@ -175,9 +175,11 @@ interface FrameWatch {
  *   navigates or is added or removed, or closes before the scan's results are
  *   collected, the waits and scan together take longer than 45 s, the scanner
  *   fails, or its results are malformed. No page content or raw error is
- *   included. Once the 45 s limit passes no later phase starts; a scan
- *   already inside axe-core cannot be cancelled and ends when the page or
- *   its context closes.
+ *   included. Once the 45 s limit is reached (even before its timer has run)
+ *   no later phase starts and a result returned or checked from then on
+ *   fails; a scan already inside @axe-core/playwright cannot be cancelled
+ *   and can keep making browser calls (including on the blank page it opens
+ *   to merge results) until it finishes or the browser context closes.
  */
 export async function runAccessibilityScan(page: Page): Promise<AccessibilityScanSummary> {
   if (typeof page?.isClosed !== "function" || page.isClosed()) {
@@ -185,21 +187,31 @@ export async function runAccessibilityScan(page: Page): Promise<AccessibilitySca
   }
 
   const watch = watchFrames(page);
+  const startedAt = performance.now();
   let timer: NodeJS.Timeout | undefined;
-  let expired = false;
-  // One deadline for the waits and the scan together.
+  let timerFired = false;
+  // One limit for the waits and the scan together. The timer fails a wait
+  // that stalls; the monotonic clock catches a limit that has been reached
+  // before the overdue timer has run (a phase's reply can be handled first).
+  const expired = () => timerFired || performance.now() - startedAt >= SCAN_TIMEOUT_MS;
   const deadline = new Promise<never>((_, reject) => {
     timer = setTimeout(() => {
-      expired = true;
+      timerFired = true;
       reject(new Error(SCAN_TIMEOUT_MESSAGE));
     }, SCAN_TIMEOUT_MS);
   });
-  const scan = settleAndAnalyze(page, watch, () => expired);
+  const scan = settleAndAnalyze(page, watch, expired);
   // Promise.race subscribes to the scan, so if the deadline wins, the
   // abandoned scan cannot surface later as an unhandled rejection (e.g. once
   // an After hook closes the page).
   try {
-    return summarizeAxeResults(await Promise.race([scan, deadline]));
+    const results = await Promise.race([scan, deadline]);
+    // A result that arrives at or after the limit fails, even if it won the
+    // race, and so does one whose checks below end there.
+    stopIfExpired(expired);
+    const summary = summarizeAxeResults(results);
+    stopIfExpired(expired);
+    return summary;
   } finally {
     clearTimeout(timer);
     watch.stop();
@@ -232,9 +244,9 @@ function watchFrames(page: Page): FrameWatch {
 
 /**
  * Runs the frame wait, the settle check and the scan in turn. `expired`
- * reports whether the 45 s limit has passed: the step has then already
- * failed, so a phase that ends late must not start the next one (e.g. a scan
- * running during an After hook).
+ * reports whether the 45 s limit has been reached (by the clock, even before
+ * the timer has run): the step then fails, so a phase that ends late must not
+ * start the next one (e.g. a scan running during an After hook).
  */
 async function settleAndAnalyze(page: Page, watch: FrameWatch, expired: () => boolean): Promise<unknown> {
   await waitForFrameDocuments(page, watch);
@@ -250,7 +262,7 @@ async function settleAndAnalyze(page: Page, watch: FrameWatch, expired: () => bo
       `${NOT_SETTLED_MESSAGE} (${settle.pending} finite animation(s) still running or paused, ${settle.loadingStyleSheets} style sheet(s) still loading).`
     );
   }
-  await assertFramesScannable(page, watch);
+  await assertFramesScannable(page, watch, expired);
   stopIfExpired(expired);
   stopIfFramesChanged(watch);
 
@@ -268,11 +280,12 @@ async function settleAndAnalyze(page: Page, watch: FrameWatch, expired: () => bo
   // a navigation or frame change in between would otherwise produce a clean
   // result for another page state.
   await assertFramesUnchanged(page, watch);
+  stopIfExpired(expired);
   assertFramesLoaded(page);
   return results;
 }
 
-/** Stops the remaining phases once the 45 s limit has failed the step. */
+/** Fails the step, and so stops the remaining phases, once the 45 s limit is reached. */
 function stopIfExpired(expired: () => boolean): void {
   if (expired()) {
     throw new Error(SCAN_TIMEOUT_MESSAGE);
@@ -386,7 +399,7 @@ function assertFramesLoaded(page: Page): void {
  * so on any other engine a page with a frame fails. A frame added later
  * fails the scan as a change.
  */
-async function assertFramesScannable(page: Page, watch: FrameWatch): Promise<void> {
+async function assertFramesScannable(page: Page, watch: FrameWatch, expired: () => boolean): Promise<void> {
   const childFrames = page.frames().filter((frame) => frame.parentFrame() !== null);
   if (childFrames.length === 0) {
     return;
@@ -396,8 +409,9 @@ async function assertFramesScannable(page: Page, watch: FrameWatch): Promise<voi
   }
   let owners: unknown[];
   try {
-    owners = await Promise.all(childFrames.map(frameOwnerName));
+    owners = await Promise.all(childFrames.map((frame) => frameOwnerName(frame, expired)));
   } catch {
+    stopIfExpired(expired);
     throw new Error(watch.changed() ? NAVIGATED_MESSAGE : UNSCANNED_FRAME_MESSAGE);
   }
   if (!owners.every((owner) => typeof owner === "string" && SCANNED_FRAME_OWNERS.has(owner))) {
@@ -409,11 +423,13 @@ async function assertFramesScannable(page: Page, watch: FrameWatch): Promise<voi
  * The tag name of the element that shows the frame, read in its parent
  * document, or undefined when that element is inside a closed shadow root at
  * any depth: axe finds frames by searching documents and open shadow roots,
- * so it would never reach that frame.
+ * so it would never reach that frame. If the 45 s limit is reached while the
+ * element is being looked up, it is not read (it is still released).
  */
-async function frameOwnerName(frame: Frame): Promise<unknown> {
+async function frameOwnerName(frame: Frame, expired: () => boolean): Promise<unknown> {
   const owner = await frame.frameElement();
   try {
+    stopIfExpired(expired);
     return await owner.evaluate((element) => {
       if (!(element instanceof Element)) {
         return undefined;

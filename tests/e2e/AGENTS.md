@@ -409,9 +409,10 @@ as PDFs; see [Limits to know](#limits-to-know)).
     start an animation or load a style sheet. The checks therefore repeat in every document
     until one round finds nothing to wait for, within the same 10 s. A frame added, removed
     or navigated during the settle wait fails the step.
-  - **45 s limit:** once that limit passes, the step fails and no later phase starts. A scan
-    already running inside axe-core cannot be cancelled and ends when the page or its
-    context closes.
+  - **45 s limit:** once that limit is reached, the step fails and no later phase starts. A
+    scan already running inside `@axe-core/playwright` cannot be cancelled: it can keep
+    making browser calls, including on its temporary page (see **Temporary page**), until
+    it finishes or the browser context closes.
   - **Infinite and script-driven animations:** the settle wait ignores infinite animations
     (spinners), including paused ones, and script-driven (JS timer) animations. It never
     finishes, cancels or restyles them. An infinite animation that changes opacity or colour
@@ -572,8 +573,11 @@ reproduce the launch outside the verifier and keep that output local. The verifi
   - settle checks repeating until none reports a wait, and one that still claims a wait
     with no time left failing;
   - the frame wait's settings and share of the 45 s limit;
-  - once that limit has failed the step, a settle check or scan that returns late starting
-    nothing more on the page;
+  - a settle check or scan that returns once the 45 s limit has already failed the step,
+    with nothing more started on the page;
+  - a phase, or the helper's check of the scan's results, that ends at or after that limit
+    but before its timer has fired: the step fails all the same, with no later phase
+    started and no result accepted;
 - shows, against a test-owned loopback server only, that the isolated browser refuses
   `127.0.0.1` and `localhost` navigations that routing demonstrably continued (the host
   resolver refuses them), while the same launch with only 127.0.0.1 exempted from the

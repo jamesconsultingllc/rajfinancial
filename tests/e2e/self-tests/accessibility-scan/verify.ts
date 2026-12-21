@@ -11,8 +11,9 @@
 //      "settled", settle checks repeated until none reports a wait (one
 //      claiming a wait with no time left fails), the frame wait's settings
 //      and share of the 45 s
-//      limit, and that a settle check or scan returning after that limit
-//      starts nothing more on the page);
+//      limit, that a settle check or scan returning after that limit
+//      starts nothing more on the page, and that a phase or the results check
+//      ending at or after that limit fails even before its timer has run);
 //   2. shows, against a test-owned loopback server only, that the isolated
 //      launch refuses 127.0.0.1 and localhost navigations that routing
 //      demonstrably continued (host resolver failure), while the same launch
@@ -1230,6 +1231,182 @@ test("a scan that returns after the 45 s limit makes no further page calls", asy
   releaseAnalysis({ results: axeResults() });
   for (let i = 0; i < 5; i += 1) await flush();
   assert.equal(calls, ANALYSIS_CALL, "no page call after the late result");
+});
+
+test("a phase or result that ends at or after the 45 s limit, before its timer has run, fails", async (t) => {
+  // The page's reply can be handled before the overdue timer runs; the
+  // clock check must still stop the next phase and refuse the late result.
+  // Timers are mocked and never advanced, so only the clock shows the limit.
+  // It starts well above zero, so only the time since the scan started
+  // counts, and it moves only when a reply arrives: the calls of one batch
+  // are all issued in the same turn, before any reply.
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const CLOCK_START_MS = 1_000_000;
+  let now = CLOCK_START_MS;
+  let startedLate = 0;
+  t.mock.method(performance, "now", () => now);
+  const flush = () => new Promise((resolve) => setImmediate(resolve));
+  // Every stand-in browser call counts itself if it starts at or after the
+  // limit, then replies after `takesMs`.
+  const browserCall = async <T>(reply: T, takesMs = 0): Promise<T> => {
+    if (now - CLOCK_START_MS >= SCAN_TIMEOUT_MS) startedLate += 1;
+    await Promise.resolve();
+    now += takesMs;
+    return reply;
+  };
+
+  // On a stand-in page without frames: the settle check, then the three
+  // @axe-core/playwright calls (the last runs the analysis), then the round
+  // trip that confirms no frame changed, then the check that every frame has
+  // a document, then the helper's check of the results.
+  const SETTLE_CALL = 1;
+  const ANALYSIS_CALL = 4;
+  const ROUND_TRIP_CALL = 5;
+  const FRAMES_CHECK = "frames check";
+  const RESULTS_CHECK = "results check";
+  const cases = [
+    { lateAt: SETTLE_CALL, settle: SETTLED, takesMs: SCAN_TIMEOUT_MS, outcome: SCAN_TIMEOUT, calls: SETTLE_CALL, what: "no scan after a late settle check" },
+    {
+      lateAt: SETTLE_CALL,
+      settle: { ...SETTLED, waited: true },
+      takesMs: SCAN_TIMEOUT_MS,
+      outcome: SCAN_TIMEOUT,
+      calls: SETTLE_CALL,
+      what: "no further settle check after a late one that waited",
+    },
+    { lateAt: ANALYSIS_CALL, settle: SETTLED, takesMs: SCAN_TIMEOUT_MS, outcome: SCAN_TIMEOUT, calls: ANALYSIS_CALL, what: "no frame check after a late analysis" },
+    { lateAt: ROUND_TRIP_CALL, settle: SETTLED, takesMs: SCAN_TIMEOUT_MS, outcome: SCAN_TIMEOUT, calls: ROUND_TRIP_CALL, what: "a result completed at the limit fails" },
+    {
+      lateAt: ROUND_TRIP_CALL,
+      settle: SETTLED,
+      takesMs: SCAN_TIMEOUT_MS,
+      malformed: true,
+      outcome: SCAN_TIMEOUT,
+      calls: ROUND_TRIP_CALL,
+      what: "a late result fails as late, whatever its shape",
+    },
+    {
+      lateAt: ROUND_TRIP_CALL,
+      settle: SETTLED,
+      takesMs: SCAN_TIMEOUT_MS,
+      unloadedFrameAppears: true,
+      outcome: SCAN_TIMEOUT,
+      calls: ROUND_TRIP_CALL,
+      what: "a late round trip fails as late, before the frames are checked for a document",
+    },
+    {
+      lateAt: FRAMES_CHECK,
+      settle: SETTLED,
+      takesMs: SCAN_TIMEOUT_MS,
+      malformed: true,
+      outcome: SCAN_TIMEOUT,
+      calls: ROUND_TRIP_CALL,
+      what: "a result whose last frame check ends at the limit fails as late, whatever its shape",
+    },
+    { lateAt: RESULTS_CHECK, settle: SETTLED, takesMs: SCAN_TIMEOUT_MS, outcome: SCAN_TIMEOUT, calls: ROUND_TRIP_CALL, what: "a result whose check ends at the limit fails" },
+    { lateAt: ROUND_TRIP_CALL, settle: SETTLED, takesMs: SCAN_TIMEOUT_MS - 1, outcome: "passed", calls: ROUND_TRIP_CALL, what: "a result completed just before the limit passes" },
+  ];
+  for (const { lateAt, settle, takesMs, malformed, unloadedFrameAppears, outcome, calls: expectedCalls, what } of cases) {
+    now = CLOCK_START_MS;
+    startedLate = 0;
+    let calls = 0;
+    const results: Record<string, unknown> = malformed ? {} : axeResults();
+    if (lateAt === RESULTS_CHECK) {
+      // The helper reads this group while it checks the results.
+      const inapplicable = results.inapplicable;
+      Object.defineProperty(results, "inapplicable", {
+        enumerable: true,
+        get: () => {
+          now += takesMs;
+          return inapplicable;
+        },
+      });
+    }
+    const frames: unknown[] = [];
+    let roundTripReplied = false;
+    const scanned = fakePage(() => {
+      calls += 1;
+      const takes = calls === lateAt ? takesMs : 0;
+      if (calls === SETTLE_CALL) return browserCall(settle, takes);
+      if (calls === ANALYSIS_CALL) return browserCall({ results }, takes);
+      if (calls !== ROUND_TRIP_CALL) return browserCall(false, takes);
+      return browserCall(true, takes).then((reply) => {
+        roundTripReplied = true;
+        // A frame without a document, there only for the last frame check.
+        if (unloadedFrameAppears) frames.push({ url: () => "", parentFrame: () => ({}) });
+        return reply;
+      });
+    }, frames);
+    // After the round trip, the page's frames are read only by the check that
+    // every frame has a document.
+    Object.assign(scanned.page, {
+      frames: () => {
+        if (lateAt === FRAMES_CHECK && roundTripReplied) now += takesMs;
+        return frames;
+      },
+    });
+    const result = await runAccessibilityScan(scanned.page).then(
+      (summary) => (hasBlockingFindings(summary) ? "blocked" : "passed"),
+      (error: Error) => error.message
+    );
+    assert.equal(result, outcome, what);
+    assert.equal(calls, expectedCalls, `no page call after the late one (${what})`);
+    assert.equal(startedLate, 0, `no browser call started at or after the limit (${what})`);
+    assert.deepEqual(scanned.listeners(), [], `frame listeners removed (${what})`);
+  }
+
+  // On a stand-in page with one child frame: its document wait, the settle
+  // check (in the page and the frame, each late in turn, so a check missed
+  // after either reply is caught), then the lookup and read of the element
+  // that shows the frame, after which axe would start.
+  const expectedCounts = {
+    "frame wait": { pageCalls: 0, frameCalls: 0, ownerLookups: 0, ownerReads: 0, ownerDisposals: 0 },
+    "page settle check": { pageCalls: 1, frameCalls: 1, ownerLookups: 0, ownerReads: 0, ownerDisposals: 0 },
+    "frame settle check": { pageCalls: 1, frameCalls: 1, ownerLookups: 0, ownerReads: 0, ownerDisposals: 0 },
+    "frame element": { pageCalls: 1, frameCalls: 1, ownerLookups: 1, ownerReads: 0, ownerDisposals: 1 },
+    "owner read": { pageCalls: 1, frameCalls: 1, ownerLookups: 1, ownerReads: 1, ownerDisposals: 1 },
+  } as const;
+  for (const [late, expected] of Object.entries(expectedCounts)) {
+    now = CLOCK_START_MS;
+    startedLate = 0;
+    const counts = { pageCalls: 0, frameCalls: 0, ownerLookups: 0, ownerReads: 0, ownerDisposals: 0 };
+    const takes = (phase: keyof typeof expectedCounts) => (late === phase ? SCAN_TIMEOUT_MS : 0);
+    const owner = {
+      evaluate: () => {
+        counts.ownerReads += 1;
+        return browserCall("iframe", takes("owner read"));
+      },
+      // Releasing the element is clean-up, allowed after the limit.
+      dispose: async () => {
+        counts.ownerDisposals += 1;
+      },
+    };
+    const frame = {
+      url: () => `${FIXTURE_ORIGIN}/late-frame`,
+      parentFrame: () => ({}),
+      waitForLoadState: () => browserCall(undefined, takes("frame wait")),
+      evaluate: () => {
+        counts.frameCalls += 1;
+        return browserCall(SETTLED, takes("frame settle check"));
+      },
+      frameElement: () => {
+        counts.ownerLookups += 1;
+        return browserCall(owner, takes("frame element"));
+      },
+    };
+    const framed = fakePage(() => {
+      counts.pageCalls += 1;
+      return browserCall(SETTLED, takes("page settle check"));
+    }, [frame]);
+    Object.assign(framed.page, {
+      context: () => ({ browser: () => ({ browserType: () => ({ name: () => "chromium" }) }) }),
+    });
+    await assert.rejects(runAccessibilityScan(framed.page), { message: SCAN_TIMEOUT }, late);
+    await flush();
+    assert.deepEqual(counts, expected, `nothing started after the late ${late}; a found element is still released`);
+    assert.equal(startedLate, 0, `no browser call started at or after the limit (${late})`);
+    assert.deepEqual(framed.listeners(), [], `frame listeners removed (${late})`);
+  }
 });
 
 test("findings are ordered by impact, then rule ID, whatever the input order", () => {
