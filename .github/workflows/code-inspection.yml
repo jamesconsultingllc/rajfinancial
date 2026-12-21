@@ -6,8 +6,8 @@ on:
       - main
       - develop
     paths:
-      - 'src/**/*.cs'
-      - 'tests/**/*.cs'
+      - 'src/**/*.[cC][sS]'
+      - 'tests/**/*.[cC][sS]'
       - 'src/RajFinancial.sln'
       - '.editorconfig'
       - '.github/workflows/code-inspection.yml'
