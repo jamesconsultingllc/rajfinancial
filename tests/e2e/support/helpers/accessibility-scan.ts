@@ -652,9 +652,13 @@ async function waitForSettledRendering(timeoutMs: number): Promise<SettleResult>
         (rule.styleSheet === null ? loadsImport(rule, sheet, chain) : hasLoadingImport(rule.styleSheet, chain))
     );
   };
-  // A linked style sheet still loading has no sheet yet (Chromium gives a
-  // failed one an empty sheet). Links it never loads (another type, or an
-  // address that does not parse) never get one, so they are left out.
+  // A linked style sheet still loading has no sheet yet. A failed one gets
+  // an empty sheet, except in Chromium and WebKit after a failed integrity
+  // check, and in Firefox and WebKit when a Content Security Policy blocks
+  // it. Such a link cannot be told apart from one still loading, so it holds
+  // the wait until the check fails as not settled. Links it never loads
+  // (another type, or an address that does not parse) never get one, so
+  // they are left out.
   // Link types match case-insensitively (rel="StyleSheet" loads too). Media
   // is not considered: async-CSS loaders start a sheet as media="print" and
   // switch it to "all" once it has loaded. An address is empty only when it
@@ -786,8 +790,8 @@ async function waitForSettledRendering(timeoutMs: number): Promise<SettleResult>
  *   incomplete results may carry an error (axe lists errored rules nowhere
  *   else); the engine version must be the installed axe-core's; every rule a
  *   default scan runs must be listed in at least one group; and a scan in
- *   which no rule applied (no violation, incomplete or pass) is not a clean
- *   scan.
+ *   which none of those rules applied (no violation, incomplete or pass of
+ *   one) is not a clean scan, whatever other rules the results list.
  */
 export function summarizeAxeResults(results: unknown): AccessibilityScanSummary {
   if (!isRecord(results) || !isRecord(results.testEngine)) {
@@ -798,12 +802,11 @@ export function summarizeAxeResults(results: unknown): AccessibilityScanSummary 
   const passes = toFindings(results.passes, "passes");
   // Inapplicable rules did not apply to the page; the group is only checked for shape.
   const inapplicable = toFindings(results.inapplicable, "inapplicable");
-  const applied = violations.length + incomplete.length + passes.length;
   const appliedRules = new Set([...violations, ...incomplete, ...passes].map((f) => f.listedId));
   const reported = new Set([...appliedRules, ...inapplicable.map((f) => f.listedId)]);
   if (
     results.testEngine.version !== INSTALLED_ENGINE_VERSION ||
-    applied === 0 ||
+    !DEFAULT_RULE_IDS.some((ruleId) => appliedRules.has(ruleId)) ||
     inapplicable.some((f) => appliedRules.has(f.listedId)) ||
     !DEFAULT_RULE_IDS.every((ruleId) => reported.has(ruleId))
   ) {

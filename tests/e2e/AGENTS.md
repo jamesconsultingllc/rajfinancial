@@ -230,7 +230,7 @@ passes.
 | `serious`, `critical` or unknown-impact violations | **Fail** (best-practice rules included) |
 | A frame the scanner could not test (`frame-tested`, e.g. a sandboxed frame, or one too slow to accept the scanner script) | **Fail** (coverage gap, not a pass) |
 | A rule that errored inside axe-core | **Fail**, listed under "Rules the scanner could not run" (coverage gap, never a review item) |
-| Scanner error, closed page, page that could not be checked for running animations or loading style sheets (including settle checks that have not replied 12 s after the first started, e.g. in a frame that blocks scripts); a page or frame that could not be checked again once the scan returned (the step's round trip to the page and its frames after the scan failed, and no change had been reported when it failed; e.g. its renderer crashed); results missing a result group, the checked nodes or at least one check result on each of them, listing a rule twice in one group, missing from every group a rule the installed axe-core runs by default, listing as inapplicable a rule with checked nodes or one that also applied, reported by a different axe-core version than the installed one, or in which no rule applied | **Fail** with a fixed message |
+| Scanner error, closed page, page that could not be checked for running animations or loading style sheets (including settle checks that have not replied 12 s after the first started, e.g. in a frame that blocks scripts); a page or frame that could not be checked again once the scan returned (the step's round trip to the page and its frames after the scan failed, and no change had been reported when it failed; e.g. its renderer crashed); results missing a result group, the checked nodes or at least one check result on each of them, listing a rule twice in one group, missing from every group a rule the installed axe-core runs by default, listing as inapplicable a rule with checked nodes or one that also applied, reported by a different axe-core version than the installed one, or in which none of the rules the installed axe-core runs by default applied to the page, even if other rules did | **Fail** with a fixed message |
 | The page closes; the page or a frame in it navigates (to another document, or to another route, history entry or fragment in the same document); or a frame is added or removed, between the start of the frame wait and the end of the scan | **Fail** with a fixed message (the results could describe another page state; a navigation to another document reported only after the scanner failed shows as a scanner error, and one reported only after the step's round trip to the page and its frames after the scan failed shows as a page or frame that could not be checked again) |
 | A frame that has not received its first document when the scan ends (e.g. a slow embed, or a `loading="lazy"` frame still far from the viewport), that does not finish parsing its document within 10 s, or that shows Chromium's own error page instead of its document (e.g. a blocked or unreachable embed; Chromium only, see **Engines**) | **Fail** with a fixed message (axe would only have scanned its placeholder, part of its document or the error page) |
 | Any frame in the page when the step runs on Firefox or WebKit (see **Engines**) | **Fail** with a fixed message (the step can confirm that each frame loaded its document only on Chromium) |
@@ -341,7 +341,11 @@ as PDFs; see [Limits to know](#limits-to-know)).
       the wait** under **Waits**);
     - a style sheet link whose load event never reaches the check, because a page script
       stops that event or adds an `@import` to the link's style sheet after the link has
-      loaded (see **Media** under **Waits**).
+      loaded (see **Media** under **Waits**);
+    - a style sheet link that the browser left without a style sheet because its
+      `integrity` attribute (a Subresource Integrity hash) does not match the style sheet,
+      or because the page's Content Security Policy (CSP) blocks it (see **Failed style
+      sheets** under **Waits**).
   - For a third-party frame, scan the state with the embed in its end state, or track it in
     a work item.
   - Never raise timeouts, retry, or remove the embed or the step just for the test.
@@ -443,9 +447,35 @@ as PDFs; see [Limits to know](#limits-to-know)).
       loads an `@import` whose absolute address (ignoring any fragment) is the address first
       requested for the style sheet that contains it, or for any style sheet that imports
       that one, directly or through other imports;
-    - a style sheet that fails to load (for example a host the test environment does not
-      serve; verified on Chromium). The scan then checks the page without it, so its
-      contrast results describe colours users never see, and the step cannot tell.
+    - a linked or `@import`ed style sheet whose request fails (for example a host the test
+      environment does not serve, or an error status such as 404). Chromium gives the link
+      or `@import` an empty style sheet (verified by the self-test; Firefox and WebKit do
+      the same for a link, in a one-off manual check), so the failed style sheet does not
+      hold the wait. A failed link does not hold it even if its request fails while the
+      step is already waiting for it (verified on Chromium; not checked for `@import`). The
+      scan then checks the page without that style sheet's rules, so its contrast results
+      describe colours users never see, and the step cannot tell that the style sheet
+      failed. For style sheets that the browser rejects after a failed integrity check or a
+      CSP block, see **Failed style sheets** below. What to do:
+      - In the test environment, serve every style sheet the page uses with its real
+        content (for example the CSS from a local build of the app), either from the test
+        server or through Playwright routing. Never load a style sheet from a production or
+        third-party host.
+      - Treat a contrast result from a page with a failed, empty or stand-in style sheet as
+        saying nothing about the real page, whether it passes or fails: only the real styles
+        make it meaningful.
+  - **Failed style sheets:** a style sheet that the browser rejects after a failed integrity
+    check or a CSP block leaves its link with no style sheet or an empty one, depending on
+    the engine. In every case, fix the link's `integrity` attribute or the policy; never
+    remove the step just for the test:
+    - No style sheet: Chromium (verified by the self-test) and WebKit (a one-off manual
+      check) after a failed integrity check, and Firefox and WebKit when a CSP blocks the
+      style sheet (a one-off manual check). The step cannot tell such a link from one still
+      loading, so the link holds the wait and the step fails as "did not settle".
+    - An empty style sheet: Firefox after a failed integrity check, and Chromium when a CSP
+      blocks the style sheet (both one-off manual checks). As for a failed request, the step
+      does not fail, and the scan checks the page without those styles, so its contrast
+      results describe colours users never see.
   - **Circular imports that do hold the wait:** the browser never applies these, but the
     step cannot tell that they are circular, so it fails as "did not settle". Remove them;
     never remove the step just for the test:
@@ -652,6 +682,8 @@ reproduce the launch outside the verifier and keep that output local. The verifi
     - results without the nodes axe always reports, or without a check result on each of
       them;
     - results without a rule a default scan runs;
+    - results in which none of the rules a default scan runs applied to the page, even if
+      other rules did;
     - a rule listed twice in one group (axe lists a rule at most once in each group, and
       may list it in several groups);
     - a rule listed as inapplicable that has nodes or also applied;
@@ -773,15 +805,17 @@ reproduce the launch outside the verifier and keep that output local. The verifi
     never loaded do not hold it. Examples are an aborted request, an unparsable address,
     an address that is empty or ASCII whitespace alone, an unsupported type, and an
     `@import` left without a style sheet because its `supports()` condition does not hold
-    or its address does not parse, as Firefox and WebKit leave them. Nor do circular
-    `@import`s by absolute address, which Chromium never loads: a style sheet that imports
-    itself (ignoring any fragment), and one that imports the style sheet that imports it;
-    the scan then reports the page's styles as applied. Nor do links whose address differs
-    from their style sheet's only by a fragment.
+    or its address does not parse, as Firefox and WebKit leave them. Nor does a style sheet
+    whose request is aborted, or answered with a 404 error page, while the check waits for
+    it. Nor do circular `@import`s by absolute address, which Chromium never loads: a style
+    sheet that imports itself (ignoring any fragment), and one that imports the style sheet
+    that imports it; the scan then reports the page's styles as applied. Nor do links whose
+    address differs from their style sheet's only by a fragment.
     A circular `@import` by relative address fails it as not settled. So does a link whose
-    path-relative address a client-side route change re-resolved. Links and `@import`s for
-    media the page does not match (print, or a width the viewport does not have) that never
-    finish loading fail it the same way;
+    path-relative address a client-side route change re-resolved, and so does a link that a
+    failed integrity check left without a style sheet. Links and `@import`s for media the
+    page does not match (print, or a width the viewport does not have) that never finish
+    loading fail it the same way;
   - **a settle check that resumes late:** the test holds the style sheet and the page's
     timers, and controls the page's clock. As the style sheet loads, the clock moves to
     the check's deadline (or 1 ms before it) and the timers are released, so only that load

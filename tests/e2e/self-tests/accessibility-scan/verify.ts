@@ -8,7 +8,9 @@
 //      results that fail the shape checks, including a rule repeated in one
 //      result group and a genuine result with a whole rule removed, moved to
 //      inapplicable, also listed as inapplicable or repeated in its own group,
-//      or a node's checks removed, and rule IDs compared as listed, so two
+//      or a node's checks removed, a result in which no rule a default scan
+//      runs applied (even if a rule axe does not run by default, or an
+//      unrecognized one, did), and rule IDs compared as listed, so two
 //      different unrecognized rules are not taken for one,
 //      sanitized errors, settle check results other than an explicit
 //      "settled" with both counts exactly 0, settle checks repeated until
@@ -107,8 +109,11 @@
 //      still loading for media the page does not match hold it until it fails
 //      as not settled (media is not considered), as do links whose relative
 //      address a client-side route change re-resolved (they cannot be told
-//      apart from replaced ones) and circular @imports by relative address,
-//      and style sheets that failed
+//      apart from replaced ones), circular @imports by relative address
+//      and a link that a failed integrity check left without a style sheet
+//      (the page cannot tell it apart from one still loading), and style
+//      sheets that failed (one whose request fails while the check waits for
+//      it included)
 //      or are never loaded (including links whose address is empty once its
 //      ASCII whitespace is stripped, and @imports left without a style sheet,
 //      circular ones by absolute address among them),
@@ -271,15 +276,18 @@ const ENGINE_VERSION: string = JSON.parse(
   )
 ).version;
 
-/** Rules the installed axe-core runs by default (those enabled in its catalog). */
-const DEFAULT_RULE_IDS: readonly string[] = (
+/** The installed axe-core's rule catalog. */
+const AXE_RULES: readonly { ruleId: string; enabled: boolean }[] = (
   require(
     require.resolve("axe-core", { paths: [path.dirname(require.resolve("@axe-core/playwright"))] })
   ) as { getRules(): { ruleId: string; enabled: boolean }[] }
-)
-  .getRules()
-  .filter((rule) => rule.enabled)
-  .map((rule) => rule.ruleId);
+).getRules();
+
+/** Rules the installed axe-core runs by default (those enabled in its catalog). */
+const DEFAULT_RULE_IDS: readonly string[] = AXE_RULES.filter((rule) => rule.enabled).map((rule) => rule.ruleId);
+
+/** A rule the installed axe-core defines but does not run by default ("" if it has none). */
+const NON_DEFAULT_RULE_ID: string = AXE_RULES.find((rule) => !rule.enabled)?.ruleId ?? "";
 
 const HEADER_PREFIX = "Automated accessibility scan (axe-core ";
 const HEADER_SUFFIX = ", default rules)";
@@ -743,13 +751,14 @@ test("classifies impacts, keeps only rule IDs, impacts and counts", () => {
 });
 
 test("a critical, serious or unknown-impact violation blocks on its own", () => {
+  // No pass either: the violated rule is the only rule that applied.
   const alone = [
     { violation: { id: "image-alt", impact: "critical" }, line: "image-alt [critical] x1" },
     { violation: { id: "color-contrast", impact: "serious" }, line: "color-contrast [serious] x1" },
     { violation: { id: "list", impact: null }, line: "list [unknown] x1" },
   ];
   for (const { violation, line } of alone) {
-    const summary = summarizeAxeResults(axeResults({ violations: [{ ...violation, nodes: [node()] }] }));
+    const summary = summarizeAxeResults(axeResults({ violations: [{ ...violation, nodes: [node()] }], passes: [] }));
     assert.equal(hasBlockingFindings(summary), true, `${line} alone blocks`);
     assert.equal(formatAccessibilityScanReport(summary), report({ blocking: [line] }), `${line} alone`);
   }
@@ -765,6 +774,14 @@ test("moderate, minor and incomplete results alone do not block", () => {
     formatAccessibilityScanReport(summary),
     report({ nonBlocking: ["region [moderate] x1"], review: ["color-contrast [serious] x1"] })
   );
+  // An incomplete result is enough for its rule to count as applied, with no
+  // pass or violation at all.
+  const reviewOnly = summarizeAxeResults(axeResults({
+    incomplete: [{ id: "color-contrast", impact: "serious", nodes: [node()] }],
+    passes: [],
+  }));
+  assert.equal(hasBlockingFindings(reviewOnly), false);
+  assert.equal(formatAccessibilityScanReport(reviewOnly), report({ review: ["color-contrast [serious] x1"] }));
 });
 
 test("an untested frame alone blocks", () => {
@@ -894,9 +911,16 @@ test("results that fail the shape checks fail closed", () => {
         { id: "audio-caption", impact: null, error: { message: "CANARY-ERROR-9d2e" }, nodes: [] },
       ],
     }),
-    // A scan in which no rule applied is not a clean scan.
+    // A scan in which no rule a default scan runs applied is not a clean scan,
+    // also when another rule did: one outside the installed catalog, or one
+    // the installed axe-core defines but does not run by default.
     axeResults({ passes: [], inapplicable: [] }),
     axeResults({ passes: [] }),
+    axeResults({ passes: [{ id: CANARY_ID, impact: null, nodes: [node()] }], inapplicable: allRulesInapplicable() }),
+    axeResults({
+      passes: [{ id: NON_DEFAULT_RULE_ID, impact: null, nodes: [node()] }],
+      inapplicable: allRulesInapplicable(),
+    }),
     // axe lists every rule it runs by default in at least one group; a result
     // without one of them is incomplete.
     axeResults({ inapplicable: allRulesInapplicable([DEFAULT_PASSING_RULE, "color-contrast"]) }),
@@ -949,6 +973,10 @@ test("results that fail the shape checks fail closed", () => {
   ];
   assert.ok(DEFAULT_RULE_IDS.includes("color-contrast"), "color-contrast runs by default");
   assert.ok(DEFAULT_RULE_IDS.includes("frame-tested"), "frame-tested runs by default");
+  assert.ok(
+    NON_DEFAULT_RULE_ID !== "" && !DEFAULT_RULE_IDS.includes(NON_DEFAULT_RULE_ID),
+    "the installed axe-core defines a rule it does not run by default"
+  );
   for (const value of malformed) {
     assert.throws(() => summarizeAxeResults(value), { message: MALFORMED });
   }
@@ -2373,6 +2401,12 @@ const NO_BREAK_SPACE_CSS_URL = `${FIXTURE_ORIGIN}/%C2%A0`;
 const LATE_SETTLE_URL = `${FIXTURE_ORIGIN}/late-settle`;
 /** A page whose script removes its link to the held style sheet while it loads. */
 const REMOVED_LINK_URL = `${FIXTURE_ORIGIN}/removed-link`;
+/** A page whose link to the held style sheet the test makes fail while it loads. */
+const FAILED_LINK_URL = `${FIXTURE_ORIGIN}/failed-link`;
+/** A page whose link to the style sheet has an integrity value that does not match it. */
+const INTEGRITY_LINK_URL = `${FIXTURE_ORIGIN}/integrity-link`;
+/** A well-formed SHA-256 integrity value that matches no style sheet the tests serve. */
+const MISMATCHED_INTEGRITY = `sha256-${"A".repeat(43)}=`;
 /**
  * A page whose link's load event a script stops at the document (see
  * HOLD_LINK_LOAD_SCRIPT), or whose link's style sheet a script gives an
@@ -4655,11 +4689,12 @@ test("settle checks run again after a wait: a style sheet a frame starts loading
 });
 
 test("style sheets that failed or are never loaded do not hold the scan", async () => {
-  // Each of these ends with no style sheet, or never starts loading one: an
-  // aborted or wrongly typed response, an address that does not parse, a type
-  // the browser does not load, a disabled link, links whose address is empty
-  // once its ASCII whitespace (spaces, tabs, line feeds, form feeds and
-  // carriage returns) is stripped, an SVG link element and an aborted @import.
+  // None of these holds the wait. An aborted or wrongly typed response, and
+  // an aborted @import, end with an empty style sheet. An address that does
+  // not parse, a type the browser does not load, a disabled link, links whose
+  // address is empty once its ASCII whitespace (spaces, tabs, line feeds,
+  // form feeds and carriage returns) is stripped, and an SVG link element end
+  // with no style sheet, or never start loading one.
   // Waiting on any of them would fail the scan as not settled.
   const browser = await launchLocalChromium(ISOLATED_CHROMIUM_ARGS);
   try {
@@ -4690,6 +4725,106 @@ test("style sheets that failed or are never loaded do not hold the scan", async 
       "the page has the SVG link and five links that never get a style sheet"
     );
     assert.equal(hasBlockingFindings(await runAccessibilityScan(page)), false, "scanned without waiting on them");
+  } finally {
+    await browser.close();
+  }
+});
+
+test("a style sheet whose request fails while the settle check waits does not hold the scan, while a link that a failed integrity check left without a style sheet fails it as not settled", async () => {
+  // A failed request still gives a link an empty style sheet in Chromium, so
+  // a link the check saw loading stops counting once its error event has
+  // run: the test holds the style sheet until the check has seen it loading
+  // and still waits, then answers it with status 404, as an HTML page or as
+  // CSS (so the status alone fails it), or aborts it. A failed integrity
+  // check instead leaves the link without a style sheet, which the page
+  // cannot tell apart from one still loading, so it holds the wait until
+  // the check fails as not settled; here the link has failed before the
+  // scan starts.
+  const browser = await launchLocalChromium(ISOLATED_CHROMIUM_ARGS);
+  try {
+    const failingBody =
+      '<p class="faint">Synthetic styled text.</p>' + `<script>${addHeldLink("document.head")}</script>`;
+    const notFound = {
+      "not found": { status: 404, contentType: "text/html", body: "<p>Not found</p>" },
+      "not found as CSS": { status: 404, contentType: "text/css", body: "" },
+    } as const;
+    for (const failure of ["not found", "not found as CSS", "aborted"] as const) {
+      const page = await inMemoryPage(browser, {
+        [FAILED_LINK_URL]: syntheticPage("Failed link", failingBody).replace(
+          "</head>",
+          `${loadingObserver("HTMLLinkElement", "sheet")}</head>`
+        ),
+      });
+      const holdStyleSheet = await routeHeldStyleSheet(page);
+      const held = holdStyleSheet();
+      await page.goto(FAILED_LINK_URL, { waitUntil: "domcontentloaded" });
+      const route = await held;
+      const released = releaseWhileSettleWaits(page, route, {
+        beforeRelease: async () => {
+          await page.evaluate(() => {
+            const counted = window as unknown as { linkErrors: number };
+            counted.linkErrors = 0;
+            document.querySelector("link")?.addEventListener("error", () => {
+              counted.linkErrors += 1;
+            });
+          });
+          await (failure === "aborted" ? route.abort() : route.fulfill(notFound[failure]));
+        },
+        keepHeld: true,
+      });
+      const summary = await runAccessibilityScan(released.page);
+      assert.equal(formatAccessibilityScanReport(summary), report({}), `${failure}: the scan ran with nothing blocking`);
+      assert.equal(released.sawLoading(), true, `${failure}: the settle check saw the style sheet loading`);
+      assert.equal(released.stillWaiting(), true, `${failure}: the settle check was still waiting when the request failed`);
+      assert.deepEqual(
+        await page.evaluate(() => {
+          const link = document.querySelector("link");
+          const sheet = link?.sheet ?? null;
+          return {
+            errors: (window as unknown as { linkErrors: number }).linkErrors,
+            listedSheet: sheet !== null && Array.from(document.styleSheets).includes(sheet),
+          };
+        }),
+        { errors: 1, listedSheet: true },
+        `${failure}: the request failed with one error event and left the link a listed style sheet`
+      );
+      await page.context().close();
+    }
+
+    const integrityLink =
+      'window.integrityErrors = 0; const link = document.createElement("link"); link.rel = "stylesheet";' +
+      ` link.integrity = ${JSON.stringify(MISMATCHED_INTEGRITY)};` +
+      ' link.addEventListener("error", () => { window.integrityErrors += 1; });' +
+      ` link.href = ${JSON.stringify(HELD_CSS_URL)}; document.head.append(link);`;
+    const page = await inMemoryPage(browser, {
+      [INTEGRITY_LINK_URL]: syntheticPage(
+        "Integrity link",
+        '<p class="faint">Synthetic styled text.</p>' + `<script>${integrityLink}</script>`
+      ),
+    });
+    // Answers the style sheet at once, as text/css.
+    await routeHeldStyleSheet(page);
+    await page.goto(INTEGRITY_LINK_URL, { waitUntil: "domcontentloaded" });
+    const failedIntegrity = () =>
+      page.evaluate(() => ({
+        errors: (window as unknown as { integrityErrors: number }).integrityErrors,
+        sheet: document.querySelector("link")?.sheet === null ? "none" : "set",
+      }));
+    await page.waitForFunction(
+      () => (window as unknown as { integrityErrors: number }).integrityErrors > 0,
+      undefined,
+      { timeout: 10_000 }
+    );
+    assert.deepEqual(await failedIntegrity(), { errors: 1, sheet: "none" }, "the integrity check failed and left no style sheet");
+    await assert.rejects(runAccessibilityScan(page), {
+      message: `${NOT_SETTLED_PREFIX} (0 finite animation(s) still running or paused, 1 style sheet(s) still loading).`,
+    });
+    assert.deepEqual(await failedIntegrity(), { errors: 1, sheet: "none" }, "the link still had no style sheet when the scan failed");
+    assert.equal(
+      await page.evaluate(() => getComputedStyle(document.querySelector(".faint") ?? document.body).color),
+      UNSTYLED_TEXT,
+      "the style sheet never applied"
+    );
   } finally {
     await browser.close();
   }
