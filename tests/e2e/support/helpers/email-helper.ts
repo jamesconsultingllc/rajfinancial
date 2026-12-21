@@ -8,8 +8,27 @@
 import { ImapFlow } from "imapflow";
 import { simpleParser } from "mailparser";
 import { config } from "../config";
+import {
+  SafeDiagnosticError,
+  describeErrorCause,
+  toSafeDiagnosticError,
+} from "./safe-diagnostics";
 
 const TEST_EMAIL_DOMAIN = "rajlegacy.org";
+
+/**
+ * How long sign-out may take before the connection is closed instead. A
+ * server that never answers LOGOUT would otherwise hold the step until
+ * Cucumber's own timeout, which hides the failure being reported.
+ */
+const SIGN_OUT_DEADLINE_MS = 10_000;
+
+/**
+ * ImapFlow error codes for a command that failed only because the connection
+ * was already gone. When a recorded 'error' event explains such a failure,
+ * the event is the cause reported; any other failure is reported as itself.
+ */
+const LOST_CONNECTION_CODES: ReadonlySet<string> = new Set(["NoConnection", "EConnectionClosed"]);
 
 /**
  * Generates a unique test email address for rajlegacy.org.
@@ -31,9 +50,21 @@ export function isImapConfigured(): boolean {
   return !!(config.imap.host && config.imap.username && config.imap.password);
 }
 
+/** Where verification email retrieval was when it failed. */
+type MailboxStage = "connection" | "mailbox selection" | "polling" | "sign-out";
+
+interface MailboxProgress {
+  stage: MailboxStage;
+}
+
 /**
  * Retrieves the verification code from the most recent email via IMAP.
  * Polls the inbox every 3 seconds until a matching email arrives.
+ *
+ * Progress output and failures never include the recipient, the mailbox
+ * settings, the message or the code. Mailbox and parsing errors are rethrown
+ * as a {@link SafeDiagnosticError} naming only the stage reached and the
+ * bounded cause.
  *
  * @param recipientEmail - Email address to filter by (To: header)
  * @param timeoutSeconds - Maximum time to wait for the email
@@ -44,12 +75,28 @@ export async function getVerificationCodeFromEmail(
   timeoutSeconds = 120
 ): Promise<string> {
   if (!isImapConfigured()) {
-    throw new Error(
+    throw new SafeDiagnosticError(
       "IMAP settings not configured. " +
         "Set IMAP_HOST, IMAP_PORT, IMAP_USERNAME, IMAP_PASSWORD in .env"
     );
   }
 
+  const progress: MailboxProgress = { stage: "connection" };
+  try {
+    return await pollForVerificationCode(recipientEmail, timeoutSeconds, progress);
+  } catch (error) {
+    throw toSafeDiagnosticError(
+      `Verification email retrieval (${progress.stage})`,
+      error
+    );
+  }
+}
+
+async function pollForVerificationCode(
+  recipientEmail: string,
+  timeoutSeconds: number,
+  progress: MailboxProgress
+): Promise<string> {
   const client = new ImapFlow({
     host: config.imap.host!,
     port: config.imap.port,
@@ -61,15 +108,49 @@ export async function getVerificationCodeFromEmail(
     logger: false,
   });
 
+  // Socket failures arrive as 'error' events outside any awaited call; with no
+  // listener Node would crash the run and print the raw error. Record the
+  // first one and fail through the safe boundary at the next poll, or after
+  // sign-out, so a connection error never ends in a pass. A failure of its own
+  // (a rejected fetch, say) still wins unless it only reports the lost
+  // connection. Errors during best-effort cleanup are only warned about, so
+  // they never replace the failure already being reported.
+  const connection: { error?: unknown; stage?: MailboxStage; cleaningUp?: boolean } = {};
+  client.on("error", (error: unknown) => {
+    if (connection.error === undefined && !connection.cleaningUp) {
+      connection.error = error;
+      connection.stage = progress.stage;
+    }
+    console.warn(`⚠️ IMAP connection error (${describeErrorCause(error)}).`);
+  });
+  const failOnConnectionError = (): void => {
+    if (connection.error !== undefined) {
+      progress.stage = connection.stage ?? progress.stage;
+      throw connection.error;
+    }
+  };
+
   const startTime = Date.now();
 
-  console.log(`📧 Connecting to IMAP: ${config.imap.host}:${config.imap.port}`);
-  await client.connect();
-
+  console.log("📧 Connecting to the configured IMAP mailbox");
   try {
+    await client.connect();
+  } catch (error) {
+    // ImapFlow can reject connect() with the socket still open.
+    client.close();
+    throw error;
+  }
+
+  let codeFound = false;
+  let failure: { error: unknown } | undefined;
+  try {
+    progress.stage = "mailbox selection";
     const lock = await client.getMailboxLock("INBOX");
     try {
+      progress.stage = "polling";
       while ((Date.now() - startTime) / 1000 < timeoutSeconds) {
+        failOnConnectionError();
+
         // Notify server to check for new messages (critical for polling)
         await client.noop();
 
@@ -78,26 +159,81 @@ export async function getVerificationCodeFromEmail(
           recipientEmail
         );
         if (code) {
-          console.log(`✓ Found verification code: ${code}`);
+          codeFound = true;
+          console.log("✓ Found a verification code");
           return code;
         }
 
         const elapsed = Math.round((Date.now() - startTime) / 1000);
         console.log(
-          `⏳ Waiting for email to ${recipientEmail}... (${elapsed}s elapsed)`
+          `⏳ Waiting for the verification email... (${elapsed}s elapsed)`
         );
         await new Promise((r) => setTimeout(r, 3000));
       }
     } finally {
       lock.release();
     }
+  } catch (error) {
+    failure = { error };
+    throw error;
   } finally {
-    await client.logout();
+    if (codeFound && connection.error === undefined) {
+      // The code was found: a sign-out that rejects or runs out of time still
+      // fails the step, under its own stage. A server that refuses LOGOUT,
+      // which ImapFlow resolves as false after closing, does not.
+      progress.stage = "sign-out";
+      try {
+        await logoutWithinDeadline(client);
+      } catch (error) {
+        failOnConnectionError();
+        throw error;
+      }
+    } else {
+      // Failing or out of time: sign out on a best-effort basis, else just
+      // close. On a dropped connection LOGOUT fails too, and must not hide
+      // the failure, or the missing email, being reported.
+      connection.cleaningUp = true;
+      await logoutWithinDeadline(client).catch(() => client.close());
+    }
+    if (failure === undefined || reportsLostConnection(failure.error)) {
+      failOnConnectionError();
+    }
   }
 
-  throw new Error(
-    `Email not received within ${timeoutSeconds} seconds for ${recipientEmail}`
+  throw new SafeDiagnosticError(
+    `Verification email not received within ${timeoutSeconds} seconds.`
   );
+}
+
+/**
+ * Signs out, or closes the connection and rejects with a TimeoutError when the
+ * server has not answered within {@link SIGN_OUT_DEADLINE_MS}. A LOGOUT that
+ * fails after the deadline is already handled by the race, so it is never an
+ * unhandled rejection.
+ */
+async function logoutWithinDeadline(client: ImapFlow): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      // Reject first, so the race settles on the timeout rather than on the
+      // LOGOUT failure that closing the connection causes.
+      const timeout = new Error("Sign-out did not finish in time");
+      timeout.name = "TimeoutError";
+      reject(timeout);
+      client.close();
+    }, SIGN_OUT_DEADLINE_MS);
+  });
+  try {
+    await Promise.race([client.logout(), deadline]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Whether a failure only reports that the connection was already gone. */
+function reportsLostConnection(error: unknown): boolean {
+  const code = typeof error === "object" && error !== null ? (error as { code?: unknown }).code : undefined;
+  return typeof code === "string" && LOST_CONNECTION_CODES.has(code);
 }
 
 async function tryFindVerificationCode(
@@ -139,7 +275,7 @@ async function tryFindVerificationCode(
 
     if (!isForRecipient) continue;
 
-    console.log(`📧 Found email: ${parsed.subject} (${parsed.date})`);
+    console.log("📧 Found a message for the test recipient");
 
     const body = parsed.text || parsed.html || "";
     const code = extractVerificationCode(body);
