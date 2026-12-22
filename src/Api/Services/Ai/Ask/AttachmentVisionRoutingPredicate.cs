@@ -34,6 +34,9 @@ internal sealed class AttachmentVisionRoutingPredicate
 #pragma warning restore S2325
     {
         ArgumentNullException.ThrowIfNull(attachments);
-        return attachments.Count > 0 ? AiCapabilityProfile.Vision : AiCapabilityProfile.Chat;
+        return ProfileForCount(attachments.Count);
     }
+
+    internal static AiCapabilityProfile ProfileForCount(int attachmentCount) =>
+        attachmentCount > 0 ? AiCapabilityProfile.Vision : AiCapabilityProfile.Chat;
 }

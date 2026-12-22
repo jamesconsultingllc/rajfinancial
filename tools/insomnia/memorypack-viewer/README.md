@@ -58,9 +58,10 @@ successful responses are MemoryPack too. See
 To receive MemoryPack from a deployed API instead, use an API host with
 `AZURE_FUNCTIONS_ENVIRONMENT` explicitly set to a non-`Development` value,
 such as `Production`. Verify the target host's app settings first: an unset
-value also defaults to `Development` and returns JSON. `Serialization:UseMemoryPackInProduction` must be true (the
-default), and requests must include `Accept: application/x-memorypack` and a
-real signed bearer token.
+value also defaults to `Development` and returns JSON.
+`Serialization:UseMemoryPackInProduction` must be true (the default), and
+requests must include `Accept: application/x-memorypack` and a real signed
+bearer token.
 
 The viewer's tests need no running API; they use the checked-in fixtures.
 

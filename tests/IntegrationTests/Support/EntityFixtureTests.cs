@@ -296,7 +296,7 @@ public sealed class EntityFixtureTests
     private static FunctionsHostFixture Fixture(string url) => new(new ConfigurationBuilder()
         .AddInMemoryCollection(new Dictionary<string, string?>
         {
-            [FunctionsHostFixture.BaseUrlKey] = url
+            [FunctionsHostFixture.BaseUrlSetting] = url
         }).Build());
 
     private static async Task RespondAsync(

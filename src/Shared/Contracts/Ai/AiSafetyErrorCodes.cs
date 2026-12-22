@@ -100,4 +100,15 @@ public static class AiSafetyErrorCodes
     /// <see cref="AskQuestionRequired"/>. Maps to HTTP 400. (AB#688)
     /// </summary>
     public const string AskMultimodalMalformedRequest = "AI_ASK_MULTIMODAL_MALFORMED_REQUEST";
+
+    /// <summary>
+    /// The multimodal Ask request carried one or more attachments while the server-side
+    /// attachment gate (<c>Ai:Safety:Multimodal:AllowAttachments</c>) is off, which is the
+    /// default. The request is refused before anything reaches the model provider. Maps to
+    /// HTTP 422. (AB#1137)
+    /// </summary>
+    public const string AskAttachmentsDisabled = "AI_ASK_ATTACHMENTS_DISABLED";
+
+    /// <summary>Multimodal Ask rejected the request with no recognized public Ask error code.</summary>
+    public const string AskRejected = "AI_ASK_REJECTED";
 }

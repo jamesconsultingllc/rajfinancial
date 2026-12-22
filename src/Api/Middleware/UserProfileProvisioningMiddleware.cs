@@ -116,7 +116,7 @@ public partial class UserProfileProvisioningMiddleware(
         }
     }
 
-    [LoggerMessage(EventId = 5100, Level = LogLevel.Warning,
+    [LoggerMessage(EventId = 5200, Level = LogLevel.Warning,
         Message = "UserProfile provisioning failed for request {InvocationId}; continuing pipeline")]
     private partial void LogProvisioningFailed(SysException ex, string invocationId);
 

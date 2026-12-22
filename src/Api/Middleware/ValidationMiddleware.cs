@@ -52,7 +52,11 @@ public partial class ValidationMiddleware(ILogger<ValidationMiddleware> logger) 
                     context.Items[FunctionContextKeys.RequestBody] = Encoding.UTF8.GetString(bodyBytes);
                 }
 
-                LogBodyCaptured(contentType);
+                if (logger.IsEnabled(LogLevel.Debug))
+                {
+                    var format = MiddlewareTelemetry.ContentTypeLabel(contentType);
+                    LogBodyCaptured(format);
+                }
             }
 
             await next(context);
@@ -71,5 +75,5 @@ public partial class ValidationMiddleware(ILogger<ValidationMiddleware> logger) 
 
     [LoggerMessage(EventId = 5400, Level = LogLevel.Debug,
         Message = "Request body captured for validation ({ContentType})")]
-    private partial void LogBodyCaptured(string contentType);
+    private partial void LogBodyCaptured(string? contentType);
 }

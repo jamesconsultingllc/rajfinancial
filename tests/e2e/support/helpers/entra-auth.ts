@@ -6,16 +6,68 @@
 // ============================================================================
 
 import { Page } from "playwright";
+import { isAppOriginUrl } from "./app-origin";
+import {
+  SafeDiagnosticError,
+  WEB_PROTOCOLS,
+  toSafeDiagnosticError,
+  withSafeFailure,
+} from "./safe-diagnostics";
+
+/** Bounded labels for where a page is, used in failures instead of its URL or title. */
+export const PAGE_KINDS = {
+  app: "app page",
+  provider: "sign-in provider page",
+  other: "other web page",
+  unparseable: "unparseable or non-web page",
+} as const;
+
+export type PageKind = (typeof PAGE_KINDS)[keyof typeof PAGE_KINDS];
+
+type SignInStage =
+  | "account selection"
+  | "email entry"
+  | "password entry"
+  | "submission";
+
+interface SignInProgress {
+  stage: SignInStage;
+}
 
 /**
  * Performs interactive login on the Microsoft Entra External ID login page.
  * Handles email entry, password entry, "Stay signed in?" prompt, and
  * redirect back to the application.
+ *
+ * Failures are rethrown as a {@link SafeDiagnosticError} that names the stage
+ * reached and the bounded cause, never the page, account, typed values or the
+ * original error text. Each stage is also logged as it starts.
  */
 export async function handleEntraLogin(
   page: Page,
   email: string,
   password: string
+): Promise<void> {
+  const progress: SignInProgress = { stage: "account selection" };
+  try {
+    enterSignInStage(progress, "account selection");
+    await completeEntraLogin(page, email, password, progress);
+  } catch (error) {
+    throw toSafeDiagnosticError(`Interactive sign-in (${progress.stage})`, error);
+  }
+}
+
+/** Records and prints the sign-in stage, so a step timeout still shows how far sign-in got. */
+function enterSignInStage(progress: SignInProgress, stage: SignInStage): void {
+  progress.stage = stage;
+  console.log(`🔐 Sign-in stage: ${stage}`);
+}
+
+async function completeEntraLogin(
+  page: Page,
+  email: string,
+  password: string,
+  progress: SignInProgress
 ): Promise<void> {
   await page.waitForLoadState("domcontentloaded").catch(() => {});
   await page.waitForTimeout(1000);
@@ -24,6 +76,7 @@ export async function handleEntraLogin(
   const accountPickerHandled = await tryHandleAccountPicker(page, email);
 
   if (!accountPickerHandled) {
+    enterSignInStage(progress, "email entry");
     // No account picker — proceed with email/password entry
     // Step 1: Email
     const emailSelectors = [
@@ -62,6 +115,7 @@ export async function handleEntraLogin(
   }
 
   // Step 2: Password
+  enterSignInStage(progress, "password entry");
   const passwordSelectors = [
     "input[name='password']",
     "input[data-testid='ipasswordInput']",
@@ -71,11 +125,12 @@ export async function handleEntraLogin(
 
   const passwordInput = await findVisibleLocator(page, passwordSelectors, 15000);
   if (!passwordInput) {
-    throw new Error(`Password field not found. URL: ${page.url()}`);
+    throw new SafeDiagnosticError("Sign-in password field not found.");
   }
   await passwordInput.fill(password);
 
   // Step 3: Submit
+  enterSignInStage(progress, "submission");
   const submit = page
     .locator(
       "input[type='submit'], button[type='submit'], button:has-text('Sign in'), button[name='idSIButton9']"
@@ -104,27 +159,56 @@ export async function handleEntraLogin(
     );
   } catch {
     console.warn(
-      `⚠️ Login redirect did not complete within 30s. URL: ${page.url()}`
+      "⚠️ Login redirect did not complete within 30s; continuing."
     );
   }
 }
 
 /**
  * Waits for the Entra External ID login page to appear after a redirect.
+ * A timeout is rethrown as a {@link SafeDiagnosticError} without the
+ * navigation log, which can hold full sign-in URLs.
  */
 export async function waitForEntraLoginPage(page: Page): Promise<void> {
-  await page.waitForURL(
-    (url) => {
-      const hostname = new URL(url.toString()).hostname;
-      return (
-        hostname.endsWith(".ciamlogin.com") ||
-        hostname.endsWith(".login.microsoftonline.com") ||
-        hostname === "login.microsoftonline.com" ||
-        hostname.endsWith(".b2clogin.com")
-      );
-    },
-    { timeout: 30000 }
+  await withSafeFailure("Waiting for the sign-in page", () =>
+    page.waitForURL(
+      (url) => {
+        const hostname = new URL(url.toString()).hostname;
+        return (
+          hostname.endsWith(".ciamlogin.com") ||
+          hostname.endsWith(".login.microsoftonline.com") ||
+          hostname === "login.microsoftonline.com" ||
+          hostname.endsWith(".b2clogin.com")
+        );
+      },
+      { timeout: 30000 }
+    )
   );
+}
+
+/**
+ * Classifies a page for diagnostics without revealing its URL: the configured
+ * app origin, the sign-in provider, another web page, or a value that is not
+ * an http(s) URL.
+ *
+ * @param url - The page URL, typically `page.url()`.
+ * @param appBaseUrl - The configured app base URL (`config.baseUrl`).
+ * @returns A bounded page kind label.
+ */
+export function describePageKind(url: string, appBaseUrl: string): PageKind {
+  if (isAppOriginUrl(url, appBaseUrl)) {
+    return PAGE_KINDS.app;
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return PAGE_KINDS.unparseable;
+  }
+  if (!WEB_PROTOCOLS.has(parsed.protocol)) {
+    return PAGE_KINDS.unparseable;
+  }
+  return isEntraHost(parsed.hostname) ? PAGE_KINDS.provider : PAGE_KINDS.other;
 }
 
 /**
@@ -161,7 +245,7 @@ async function tryHandleAccountPicker(
       const tile = page.locator(selector).first();
       const visible = await tile.isVisible().catch(() => false);
       if (visible) {
-        console.log(`✓ Found account tile for ${email} — clicking`);
+        console.log("✓ Found the matching account tile — clicking");
         await tile.click();
         await page.waitForLoadState("domcontentloaded").catch(() => {});
         await page.waitForTimeout(1000);
