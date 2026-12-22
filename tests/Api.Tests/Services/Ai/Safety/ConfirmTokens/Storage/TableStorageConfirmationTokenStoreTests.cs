@@ -5,7 +5,6 @@ using FluentAssertions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Moq;
-using RajFinancial.Api.Configuration;
 using RajFinancial.Api.Services.Ai.Safety;
 using RajFinancial.Api.Services.Ai.Safety.ConfirmTokens.Storage;
 using RajFinancial.Shared.Contracts.Ai;
@@ -109,22 +108,23 @@ public sealed class TableStorageConfirmationTokenStoreTests
         logger.Exceptions.Should().Contain(loggedException => ReferenceEquals(loggedException, exception));
     }
 
+    // The store only tags Activity.Current. A private Activity (not from any ActivitySource) is
+    // observed by no listener, so this helper neither sees nor emits spans of concurrent tests.
     private static async Task<Activity?> CaptureIssueActivityAsync(Func<Task> action)
     {
-        Activity? captured = null;
-        using var listener = new ActivityListener
-        {
-            ShouldListenTo = source => source.Name == ObservabilityDomains.Ai,
-            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
-            ActivityStopped = activity => captured = activity,
-        };
-        ActivitySource.AddActivityListener(listener);
-
-        using (AiSafetyTelemetry.ActivitySource.StartActivity("Ai.Safety.IssueToken.Test"))
+        var activity = new Activity("Ai.Safety.IssueToken.Test")
+            .SetParentId(ActivityTraceId.CreateRandom(), ActivitySpanId.CreateRandom(), ActivityTraceFlags.Recorded)
+            .Start();
+        try
         {
             await action();
         }
-        return captured;
+        finally
+        {
+            activity.Stop();
+        }
+
+        return activity;
     }
 
     private sealed class TestOptionsMonitor<TOptions>(TOptions currentValue) : IOptionsMonitor<TOptions>

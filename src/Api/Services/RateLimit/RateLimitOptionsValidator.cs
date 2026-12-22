@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.Options;
+using RajFinancial.Shared.Contracts.Storage;
 using RajFinancial.Shared.Entities.Users;
 
 namespace RajFinancial.Api.Services.RateLimit;
@@ -37,7 +38,10 @@ internal sealed partial class RateLimitOptionsValidator : IValidateOptions<RateL
 
     private static void ValidateConnection(RateLimitOptions options, List<string> failures)
     {
-        if (string.IsNullOrWhiteSpace(options.StorageConnectionName))
+        // The connection name is only read on the connection-string path; the keyless path
+        // ignores it (and its AzureWebJobsStorage default), so it may be blank there.
+        if (options.StorageAuthentication == TableStorageAuthentication.ConnectionString
+            && string.IsNullOrWhiteSpace(options.StorageConnectionName))
             failures.Add($"{RateLimitOptions.SectionName}:StorageConnectionName is required when Enabled=true.");
 
         if (string.IsNullOrWhiteSpace(options.TableName))

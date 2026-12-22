@@ -4,6 +4,7 @@ using Azure;
 using Azure.Data.Tables;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using RajFinancial.Api.Services.Storage;
 
 namespace RajFinancial.Api.Services.RateLimit.Storage;
 
@@ -34,19 +35,31 @@ internal sealed partial class TableStorageRateLimitStore : IRateLimitStore
 {
     private const string TableInitFailedReason = "table_init_failed";
     private const string RequestFailedReason = "request_failed";
+    private const string CleanupTableInitFailedReason = "cleanup_table_init_failed";
 
     private readonly TableServiceClient tableServiceClient;
     private readonly IOptionsMonitor<RateLimitOptions> optionsMonitor;
     private readonly ILogger<TableStorageRateLimitStore> logger;
     private readonly TimeProvider timeProvider;
+    private readonly TableProvisioning provisioning;
     private readonly SemaphoreSlim initLock = new(1, 1);
     private TableClient? cachedClient;
 
+    /// <param name="tableServiceClient">Client for the rate-limit storage account.</param>
+    /// <param name="optionsMonitor">Rate-limit options (table name, retry budget).</param>
+    /// <param name="logger">Store logger.</param>
+    /// <param name="timeProvider">Clock used for window keys.</param>
+    /// <param name="provisioning">
+    ///     Whether first use may create the table. Must come from the same options snapshot that
+    ///     built <paramref name="tableServiceClient" />; the keyless identity path passes
+    ///     <see cref="TableProvisioning.RequireExisting" />.
+    /// </param>
     public TableStorageRateLimitStore(
         TableServiceClient tableServiceClient,
         IOptionsMonitor<RateLimitOptions> optionsMonitor,
         ILogger<TableStorageRateLimitStore> logger,
-        TimeProvider timeProvider)
+        TimeProvider timeProvider,
+        TableProvisioning provisioning = TableProvisioning.CreateIfMissing)
     {
         ArgumentNullException.ThrowIfNull(tableServiceClient);
         ArgumentNullException.ThrowIfNull(optionsMonitor);
@@ -57,6 +70,7 @@ internal sealed partial class TableStorageRateLimitStore : IRateLimitStore
         this.optionsMonitor = optionsMonitor;
         this.logger = logger;
         this.timeProvider = timeProvider;
+        this.provisioning = provisioning;
     }
 
     /// <summary>
@@ -135,9 +149,17 @@ internal sealed partial class TableStorageRateLimitStore : IRateLimitStore
                 }
                 catch (RequestFailedException ex)
                 {
+                    // The minute and hour reads run in parallel: a failure on one read while the other
+                    // observed the caller's cancellation is reported as that cancellation, not as a
+                    // policy decision.
+                    cancellationToken.ThrowIfCancellationRequested();
                     return HandleStoreFailure(activity, ex, policy, RequestFailedReason);
                 }
             }
+
+            // A last attempt that ended in a transient failure or conflict after the caller canceled
+            // (no jitter delay is left to observe the token) is reported as that cancellation.
+            cancellationToken.ThrowIfCancellationRequested();
 
             // Exhausted retry budget.
             RateLimitTelemetry.RecordStoreError("retry_exhausted");
@@ -296,7 +318,8 @@ internal sealed partial class TableStorageRateLimitStore : IRateLimitStore
     {
         var options = optionsMonitor.CurrentValue;
         var client = tableServiceClient.GetTableClient(options.TableName);
-        await client.CreateIfNotExistsAsync(cancellationToken).ConfigureAwait(false);
+        if (provisioning == TableProvisioning.CreateIfMissing)
+            await client.CreateIfNotExistsAsync(cancellationToken).ConfigureAwait(false);
         return client;
     }
 
@@ -309,7 +332,7 @@ internal sealed partial class TableStorageRateLimitStore : IRateLimitStore
         }
         catch (RequestFailedException ex)
         {
-            RateLimitTelemetry.RecordStoreError("cleanup_table_init_failed");
+            RateLimitTelemetry.RecordStoreError(CleanupTableInitFailedReason);
             LogStoreUnavailable(ex);
             return 0;
         }
@@ -328,20 +351,34 @@ internal sealed partial class TableStorageRateLimitStore : IRateLimitStore
         var batch = new List<TableTransactionAction>();
         string? currentPartition = null;
 
-        await foreach (var entity in pages.ConfigureAwait(false))
+        try
         {
-            cancellationToken.ThrowIfCancellationRequested();
-
-            if (currentPartition is null) currentPartition = entity.PartitionKey;
-
-            if (entity.PartitionKey != currentPartition || batch.Count >= 100)
+            await foreach (var entity in pages.ConfigureAwait(false))
             {
-                deleted += await SubmitDeleteBatchAsync(client, batch, cancellationToken).ConfigureAwait(false);
-                batch.Clear();
-                currentPartition = entity.PartitionKey;
-            }
+                cancellationToken.ThrowIfCancellationRequested();
 
-            batch.Add(new TableTransactionAction(TableTransactionActionType.Delete, entity, entity.ETag));
+                if (currentPartition is null) currentPartition = entity.PartitionKey;
+
+                if (entity.PartitionKey != currentPartition || batch.Count >= 100)
+                {
+                    deleted += await SubmitDeleteBatchAsync(client, batch, cancellationToken).ConfigureAwait(false);
+                    batch.Clear();
+                    currentPartition = entity.PartitionKey;
+                }
+
+                batch.Add(new TableTransactionAction(TableTransactionActionType.Delete, entity, entity.ETag));
+            }
+        }
+        catch (RequestFailedException ex) when (provisioning == TableProvisioning.RequireExisting && currentPartition is null)
+        {
+            // Keyless mode does no table I/O at initialization, so its first query is the first
+            // table access: give a failure there (identity, permission or missing table) the same
+            // zero-result outcome as a failed legacy table init (AB#674). Caller cancellation that
+            // raced the failure, and failures after the first entity, still propagate.
+            cancellationToken.ThrowIfCancellationRequested();
+            RateLimitTelemetry.RecordStoreError(CleanupTableInitFailedReason);
+            LogStoreUnavailable(ex);
+            return 0;
         }
 
         if (batch.Count > 0)
