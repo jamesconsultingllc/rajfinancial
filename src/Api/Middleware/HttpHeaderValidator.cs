@@ -68,13 +68,6 @@ internal static class HttpHeaderValidator
         return false;
     }
 
-    /// <summary>
-    ///     Returns <paramref name="name"/> when it is a valid token, otherwise
-    ///     <see cref="InvalidNamePlaceholder"/>, so a rejected name cannot inject into logs.
-    /// </summary>
-    public static string ToLoggableName(string? name) =>
-        IsValidName(name) ? name! : InvalidNamePlaceholder;
-
     private static bool IsTokenChar(char c) =>
         char.IsAsciiLetterOrDigit(c) || TOKEN_SYMBOLS.Contains(c);
 

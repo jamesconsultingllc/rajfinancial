@@ -222,27 +222,23 @@ internal static class CaughtExceptionDetailScanner
         return tracked;
     }
 
-    private static IEnumerable<string> FindAliases(SyntaxNode scope, HashSet<string> tracked)
+    private static IEnumerable<string> FindAliases(SyntaxNode scope, HashSet<string> tracked) =>
+        scope.DescendantNodes().Select(node => AliasDeclaredBy(node, tracked)).OfType<string>();
+
+    /// <summary>The name <paramref name="node"/> gives a tracked exception, or null.</summary>
+    private static string? AliasDeclaredBy(SyntaxNode node, HashSet<string> tracked) => node switch
     {
-        foreach (var node in scope.DescendantNodes())
-        {
-            var alias = node switch
-            {
-                VariableDeclaratorSyntax { Initializer.Value: var value } declarator
-                    when IsExceptionValue(value, tracked) => declarator.Identifier.ValueText,
-                AssignmentExpressionSyntax { Left: IdentifierNameSyntax left, Right: var right } assignment
-                    when assignment.IsKind(SyntaxKind.SimpleAssignmentExpression)
-                         && IsExceptionValue(right, tracked) => left.Identifier.ValueText,
-                ForEachStatementSyntax loop
-                    when IsExceptionValue(loop.Expression, tracked) => loop.Identifier.ValueText,
-                SingleVariableDesignationSyntax designation
-                    when IsPatternOnException(designation, tracked) => designation.Identifier.ValueText,
-                _ => null,
-            };
-            if (alias is not null)
-                yield return alias;
-        }
-    }
+        VariableDeclaratorSyntax { Initializer.Value: var value } declarator
+            when IsExceptionValue(value, tracked) => declarator.Identifier.ValueText,
+        AssignmentExpressionSyntax { Left: IdentifierNameSyntax left, Right: var right } assignment
+            when assignment.IsKind(SyntaxKind.SimpleAssignmentExpression)
+                 && IsExceptionValue(right, tracked) => left.Identifier.ValueText,
+        ForEachStatementSyntax loop
+            when IsExceptionValue(loop.Expression, tracked) => loop.Identifier.ValueText,
+        SingleVariableDesignationSyntax designation
+            when IsPatternOnException(designation, tracked) => designation.Identifier.ValueText,
+        _ => null,
+    };
 
     /// <summary>
     /// True when <paramref name="expression"/> evaluates to a tracked exception (or a collection

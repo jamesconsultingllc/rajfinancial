@@ -118,16 +118,4 @@ public class HttpHeaderValidatorTests
     [InlineData("X-Retry-After")]
     public void IsAllowedErrorHeader_WithAnyOtherHeader_ReturnsFalse(string name) =>
         HttpHeaderValidator.IsAllowedErrorHeader(name).Should().BeFalse();
-
-    [Theory]
-    [InlineData(null)]
-    [InlineData("")]
-    [InlineData("X-Header\r\nSet-Cookie: injected")]
-    [InlineData("X-Caf\u00e9")]
-    public void ToLoggableName_WithInvalidName_ReturnsPlaceholder(string? name) =>
-        HttpHeaderValidator.ToLoggableName(name).Should().Be(HttpHeaderValidator.InvalidNamePlaceholder);
-
-    [Fact]
-    public void ToLoggableName_WithValidName_ReturnsIt() =>
-        HttpHeaderValidator.ToLoggableName("Retry-After").Should().Be("Retry-After");
 }

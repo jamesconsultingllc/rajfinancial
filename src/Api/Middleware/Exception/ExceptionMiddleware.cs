@@ -176,7 +176,7 @@ public partial class ExceptionMiddleware(
     /// Logs <paramref name="ex"/> and describes the body the client receives for it.
     /// </summary>
     /// <remarks>
-    /// The status code is resolved once by <see cref="Invoke"/> via <see cref="MapStatusCode"/>
+    /// The status code is resolved once by <see cref="HandleExceptionAsync"/> via <see cref="MapStatusCode"/>
     /// (single source of truth, also used to tag the exception metric). This switch owns logging,
     /// the error code and the client-facing message only. The exception's own message is always
     /// logged; it reaches the client only where it is client-facing by contract.

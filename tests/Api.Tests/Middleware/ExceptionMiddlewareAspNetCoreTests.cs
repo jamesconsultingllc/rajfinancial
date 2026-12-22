@@ -50,8 +50,11 @@ public class ExceptionMiddlewareAspNetCoreTests
         throw thrown;
     }
 
-    private static async Task<JsonDocument> ReadBodyAsync(KestrelLikeResponse response) =>
-        await JsonDocument.ParseAsync(new MemoryStream(response.Written.ToArray()));
+    private static async Task<JsonDocument> ReadBodyAsync(KestrelLikeResponse response)
+    {
+        using var body = new MemoryStream(response.Written.ToArray());
+        return await JsonDocument.ParseAsync(body);
+    }
 
     [Fact]
     public async Task CreateResponse_UnderAspNetCoreIntegration_WrapsTheSingleHttpResponse()

@@ -1023,7 +1023,8 @@ public class AiAskMultimodalFunctionTests
         captured.Should().NotBeNull();
         var response = published().Should().BeAssignableTo<HttpResponseData>().Subject;
         response.Body.Position = 0;
-        (await new StreamReader(response.Body).ReadToEndAsync()).Should().NotBeEmpty().And.NotContain(Marker);
+        using var reader = new StreamReader(response.Body, leaveOpen: true);
+        (await reader.ReadToEndAsync()).Should().NotBeEmpty().And.NotContain(Marker);
         return (captured!, span);
     }
 

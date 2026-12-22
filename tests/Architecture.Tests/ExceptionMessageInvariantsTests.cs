@@ -9,8 +9,10 @@ namespace RajFinancial.Architecture.Tests;
 /// <list type="bullet">
 ///   <item>The message of a domain exception (<c>NotFoundException</c>, <c>ValidationException</c>,
 ///         <c>ConflictException</c>, <c>BusinessRuleException</c>, <c>RateLimitedException</c>) is
-///         client-facing text written by our own code. 401, 403 and 5xx responses use fixed
-///         messages from <c>ClientErrorMessages</c> whatever the exception says.</item>
+///         client-facing text written by our own code; the 503 for an unavailable rate-limit
+///         store is one of these. 401, 403 and 500 responses, and the 409 for a database
+///         concurrency conflict, use fixed messages from <c>ClientErrorMessages</c> whatever the
+///         exception says.</item>
 ///   <item>A caught exception (framework, driver or inner exception) can carry type names,
 ///         connection details or stack data. No catch clause under <c>src/Api/</c> may read any
 ///         of its members outside a short reviewed list (type, <c>HResult</c>, status and error
@@ -33,7 +35,7 @@ public class ExceptionMessageInvariantsTests
     public void CaughtExceptionDetail_ShouldNotBeReadOrFormattedInApiCatchClauses()
     {
         var repoRoot = GetRepoRoot();
-        var scans = EnumerateApiCsFiles(Path.Combine(repoRoot, "src", "Api"))
+        var scans = EnumerateApiCsFiles(Path.Join(repoRoot, "src", "Api"))
             .Select(file => CaughtExceptionDetailScanner.Scan(
                 File.ReadAllText(file),
                 Normalize(Path.GetRelativePath(repoRoot, file))))

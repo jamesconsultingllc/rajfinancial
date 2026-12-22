@@ -19,8 +19,8 @@ internal enum HeaderRejectionReason
 }
 
 /// <summary>One header dropped from an error response.</summary>
-/// <param name="HeaderName">The loggable name (see <see cref="HttpHeaderValidator.ToLoggableName"/>):
-/// the name itself, or a placeholder when it is not a token.</param>
+/// <param name="HeaderName">The header's name, or <see cref="HttpHeaderValidator.InvalidNamePlaceholder"/>
+/// when it is not a token, so a rejected name cannot inject into logs.</param>
 /// <param name="Reason">Why it was dropped.</param>
 /// <param name="ExceptionType">For <see cref="HeaderRejectionReason.Refused"/>, the type name of the
 /// exception the collection threw. Never its message, which can echo the value.</param>

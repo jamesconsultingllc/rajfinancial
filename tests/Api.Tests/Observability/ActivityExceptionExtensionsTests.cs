@@ -99,13 +99,13 @@ public class ActivityExceptionExtensionsTests
     }
 
     /// <summary>Throws and catches <paramref name="exception"/>, so it has a stack trace to redact.</summary>
-    private static Exception Throw(Exception exception)
+    private static InvalidOperationException Throw(InvalidOperationException exception)
     {
         try
         {
             throw exception;
         }
-        catch (Exception caught)
+        catch (InvalidOperationException caught)
         {
             return caught;
         }
