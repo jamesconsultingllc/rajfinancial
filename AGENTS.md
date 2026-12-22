@@ -655,7 +655,7 @@ tests/                             # .NET + E2E tests
 dotnet test tests/Api.Tests                      # API unit tests only
 dotnet test tests/Api.Tests --filter "FullyQualifiedName~EntityService"  # Specific service
 
-# .NET BDD integration tests (requires func start running)
+# .NET BDD integration tests (use the local Ask launcher and printed port assignment below)
 dotnet test tests/IntegrationTests               # All integration scenarios
 dotnet test tests/IntegrationTests --filter "Tag=entities"  # Entity scenarios only
 dotnet test tests/IntegrationTests --filter "Tag=security"  # Security scenarios only
@@ -907,6 +907,8 @@ Every new service, middleware, function group, or domain module must:
 | Authorization | `RajFinancial.Api.Authorization` | `7000–7999` |
 | AI | `RajFinancial.Api.Ai` | `8000–8999` |
 | Testing / diagnostics | `RajFinancial.Api.Testing` | `9000–9999` |
+
+Within the Middleware range, EventIds `5100–5199` are reserved for rate-limit logging in the `RajFinancial.Api.Middleware.RateLimit`, `RajFinancial.Api.Services.RateLimit` and `RajFinancial.Api.Functions.RateLimit` namespaces, and each EventId in that block belongs to one log method (AB#676; enforced by `tests/Architecture.Tests/MiddlewareEventIdInvariantsTests.cs`).
 
 ### Business Counters: Centralized Interceptor Only
 
@@ -1371,11 +1373,11 @@ Required sequence on the branch you're about to commit/merge:
    ```
    Required: 0 failures across both projects.
 
-3. **Start the Functions host over HTTPS** (in a second shell, leave running). HTTPS is required because `tests/IntegrationTests` defaults its base URL to `https://localhost:7071`:
+3. **Start the Functions host over HTTPS** (in a second shell, leave running). The [local test launcher](tests/IntegrationTests/README.md#running-locally) runs `func start --useHttps --address 127.0.0.1` in `src/Api` on port 7071 with a loopback chat stub for text-only Ask. For a custom port, set the same `FunctionsHost__BaseUrl` in **both** shells before starting either:
    ```bash
-   cd src/Api && func start --useHttps
+   node tests/IntegrationTests/Support/ask-chat-stub.cjs
    ```
-   Wait for `Host lock lease acquired` and confirm `curl -k https://localhost:7071/api/health/live` returns 200.
+   Wait for `Host lock lease acquired`, run the printed `RAJFIN_ASK_STUB_PORT` assignment in the test shell, and confirm `curl -ik --noproxy 127.0.0.1 https://127.0.0.1:7071/api/health/live` shows `200` (use your custom port if you set one).
 
 4. **Run BDD integration tests against the live host:**
    ```bash

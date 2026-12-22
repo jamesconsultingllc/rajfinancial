@@ -25,7 +25,7 @@ If something in this doc contradicts [`AGENTS.md`](../../AGENTS.md), **AGENTS.md
 | Return DTO (not entity) | ✅ (serialize) | ✅ (return) | — |
 | Write HTTP response | ✅ via `context.CreateSerializedResponseAsync(...)` | ❌ — must not reference `HttpResponseData` / `HttpRequestData` / `FunctionContext` | — |
 | Exception → HTTP mapping + JSON body | ❌ | ❌ | `ExceptionMiddleware` |
-| Exception recording on own `Activity` | ✅ on the function-layer `<Domain>.<Op>` span it opens (today only `AssetFunctions` does; see §4) | ✅ on the service-layer `<Domain>.<Op>.Service` span | `ExceptionMiddleware` records on the outer Functions Invoke span via `invocationActivity?.RecordExceptionOutcome(ex, invocationCancelled)` |
+| Exception recording on own `Activity` | ✅ on the function-layer `<Domain>.<Op>` span it opens (today only `AssetFunctions` does; see §4) | ✅ on the service-layer `<Domain>.<Op>.Service` span | `ExceptionMiddleware` records on the outer Functions Invoke span via `invocationActivity?.RecordExceptionOutcome(ex, callerToken: ...)` |
 
 The "❌" rows are enforced — or will be, after Phase 6 — by architecture tests in [`tests/Architecture.Tests/FunctionInvariantsTests.cs`](../../tests/Architecture.Tests/FunctionInvariantsTests.cs). Reviewers should point at those tests when rejecting a PR that crosses a line.
 
@@ -117,11 +117,16 @@ Up to four different layers may record the same exception on four different `Act
 | Function | `<Domain>.<Op>` function-layer span (when opened — thin handlers may skip this) | `activity?.RecordExceptionOutcome(ex); throw;` — today only in `AssetFunctions` |
 | Service | `<Domain>.<Op>.Service` service-layer span | same pattern |
 | `AuthorizationMiddleware` | `Authorization.CheckAccess` span | same pattern |
-| `ExceptionMiddleware` | Functions Invoke span (outer; owned by the host) | `invocationActivity?.RecordExceptionOutcome(ex, invocationCancelled)` inside the middleware |
+| `ExceptionMiddleware` | Functions Invoke span (outer; owned by the host) | `invocationActivity?.RecordExceptionOutcome(ex, callerToken: new CancellationToken(invocationCancelled))` inside the middleware |
 
 `AssetFunctions` is the reference for the function layer. The Entity, ClientManagement and Auth functions open a function-layer span but do not record the exception on it yet, so for those endpoints look at the service span (where there is one) or the Invoke span. New functions follow the §6.1 template.
 
-Only `ExceptionMiddleware` passes `invocationCancelled` (whether `FunctionContext.CancellationToken` was cancelled). The one-argument overload used by the other layers leaves every `OperationCanceledException` off the span, including a timeout that the client receives as a 500. See the [ADR 0003](../adr/0003-layered-exception-recording.md) amendment.
+`RecordExceptionOutcome` has two optional arguments. Always pass them by name:
+
+- `callerToken`: the token whose cancellation means the caller gave up. With it, a timeout is recorded as an error and only a real cancellation is left off the span. Without it, every `OperationCanceledException` is left off, including a timeout that the client receives as a 500. Today only `ExceptionMiddleware` and the multimodal Ask service pass it.
+- `redactDetails: true`: record only the exception type, not its message or stack trace. Use it when the exception can carry request content, as provider exceptions in the multimodal Ask service can.
+
+See the [ADR 0003](../adr/0003-layered-exception-recording.md) amendment.
 
 Each span belongs to a different logical scope. Deleting the service-level `try/catch` because "the middleware already records it" loses the exception on the service span, which breaks domain-level trace UIs and any KQL that groups by the service span's `operation.name`. Do **not** collapse these.
 

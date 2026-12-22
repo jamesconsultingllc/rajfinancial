@@ -351,9 +351,10 @@ Write-Host @"
 ✅ Local dev stack is ready.
 
 Next steps:
-  - Start API:    cd src/Api; func start --useHttps
+  - Start API:    cd src/Api; func start --useHttps (for regular development)
   - Start client: cd src/Client; npm run dev
-  - Run tests:    dotnet test tests/IntegrationTests
+  - Integration:  node tests/IntegrationTests/Support/ask-chat-stub.cjs (instead of a separate API host)
+                  In the test terminal, run the printed RAJFIN_ASK_STUB_PORT assignment, then dotnet test tests/IntegrationTests
 
 To stop:           pwsh ./scripts/dev-down.ps1
 To reset volumes:  pwsh ./scripts/dev-down.ps1 -Volumes

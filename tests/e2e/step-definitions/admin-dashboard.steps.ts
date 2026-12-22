@@ -9,6 +9,7 @@
 import { Then } from "@cucumber/cucumber";
 import { expect } from "@playwright/test";
 import { CustomWorld } from "../support/world";
+import { SafeDiagnosticError, withSafeFailure } from "../support/helpers/safe-diagnostics";
 
 Then(
   "I should see the admin dashboard",
@@ -40,20 +41,29 @@ Then(
 Then(
   "I should not see an access denied message",
   async function (this: CustomWorld) {
-    const content = await this.page.content();
-    expect(content).not.toContain("Access Denied");
-    expect(content.toLowerCase()).not.toContain("not authorized");
+    await withSafeFailure("Checking no access denied message is shown", async () => {
+      const content = await this.page.content();
+      // Plain checks: expect() would print the whole signed-in page.
+      if (content.includes("Access Denied")) {
+        throw new SafeDiagnosticError("An 'Access Denied' message is shown.");
+      }
+      if (content.toLowerCase().includes("not authorized")) {
+        throw new SafeDiagnosticError("A 'not authorized' message is shown.");
+      }
+    });
   }
 );
 
 Then(
   "I should see an access denied message",
   async function (this: CustomWorld) {
-    const content = await this.page.content();
-    expect(
-      content.includes("Access Denied") ||
-        content.toLowerCase().includes("not authorized")
-    ).toBe(true);
+    await withSafeFailure("Checking an access denied message is shown", async () => {
+      const content = await this.page.content();
+      expect(
+        content.includes("Access Denied") ||
+          content.toLowerCase().includes("not authorized")
+      ).toBe(true);
+    });
   }
 );
 

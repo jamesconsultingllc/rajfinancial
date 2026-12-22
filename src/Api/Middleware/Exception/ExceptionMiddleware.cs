@@ -120,7 +120,8 @@ public partial class ExceptionMiddleware(
         // been disposed by the time execution reaches this middleware.
         // An OperationCanceledException reaching this point is not a
         // cancellation of the invocation, so it is recorded as a server error.
-        invocationActivity?.RecordExceptionOutcome(ex, invocationCancelled);
+        // The token is a snapshot of the flag read once in Invoke, not the live one.
+        invocationActivity?.RecordExceptionOutcome(ex, callerToken: new CancellationToken(invocationCancelled));
 
         var httpRequest = await TryGetHttpRequestAsync(context, ex);
         var statusCode = MapStatusCode(ex);

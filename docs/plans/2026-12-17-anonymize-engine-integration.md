@@ -153,6 +153,8 @@ The user can no longer preview redaction before upload. Decide in AB#1124 whethe
 
 ## 6. Surfaces B and C: AI Ask (AB#1125)
 
+**[AB#1128 findings and offline proof](../spikes/api-ask-tokenization-spike.md) (2026-12-20).** Use a request-local token session behind function invocation for text only. Keep PDFs and images blocked, reject streaming, grant no restored-number exemptions and defer R3 context disclosure and user-data tools until the boundary is deployed and verified. This is a proposal pending owner sign-off on redaction responsibility, retention and provider disclosure; the experiment does not authorize release. The options and open questions below describe the original design.
+
 ### 6.1 What reaches the model today
 
 `AiAskService` sends a fixed system prompt (which asks the model to echo the question) and the user's question with a plain `ChatOptions` and no tools. The provider configured in infrastructure is Azure AI Foundry in our own subscription. Two planned changes add server-side content to prompts: AB#648 adds tools that read user data, and Plan R phase R3 resolves `AskContext` ids into values. Redaction limits what reaches any model provider, including providers added later.

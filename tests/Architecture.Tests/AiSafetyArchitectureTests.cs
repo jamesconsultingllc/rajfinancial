@@ -6,7 +6,11 @@ using System.Reflection;
 using System.Text.RegularExpressions;
 using FluentAssertions;
 using Microsoft.Extensions.Logging;
+using RajFinancial.Api.Functions.Ai;
+using RajFinancial.Api.Middleware;
 using RajFinancial.Api.Middleware.Ai;
+using RajFinancial.Api.Middleware.Content;
+using RajFinancial.Api.Services.Ai.Ask;
 using RajFinancial.Shared.Contracts.Ai;
 
 namespace RajFinancial.Architecture.Tests;
@@ -45,6 +49,10 @@ public class AiSafetyArchitectureTests
 
     private const int AiRangeStart = 8000;
     private const int AiRangeEnd = 8999;
+    private const string AttachmentCount = "AttachmentCount";
+    private const string FailureKind = "FailureKind";
+    private const string ErrorType = "ErrorType";
+    private const string ContentType = "ContentType";
 
     // Closed-set allowlist of placeholder names permitted in [LoggerMessage]
     // templates within the AI domain (8000–8999). Any new field must be added
@@ -59,7 +67,7 @@ public class AiSafetyArchitectureTests
         "Model",
         "Mode",
         // Validation outcome (closed enums / categories)
-        "FailureKind",
+        FailureKind,
         "ReasonCode",
         "Reason",
         "Category",
@@ -100,7 +108,7 @@ public class AiSafetyArchitectureTests
         "ApiKeyEnvVar",
         // Exception type metadata (FullName only, never .Message)
         "ExceptionType",
-        "ErrorType",
+        ErrorType,
         // AC8 safety-invariant taxonomy (closed-set values defined in
         // AiSafetyTelemetry.Invariant* constants).
         "SafetyInvariant",
@@ -132,7 +140,7 @@ public class AiSafetyArchitectureTests
         // function-local AI_ASK_CANCELED tag for OperationCanceledException —
         // never attacker-controlled). StatusCode is the integer HTTP code
         // emitted to the caller.
-        "AttachmentCount",
+        AttachmentCount,
         "ErrorCode",
         "StatusCode",
     };
@@ -227,6 +235,31 @@ public class AiSafetyArchitectureTests
             "closed PII-safe allowlist. Any new field requires an explicit allowlist addition + " +
             "PII review (plan.md PR-A3 v3 lines 1458-1467). Violations: {0}",
             string.Join(" | ", violations.Select(v => $"EventId {v.EventId} at {v.Location}: {{{v.Placeholder}}} in \"{v.Template}\"")));
+    }
+
+    // AB#1137, AGENTS.md security logging: these events cannot accept payloads, identities
+    // or raw exceptions, even through an otherwise permitted AI placeholder.
+    [Theory]
+    [InlineData(typeof(AiAskAttachmentGate), 8242, LogLevel.Warning, AttachmentCount)]
+    [InlineData(typeof(AiAskAttachmentGate), 8243, LogLevel.Warning)]
+    [InlineData(typeof(AiAskAttachmentGate), 8245, LogLevel.Warning)]
+    [InlineData(typeof(AiAskMultimodalFunction), 8224, LogLevel.Error, FailureKind, ErrorType)]
+    [InlineData(typeof(AiAskMultimodalTelemetry), 8244, LogLevel.Error, FailureKind, ErrorType)]
+    [InlineData(typeof(ContentNegotiationMiddleware), 5501, LogLevel.Debug, ContentType, "ResponseFormat")]
+    [InlineData(typeof(ValidationMiddleware), 5400, LogLevel.Debug, ContentType)]
+    public void Multimodal_diagnostic_events_only_accept_their_approved_fields(
+        Type owner, int eventId, LogLevel level, params string[] fields)
+    {
+        var site = owner.GetMethods(BindingFlags.Instance | BindingFlags.NonPublic)
+            .Select(m => new { Method = m, Log = m.GetCustomAttribute<LoggerMessageAttribute>() })
+            .Should().ContainSingle(x => x.Log != null && x.Log.EventId == eventId,
+                "{0} must declare event {1}", owner, eventId).Which;
+
+        site.Log!.Level.Should().Be(level);
+        var template = BraceEscapeRegex.Replace(site.Log.Message ?? string.Empty, string.Empty);
+        PlaceholderRegex.Matches(template).Select(m => m.Groups["name"].Value).Should().Equal(fields);
+        site.Method.GetParameters().Select(p => p.ParameterType).Should()
+            .Equal(fields.Select(field => field == AttachmentCount ? typeof(int) : typeof(string)));
     }
 
     [Fact]

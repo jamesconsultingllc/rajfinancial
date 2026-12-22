@@ -128,6 +128,8 @@ internal static class CaughtExceptionDetailScanner
         "IsNullOrWhiteSpace", "IsMatch", "Any", "All", "HasFlag",
         // Reviewed predicates in src/Api.
         "IsCriticalException", "IsTransient", "IsConflict", "IsUniqueConstraintViolation", "IsKeyNotFound",
+        // AiAskMultimodalTelemetry: checks only the types of the exception and its inner exceptions.
+        "IsSinkWriteFailure",
     }.ToFrozenSet(StringComparer.Ordinal);
 
     private const string DISPATCH_INFO_TYPE = "ExceptionDispatchInfo";
