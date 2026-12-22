@@ -125,10 +125,13 @@ customMetrics
 ```
 
 ### Middleware exception rate
-`middleware.exceptions.count` also counts cancelled invocations (client disconnect, host shutdown), tagged `middleware.outcome=cancelled`. They are not errors, so leave them out of an exception rate. No other exception carries the tag:
+Every middleware an exception passes through can add its own count to `middleware.exceptions.count`, told apart by the `middleware` tag. Without a filter on that tag, one failure is counted several times. `ExceptionMiddleware` is the outermost and counts each exception that reaches it once, so these queries read only its count.
+
+It also counts cancelled invocations (client disconnect, host shutdown), tagged `middleware.outcome=cancelled`. They are not errors, so leave them out of an exception rate. The inner middleware (validation, content negotiation, user profile provisioning) count the same cancellation without that tag, so the outcome filter alone does not remove it:
 ```kql
 customMetrics
 | where timestamp > ago(1h) and name == "middleware.exceptions.count"
+| where tostring(customDimensions["middleware"]) == "ExceptionMiddleware"
 | where tostring(customDimensions["middleware.outcome"]) != "cancelled"
 | summarize total=sum(value) by bin(timestamp, 1m)
 | render timechart
@@ -138,10 +141,13 @@ To see cancellations next to exceptions:
 ```kql
 customMetrics
 | where timestamp > ago(1h) and name == "middleware.exceptions.count"
+| where tostring(customDimensions["middleware"]) == "ExceptionMiddleware"
 | extend outcome = iff(tostring(customDimensions["middleware.outcome"]) == "cancelled", "cancelled", "exception")
 | summarize total=sum(value) by bin(timestamp, 1m), outcome
 | render timechart
 ```
+
+Both queries leave out the non-critical provisioning failures that `UserProfileProvisioningMiddleware` logs and swallows so the request can continue: they never reach `ExceptionMiddleware`. To see those, look for the "UserProfile provisioning failed" warning in `traces`.
 
 ### Trace waterfall for a single operation
 Given an `operation_Id` from a failed request:
