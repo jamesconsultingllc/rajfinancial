@@ -70,8 +70,9 @@ internal static class MiddlewareTelemetry
 
     // Uses TagList (struct) to avoid per-call KeyValuePair array allocation on the hot path.
     /// <summary>
-    ///     Counts one exception. <paramref name="statusCode"/> is tagged only when given: a non-HTTP
-    ///     invocation (queue, timer) has no HTTP status. <paramref name="outcome"/> (an
+    ///     Counts one exception. <paramref name="statusCode"/> is the status sent, tagged only when
+    ///     given: a non-HTTP invocation (queue, timer) has none, and it is not known when the host
+    ///     answers a rethrown exception. <paramref name="outcome"/> (an
     ///     <see cref="OutcomeTag"/> value such as <see cref="OutcomeCancelled"/>) is tagged only when
     ///     given, so an error count can leave cancelled invocations out.
     /// </summary>

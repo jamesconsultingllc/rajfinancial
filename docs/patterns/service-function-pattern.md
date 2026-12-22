@@ -130,7 +130,7 @@ See the [ADR 0003](../adr/0003-layered-exception-recording.md) amendment.
 
 Each span belongs to a different logical scope. Deleting the service-level `try/catch` because "the middleware already records it" loses the exception on the service span, which breaks domain-level trace UIs and any KQL that groups by the service span's `operation.name`. Do **not** collapse these.
 
-`ActivityExceptionExtensions.RecordExceptionOutcome` is also the single place where "handled client exception" classification (via `ExceptionClassification.IsHandledClientException`) decides whether to set `status=Error` on the span. Keep all recording routed through that helper — do not call `activity.SetStatus(...)` or `activity.RecordException(...)` directly in call sites.
+`ActivityExceptionExtensions.RecordExceptionOutcome` is also the single place where "handled client exception" classification (via `ExceptionClassification.IsHandledClientException`) decides whether to set `status=Error` on the span. Keep all recording routed through that helper (`ExceptionMiddleware` alone also uses `RecordErrorResponseFailure`, when an error response could not be sent) — do not call `activity.SetStatus(...)` or `activity.RecordException(...)` directly in call sites.
 
 ---
 

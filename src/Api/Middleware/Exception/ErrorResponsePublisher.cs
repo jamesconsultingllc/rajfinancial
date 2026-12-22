@@ -35,10 +35,11 @@ internal sealed partial class ErrorResponsePublisher(ILogger logger, ISerializat
     /// <param name="body">What the response says.</param>
     /// <param name="originalExceptionType">The type name of the exception being answered, for logs.</param>
     /// <returns>
-    /// <c>false</c> when nothing was published: the response had already started, or the fallback
-    /// failed too. The caller then rethrows the original exception (fail closed).
+    /// What was sent, with which status, and the write failure if there was one. When nothing was
+    /// published (the response had already started, or the fallback failed too) the caller rethrows
+    /// the original exception (fail closed).
     /// </returns>
-    public async Task<bool> TryPublishAsync(
+    public async Task<ErrorResponseOutcome> PublishAsync(
         FunctionContext context,
         HttpRequestData httpRequest,
         HttpStatusCode statusCode,
@@ -47,7 +48,7 @@ internal sealed partial class ErrorResponsePublisher(ILogger logger, ISerializat
     {
         if (ResponseAlreadyStarted(context, originalExceptionType))
         {
-            return false;
+            return ErrorResponseOutcome.NotPublished(PendingHttpResponse.StartedStatusCode(context), writeFailure: null);
         }
 
         var traceId = context.TraceContext.TraceParent;
@@ -68,28 +69,33 @@ internal sealed partial class ErrorResponsePublisher(ILogger logger, ISerializat
                 httpRequest, statusCode, error, serializationFactory, body.Headers, LogHeaderDropped);
 
             context.GetInvocationResult().Value = response;
-            return true;
+            return ErrorResponseOutcome.Mapped(statusCode);
         }
         catch (System.Exception writeException)
         {
             // Log the failure with the original exception's type only: its message stays in the
             // original log entry and never reaches the client.
             LogErrorResponseWriteFailed(writeException, originalExceptionType);
+            return await PublishFallbackAsync(context, httpRequest, traceId, originalExceptionType, writeException);
         }
-
-        return await TryPublishFallbackAsync(context, httpRequest, traceId, originalExceptionType);
     }
 
-    private async Task<bool> TryPublishFallbackAsync(
+    /// <summary>
+    /// Publishes the fixed 500 body. If that fails too, the outcome still carries
+    /// <paramref name="writeFailure"/>, the reason the chosen response was not sent; the second
+    /// failure is only logged.
+    /// </summary>
+    private async Task<ErrorResponseOutcome> PublishFallbackAsync(
         FunctionContext context,
         HttpRequestData httpRequest,
         string? traceId,
-        string originalExceptionType)
+        string originalExceptionType,
+        System.Exception writeFailure)
     {
         // A failed write that got as far as sending the headers has started the response.
         if (ResponseAlreadyStarted(context, originalExceptionType))
         {
-            return false;
+            return ErrorResponseOutcome.NotPublished(PendingHttpResponse.StartedStatusCode(context), writeFailure);
         }
 
         try
@@ -99,12 +105,12 @@ internal sealed partial class ErrorResponsePublisher(ILogger logger, ISerializat
             PendingHttpResponse.Clear(context);
             var response = await ApiErrorResponseWriter.CreateFallbackResponseAsync(httpRequest, traceId);
             context.GetInvocationResult().Value = response;
-            return true;
+            return ErrorResponseOutcome.Fallback(writeFailure);
         }
         catch (System.Exception fallbackException)
         {
             LogFallbackResponseFailed(fallbackException, originalExceptionType);
-            return false;
+            return ErrorResponseOutcome.NotPublished(PendingHttpResponse.StartedStatusCode(context), writeFailure);
         }
     }
 

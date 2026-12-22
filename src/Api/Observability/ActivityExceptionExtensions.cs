@@ -25,6 +25,7 @@ namespace RajFinancial.Api.Observability;
 internal static class ActivityExceptionExtensions
 {
     private const string EXCEPTION_EVENT = "exception";
+    private const string ERROR_RESPONSE_NOT_SENT = "The error response was not sent as intended.";
 
     /// <summary>
     ///     Records <paramref name="ex" /> on <paramref name="activity" />
@@ -47,10 +48,7 @@ internal static class ActivityExceptionExtensions
 
         if (redactDetails)
         {
-            activity.AddEvent(new ActivityEvent(EXCEPTION_EVENT, tags: new ActivityTagsCollection
-            {
-                [MiddlewareTelemetry.ExceptionTypeTag] = ex.GetType().FullName,
-            }));
+            activity.AddRedactedException(ex);
         }
         else
         {
@@ -62,4 +60,29 @@ internal static class ActivityExceptionExtensions
 
         activity.SetStatus(ActivityStatusCode.Error, redactDetails ? ex.GetType().Name : null);
     }
+
+    /// <summary>
+    ///     Marks <paramref name="activity" /> as an error because the client did not get the error
+    ///     response chosen for an exception, whatever that exception was. Unlike
+    ///     <see cref="RecordExceptionOutcome" /> it classifies nothing: a cancelled or rejected write
+    ///     is still a response that was not delivered.
+    /// </summary>
+    /// <param name="activity">The invocation's span.</param>
+    /// <param name="writeFailure">
+    ///     Why the response was not written, recorded by type only: its message and stack trace can
+    ///     carry response or connection detail. Null when no write was attempted.
+    /// </param>
+    public static void RecordErrorResponseFailure(this Activity activity, Exception? writeFailure)
+    {
+        if (writeFailure is not null)
+            activity.AddRedactedException(writeFailure);
+
+        activity.SetStatus(ActivityStatusCode.Error, ERROR_RESPONSE_NOT_SENT);
+    }
+
+    private static void AddRedactedException(this Activity activity, Exception ex) =>
+        activity.AddEvent(new ActivityEvent(EXCEPTION_EVENT, tags: new ActivityTagsCollection
+        {
+            [MiddlewareTelemetry.ExceptionTypeTag] = ex.GetType().FullName,
+        }));
 }

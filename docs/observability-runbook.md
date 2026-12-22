@@ -127,6 +127,8 @@ customMetrics
 ### Middleware exception rate
 Every middleware an exception passes through can add its own count to `middleware.exceptions.count`, told apart by the `middleware` tag. Without a filter on that tag, one failure is counted several times. `ExceptionMiddleware` is the outermost and counts each exception that reaches it once, so these queries read only its count.
 
+Its `http.status_code` tag is the status the client was sent, not the one the exception maps to: if a 404 body could not be written and the fallback went out, it says 500. The tag is missing for non-HTTP invocations, for cancellations, when the request could not be read (EventId 5013), and when every write failed before the response started (EventId 5011). For HTTP calls without the tag, look up what the host answered in `requests`.
+
 It also counts cancelled invocations (client disconnect, host shutdown), tagged `middleware.outcome=cancelled`. They are not errors, so leave them out of an exception rate. The inner middleware (validation, content negotiation, user profile provisioning) count the same cancellation without that tag, so the outcome filter alone does not remove it:
 ```kql
 customMetrics

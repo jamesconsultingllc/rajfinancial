@@ -35,6 +35,13 @@ internal static class PendingHttpResponse
         context.GetHttpContext()?.Response.HasStarted == true;
 
     /// <summary>
+    ///     The status of a response that has started, which can no longer change; otherwise
+    ///     <c>null</c>.
+    /// </summary>
+    public static int? StartedStatusCode(FunctionContext context) =>
+        HasStarted(context) ? context.GetHttpContext()?.Response.StatusCode : null;
+
+    /// <summary>
     ///     Resets the status and removes every header on the response. Under Kestrel nothing of the
     ///     body can be left, since the first body byte starts the response.
     /// </summary>

@@ -103,9 +103,14 @@ public partial class ExceptionMiddleware(
     }
 
     /// <summary>
-    /// Records <paramref name="ex"/> on the spans and metrics, logs it, and publishes the error
-    /// response.
+    /// Logs <paramref name="ex"/>, publishes the error response, and records the exception on the
+    /// spans and metrics.
     /// </summary>
+    /// <remarks>
+    /// The metric and the status are recorded after publishing, once per exception, so they carry
+    /// what was sent rather than what was intended. They are recorded even when logging or
+    /// publishing throws.
+    /// </remarks>
     /// <returns><c>false</c> when nothing was published and the caller must rethrow.</returns>
     private async Task<bool> HandleExceptionAsync(
         FunctionContext context,
@@ -124,22 +129,52 @@ public partial class ExceptionMiddleware(
         invocationActivity?.RecordExceptionOutcome(ex, callerToken: new CancellationToken(invocationCancelled));
 
         var httpRequest = await TryGetHttpRequestAsync(context, ex);
-        var statusCode = MapStatusCode(ex);
         var exceptionType = ex.GetType().Name;
 
-        // A queue or timer invocation has no HTTP status to report.
-        int? reportedStatus = httpRequest is null ? null : (int)statusCode;
+        // Stays null when no response is due: a queue or timer invocation has no HTTP status.
+        ErrorResponseOutcome? outcome = null;
+        try
+        {
+            var body = DescribeAndLog(context, ex, invocationCancelled);
+            if (httpRequest is not null)
+            {
+                outcome = await publisher.PublishAsync(context, httpRequest, MapStatusCode(ex), body, exceptionType);
+            }
+
+            return outcome is { IsPublished: true };
+        }
+        catch (System.Exception publishException)
+        {
+            // Not a failed write, which the publisher handles: a logger that throws, for example.
+            // This exception propagates, so the host answers and the status is not known here.
+            outcome = ErrorResponseOutcome.NotPublished(startedStatusCode: null, publishException);
+            throw;
+        }
+        finally
+        {
+            RecordOutcome(exceptionType, outcome, invocationActivity, activity);
+        }
+    }
+
+    private static void RecordOutcome(
+        string exceptionType,
+        ErrorResponseOutcome? outcome,
+        Activity? invocationActivity,
+        Activity? activity)
+    {
         activity?.SetTag(MiddlewareTelemetry.ExceptionTypeTag, exceptionType);
-        if (reportedStatus is { } status)
+        if (outcome?.StatusCode is { } status)
         {
             activity?.SetTag(MiddlewareTelemetry.HttpStatusCodeTag, status);
         }
 
-        MiddlewareTelemetry.RecordException(MiddlewareName, exceptionType, reportedStatus);
+        MiddlewareTelemetry.RecordException(MiddlewareName, exceptionType, outcome?.StatusCode);
 
-        var body = DescribeAndLog(context, ex, invocationCancelled);
-        return httpRequest is not null
-            && await publisher.TryPublishAsync(context, httpRequest, statusCode, body, exceptionType);
+        if (outcome is { IsFailure: true } failed)
+        {
+            // Not getting the chosen response to the client is a server failure, even for a 4xx.
+            invocationActivity?.RecordErrorResponseFailure(failed.WriteFailure);
+        }
     }
 
     /// <summary>
@@ -176,9 +211,9 @@ public partial class ExceptionMiddleware(
     /// Logs <paramref name="ex"/> and describes the body the client receives for it.
     /// </summary>
     /// <remarks>
-    /// The status code is resolved once by <see cref="HandleExceptionAsync"/> via <see cref="MapStatusCode"/>
-    /// (single source of truth, also used to tag the exception metric). This switch owns logging,
-    /// the error code and the client-facing message only. The exception's own message is always
+    /// The status code comes from <see cref="MapStatusCode"/>, called once by
+    /// <see cref="HandleExceptionAsync"/>. This switch owns logging, the error code and the
+    /// client-facing message only. The exception's own message is always
     /// logged; it reaches the client only where it is client-facing by contract.
     /// </remarks>
     private ErrorBody DescribeAndLog(FunctionContext context, System.Exception ex, bool invocationCancelled)
