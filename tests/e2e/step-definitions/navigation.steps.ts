@@ -9,10 +9,16 @@ import { expect } from "@playwright/test";
 import { CustomWorld } from "../support/world";
 import { config } from "../support/config";
 import {
+  describePageKind,
   handleEntraLogin,
   waitForEntraLoginPage,
 } from "../support/helpers/entra-auth";
+import {
+  SafeDiagnosticError,
+  withSafeFailure,
+} from "../support/helpers/safe-diagnostics";
 import { getBrowser, getStorageStatePath } from "../support/hooks";
+import { openApp } from "../support/helpers/app-navigation";
 
 const testUserEmails: Record<string, string> = {
   Client: "test-client@rajfinancialdev.onmicrosoft.com",
@@ -38,11 +44,17 @@ Given(
 );
 
 async function loginAsRole(this: CustomWorld, role: string) {
+  // One boundary for the whole sign-in: page waits, checks and closes can
+  // also fail with Playwright text that names the provider URL or the page.
+  await withSafeFailure(`Signing in as '${role}'`, () => signInAsRole.call(this, role));
+}
+
+async function signInAsRole(this: CustomWorld, role: string) {
   this.set("UserRole", role);
 
   const email = testUserEmails[role];
   if (!email) {
-    throw new Error(
+    throw new SafeDiagnosticError(
       `Unknown role: '${role}'. Valid: ${Object.keys(testUserEmails).join(", ")}`
     );
   }
@@ -61,14 +73,16 @@ async function loginAsRole(this: CustomWorld, role: string) {
       await this.page.close();
       await this.context.close();
 
-      this.context = await getBrowser().newContext({
-        storageState: cachedState,
-        viewport,
-        ignoreHTTPSErrors: true,
-      });
-      this.page = await this.context.newPage();
+      this.context = await withSafeFailure("Loading the saved browser state", () =>
+        getBrowser().newContext({
+          storageState: cachedState,
+          viewport,
+          ignoreHTTPSErrors: true,
+        })
+      );
+      this.page = await withSafeFailure("Opening a browser page", () => this.context.newPage());
 
-      await this.page.goto(config.baseUrl, { waitUntil: "networkidle" });
+      await openApp(this.page, { waitUntil: "networkidle" });
       await this.page.waitForTimeout(1000);
 
       // Verify we're actually authenticated
@@ -97,14 +111,16 @@ async function loginAsRole(this: CustomWorld, role: string) {
       await this.page.close();
       await this.context.close();
 
-      this.context = await getBrowser().newContext({
-        storageState: storageStatePath,
-        viewport,
-        ignoreHTTPSErrors: true,
-      });
-      this.page = await this.context.newPage();
+      this.context = await withSafeFailure("Loading the saved browser state", () =>
+        getBrowser().newContext({
+          storageState: storageStatePath,
+          viewport,
+          ignoreHTTPSErrors: true,
+        })
+      );
+      this.page = await withSafeFailure("Opening a browser page", () => this.context.newPage());
 
-      await this.page.goto(config.baseUrl, { waitUntil: "networkidle" });
+      await openApp(this.page, { waitUntil: "networkidle" });
       await this.page.waitForTimeout(1000);
 
       const logoutVisible = await this.page
@@ -124,13 +140,13 @@ async function loginAsRole(this: CustomWorld, role: string) {
     process.env[`TEST_${role.toUpperCase()}_PASSWORD`];
 
   if (!password) {
-    throw new Error(
+    throw new SafeDiagnosticError(
       `Password not configured for role '${role}'. ` +
         `Set TEST_${role.toUpperCase()}_PASSWORD in .env or environment.`
     );
   }
 
-  await this.page.goto(config.baseUrl);
+  await openApp(this.page);
   await this.page.waitForTimeout(1000);
 
   // Click Sign In — try multiple selectors since mobile/desktop render
@@ -158,8 +174,8 @@ async function loginAsRole(this: CustomWorld, role: string) {
   }
 
   if (!clicked) {
-    throw new Error(
-      `Sign In button not found on ${this.page.url()}. ` +
+    throw new SafeDiagnosticError(
+      `Sign In button not found (${describePageKind(this.page.url(), config.baseUrl)}). ` +
         `Viewport: ${JSON.stringify(this.page.viewportSize())}`
     );
   }
@@ -170,14 +186,18 @@ async function loginAsRole(this: CustomWorld, role: string) {
 }
 
 Given("I am not logged in", async function (this: CustomWorld) {
-  // Clear any existing auth state
-  await this.page.goto(config.baseUrl);
-  await this.page.evaluate(() => {
-    localStorage.clear();
-    sessionStorage.clear();
+  await withSafeFailure("Clearing the sign-in state", async () => {
+    // Clear any existing auth state
+    await openApp(this.page);
+    await this.page.evaluate(() => {
+      localStorage.clear();
+      sessionStorage.clear();
+    });
+    await withSafeFailure("Reloading the app", () =>
+      this.page.reload({ waitUntil: "networkidle" })
+    );
+    await this.page.waitForTimeout(1000);
   });
-  await this.page.reload({ waitUntil: "networkidle" });
-  await this.page.waitForTimeout(1000);
 });
 
 // ── Navigation steps ────────────────────────────────────────────────────────
