@@ -36,7 +36,10 @@ public class LogTextTests
         { "ad\u200Bmin", "ad\\u200Bmin" },
         { "\u200C\u200D\u200E\u200F", "\\u200C\\u200D\\u200E\\u200F" },
         { "\uFEFFbom", "\\uFEFFbom" },
-        // A valid surrogate pair is kept.
+        // Format characters outside the BMP hide text too: a language tag letter, a musical control.
+        { "ad\U000E0041min", "ad\\uDB40\\uDC41min" },
+        { "ad\U0001D173min", "ad\\uD834\\uDD73min" },
+        // Any other valid surrogate pair is kept.
         { "emoji\U0001F600", "emoji\U0001F600" },
     };
 
@@ -103,6 +106,8 @@ public class LogTextTests
     [InlineData("\\", 2)]
     [InlineData("\u202E", 6)]
     [InlineData("\u0000", 6)]
+    [InlineData("\U000E0041", 12)]
+    [InlineData("\U0001D173", 12)]
     public void Sanitize_NeverCutsInsideAnEscape(string escaped, int escapedLength)
     {
         // The escape would end one character past the cap, so it is left out whole.

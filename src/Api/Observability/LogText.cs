@@ -17,7 +17,8 @@ namespace RajFinancial.Api.Observability;
 ///         <item>escapes as <c>\uXXXX</c> every other control character, every format character
 ///         (<see cref="UnicodeCategory.Format" />: the bidirectional embeddings, overrides and
 ///         isolates U+202A–U+202E and U+2066–U+2069, the zero-width characters U+200B–U+200F, the
-///         byte-order mark U+FEFF), the line and paragraph separators U+2028 and U+2029, and a lone
+///         byte-order mark U+FEFF, and those outside the BMP, such as the tag characters, as the
+///         escapes of both surrogates), the line and paragraph separators U+2028 and U+2029, and a lone
 ///         surrogate;</item>
 ///         <item>is cut at <see cref="MaxLength" /> characters, never inside an escape or a
 ///         surrogate pair, and marked with <see cref="TruncationMarker" />.</item>
@@ -36,8 +37,11 @@ internal static class LogText
     private const char LINE_SEPARATOR = '\u2028';
     private const char PARAGRAPH_SEPARATOR = '\u2029';
 
-    /// <summary>The longest output for one input unit: <c>\uXXXX</c>.</summary>
-    private const int MAX_ESCAPE_LENGTH = 6;
+    /// <summary>The length of one <c>\uXXXX</c> escape.</summary>
+    private const int ESCAPE_LENGTH = 6;
+
+    /// <summary>The longest output for one input unit: a surrogate pair with both halves escaped.</summary>
+    private const int MAX_UNIT_LENGTH = 2 * ESCAPE_LENGTH;
 
     /// <summary>
     ///     Returns <paramref name="text" /> with control, format, line-break and lone surrogate
@@ -50,7 +54,7 @@ internal static class LogText
             return string.Empty;
 
         var builder = new StringBuilder(Math.Min(text.Length, MaxLength) + TruncationMarker.Length);
-        Span<char> unit = stackalloc char[MAX_ESCAPE_LENGTH];
+        Span<char> unit = stackalloc char[MAX_UNIT_LENGTH];
         var index = 0;
         while (index < text.Length)
         {
@@ -85,21 +89,31 @@ internal static class LogText
         }
 
         if (char.IsHighSurrogate(c) && index < text.Length && char.IsLowSurrogate(text[index]))
-            return Write(unit, c, text[index++]);
+        {
+            var low = text[index++];
+            return CharUnicodeInfo.GetUnicodeCategory(char.ConvertToUtf32(c, low)) == UnicodeCategory.Format
+                ? WriteEscape(unit, c) + WriteEscape(unit[ESCAPE_LENGTH..], low)
+                : Write(unit, c, low);
+        }
 
         if (char.IsControl(c)
             || char.IsSurrogate(c)
             || c is LINE_SEPARATOR or PARAGRAPH_SEPARATOR
             || char.GetUnicodeCategory(c) == UnicodeCategory.Format)
         {
-            unit[0] = '\\';
-            unit[1] = 'u';
-            ((int)c).TryFormat(unit[2..], out _, "X4", CultureInfo.InvariantCulture);
-            return MAX_ESCAPE_LENGTH;
+            return WriteEscape(unit, c);
         }
 
         unit[0] = c;
         return 1;
+    }
+
+    private static int WriteEscape(Span<char> unit, char c)
+    {
+        unit[0] = '\\';
+        unit[1] = 'u';
+        ((int)c).TryFormat(unit[2..], out _, "X4", CultureInfo.InvariantCulture);
+        return ESCAPE_LENGTH;
     }
 
     private static int Write(Span<char> unit, char first, char second)
