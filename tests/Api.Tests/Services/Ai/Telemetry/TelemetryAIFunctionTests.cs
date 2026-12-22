@@ -18,23 +18,40 @@ public class TelemetryAIFunctionTests
             HmacPrefixLength = 12,
         }));
 
+    /// <summary>Marks the async flow of the test that owns a listener.</summary>
+    private static readonly AsyncLocal<object?> CurrentTest = new();
+
     private sealed class CapturingActivityListener : IDisposable
     {
+        private readonly object _marker = new();
         private readonly ActivityListener _listener;
         public List<Activity> Activities { get; } = [];
 
         public CapturingActivityListener()
         {
+            CurrentTest.Value = _marker;
             _listener = new ActivityListener
             {
                 ShouldListenTo = src => src.Name == "RajFinancial.Api.Ai",
-                Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
-                ActivityStarted = a => Activities.Add(a),
+                // Only this test's own activities: other tests running in parallel also start
+                // spans on the Ai source, and recording them made Single() flaky.
+                Sample = (ref ActivityCreationOptions<ActivityContext> _) => ReferenceEquals(CurrentTest.Value, _marker)
+                    ? ActivitySamplingResult.AllDataAndRecorded
+                    : ActivitySamplingResult.None,
+                ActivityStarted = a =>
+                {
+                    if (ReferenceEquals(CurrentTest.Value, _marker))
+                        Activities.Add(a);
+                },
             };
             ActivitySource.AddActivityListener(_listener);
         }
 
-        public void Dispose() => _listener.Dispose();
+        public void Dispose()
+        {
+            _listener.Dispose();
+            CurrentTest.Value = null;
+        }
     }
 
     private sealed class CapturingMeterListener : IDisposable

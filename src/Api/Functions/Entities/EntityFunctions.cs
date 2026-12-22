@@ -36,6 +36,10 @@ public partial class EntityFunctions(
     ISerializationFactory serializationFactory,
     ILogger<EntityFunctions> logger)
 {
+    // Route values are URL-decoded and can carry CR/LF; they are never echoed in a message.
+    private const string INVALID_ENTITY_ID_MESSAGE = "Invalid entity ID format.";
+    private const string INVALID_ROLE_ID_MESSAGE = "Invalid role ID format.";
+
     // =========================================================================
     // GET /api/entities
     // =========================================================================
@@ -88,7 +92,7 @@ public partial class EntityFunctions(
                      ?? throw new UnauthorizedException("User ID not found");
 
         if (!Guid.TryParse(id, out var entityId))
-            throw new ValidationException($"Invalid entity ID format: '{id}'");
+            throw new ValidationException(INVALID_ENTITY_ID_MESSAGE);
 
         activity?.SetTag(EntityTelemetry.EntityIdTag, entityId.ToString());
 
@@ -153,7 +157,7 @@ public partial class EntityFunctions(
                      ?? throw new UnauthorizedException("User ID not found");
 
         if (!Guid.TryParse(id, out var entityId))
-            throw new ValidationException($"Invalid entity ID format: '{id}'");
+            throw new ValidationException(INVALID_ENTITY_ID_MESSAGE);
 
         var request = await context.GetValidatedBodyAsync<UpdateEntityRequest>();
 
@@ -188,7 +192,7 @@ public partial class EntityFunctions(
                      ?? throw new UnauthorizedException("User ID not found");
 
         if (!Guid.TryParse(id, out var entityId))
-            throw new ValidationException($"Invalid entity ID format: '{id}'");
+            throw new ValidationException(INVALID_ENTITY_ID_MESSAGE);
 
         activity?.SetTag(EntityTelemetry.EntityIdTag, entityId.ToString());
 
@@ -217,7 +221,7 @@ public partial class EntityFunctions(
                      ?? throw new UnauthorizedException("User ID not found");
 
         if (!Guid.TryParse(id, out var entityId))
-            throw new ValidationException($"Invalid entity ID format: '{id}'");
+            throw new ValidationException(INVALID_ENTITY_ID_MESSAGE);
 
         activity?.SetTag(EntityTelemetry.EntityIdTag, entityId.ToString());
 
@@ -245,7 +249,7 @@ public partial class EntityFunctions(
                      ?? throw new UnauthorizedException("User ID not found");
 
         if (!Guid.TryParse(id, out var entityId))
-            throw new ValidationException($"Invalid entity ID format: '{id}'");
+            throw new ValidationException(INVALID_ENTITY_ID_MESSAGE);
 
         var request = await context.GetValidatedBodyAsync<CreateEntityRoleRequest>();
 
@@ -282,10 +286,10 @@ public partial class EntityFunctions(
                      ?? throw new UnauthorizedException("User ID not found");
 
         if (!Guid.TryParse(id, out var entityId))
-            throw new ValidationException($"Invalid entity ID format: '{id}'");
+            throw new ValidationException(INVALID_ENTITY_ID_MESSAGE);
 
         if (!Guid.TryParse(roleId, out var roleGuid))
-            throw new ValidationException($"Invalid role ID format: '{roleId}'");
+            throw new ValidationException(INVALID_ROLE_ID_MESSAGE);
 
         activity?.SetTag(EntityTelemetry.EntityIdTag, entityId.ToString());
         activity?.SetTag(EntityTelemetry.EntityRoleIdTag, roleGuid.ToString());

@@ -33,6 +33,11 @@ namespace RajFinancial.Api.Tests.Functions.Assets;
 /// </summary>
 public class AssetFunctionsTests
 {
+    private const string INVALID_ASSET_ID_MESSAGE = "Invalid asset ID format.";
+
+    /// <summary>A URL-decoded route value carrying CR/LF, as an attacker could send it.</summary>
+    private const string INJECTED_ID = "not-a-guid\r\nX-Injected: 1";
+
     private static readonly Guid TestUserId = Guid.Parse("aaaa0000-0000-0000-0000-000000000001");
     private static readonly Guid TestAssetId = Guid.Parse("bbbb0000-0000-0000-0000-000000000002");
 
@@ -245,11 +250,11 @@ public class AssetFunctionsTests
         var req = CreateMockRequest(context);
 
         // Act
-        var act = () => sut.GetAssetById(req.Object, context, "not-a-guid");
+        var act = () => sut.GetAssetById(req.Object, context, INJECTED_ID);
 
         // Assert
         await act.Should().ThrowAsync<ValidationException>()
-            .WithMessage("*not-a-guid*");
+            .WithMessage(INVALID_ASSET_ID_MESSAGE, "the raw route value is never echoed (SEC-004)");
     }
 
     [Fact]
@@ -376,11 +381,11 @@ public class AssetFunctionsTests
         var req = CreateMockRequest(context);
 
         // Act
-        var act = () => sut.UpdateAsset(req.Object, context, "bad-id");
+        var act = () => sut.UpdateAsset(req.Object, context, INJECTED_ID);
 
         // Assert
         await act.Should().ThrowAsync<ValidationException>()
-            .WithMessage("*bad-id*");
+            .WithMessage(INVALID_ASSET_ID_MESSAGE, "the raw route value is never echoed (SEC-004)");
     }
 
     [Fact]
@@ -430,11 +435,11 @@ public class AssetFunctionsTests
         var req = CreateMockRequest(context);
 
         // Act
-        var act = () => sut.DeleteAsset(req.Object, context, "invalid");
+        var act = () => sut.DeleteAsset(req.Object, context, INJECTED_ID);
 
         // Assert
         await act.Should().ThrowAsync<ValidationException>()
-            .WithMessage("*invalid*");
+            .WithMessage(INVALID_ASSET_ID_MESSAGE, "the raw route value is never echoed (SEC-004)");
     }
 
     [Fact]

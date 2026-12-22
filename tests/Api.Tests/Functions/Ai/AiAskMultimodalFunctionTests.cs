@@ -996,9 +996,15 @@ public class AiAskMultimodalFunctionTests
         ILogger<ExceptionMiddleware>? logger = null)
     {
         var middleware = new ExceptionMiddleware(logger ?? NullLogger<ExceptionMiddleware>.Instance,
-            Mock.Of<ISerializationFactory>());
-        // No HTTP feature on the outer context: classify the error without writing a second response.
-        var outer = new TestFunctionContext { FunctionDefinitionValue = Mock.Of<FunctionDefinition>() };
+            ProductionFactory());
+        // Ask is an HTTP function. Without a request the middleware would report no status and rethrow (AB#1234).
+        var outer = new TestFunctionContext
+        {
+            FunctionDefinitionValue = Mock.Of<FunctionDefinition>(),
+            TraceContextValue = Mock.Of<TraceContext>(),
+        };
+        outer.CreateMockHttpRequest();
+        var published = outer.RecordInvocationResult();
         Activity? span = null;
         Exception? captured = null;
         await middleware.Invoke(outer, async _ =>
@@ -1015,6 +1021,10 @@ public class AiAskMultimodalFunctionTests
             }
         });
         captured.Should().NotBeNull();
+        var response = published().Should().BeAssignableTo<HttpResponseData>().Subject;
+        response.Body.Position = 0;
+        using var reader = new StreamReader(response.Body, leaveOpen: true);
+        (await reader.ReadToEndAsync()).Should().NotBeEmpty().And.NotContain(Marker);
         return (captured!, span);
     }
 

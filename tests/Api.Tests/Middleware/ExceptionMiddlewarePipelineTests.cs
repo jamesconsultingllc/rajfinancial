@@ -60,20 +60,14 @@ public class ExceptionMiddlewarePipelineTests
             HttpStatusCode.InternalServerError, CONFIGURATION_ERROR, "Service configuration error");
 
     [Fact]
-    public Task Missing_authentication_preserves_public_message()
-    {
-        const string PROMPT = "Sign in again";
-        return AssertResponseAsync(new UnauthorizedException(PROMPT),
-            HttpStatusCode.Unauthorized, AUTH_REQUIRED, PROMPT);
-    }
+    public Task Missing_authentication_returns_fixed_message() =>
+        AssertResponseAsync(new UnauthorizedException(INTERNAL_DIAGNOSTIC),
+            HttpStatusCode.Unauthorized, AUTH_REQUIRED, "Authentication is required.");
 
     [Fact]
-    public Task Forbidden_request_preserves_public_message()
-    {
-        const string REASON = "Insufficient permissions";
-        return AssertResponseAsync(new ForbiddenException(REASON),
-            HttpStatusCode.Forbidden, AUTH_FORBIDDEN, REASON);
-    }
+    public Task Forbidden_request_returns_fixed_message() =>
+        AssertResponseAsync(new ForbiddenException(INTERNAL_DIAGNOSTIC),
+            HttpStatusCode.Forbidden, AUTH_FORBIDDEN, "You do not have permission to perform this action.");
 
     [Fact]
     public Task Missing_resource_preserves_domain_error()

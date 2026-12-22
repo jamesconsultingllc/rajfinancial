@@ -162,9 +162,11 @@ internal sealed partial class CapabilityEnforcingChatClient : DelegatingChatClie
 
         LogProviderCapabilityRejected(_providerId, model, mode.ToString(), options.Tools.Count);
 
+        // The provider, model and mode are in the log entry above; the 422 body gets fixed text.
+        // Operators fix it with a model whose ProviderCapabilities row is
+        // SchemaBoundStructuredOutput or JsonModeWithValidationRetry.
         throw new AiSafetyInvariantViolationException(
             AiSafetyErrorCodes.ProviderLacksStructuredOutput,
-            $"Provider '{_providerId}' model '{model}' has capability mode '{mode}' which cannot honor tool calls. " +
-            $"Use a model whose ProviderCapabilities row is {nameof(AiStructuredOutputMode.SchemaBoundStructuredOutput)} or {nameof(AiStructuredOutputMode.JsonModeWithValidationRetry)}.");
+            AiSafetyClientMessages.ProviderLacksStructuredOutput);
     }
 }

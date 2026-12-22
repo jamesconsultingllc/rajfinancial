@@ -279,6 +279,12 @@ public class CapabilityEnforcingChatClientTests
         ex.Which.ErrorCode.Should().Be(AiSafetyErrorCodes.ProviderLacksStructuredOutput);
         inner.GetResponseCallCount.Should().Be(0);
 
+        // The 422 body carries the message: no provider, model or capability-mode names (SEC-001).
+        ex.Which.Message.Should().Be(AiSafetyClientMessages.ProviderLacksStructuredOutput);
+        ex.Which.Message.Should().NotContain(nameof(AiProviderId.Anthropic))
+            .And.NotContain("claude-sonnet")
+            .And.NotContain(nameof(AiStructuredOutputMode.UnavailableForToolCalling));
+
         // BOTH counters fire on rejection: ProviderCapabilityRejected (AC2 dashboard)
         // + BypassAttempt (AC8 catch-all). Names sourced from AiSafetyTelemetry.
         var rejectedCounter = AiSafetyTelemetry.ProviderCapabilityRejected.Name;

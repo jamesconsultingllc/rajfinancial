@@ -18,5 +18,11 @@ internal static class HttpHeaderNames
 
     /// <summary>HTTP <c>Retry-After</c> header (RFC 7231 §7.1.3).</summary>
     public const string RetryAfter = "Retry-After";
+
+    /// <summary>Prefix of the IETF <c>RateLimit-*</c> headers (for example <c>RateLimit-Policy</c>).</summary>
+    public const string RateLimitPrefix = "RateLimit-";
+
+    /// <summary>Prefix of the older <c>X-RateLimit-*</c> headers (for example <c>X-RateLimit-Remaining</c>).</summary>
+    public const string LegacyRateLimitPrefix = "X-RateLimit-";
 }
 
