@@ -23,9 +23,10 @@ namespace RajFinancial.Api.Middleware.Exception;
 /// </list>
 /// </para>
 /// <para>
-/// <b>What the client receives:</b> 401, 403 and 5xx bodies carry fixed messages from
-/// <see cref="ClientErrorMessages"/>. 400, 404, 409, 422, 429 and 503 bodies carry the domain
-/// exception's message, which is client-facing by contract (see <see cref="ClientErrorMessages"/>).
+/// <b>What the client receives:</b> 401, 403 and 500 bodies, and the 409 for a database
+/// concurrency conflict, carry fixed messages from <see cref="ClientErrorMessages"/>. 400, 404,
+/// 422, 429, 503 (rate-limit store unavailable) and other 409 bodies carry the domain exception's
+/// message, which is client-facing by contract (see <see cref="ClientErrorMessages"/>).
 /// </para>
 /// <para>
 /// <b>When no response is written</b> the original exception is rethrown with its stack, so the

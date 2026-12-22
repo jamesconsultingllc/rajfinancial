@@ -125,10 +125,21 @@ customMetrics
 ```
 
 ### Middleware exception rate
+`middleware.exceptions.count` also counts cancelled invocations (client disconnect, host shutdown), tagged `middleware.outcome=cancelled`. They are not errors, so leave them out of an exception rate. No other exception carries the tag:
 ```kql
 customMetrics
 | where timestamp > ago(1h) and name == "middleware.exceptions.count"
+| where tostring(customDimensions["middleware.outcome"]) != "cancelled"
 | summarize total=sum(value) by bin(timestamp, 1m)
+| render timechart
+```
+
+To see cancellations next to exceptions:
+```kql
+customMetrics
+| where timestamp > ago(1h) and name == "middleware.exceptions.count"
+| extend outcome = iff(tostring(customDimensions["middleware.outcome"]) == "cancelled", "cancelled", "exception")
+| summarize total=sum(value) by bin(timestamp, 1m), outcome
 | render timechart
 ```
 
