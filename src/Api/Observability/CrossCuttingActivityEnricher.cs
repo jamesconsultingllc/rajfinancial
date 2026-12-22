@@ -67,7 +67,7 @@ internal static class CrossCuttingActivityEnricher
         ActivitySource.AddActivityListener(new ActivityListener
         {
             ShouldListenTo = source => source.Name.StartsWith(DomainSourcePrefix, StringComparison.Ordinal),
-            ActivityStarted = OnActivityStarted,
+            ActivityStarted = EnrichActivity,
         });
         Interlocked.Increment(ref _listenersAttached);
     }
@@ -98,7 +98,8 @@ internal static class CrossCuttingActivityEnricher
         }
     }
 
-    private static void OnActivityStarted(Activity activity)
+    /// <summary>Applies current tags to one span, including spans that defer enrichment until success.</summary>
+    internal static void EnrichActivity(Activity activity)
     {
         var ctx = AmbientRequestContext.Current;
         if (ctx is null) return;

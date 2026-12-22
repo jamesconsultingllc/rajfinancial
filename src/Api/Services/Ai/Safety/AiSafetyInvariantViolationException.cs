@@ -5,9 +5,11 @@ namespace RajFinancial.Api.Services.Ai.Safety;
 
 /// <summary>
 /// Thrown by <see cref="SafetyAIFunction"/> when a tool invocation fails an
-/// AI safety invariant (AC3 entity-scope, AC4 preview-required, etc.) and by
+/// AI safety invariant (AC3 entity-scope, AC4 preview-required, etc.), by
 /// <see cref="CitationValidatingChatClient"/> when a response fails citation
-/// validation (AC1) or streaming is requested fail-closed (AC1).
+/// validation (AC1) or streaming is requested fail-closed (AC1), and by
+/// <c>AiAskAttachmentGate</c> when an Ask request carries attachments while
+/// the attachment gate is off (<c>AI_ASK_ATTACHMENTS_DISABLED</c>, AB#1137).
 /// </summary>
 /// <remarks>
 /// <para>

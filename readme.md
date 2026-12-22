@@ -44,7 +44,15 @@ pwsh ./scripts/check-prereqs.ps1
 pwsh ./scripts/dev-up.ps1
 cd src/Api; func start --useHttps      # in one terminal
 cd src/Client; npm run dev             # in another
-dotnet test tests/IntegrationTests     # in a third
+```
+
+For [local integration tests](tests/IntegrationTests/README.md#running-locally),
+stop the standalone API and run the test launcher from the repository root instead:
+
+```pwsh
+node tests/IntegrationTests/Support/ask-chat-stub.cjs
+# In another terminal, run the printed RAJFIN_ASK_STUB_PORT assignment, then:
+dotnet test tests/IntegrationTests
 ```
 
 ## Repository layout

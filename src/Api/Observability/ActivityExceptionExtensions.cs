@@ -14,26 +14,44 @@
 // ============================================================================
 
 using System.Diagnostics;
+using RajFinancial.Api.Middleware;
 using RajFinancial.Api.Middleware.Exception;
 
 namespace RajFinancial.Api.Observability;
 
 internal static class ActivityExceptionExtensions
 {
+    private const string EXCEPTION_EVENT = "exception";
+
     /// <summary>
     ///     Records <paramref name="ex" /> on <paramref name="activity" />
     ///     following W3C/OTel HTTP span conventions.
     /// </summary>
-    public static void RecordExceptionOutcome(this Activity activity, Exception ex)
+    /// <param name="activity">The span for the failing operation.</param>
+    /// <param name="ex">The exception used to classify the outcome.</param>
+    /// <param name="redactDetails">Record only the type when messages or stack traces may contain request data.</param>
+    /// <param name="callerToken">When supplied, distinguish provider timeouts from caller cancellation.</param>
+    public static void RecordExceptionOutcome(this Activity activity, Exception ex,
+        bool redactDetails = false, CancellationToken? callerToken = null)
     {
-        if (ex is OperationCanceledException)
+        if (ex is OperationCanceledException && callerToken?.IsCancellationRequested != false)
             return;
 
-        activity.AddException(ex);
+        if (redactDetails)
+        {
+            activity.AddEvent(new ActivityEvent(EXCEPTION_EVENT, tags: new ActivityTagsCollection
+            {
+                [MiddlewareTelemetry.ExceptionTypeTag] = ex.GetType().FullName,
+            }));
+        }
+        else
+        {
+            activity.AddException(ex);
+        }
 
         if (ExceptionClassification.IsHandledClientException(ex))
             return;
 
-        activity.SetStatus(ActivityStatusCode.Error);
+        activity.SetStatus(ActivityStatusCode.Error, redactDetails ? ex.GetType().Name : null);
     }
 }
