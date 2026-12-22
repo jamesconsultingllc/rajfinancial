@@ -908,6 +908,8 @@ Every new service, middleware, function group, or domain module must:
 | AI | `RajFinancial.Api.Ai` | `8000–8999` |
 | Testing / diagnostics | `RajFinancial.Api.Testing` | `9000–9999` |
 
+Within the Middleware range, EventIds `5100–5199` are reserved for rate-limit logging in the `RajFinancial.Api.Middleware.RateLimit`, `RajFinancial.Api.Services.RateLimit` and `RajFinancial.Api.Functions.RateLimit` namespaces, and each EventId in that block belongs to one log method (AB#676; enforced by `tests/Architecture.Tests/MiddlewareEventIdInvariantsTests.cs`).
+
 ### Business Counters: Centralized Interceptor Only
 
 **Domain-event counters (created/updated/deleted/etc.) are emitted exclusively by `BusinessEventsInterceptor` (`src/Api/Data/Interceptors/`).** Services and functions MUST NOT call `Counter<long>.Add(...)` for these events directly.
