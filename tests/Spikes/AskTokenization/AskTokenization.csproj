@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Opt-in experiment: never resolve the private engine from a public feed. -->
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <RestoreSources>$(MSBuildThisFileDirectory)</RestoreSources>
+    <RestoreLockedMode>true</RestoreLockedMode>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Anonymize.Engine" Version="[0.5.0-dev.458.g3632912]" />
+    <PackageReference Include="Microsoft.Extensions.AI" Version="10.5.0" />
+    <PackageReference Include="Microsoft.Extensions.AI.OpenAI" Version="10.5.0" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.0.1" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.5" />
+    <PackageReference Include="FluentAssertions" Version="8.8.0" />
+    <Compile Include="..\..\..\src\Api\Services\Ai\Citation\AiCitationValidator.cs" />
+    <Compile Include="..\..\..\src\Api\Services\Ai\Citation\CitationResponseParser.cs" />
+    <Compile Include="..\..\..\src\Shared\Contracts\Ai\AiAnsweredQuestion.cs" />
+  </ItemGroup>
+</Project>
