@@ -454,18 +454,39 @@ az deployment sub create `
 
 ## CI/CD Pipeline
 
-GitHub Actions workflows:
+The table lists the GitHub Actions workflows that build and deploy the web client and infrastructure.
 
 | Workflow | Trigger | Purpose |
 |----------|---------|---------|
-| `azure-swa.yml` | Push to `develop`, PR | Build + deploy SWA + preview environments |
+| [Static Web Apps CI/CD](../../.github/workflows/azure-static-web-apps-gray-cliff-072f3b510.yml) | Client changes pushed to `main`, `develop`, `feature/**`, `bugfix/**`, `hotfix/**` or `release/**`; pull requests to `main`, `develop` or `release/**`; manual runs | Build and test the client, then deploy it through the reusable [swa-workflows](https://github.com/jamesconsultingllc/swa-workflows) Standard-plan workflow |
 | `infra-deploy.yml` | Changes to `infra/` | Deploy Bicep templates |
 
 Features:
-- Preview environments auto-created on PR, auto-cleaned on merge
-- OIDC federated credentials for Azure auth (no stored secrets)
-- Entra redirect URI management for preview URLs
-- `staticwebapp.config.json` settings sync
+- A push to `main` deploys production. A push to `develop` deploys the `develop` preview environment (`https://gray-cliff-072f3b510-develop.centralus.azurestaticapps.net`). Pushes to other listed branches deploy branch previews.
+- A same-repository pull request gets its own preview only when its branch doesn't deploy on push. Fork and Dependabot pull requests never deploy. If a branch has no preview, for example because it was evicted or no listed path changed, run the workflow manually from the branch.
+- Closing a pull request closes its preview, and merging it deletes its branch preview. A `release/**` or `hotfix/**` branch loses its preview at its first merge. The `develop` preview is never deleted. When all 10 Standard-plan preview environments are in use, the least recently updated one is deleted.
+- Production links `func-rajfinancial-prod` as its API backend, and `develop` links `func-rajfinancial-dev`. Branch previews and pull request previews link no backend, so their `/api` calls don't reach a Function app. Azure links a Function app to only one Static Web App environment and refuses a second link with "Cannot link backend with a preexisting Azure Static Web Apps configuration".
+- Linking a Function app that has no App Service authentication gives the Static Web App exclusive access to it. Direct calls, such as the Functions workflow's health checks, then get 401. So before each deploy that links a backend, the workflow checks the Function app's App Service authentication. The deploy stops unless that authentication is on and lets unauthenticated requests through to the API's own token validation.
+  - `func-rajfinancial-dev` passes: it uses the Entra External ID provider and allows unauthenticated requests.
+  - Set up `func-rajfinancial-prod` the same way before its first production deploy. Don't link it by hand before then; the one-time cutover below links it by hand afterwards.
+  - "Re-run failed jobs", or re-running one job, keeps a check that passed in an earlier attempt. For production and `develop` deploys, the deploy is then skipped and the run fails. Use "Re-run all jobs" to check again and deploy.
+  - Unlinking a backend leaves its *Azure Static Web Apps (Linked)* identity provider on the Function app unless you pass `--remove-backend-auth` to `az staticwebapp backends unlink`. Remove it before linking that app to another environment, or Azure refuses the link.
+  - The same check stops the deploy before anything is uploaded when Azure would refuse the link: when the target environment already links another Function app, or when the Function app is still linked elsewhere or keeps that provider.
+- Until production links `func-rajfinancial-prod`, `func-rajfinancial-dev` stays linked to production, so `develop` deploys stop at that check. The owner does the one-time cutover by hand with the Azure CLI, in this order. The commands use the Static Web App `rajfinancial` in the `rajfinancial` resource group; without `--environment-name` they act on production. `unlink` removes whatever production links, so before every `unlink`, check that `az staticwebapp backends show -n rajfinancial -g rajfinancial` lists the Function app you mean to unlink.
+  1. Set up `func-rajfinancial-prod`'s App Service authentication as described above.
+  2. Check that production links `func-rajfinancial-dev`. If it already links `func-rajfinancial-prod`, an earlier attempt got past this step: go to the readiness check in step 3. Otherwise unlink `func-rajfinancial-dev` and remove the provider that linking added: `az staticwebapp backends unlink -n rajfinancial -g rajfinancial --remove-backend-auth`. Check that its Entra External ID provider is still there. Production `/api` calls fail until the next step.
+  3. Link `func-rajfinancial-prod`: `az staticwebapp backends link -n rajfinancial -g rajfinancial --backend-resource-id <its resource ID> --backend-region centralus`. Check that `/api/health/ready` on the production hostname returns 200. Don't go on until it does.
+  4. Push to `develop`. The workflow links `func-rajfinancial-dev` to the `develop` environment.
+- If the link in step 3 fails, or `/api/health/ready` doesn't return 200, roll production back before anything else. A Git revert doesn't restore a backend link. This rollback works only before step 4. Once `develop` links `func-rajfinancial-dev`, Azure refuses to link it to production, so leave production as it is and fix `func-rajfinancial-prod` instead.
+  1. If `backends show` lists `func-rajfinancial-prod`, unlink it with `--remove-backend-auth`.
+  2. Link `func-rajfinancial-dev` to production again with the same `link` command and its own resource ID, and check that `/api/health/ready` returns 200.
+  3. Fix the cause, then start again at step 2.
+- Azure sign-in uses OpenID Connect (OIDC) federated credentials. The Static Web Apps deployment token is the only stored deployment credential.
+- Entra redirect URIs are added for each preview URL. They are removed when the preview is closed, deleted or evicted. The `develop` redirect URI is never removed.
+- Runs for the same branch queue in order. Deploys, cleanups and redirect URI updates from all runs take turns, so they never overlap.
+- Production deploys only from a push to `main`; a manual run on `main` is rejected. To roll back, push a revert to `main`.
+- Re-running a run repeats its original event. Re-running an older deploy redeploys that run's build, kept for 7 days, over anything newer. Re-running a closed pull request's run after it is reopened deletes its new preview. Re-run only the latest run for a branch or pull request.
+- Preview names keep only the first 16 letters and digits of the branch name, in lowercase. Branches whose names match up to that point share one preview, and merging either one deletes it.
 
 ---
 

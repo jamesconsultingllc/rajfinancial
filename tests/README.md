@@ -151,21 +151,22 @@ npm test
 
 ### GitHub Actions Workflow
 
-The tests run in the following order:
+The [Static Web Apps workflow](../.github/workflows/azure-static-web-apps-gray-cliff-072f3b510.yml) runs these jobs:
 
-1. **Unit Tests Job**
-   - Runs first, before any deployment
-   - Must pass for deployment to proceed
-   - Fastest feedback loop
+1. **Build client** and **Client unit tests**
+   - Run in parallel, before any deployment
+   - Client unit tests also runs the tests for the preview redirect URI planner (`.github/scripts/preview-redirect-uris.tests.cjs`)
+   - Both must pass for deployment to proceed
 
-2. **Build and Deploy Job**
-   - Only runs if unit tests pass
-   - Deploys to appropriate environment
+2. **Static Web App**
+   - Deploys the built client through the reusable [swa-workflows](https://github.com/jamesconsultingllc/swa-workflows) workflow
+   - Deploys to production, the `develop` preview, or a branch or pull request preview
 
-3. **E2E Tests Job**
-   - Runs after successful deployment
-   - Tests against the deployed URL
-   - Uses Playwright for browser automation
+3. **E2E tests**
+   - Not run by any workflow yet
+   - Run them against a deployed environment by setting `BASE_URL` to its URL (see [End-to-End Tests](#end-to-end-tests))
+
+[Client CI](../.github/workflows/client-ci.yml) also tests and builds Client and Shared changes on pull requests, independently of deployment.
 
 ### Environment Variables
 
@@ -173,12 +174,6 @@ Tests can access environment variables:
 
 ```csharp
 var baseUrl = Environment.GetEnvironmentVariable("BASE_URL") ?? "http://localhost:5000";
-```
-
-In CI/CD, these are set automatically:
-```yaml
-env:
-  BASE_URL: ${{ needs.build_and_deploy_job.outputs.deployed-url }}
 ```
 
 ## Test Organization Best Practices

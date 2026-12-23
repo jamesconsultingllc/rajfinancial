@@ -6,6 +6,8 @@ This is the shared project profile and role handbook for Claude, ChatGPT, GitHub
 
 **Project type:** A financial-planning product monorepo: React web SPA, .NET serverless HTTP API, shared contracts, infrastructure-as-code, and automated tests.
 
+The table lists what the repository confirms in each area.
+
 | Area | Confirmed repository evidence |
 |---|---|
 | Languages | C#, TypeScript/JavaScript, Bicep, PowerShell, YAML, JSON, and Gherkin |
@@ -17,7 +19,7 @@ This is the shared project profile and role handbook for Claude, ChatGPT, GitHub
 | Tests | xUnit API unit tests; NetArchTest architecture tests; Reqnroll/Gherkin API integration tests; Cucumber.js, Playwright, and Gherkin E2E tests; Vitest client tests |
 | Hosting | Azure Static Web Apps for the web client and a standalone Azure Functions Consumption app for the API. Bicep also defines Azure SQL, Storage, Key Vault, monitoring, Entra identity, and AI Foundry resources. |
 | Other integrations | Entra External ID/MSAL for identity; Plaid for premium account linking. A Redis module exists but its deployment is commented out in `infra/main.bicep`, so it is not treated as an active managed service. |
-| Environments and regions | Bicep explicitly supports `dev` and `prod`; the Static Web Apps workflow also uses preview slots. No staging environment is confirmed. Parameters default to South Central US, with SQL and Functions overrides to Central US and Foundry in East US 2. These are deployment locations, not proof of a formal data-residency policy. |
+| Environments and regions | Bicep explicitly supports `dev` and `prod`. The Static Web Apps workflow deploys production from `main` and preview environments for `develop`, other branches and pull requests. No staging environment is confirmed. Parameters default to South Central US, with SQL and Functions overrides to Central US and Foundry in East US 2. These are deployment locations, not proof of a formal data-residency policy. |
 | IaC and deployment | Bicep modules and parameter files; GitHub Actions for builds, app deployment, database migrations, and infrastructure release. Azure authentication in workflows uses OIDC. |
 | Users and domain | High-net-worth households and their advisors, with client, advisor, and administrator roles. The application handles personal and financial information. No particular regulatory certification or legal regime is confirmed by the repository; consult the owner before asserting one. |
 
@@ -25,7 +27,7 @@ This is the shared project profile and role handbook for Claude, ChatGPT, GitHub
 
 Long-lived facts only. Put point-in-time CI or test status in the PR or work item, not here.
 
-- While the repository is public, every GitHub Actions job, including builds, PR checks, migrations, deployments and infrastructure releases, runs on standard GitHub-hosted runners. Jobs that connect directly to Azure SQL use `windows-latest`; all others use `ubuntu-latest`. Do not add or keep self-hosted runners registered; they may return only if the owner makes the repository private again (see the [CI runner policy](../AGENTS.md#ci-runners)). [Client CI](../.github/workflows/client-ci.yml) tests and builds Client and Shared changes independently of Static Web Apps deployment. Keep PR code off persistent runners and build jobs free of deployment permissions, secrets and environments.
+- While the repository is public, every GitHub Actions job, including builds, PR checks, migrations, deployments and infrastructure releases, runs on standard GitHub-hosted runners. Jobs that connect directly to Azure SQL use `windows-latest`; all others use `ubuntu-latest`. Do not add or keep self-hosted runners registered; they may return only if the owner makes the repository private again (see the [CI runner policy](../AGENTS.md#ci-runners)). [Client CI](../.github/workflows/client-ci.yml) tests and builds Client and Shared changes independently of Static Web Apps deployment. Keep PR code off persistent runners. Keep build jobs free of deployment permissions and deployment credentials: the [Static Web Apps workflow](../.github/workflows/azure-static-web-apps-gray-cliff-072f3b510.yml) build job reads only the public MSAL build values from its GitHub environment, with `deployment: false`, and gets no OIDC or deployment token.
 - Coverlet is present, but there is no enforced repository-wide coverage gate.
 - Integration tests require a running Functions host and the local SQL/Azurite stack. The documented pre-merge gate requires architecture and integration tests.
 - Some older feature docs conflict with the current README and infrastructure (retired AI provider and caching details). Verify against live project files and deployment configuration.
