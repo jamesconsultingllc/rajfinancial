@@ -406,9 +406,7 @@ internal sealed partial class CitationValidatingChatClient : DelegatingChatClien
             failure.LengthBucket,
             callerHash);
 
-        throw new AiSafetyInvariantViolationException(
-            AiSafetyErrorCodes.CitationValidationFailed,
-            $"Response failed citation validation: kind={failure.Kind} reason={failure.ReasonCode}.",
-            failure);
+        // Kind and reason code are in the log entry above and on Failure, never in the body.
+        throw AiSafetyInvariantViolationException.ForCitationFailure(failure);
     }
 }

@@ -42,9 +42,10 @@ internal static class ExceptionClassification
     ///     response body the client actually receives.
     /// </summary>
     /// <remarks>
-    ///     Returns <c>null</c> for exception types that the middleware does not
-    ///     itself translate (e.g., <see cref="OperationCanceledException"/>,
-    ///     which the middleware re-throws). Callers that need to tag those paths
+    ///     Returns <c>null</c> for exception types that have no dedicated code:
+    ///     the middleware answers those with <see cref="MiddlewareErrorCodes.InternalError"/>,
+    ///     or rethrows an <see cref="OperationCanceledException"/> when the
+    ///     invocation itself was cancelled. Callers that need to tag those paths
     ///     should layer their own domain-specific code on top.
     /// </remarks>
     public static string? MapToResponseErrorCode(System.Exception ex) => ex switch

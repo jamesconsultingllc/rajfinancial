@@ -170,16 +170,51 @@ public sealed class RateLimitMiddlewareTests
     }
 
     [Fact]
-    public async Task Invoke_OperationCanceled_Propagates()
+    public async Task Invoke_WhenInvocationCancelled_PropagatesTheCancellation()
     {
         var (mw, resolver, store) = Build();
         resolver.Setup(r => r.Resolve(It.IsAny<FunctionContext>())).Returns(new RateLimitResolution(AiPolicy, RajFinancial.Shared.Entities.Users.SubscriptionTier.Premium));
+        using var cts = new CancellationTokenSource();
+        await cts.CancelAsync();
+        var ctx = Ctx("AiFn", "u");
+        ctx.SetCancellationToken(cts.Token);
         store.Setup(s => s.TryConsumeAsync(It.IsAny<string>(), AiPolicy, It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new OperationCanceledException());
+            .ThrowsAsync(new OperationCanceledException(cts.Token));
+
+        var act = async () => await mw.Invoke(ctx, Next());
+
+        await act.Should().ThrowAsync<OperationCanceledException>();
+    }
+
+    [Fact]
+    public async Task Invoke_FailClosedOnStoreTimeout_ThrowsWithStoreUnavailable()
+    {
+        var (mw, resolver, store) = Build();
+        resolver.Setup(r => r.Resolve(It.IsAny<FunctionContext>())).Returns(new RateLimitResolution(AiPolicy, RajFinancial.Shared.Entities.Users.SubscriptionTier.Premium));
+        // A store client timeout: cancelled, but not the invocation.
+        store.Setup(s => s.TryConsumeAsync(It.IsAny<string>(), AiPolicy, It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new TaskCanceledException("The request was canceled due to the configured timeout."));
 
         var act = async () => await mw.Invoke(Ctx("AiFn", "u"), Next());
 
-        await act.Should().ThrowAsync<OperationCanceledException>();
+        var ex = await act.Should().ThrowAsync<RateLimitedException>(
+            "a store timeout is a store outage and must fail closed (503), not surface as a cancellation");
+        ex.Which.StoreUnavailable.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task Invoke_FailOpenOnStoreTimeout_PassesThrough()
+    {
+        var (mw, resolver, store) = Build();
+        var failOpen = AiPolicy with { FailureMode = RateLimitFailureMode.FailOpen };
+        resolver.Setup(r => r.Resolve(It.IsAny<FunctionContext>())).Returns(new RateLimitResolution(failOpen, RajFinancial.Shared.Entities.Users.SubscriptionTier.Premium));
+        store.Setup(s => s.TryConsumeAsync(It.IsAny<string>(), failOpen, It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new TaskCanceledException("The request was canceled due to the configured timeout."));
+        var called = false;
+
+        await mw.Invoke(Ctx("AiFn", "u"), Next(_ => called = true));
+
+        called.Should().BeTrue();
     }
 
     [Fact]

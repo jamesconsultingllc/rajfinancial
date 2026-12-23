@@ -125,12 +125,31 @@ customMetrics
 ```
 
 ### Middleware exception rate
+Every middleware an exception passes through can add its own count to `middleware.exceptions.count`, told apart by the `middleware` tag. Without a filter on that tag, one failure is counted several times. `ExceptionMiddleware` is the outermost and counts each exception that reaches it once, so these queries read only its count.
+
+Its `http.status_code` tag is the status the client was sent, not the one the exception maps to: if a 404 body could not be written and the fallback went out, it says 500. The tag is missing for non-HTTP invocations, for cancellations, when the request could not be read (EventId 5013), and when every write failed before the response started (EventId 5011). For HTTP calls without the tag, look up what the host answered in `requests`.
+
+It also counts cancelled invocations (client disconnect, host shutdown), tagged `middleware.outcome=cancelled`. They are not errors, so leave them out of an exception rate. The inner middleware (validation, content negotiation, user profile provisioning) count the same cancellation without that tag, so the outcome filter alone does not remove it:
 ```kql
 customMetrics
 | where timestamp > ago(1h) and name == "middleware.exceptions.count"
+| where tostring(customDimensions["middleware"]) == "ExceptionMiddleware"
+| where tostring(customDimensions["middleware.outcome"]) != "cancelled"
 | summarize total=sum(value) by bin(timestamp, 1m)
 | render timechart
 ```
+
+To see cancellations next to exceptions:
+```kql
+customMetrics
+| where timestamp > ago(1h) and name == "middleware.exceptions.count"
+| where tostring(customDimensions["middleware"]) == "ExceptionMiddleware"
+| extend outcome = iff(tostring(customDimensions["middleware.outcome"]) == "cancelled", "cancelled", "exception")
+| summarize total=sum(value) by bin(timestamp, 1m), outcome
+| render timechart
+```
+
+Both queries leave out the non-critical provisioning failures that `UserProfileProvisioningMiddleware` logs and swallows so the request can continue: they never reach `ExceptionMiddleware`. To see those, look for EventId 5200 (5100 before AB#676) from `UserProfileProvisioningMiddleware` in `exceptions`; see [Log EventId lookup](#log-eventid-lookup-which-domain).
 
 ### Trace waterfall for a single operation
 Given an `operation_Id` from a failed request:

@@ -41,6 +41,9 @@ public partial class AssetFunctions(
     ISerializationFactory serializationFactory,
     ILogger<AssetFunctions> logger)
 {
+    // Route values are URL-decoded and can carry CR/LF; they are never echoed in a message.
+    private const string INVALID_ASSET_ID_MESSAGE = "Invalid asset ID format.";
+
     // =========================================================================
     // GET /api/assets
     // =========================================================================
@@ -130,7 +133,7 @@ public partial class AssetFunctions(
                      ?? throw new UnauthorizedException("User ID not found");
 
         if (!Guid.TryParse(id, out var assetId))
-            throw new ValidationException($"Invalid asset ID format: '{id}'");
+            throw new ValidationException(INVALID_ASSET_ID_MESSAGE);
 
         using var activity = AssetsTelemetry.ActivitySource.StartActivity(AssetsTelemetry.ActivityGetById);
         activity?.SetTag(AssetsTelemetry.TagAssetId, assetId);
@@ -237,7 +240,7 @@ public partial class AssetFunctions(
                      ?? throw new UnauthorizedException("User ID not found");
 
         if (!Guid.TryParse(id, out var assetId))
-            throw new ValidationException($"Invalid asset ID format: '{id}'");
+            throw new ValidationException(INVALID_ASSET_ID_MESSAGE);
 
         var request = await context.GetValidatedBodyAsync<UpdateAssetRequest>();
 
@@ -291,7 +294,7 @@ public partial class AssetFunctions(
                      ?? throw new UnauthorizedException("User ID not found");
 
         if (!Guid.TryParse(id, out var assetId))
-            throw new ValidationException($"Invalid asset ID format: '{id}'");
+            throw new ValidationException(INVALID_ASSET_ID_MESSAGE);
 
         using var activity = AssetsTelemetry.ActivitySource.StartActivity(AssetsTelemetry.ActivityDelete);
         activity?.SetTag(AssetsTelemetry.TagAssetId, assetId);
