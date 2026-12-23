@@ -487,7 +487,7 @@ Features:
 - If the link in step 4 fails, or `/api/health/ready` on the production hostname doesn't return 200 in step 4 or 5, roll production back before anything else. A Git revert doesn't restore a backend link. This rollback works only before step 6. Once `develop` links `func-rajfinancial-dev`, Azure refuses to link it to production, so leave production as it is and fix `func-rajfinancial-prod` instead.
   1. If `backends show` lists `func-rajfinancial-prod`, unlink it with `--remove-backend-auth`.
   2. Link `func-rajfinancial-dev` to production again with the same `link` command and its own resource ID, and check that `/api/health/ready` returns 200.
-  3. Enable the workflow again: `gh workflow enable "Azure Static Web Apps CI/CD"`. While production links `func-rajfinancial-dev`, `develop` and `main` deploys still stop at the backend check.
+  3. Once step 2's check passes, enable the workflow again: `gh workflow enable "Azure Static Web Apps CI/CD"`. While production links `func-rajfinancial-dev`, `develop` and `main` deploys still stop at the backend check.
   4. Fix the cause, then start again at step 1.
 - If only the signed-in check in step 5 fails, don't roll back. `func-rajfinancial-dev` accepts only the dev tenant's tokens, so linking it again doesn't bring signed-in calls back. While production links it, production deploys also stop at the backend check. Check the tenant and audiences on the site and on `func-rajfinancial-prod`, and fix forward.
 - Azure sign-in uses OpenID Connect (OIDC) federated credentials. The Static Web Apps deployment token is the only stored deployment credential.
