@@ -229,7 +229,7 @@ Unit tests alone don't make a feature complete here. Which suites a change needs
 
 | Suite | Required when | How to run | Where it runs |
 |---|---|---|---|
-| API integration (`tests/IntegrationTests/`) | Any new or changed endpoint, authorization rule, validation, error response, middleware, migration or storage access | `dotnet test tests/IntegrationTests`, against a local Functions host or Dev | CI, against Dev after a merge to `develop`. AB#1221: the job is skipped when a push has no migration, so check it and run it by hand until that is fixed |
+| API integration (`tests/IntegrationTests/`) | Any new or changed endpoint, authorization rule, validation, error response, middleware, migration or storage access | Local Functions host: `dotnet test tests/IntegrationTests`. Dev: add `--filter "Category!=localJwtOnly"`, which leaves out the scenarios that only a local host can run, so run those locally too. Setup is in `tests/IntegrationTests/README.md` | CI, against Dev after a merge to `develop`. AB#1221: the job is skipped when a push has no migration, so check it and run it by hand until that is fixed |
 | E2E (`tests/e2e/`) | Any new or changed page, navigation, sign-in or other user flow. Each flow needs its happy path, its main error, and an `@accessibility` scenario | `cd tests/e2e && npm test`, with the app running | By hand. The CI job is switched off until the test sign-in accounts are stable |
 
 ### When work is Done
