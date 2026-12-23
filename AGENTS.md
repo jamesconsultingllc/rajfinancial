@@ -217,8 +217,31 @@ Write failing test -> Write minimum code to pass -> Refactor
 - **90% minimum** code coverage for all new code
 - Unit tests for ALL business logic
 - Integration tests for ALL API endpoints
+- E2E tests for ALL user flows
 - Security tests for EVERY endpoint
 - Accessibility tests for EVERY UI component
+
+---
+
+## Integration and E2E tests
+
+Unit tests alone don't make a feature complete here. Which suites a change needs:
+
+| Suite | Required when | How to run | Where it runs |
+|---|---|---|---|
+| API integration (`tests/IntegrationTests/`) | Any new or changed endpoint, authorization rule, validation, error response, middleware, migration or storage access | `dotnet test tests/IntegrationTests`, against a local Functions host or Dev | CI, against Dev after a merge to `develop`. AB#1221: the job is skipped when a push has no migration, so check it and run it by hand until that is fixed |
+| E2E (`tests/e2e/`) | Any new or changed page, navigation, sign-in or other user flow. Each flow needs its happy path, its main error, and an `@accessibility` scenario | `cd tests/e2e && npm test`, with the app running | By hand. The CI job is switched off until the test sign-in accounts are stable |
+
+### When work is Done
+
+- A work item is Done only when every suite its change needs, from the table above, has run and passed
+  on the final code. Link the run, or paste the result, in the work item.
+- A skipped, cancelled or missing run is not a pass. Check that the job really ran.
+- If a suite can't run yet, leave the work item open, say why in it, and link the work item that
+  will fix the suite. Only the owner can accept the gap, and that decision is recorded in the item.
+- Never skip, weaken or delete a scenario to get a green run. A flaky scenario gets its own work item.
+- A change that doesn't alter behavior, such as docs or a refactor, needs no new scenarios, but the
+  existing suites must still pass.
 
 ---
 
