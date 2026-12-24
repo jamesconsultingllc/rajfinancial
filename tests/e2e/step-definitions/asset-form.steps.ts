@@ -12,67 +12,12 @@ import { config } from "../support/config";
 import { openApp } from "../support/helpers/app-navigation";
 import { CustomWorld } from "../support/world";
 import { withSafeFailure } from "../support/helpers/safe-diagnostics";
-import assets from "../../../src/Client/src/locales/en/assets.json";
+import {
+  addAsset, assetLink, assets, deleteFromPage, exactly, isListed, loadMore, mine, myAsset, newName,
+} from "../support/helpers/assets";
 
-const exactly = (name: string) => ({ name, exact: true });
-
-/** The names of the assets this scenario added, or is about to. */
-const mine = (world: CustomWorld) => (world.state.assets ??= []) as string[];
-
-function newName(world: CustomWorld): string {
-  const name = `E2E ${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-  mine(world).push(name);
-  return name;
-}
-
-const myAsset = (world: CustomWorld) => {
-  const [name] = mine(world);
-  if (!name) throw new Error("This scenario has not added an asset.");
-  return name;
-};
-
-const assetLink = (world: CustomWorld, name: string) => world.page.getByRole("link", exactly(name));
-const loadMore = (world: CustomWorld) => world.page.getByRole("button", exactly(assets.list.loadMore));
-
-async function addAsset(world: CustomWorld, type: "Other" | "BankAccount") {
-  await withSafeFailure("Adding an asset", async () => {
-    const name = newName(world);
-    await world.page.getByRole("link", exactly(assets.page.addAsset)).click();
-    await world.page.getByRole("link", exactly(assets.types[type])).click();
-    await world.page.getByRole("textbox", { name: /^Name/ }).fill(name);
-    await world.page.getByRole("textbox", { name: /^Current value/ }).fill("50");
-    if (type === "BankAccount") {
-      await world.page.getByRole("combobox", { name: /Account type/ }).click();
-      await world.page.getByRole("option").first().click();
-    }
-    await world.page.getByRole("button", exactly(assets.editor.add)).click();
-    await expect(assetLink(world, name)).toBeFocused();
-  });
-}
-
-async function deleteFromPage(world: CustomWorld, name: string) {
-  const label = assets.actions.moreActionsFor.replace("{{name}}", name);
-  await world.page.getByRole("button", exactly(label)).click();
-  await world.page.getByRole("menuitem", exactly(assets.actions.delete)).click();
-  await world.page.getByRole("alertdialog").getByRole("button", exactly(assets.actions.delete)).click();
-  await expect(world.page.getByRole("heading", { level: 1, ...exactly(assets.page.heading) })).toBeVisible();
-}
-
-/** Finds the asset in the list, loading further pages if need be. */
-async function isListed(world: CustomWorld, name: string): Promise<boolean> {
-  const link = assetLink(world, name);
-  const more = loadMore(world);
-  await expect(world.page.getByRole("link", exactly(assets.page.addAsset))).toBeVisible();
-  await expect(world.page.getByRole("radio", { name: assets.filters.All })).toBeVisible();
-  await world.page.waitForLoadState("networkidle");
-  while (!(await link.isVisible()) && (await more.isVisible())) {
-    await more.click();
-    await world.page.waitForLoadState("networkidle");
-  }
-  return link.isVisible();
-}
-
-// Runs whether or not the scenario passed. A name that never became an asset is not listed.
+// Runs whether or not the scenario passed, for every @assets feature. A name that never
+// became an asset is not listed; one that was sold or disposed is found among all assets.
 After({ tags: "@assets", timeout: 120_000 }, async function (this: CustomWorld) {
   const names = mine(this);
   if (!names.length) return;
@@ -82,7 +27,7 @@ After({ tags: "@assets", timeout: 120_000 }, async function (this: CustomWorld) 
     for (const name of names) {
       await openApp(this.page);
       await this.page.getByRole("link", exactly("Assets")).first().click();
-      if (!(await isListed(this, name))) continue;
+      if (!(await isListed(this, name, "all"))) continue;
       await assetLink(this, name).click();
       await deleteFromPage(this, name);
     }
