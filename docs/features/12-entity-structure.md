@@ -876,6 +876,20 @@ metadata, and it can be repeated. It prints `RowsFound` and `RowsToReview`, and 
 values differ. An EIN that the earlier version writes after it was cleared with this version counts as a new
 one. An EIN that was removed with the earlier version stays in `ProtectedValues` until it is cleared.
 
+### Release steps for `ProtectEntityEin`
+
+Stop the earlier version **before the migration starts**. If it is still running, an EIN saved with it at the same
+moment as a save with this version can be lost, or can replace a newer one, and the script can't report it.
+
+1. Before you merge or start the release, stop the Function App and check that no instance is running.
+2. Let the migration and the deployment run.
+3. Start the app when the deploy step has finished. The health check after it fails while the app is stopped, so
+   run that check again.
+4. Run `scripts/sql/copy-late-entity-eins.sql` straight away and expect `RowsFound` to be 0. Any other number means
+   that an earlier version wrote after the migration: check those entities with their owners.
+
+Try these steps in the development environment first. Deploying to a stopped app has not been tested yet.
+
 ### Entities that the script lists
 
 A listed entity has one EIN in `ProtectedValues` and a different one in its metadata, or different ones in its

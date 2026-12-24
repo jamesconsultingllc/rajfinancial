@@ -3,6 +3,8 @@
 --
 -- When: after the new API version is live and no instance of the earlier version is running. Safe to
 -- repeat.
+-- Stop the earlier version before the migration starts: see "Release steps for ProtectEntityEin" in
+-- docs/features/12-entity-structure.md.
 -- How:  Invoke-Sqlcmd -InputFile scripts/sql/copy-late-entity-eins.sql -AbortOnError -ErrorAction Stop ...
 --
 -- Why an EIN in the metadata means an earlier version wrote the row: the ProtectEntityEin migration
