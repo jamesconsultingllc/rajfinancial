@@ -1,6 +1,6 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent, { type UserEvent } from "@testing-library/user-event";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { axe, toHaveNoViolations } from "jest-axe";
 import { ProfileTab } from "@/components/settings/ProfileTab";
@@ -122,6 +122,14 @@ function holdNextRequest() {
   return release;
 }
 
+/** The next save reaches the server, which stores it, but the reply never arrives. */
+function loseNextReply() {
+  mockApiClient.mockImplementationOnce((async (endpoint: string, options?: { method?: string; body?: unknown }) => {
+    await fakeApi(endpoint, options);
+    throw offline();
+  }) as typeof apiClient);
+}
+
 /** Saves a currency change, runs what the user does while it is pending, then lets it finish. */
 async function saveCurrencyThen(user: UserEvent, meanwhile: () => Promise<void>) {
   await choose(user, "Currency", "GBP");
@@ -141,6 +149,7 @@ describe("ProfileTab", () => {
     Element.prototype.scrollIntoView = () => {};
   });
 
+
   beforeEach(() => {
     vi.stubGlobal("ResizeObserver", class {
       observe = vi.fn();
@@ -159,7 +168,10 @@ describe("ProfileTab", () => {
     signedIn();
   });
 
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    onlineManager.setOnline(true);
+  });
 
   describe("loading", () => {
     it("announces that it is busy, keeps Save disabled and shows no default values", async () => {
@@ -326,6 +338,66 @@ describe("ProfileTab", () => {
       await waitFor(() => expect(puts[1]).toEqual(sent({ currency: "EUR" })));
     });
 
+    it("sends a value typed back after a save that was stored but seemed to fail", async () => {
+      const user = userEvent.setup();
+      renderTab();
+      await rename(user, "New Name");
+      await choose(user, "Currency", "GBP");
+      loseNextReply();
+      await user.click(saveButton());
+      await screen.findByRole("alert");
+
+      await rename(user, "Sam Example");
+      await choose(user, "Currency", "EUR");
+      await user.click(saveButton());
+
+      await waitFor(() => expect(puts[1]).toEqual(sent({ displayName: "Sam Example", currency: "EUR" })));
+      await waitFor(() => expect(saveButton()).toHaveTextContent("Save Changes"));
+      // Stored for certain now, so a change that is undone is nothing to send again.
+      await choose(user, "Currency", "GBP");
+      await choose(user, "Currency", "EUR");
+      await user.click(saveButton());
+      await waitFor(() => expect(puts[2]).toEqual(sent({})));
+    });
+
+    it("stops treating a failed save's field as edited once a fetch shows it was stored", async () => {
+      const user = userEvent.setup();
+      const { queryClient } = renderTab();
+      await nameField();
+      await choose(user, "Currency", "GBP");
+      loseNextReply();
+      await user.click(saveButton());
+      await screen.findByRole("alert");
+      // Another field changed elsewhere shows when the first fetch has reached the form.
+      saved = { ...saved, timezone: "Asia/Tokyo" };
+      await queryClient.refetchQueries({ queryKey: AUTH_PROFILE_QUERY_KEY });
+      await waitFor(() => expect(picker("Timezone")).toHaveTextContent("Asia/Tokyo"));
+
+      saved = { ...saved, currency: "USD" };
+      await queryClient.refetchQueries({ queryKey: AUTH_PROFILE_QUERY_KEY });
+      await waitFor(() => expect(picker("Currency")).toHaveTextContent("USD"));
+      await user.click(saveButton());
+
+      await waitFor(() => expect(puts[1]).toEqual(sent({})));
+    });
+
+    it("keeps a change a fetch shows was not stored, until it is put back", async () => {
+      const user = userEvent.setup();
+      const { queryClient } = renderTab();
+      await nameField();
+      await choose(user, "Currency", "GBP");
+      mockApiClient.mockRejectedValueOnce(offline());
+      await user.click(saveButton());
+      await screen.findByRole("alert");
+
+      await queryClient.refetchQueries({ queryKey: AUTH_PROFILE_QUERY_KEY });
+      expect(picker("Currency")).toHaveTextContent("GBP");
+      await choose(user, "Currency", "EUR");
+      await user.click(saveButton());
+
+      await waitFor(() => expect(puts).toEqual([sent({})]));
+    });
+
     it("leaves alone what changed elsewhere while the form was open", async () => {
       const user = userEvent.setup();
       renderTab();
@@ -430,6 +502,20 @@ describe("ProfileTab", () => {
         expect(puts).toEqual([sent({ displayName: "Unsaved Name", currency: "GBP" })]),
       );
       expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    });
+
+    it("fails at once, with the message, when the browser knows it is offline", async () => {
+      const user = userEvent.setup();
+      renderTab();
+      await rename(user, "Unsaved Name");
+      onlineManager.setOnline(false);
+      mockApiClient.mockRejectedValueOnce(offline());
+
+      await user.click(saveButton());
+
+      expect(await screen.findByRole("alert")).toHaveTextContent("We couldn't save your changes");
+      expect(saveButton()).toHaveTextContent("Save Changes");
+      expect(await nameField()).toHaveValue("Unsaved Name");
     });
 
     it("keeps the loaded form when a later fetch fails", async () => {

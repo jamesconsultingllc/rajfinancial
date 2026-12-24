@@ -113,15 +113,22 @@ function saveErrorKey(error: Error) {
 
 interface ProfileFormProps {
   profile: NonNullable<ReturnType<typeof useAuthProfile>["profile"]>;
+  updatedAt: number;
   nameInput: Ref<HTMLInputElement>;
-  /** The changes a save in flight is sending, or undefined when none is. */
-  sending: UpdateProfileInput | undefined;
+  isSaving: boolean;
   saveError: Error | null;
   onSave: (changes: UpdateProfileInput, onSaved: () => void) => void;
 }
 
 /** Rendered only once the saved values have loaded, so there are no defaults to save. */
-function ProfileForm({ profile, nameInput, sending, saveError, onSave }: Readonly<ProfileFormProps>) {
+function ProfileForm({
+  profile,
+  updatedAt,
+  nameInput,
+  isSaving,
+  saveError,
+  onSave,
+}: Readonly<ProfileFormProps>) {
   const { t } = useTranslation("settings");
   const { user } = useAuth();
 
@@ -135,19 +142,35 @@ function ProfileForm({ profile, nameInput, sending, saveError, onSave }: Readonl
     currency: profile.currency,
   };
   const values = { ...saved, ...edits };
-  const isSaving = sending !== undefined;
+
+  // Fields sent by a save whose outcome is not known: it is in flight, or it failed, and the
+  // server may have stored it and lost the reply. They stay edits even at the saved value.
+  const [unsettled, setUnsettled] = useState<UpdateProfileInput>({});
+  // A later fetch shows what the server holds, which settles them.
+  const [seenAt, setSeenAt] = useState(updatedAt);
+  if (seenAt !== updatedAt) {
+    setSeenAt(updatedAt);
+    if (!isSaving) {
+      setUnsettled({});
+      setEdits((current) => unsavedEdits(current, saved));
+    }
+  }
   const edit = (field: Field) => (value: string) =>
     setEdits((current) => {
       const next = { ...current, [field]: value };
-      // Put back to the saved value: nothing to send, unless a save in flight is replacing it.
-      if (value === saved[field] && sending?.[field] === undefined) delete next[field];
+      // Put back to the saved value: nothing to send, unless that value is in doubt.
+      if (value === saved[field] && unsettled[field] === undefined) delete next[field];
       return next;
     });
 
   const handleSave = () => {
     if (isSaving) return;
     const submitted = edits;
-    onSave(submitted, () => setEdits((current) => unsavedEdits(current, submitted)));
+    setUnsettled((current) => ({ ...current, ...submitted }));
+    onSave(submitted, () => {
+      setUnsettled({});
+      setEdits((current) => unsavedEdits(current, submitted));
+    });
   };
 
   const displayName = profile.displayName || user?.name || "User";
@@ -268,8 +291,8 @@ function ProfileForm({ profile, nameInput, sending, saveError, onSave }: Readonl
 
 export function ProfileTab() {
   const { t } = useTranslation("settings");
-  const { profile, loadFailed, isFetching, refetch } = useAuthProfile();
-  const { mutate: updateProfile, isPending, variables, error: saveError } = useUpdateProfile();
+  const { profile, updatedAt, loadFailed, isFetching, refetch } = useAuthProfile();
+  const { mutate: updateProfile, isPending, error: saveError } = useUpdateProfile();
 
   // Update an existing live region rather than inserting one already populated.
   const [mounted, setMounted] = useState(false);
@@ -307,8 +330,9 @@ export function ProfileTab() {
     content = (
       <ProfileForm
         profile={profile}
+        updatedAt={updatedAt}
         nameInput={nameInput}
-        sending={isPending ? variables : undefined}
+        isSaving={isPending}
         saveError={saveError}
         onSave={save}
       />

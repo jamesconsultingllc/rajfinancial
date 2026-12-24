@@ -34,6 +34,8 @@ export interface UseAuthProfileResult {
   isFetching: boolean;
   /** The error if the fetch failed */
   error: Error | null;
+  /** When the profile last arrived, in milliseconds since the epoch; 0 before it has */
+  updatedAt: number;
   /** Function to manually refetch the profile */
   refetch: () => void;
 }
@@ -67,6 +69,7 @@ export function useAuthProfile(): UseAuthProfileResult {
     isFetching,
     error,
     errorUpdatedAt,
+    dataUpdatedAt,
     refetch,
   } = useQuery({
     queryKey: AUTH_PROFILE_QUERY_KEY,
@@ -84,6 +87,7 @@ export function useAuthProfile(): UseAuthProfileResult {
     loadFailed: !profile && (isError || errorUpdatedAt > 0),
     isFetching,
     error: error as Error | null,
+    updatedAt: dataUpdatedAt,
     refetch,
   };
 }

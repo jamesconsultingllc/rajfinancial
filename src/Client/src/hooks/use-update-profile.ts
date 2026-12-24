@@ -54,6 +54,8 @@ export function useUpdateProfile() {
 
   return useMutation({
     mutationFn: updateProfile,
+    // Without this a save made offline waits in silence until the connection returns.
+    networkMode: "always",
     // A failed save stays with the form, which keeps the edits. The global boundary would
     // unmount it, and after a 401 its token refresh shows the form again without saving.
     throwOnError: false,
