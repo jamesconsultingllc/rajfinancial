@@ -40,9 +40,9 @@ namespace RajFinancial.Api.Tests.Services.Ai.Tools.Assets;
 public sealed class AssetAiToolsTests : IDisposable
 {
     private const string SETTING = "Ai:Tools:Assets:Enabled";
-    private const string LIST = "assets.list";
-    private const string GET = "assets.get";
-    private const string SUMMARY = "assets.summary";
+    private const string LIST = "assets_list";
+    private const string GET = "assets_get";
+    private const string SUMMARY = "assets_summary";
 
     private static readonly Guid Owner = Guid.Parse("aaaa0000-0000-0000-0000-000000000021");
     private static readonly Guid Other = Guid.Parse("aaaa0000-0000-0000-0000-000000000022");

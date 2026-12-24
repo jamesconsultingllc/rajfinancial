@@ -174,7 +174,7 @@ public class CapabilityEnforcingChatClientTests
             logger ?? NullLogger<CapabilityEnforcingChatClient>.Instance);
 
     private static AIFunction Tool() =>
-        AIFunctionFactory.Create(() => "ok", name: "test.tool");
+        AIFunctionFactory.Create(() => "ok", name: "test_tool");
 
     private static ChatOptions OptionsWithTools(ChatToolMode? mode = null, string? modelId = null) =>
         new()
@@ -437,7 +437,7 @@ public class CapabilityEnforcingChatClientTests
         var toolInvocationCount = 0;
         AIFunction throwingTool = AIFunctionFactory.Create(
             () => { toolInvocationCount++; throw new InvalidOperationException("tool MUST NOT be invoked"); },
-            name: "should.not.run");
+            name: "should_not_run");
 
         var pipeline = new ChatClientBuilder(inner)
             .Use(c => new CapabilityEnforcingChatClient(

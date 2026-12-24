@@ -56,7 +56,9 @@ Every registered AI tool declares an `EntityScopeRequirement`
 (`src/Api/Services/Ai/Safety/EntityScopeRequirement.cs`). `SafetyAIFunction`
 checks it on every invocation, and `AiConfirmFunction` checks it again when a
 confirmation token is redeemed. `AiToolRegistry` validates the declarations at
-startup: a preview tool and its confirm tool must declare the same value.
+startup: a preview tool and its confirm tool must declare the same value. It also refuses a tool name that the
+provider would not accept (anything but 1 to 64 letters, digits, underscores or
+dashes).
 
 | Value | Requirement |
 |-------|-------------|
@@ -98,7 +100,7 @@ and `tests/Architecture.Tests/AssetAiToolsArchitectureTests.cs`.
 
 ### 2.2 Read-only asset tools (off by default)
 
-`assets.list`, `assets.get` and `assets.summary` are registered only when
+`assets_list`, `assets_get` and `assets_summary` are registered only when
 `Ai:Tools:Assets:Enabled` is `true`; it is off by default, and no asset tool is
 registered without it. The Ask endpoint does not offer tools to the model.
 

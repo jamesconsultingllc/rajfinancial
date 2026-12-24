@@ -73,7 +73,7 @@ public class ApplicationServicesRegistrationTests
 
     [Theory]
     [InlineData(null, new string[0])]
-    [InlineData("true", new[] { "assets.get", "assets.list", "assets.summary" })]
+    [InlineData("true", new[] { "assets_get", "assets_list", "assets_summary" })]
     public void AddApplicationServices_registers_only_the_reviewed_CallerOwned_AI_tools(string? assetTools, string[] expected)
     {
         // Every production tool that uses CallerOwned is named here. The asset

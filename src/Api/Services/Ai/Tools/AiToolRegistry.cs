@@ -17,6 +17,7 @@ namespace RajFinancial.Api.Services.Ai.Tools;
 /// <para>
 /// At construction:
 /// <list type="number">
+///   <item>Rejects a name the provider would refuse (see <see cref="AiToolDescriptor.HasValidName"/>).</item>
 ///   <item>Validates non-empty scope/name on each descriptor (defense-in-depth — the
 ///   <see cref="AiToolServiceCollectionExtensions.AddAiTool"/> entry point and the
 ///   registry both reject null/whitespace; <see cref="AiToolDescriptor"/> itself is
@@ -330,6 +331,17 @@ internal sealed partial class AiToolRegistry : IAiToolRegistry
         // of "Name is missing".
         ArgumentException.ThrowIfNullOrWhiteSpace(descriptor.Scope);
         ArgumentException.ThrowIfNullOrWhiteSpace(descriptor.Name);
+
+        if (!descriptor.HasValidName)
+        {
+            LogRegistrationViolationAndThrow(
+                AiSafetyTelemetry.InvariantRegistrationMetadata,
+                AiSafetyTelemetry.ErrorTypeToolNameInvalid,
+                descriptor.Scope,
+                descriptor.Name,
+                $"AI tool '{descriptor.Name}' has an invalid name: a tool name must be 1 to 64 letters, digits, " +
+                "underscores or dashes, or the provider refuses the request.");
+        }
 
         if (descriptor.Kind == AiToolKind.Unknown)
         {

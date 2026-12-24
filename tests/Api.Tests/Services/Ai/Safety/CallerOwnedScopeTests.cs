@@ -26,9 +26,9 @@ namespace RajFinancial.Api.Tests.Services.Ai.Safety;
 [Collection(AiTestCollections.ToolTelemetry)]
 public partial class CallerOwnedScopeTests
 {
-    private const string ToolName = "synthetic.caller_owned";
-    private const string PreviewName = "synthetic.caller_owned.preview";
-    private const string ConfirmName = "synthetic.caller_owned.confirm";
+    private const string ToolName = "synthetic_caller_owned";
+    private const string PreviewName = "synthetic_caller_owned_preview";
+    private const string ConfirmName = "synthetic_caller_owned_confirm";
     private const string Scope = AiToolScopes.Diagnostics;
     private const string CallerA = "8a7f1d0e-2c3b-4f5a-9e8d-1b2c3d4e5f60";
     private const string CallerB = "0f9e8d7c-6b5a-4c3d-8e2f-1a0b9c8d7e6f";

@@ -35,6 +35,48 @@ public class AiToolRegistryValidationTests
             Microsoft.Extensions.Logging.Abstractions.NullLogger<AiConfirmFunction>.Instance,
             Microsoft.Extensions.Logging.Abstractions.NullLogger<AiToolRegistry>.Instance);
 
+    // The provider accepts a function name of letters, digits, underscores and dashes, at most 64.
+    [Theory]
+    [InlineData("assets.list")]
+    [InlineData("assets list")]
+    [InlineData("assets/list")]
+    [InlineData("assets_list\n")]
+    [InlineData("assets_list\r\n")]
+    [InlineData("\nassets_list")]
+    [InlineData("asséts_list")]
+    [InlineData("assets_list١")]
+    [InlineData("a_name_of_sixty_five_characters_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")]
+    public void A_name_the_provider_would_refuse_is_rejected(string name)
+    {
+        var built = false;
+        var d = new AiToolDescriptor(
+            AiToolScopes.Diagnostics, name,
+            _ =>
+            {
+                built = true;
+                return MakeTool(name);
+            },
+            AiToolKind.Diagnostic, EntityScopeRequirement.None);
+
+        FluentActions.Invoking(() => Build(d))
+            .Should().Throw<InvalidOperationException>()
+            .WithMessage("*a tool name must be 1 to 64*");
+        built.Should().BeFalse("the name is checked before any factory runs");
+    }
+
+    [Theory]
+    [InlineData("a")]
+    [InlineData("Assets_List-2")]
+    [InlineData("a_name_of_sixty_four_characters_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")]
+    public void A_name_the_provider_accepts_is_accepted(string name)
+    {
+        var d = new AiToolDescriptor(
+            AiToolScopes.Diagnostics, name, _ => MakeTool(name),
+            AiToolKind.Diagnostic, EntityScopeRequirement.None);
+
+        Build(d).Count.Should().Be(1);
+    }
+
     [Fact]
     public void Kind_Unknown_is_rejected()
     {
@@ -75,7 +117,7 @@ public class AiToolRegistryValidationTests
     public void Confirm_with_EntityScope_None_is_rejected()
     {
         var d = new AiToolDescriptor(
-            AiToolScopes.Assets, "x.confirm", _ => MakeTool("x.confirm"),
+            AiToolScopes.Assets, "x_confirm", _ => MakeTool("x_confirm"),
             AiToolKind.Confirm, EntityScopeRequirement.None);
 
         FluentActions.Invoking(() => Build(d))
@@ -87,9 +129,9 @@ public class AiToolRegistryValidationTests
     public void WritePreview_with_EntityScope_None_is_rejected()
     {
         var d = new AiToolDescriptor(
-            AiToolScopes.Assets, "x.preview", _ => MakeTool("x.preview"),
+            AiToolScopes.Assets, "x_preview", _ => MakeTool("x_preview"),
             AiToolKind.WritePreview, EntityScopeRequirement.None,
-            ConfirmToolName: "x.confirm",
+            ConfirmToolName: "x_confirm",
             PreviewPayloadType: typeof(object));
 
         FluentActions.Invoking(() => Build(d))
@@ -101,7 +143,7 @@ public class AiToolRegistryValidationTests
     public void WritePreview_without_ConfirmToolName_is_rejected()
     {
         var d = new AiToolDescriptor(
-            AiToolScopes.Assets, "asset.update.preview", _ => MakeTool("asset.update.preview"),
+            AiToolScopes.Assets, "asset_update_preview", _ => MakeTool("asset_update_preview"),
             AiToolKind.WritePreview, EntityScopeRequirement.RequiresEntityClaim,
             ConfirmToolName: null,
             PreviewPayloadType: typeof(object));
@@ -115,9 +157,9 @@ public class AiToolRegistryValidationTests
     public void WritePreview_without_PreviewPayloadType_is_rejected()
     {
         var d = new AiToolDescriptor(
-            AiToolScopes.Assets, "asset.update.preview", _ => MakeTool("asset.update.preview"),
+            AiToolScopes.Assets, "asset_update_preview", _ => MakeTool("asset_update_preview"),
             AiToolKind.WritePreview, EntityScopeRequirement.RequiresEntityClaim,
-            ConfirmToolName: "asset.update.confirm",
+            ConfirmToolName: "asset_update_confirm",
             PreviewPayloadType: null);
 
         FluentActions.Invoking(() => Build(d))
@@ -129,9 +171,9 @@ public class AiToolRegistryValidationTests
     public void WritePreview_referencing_unknown_Confirm_tool_is_rejected()
     {
         var d = new AiToolDescriptor(
-            AiToolScopes.Assets, "asset.update.preview", _ => MakeTool("asset.update.preview"),
+            AiToolScopes.Assets, "asset_update_preview", _ => MakeTool("asset_update_preview"),
             AiToolKind.WritePreview, EntityScopeRequirement.RequiresEntityClaim,
-            ConfirmToolName: "asset.update.confirm",
+            ConfirmToolName: "asset_update_confirm",
             PreviewPayloadType: typeof(object));
 
         FluentActions.Invoking(() => Build(d))
@@ -143,13 +185,13 @@ public class AiToolRegistryValidationTests
     public void WritePreview_referencing_non_Confirm_kind_is_rejected()
     {
         var preview = new AiToolDescriptor(
-            AiToolScopes.Assets, "asset.update.preview", _ => MakeTool("asset.update.preview"),
+            AiToolScopes.Assets, "asset_update_preview", _ => MakeTool("asset_update_preview"),
             AiToolKind.WritePreview, EntityScopeRequirement.RequiresEntityClaim,
-            ConfirmToolName: "asset.read",
+            ConfirmToolName: "asset_read",
             PreviewPayloadType: typeof(object));
 
         var read = new AiToolDescriptor(
-            AiToolScopes.Assets, "asset.read", _ => MakeTool("asset.read"),
+            AiToolScopes.Assets, "asset_read", _ => MakeTool("asset_read"),
             AiToolKind.Read, EntityScopeRequirement.RequiresEntityClaim);
 
         FluentActions.Invoking(() => Build(preview, read))
@@ -189,13 +231,13 @@ public class AiToolRegistryValidationTests
     public void Valid_WritePreview_Confirm_pair_is_accepted()
     {
         var preview = new AiToolDescriptor(
-            AiToolScopes.Assets, "asset.update.preview", _ => MakeTool("asset.update.preview"),
+            AiToolScopes.Assets, "asset_update_preview", _ => MakeTool("asset_update_preview"),
             AiToolKind.WritePreview, EntityScopeRequirement.RequiresEntityClaim,
-            ConfirmToolName: "asset.update.confirm",
+            ConfirmToolName: "asset_update_confirm",
             PreviewPayloadType: typeof(object));
 
         var confirm = new AiToolDescriptor(
-            AiToolScopes.Assets, "asset.update.confirm", _ => MakeTool("asset.update.confirm"),
+            AiToolScopes.Assets, "asset_update_confirm", _ => MakeTool("asset_update_confirm"),
             AiToolKind.Confirm, EntityScopeRequirement.RequiresEntityClaim);
 
         var registry = Build(preview, confirm);

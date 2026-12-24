@@ -130,6 +130,26 @@ public class AiToolRegistryRegistrationLoggingTests
     }
 
     [Fact]
+    public void An_invalid_tool_name_logs_and_counts()
+    {
+        using var scope = new CaptureScope();
+        var logger = scope.Logger;
+        var meter = scope.Meter;
+        var d = new AiToolDescriptor(
+            AiToolScopes.Diagnostics, "dotted.name", _ => MakeTool("dotted.name"),
+            AiToolKind.Diagnostic, EntityScopeRequirement.None);
+
+        FluentActions.Invoking(() => Build(logger, d))
+            .Should().Throw<InvalidOperationException>();
+
+        AssertViolation(
+            meter, logger,
+            AiSafetyTelemetry.InvariantRegistrationMetadata,
+            AiSafetyTelemetry.ErrorTypeToolNameInvalid,
+            AiToolScopes.Diagnostics, "dotted.name");
+    }
+
+    [Fact]
     public void Kind_Unknown_logs_and_counts()
     {
         using var scope = new CaptureScope();

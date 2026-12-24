@@ -153,6 +153,7 @@ internal static class AiSafetyTelemetry
     // PR-F: closed set of error.type values emitted by AiToolRegistry validation.
     internal const string ErrorTypeDuplicateRegistration = "duplicate_registration";
     internal const string ErrorTypeKindUnknown = "kind_unknown";
+    internal const string ErrorTypeToolNameInvalid = "tool_name_invalid";
     internal const string ErrorTypeEntityScopeUnknown = "entity_scope_unknown";
     internal const string ErrorTypeEntityScopeNoneOnNonDiagnostic = "entity_scope_none_on_non_diagnostic";
     internal const string ErrorTypeWritePreviewMissingConfirmName = "write_preview_missing_confirm_name";

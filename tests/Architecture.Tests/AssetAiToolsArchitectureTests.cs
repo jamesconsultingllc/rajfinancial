@@ -15,7 +15,7 @@ public class AssetAiToolsArchitectureTests
     {
         // Every production tool that uses CallerOwned is named here, with its kind.
         // Adding one is a deliberate change to this list.
-        string[] reviewed = ["assets.get (Read)", "assets.list (Read)", "assets.summary (Read)"];
+        string[] reviewed = ["assets_get (Read)", "assets_list (Read)", "assets_summary (Read)"];
         var configuration = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?> { [AssetAiToolsRegistration.EnabledKey] = "true" })
             .Build();
