@@ -70,10 +70,11 @@ Every entity response carries `version`, and a single-entity response also sends
 | `428` | `ENTITY_VERSION_REQUIRED` | `If-Match` is missing |
 | `400` | `ENTITY_VERSION_INVALID` | `If-Match` is not one quoted version as the API returned it (`*`, weak tags and lists are refused) |
 | `412` | `ENTITY_VERSION_STALE` | The entity has changed since that version: nothing is written, reload it before trying again |
-| `409` | `ENTITY_CONCURRENT_CHANGE` | Another request changed the entity while a role or child change was being saved: nothing is written, try again |
+| `409` | `ENTITY_CONCURRENT_CHANGE` | Another request changed the entity while a role or child change was being saved: reload the entity before trying again |
 
 A `412` does not prove that an own change failed. When a change was saved but its answer was lost, sending it
-again also gives `412`. Reload the entity and compare it instead of assuming that nothing was saved.
+again also gives `412`. A `409` can hide a saved change in the same way. Reload the entity, its roles and its children
+and compare them before sending the change again, or a role can be added twice.
 
 `version` is opaque text.
 
@@ -923,7 +924,9 @@ stopped. A health check by hand doesn't change that result, and `Integration Tes
 1. Before you merge or start the release, stop the Function App and check that no instance is running.
 2. Let the workflow run. `Migrate Dev DB` and the step `Deploy to Azure Functions` of `Deploy to Dev` must succeed. The
    step `Health check and warmup` then fails, as expected. **If the migration or the deploy step fails, leave the app
-   stopped**: it still holds the earlier version. Fix the cause and run the failed jobs again.
+   stopped**: it still holds the earlier version. Fix the cause and run the failed jobs again. Until the migration has
+   succeeded, merge nothing else to `develop`, and don't start the app after a run in which `Migrate Dev DB` was
+   skipped: that run can deploy the new code on the old schema.
 3. Start the app. If you do so within about a minute after the deploy step, the health check can still succeed. Then
    go to step 5.
 4. When the run has ended, open it in GitHub Actions and choose **Re-run failed jobs**. That deploys the same package
