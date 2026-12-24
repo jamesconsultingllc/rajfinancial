@@ -20,7 +20,9 @@
     "myMoney": "My Money",
     "assets": "Assets",
     "planning": "Planning",
-    "beneficiaries": "Beneficiaries"
+    "beneficiaries": "Beneficiaries",
+    "settings": "Settings",
+    "logOut": "Log out"
   },
   "errors": {
     "connectionProblem": "Connection Problem",

@@ -8,8 +8,8 @@ import { DashboardLayout } from "../DashboardLayout";
 vi.mock("@/auth/useAuth", () => ({ useAuth: () => createMockUseAuth()() }));
 vi.mock("@/hooks/use-auth-profile", () => ({ useAuthProfile: () => ({ profile: null, isLoading: false }) }));
 
-function renderMenu(path = "/dashboard") {
-  setMockAuthState({ isAuthenticated: true, roles: ["Client"] });
+function renderMenu(path = "/dashboard", role = "Client") {
+  setMockAuthState({ isAuthenticated: true, roles: [role] });
   render(<DashboardLayout><h1>Content</h1></DashboardLayout>, { wrapper: createTestWrapper(path) });
   return within(screen.getByTestId("sidebar"));
 }
@@ -79,15 +79,32 @@ describe("client menu", () => {
     expect(menu.getByRole("button", { name: "Log out" })).toHaveFocus();
   });
 
-  it("takes its names from the locale files", () => {
+  it("takes its names from the locale files, expanded and collapsed", async () => {
     const original = structuredClone(i18n.getResourceBundle("en", "common"));
-    i18n.addResourceBundle("en", "common", { menu: { myMoney: "Money X", assets: "Assets X" } }, true, true);
+    const menuNames = { myMoney: "Money X", assets: "Assets X", settings: "Settings X", logOut: "Log out X" };
+    i18n.addResourceBundle("en", "common", { menu: menuNames }, true, true);
     try {
       const menu = renderMenu();
       expect(menu.getByRole("group", { name: "Money X" })).toBeInTheDocument();
       expect(menu.getByRole("link", { name: "Assets X" })).toBeInTheDocument();
+      expect(menu.getByRole("link", { name: "Settings X" })).toHaveTextContent("Settings X");
+      expect(menu.getByRole("button", { name: "Log out X" })).toHaveTextContent("Log out X");
+
+      await userEvent.click(menu.getByRole("button", { name: "Collapse sidebar" }));
+      expect(menu.getByRole("link", { name: "Settings X" })).toHaveAttribute("title", "Settings X");
+      expect(menu.getByRole("button", { name: "Log out X" })).toHaveAttribute("title", "Log out X");
     } finally {
       i18n.addResourceBundle("en", "common", original, true, true);
     }
+  });
+});
+
+describe("administrator menu", () => {
+  it("marks My Portfolio as current on the dashboard it opens", () => {
+    const menu = renderMenu("/dashboard", "Administrator");
+    const portfolio = menu.getByRole("link", { name: "My Portfolio" });
+    expect(portfolio).toHaveAttribute("href", "/dashboard");
+    const current = menu.getAllByRole("link").filter(link => link.getAttribute("aria-current") === "page");
+    expect(current).toEqual([portfolio]);
   });
 });

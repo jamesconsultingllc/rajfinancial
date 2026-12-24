@@ -52,6 +52,8 @@ interface NavSection {
   items: NavItem[];
 }
 
+const activeItemClass = "bg-primary/10 text-[hsl(43_82%_26%)] dark:text-primary";
+
 const clientNavSections = (t: TFunction): NavSection[] => [
   {
     title: "",
@@ -99,7 +101,7 @@ const adminNavSections: NavSection[] = [
     title: "My Account",
     dataTestId: "my-account",
     items: [
-      { icon: TrendingUp, label: "My Portfolio", path: "/portfolio" },
+      { icon: TrendingUp, label: "My Portfolio", path: "/dashboard" },
       { icon: Package, label: "Assets", path: "/assets" },
     ],
   },
@@ -117,7 +119,7 @@ export function DashboardLayout({ children }: { children: React.ReactNode }) {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const location = useLocation();
-  const { t } = useTranslation("routes");
+  const { t } = useTranslation("common");
   const navigate = useNavigate();
   const { user, logout, isAdmin } = useAuth();
   const { profile, isLoading: isProfileLoading } = useAuthProfile();
@@ -193,7 +195,7 @@ export function DashboardLayout({ children }: { children: React.ReactNode }) {
                       className={cn(
                         "flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors",
                         isActive
-                          ? "bg-primary/10 text-[hsl(43_82%_26%)] dark:text-primary"
+                          ? activeItemClass
                           : "text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
                         sidebarCollapsed && "justify-center px-2"
                       )}
@@ -214,28 +216,28 @@ export function DashboardLayout({ children }: { children: React.ReactNode }) {
           <Link
             to="/settings"
             aria-current={location.pathname.startsWith("/settings") ? "page" : undefined}
-            title={sidebarCollapsed ? "Settings" : undefined}
+            title={sidebarCollapsed ? t("common:menu.settings") : undefined}
             className={cn(
               "flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors",
               location.pathname.startsWith("/settings")
-                ? "bg-primary/10 text-[hsl(43_82%_26%)] dark:text-primary"
+                ? activeItemClass
                 : "text-sidebar-foreground hover:bg-sidebar-accent",
               sidebarCollapsed && "justify-center px-2"
             )}
           >
             <Settings className="w-5 h-5 shrink-0" aria-hidden="true" />
-            {!sidebarCollapsed && <span>Settings</span>}
+            {!sidebarCollapsed && <span>{t("common:menu.settings")}</span>}
           </Link>
           <button
             onClick={() => logout()}
-            title={sidebarCollapsed ? "Log out" : undefined}
+            title={sidebarCollapsed ? t("common:menu.logOut") : undefined}
             className={cn(
               "flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium text-destructive hover:bg-sidebar-accent transition-colors w-full",
               sidebarCollapsed && "justify-center px-2"
             )}
           >
             <LogOut className="w-5 h-5 shrink-0" aria-hidden="true" />
-            {!sidebarCollapsed && <span>Log out</span>}
+            {!sidebarCollapsed && <span>{t("common:menu.logOut")}</span>}
           </button>
         </div>
 
