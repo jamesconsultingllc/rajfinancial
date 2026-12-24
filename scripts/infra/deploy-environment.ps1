@@ -7,7 +7,9 @@
 #
 # Usage:
 #   .\deploy-environment.ps1 -Environment dev
-#   .\deploy-environment.ps1 -Environment prod
+#   .\deploy-environment.ps1 -Environment prod                 # Entra step is a dry run
+#   .\deploy-environment.ps1 -Environment prod -ApplyEntra     # Entra step makes changes
+#   .\deploy-environment.ps1 -Environment prod -ConfigureGitHubSignIn
 #   .\deploy-environment.ps1 -Environment dev -SkipInfra  # Entra only
 #   .\deploy-environment.ps1 -Environment dev -SkipEntra  # Infra only
 #
@@ -31,6 +33,15 @@ param(
 
     [Parameter()]
     [switch]$SkipSqlAccess,
+
+    # Make the Entra app registration changes in prod. Without it they are only listed.
+    [Parameter()]
+    [switch]$ApplyEntra,
+
+    # Set up GitHub sign-in (federated credentials and Application.ReadWrite.All) for prod.
+    # Dev does this without the switch.
+    [Parameter()]
+    [switch]$ConfigureGitHubSignIn,
 
     [Parameter()]
     [string]$Location = 'southcentralus'
@@ -238,18 +249,24 @@ if (-not $SkipEntra) {
     # Switch to Entra tenant
     Write-Host "  Switching to Entra External ID tenant..." -ForegroundColor Yellow
     az login --tenant $envConfig.EntraTenantId --allow-no-subscriptions --output none
+    if ($LASTEXITCODE -ne 0) {
+        Write-Error "Could not sign in to the Entra External ID tenant."
+    }
 
     $entraScript = Join-Path $scriptDir "register-entra-apps.ps1"
     if (Test-Path $entraScript) {
-        & $entraScript -Environment $Environment
+        # A failure in the script stops this one too.
+        & $entraScript -Environment $Environment -Apply:$ApplyEntra -AzureSubscriptionId $envConfig.SubscriptionId
     } else {
         Write-Error "Entra registration script not found: $entraScript"
         exit 1
     }
 
-    # Check if we should add federated credentials
+    # GitHub sign-in lets GitHub Actions jobs act in this tenant, so prod needs its own switch.
     $entraConfigFile = Join-Path $scriptDir "entra-config-$Environment.json"
-    if (Test-Path $entraConfigFile) {
+    if ($Environment -eq 'prod' -and -not $ConfigureGitHubSignIn) {
+        Write-Host "  ⊘ GitHub sign-in setup is off for prod (use -ConfigureGitHubSignIn)" -ForegroundColor DarkGray
+    } elseif (Test-Path $entraConfigFile) {
         $entraConfig = Get-Content $entraConfigFile | ConvertFrom-Json
         $spaAppId = $entraConfig.spa.appId
 
@@ -258,7 +275,11 @@ if (-not $SkipEntra) {
 
         $fedCredScript = Join-Path $scriptDir ".." "add-entra-federated-credentials.ps1"
         if (Test-Path $fedCredScript) {
+            $global:LASTEXITCODE = 0
             & $fedCredScript -EntraTenantId $envConfig.EntraTenantId -AppClientId $spaAppId
+            if ($LASTEXITCODE -ne 0) {
+                Write-Error "Adding the GitHub federated credentials failed."
+            }
         }
     }
 } else {
@@ -286,8 +307,12 @@ if (-not $SkipInfra) {
 if (-not $SkipEntra) {
     Write-Host "Entra External ID:" -ForegroundColor Cyan
     Write-Host "  • Tenant: $($envConfig.EntraTenantDomain)" -ForegroundColor Gray
-    Write-Host "  • SPA and API apps registered with roles and scopes" -ForegroundColor Gray
-    Write-Host "  • Configuration saved to: scripts/infra/entra-config-$Environment.json" -ForegroundColor Gray
+    if ($Environment -eq 'prod' -and -not $ApplyEntra) {
+        Write-Host "  • Dry run only: the app registrations were not changed (use -ApplyEntra)" -ForegroundColor Gray
+    } else {
+        Write-Host "  • SPA and API apps registered with roles and scopes" -ForegroundColor Gray
+        Write-Host "  • Configuration saved to: scripts/infra/entra-config-$Environment.json" -ForegroundColor Gray
+    }
     Write-Host ""
 }
 

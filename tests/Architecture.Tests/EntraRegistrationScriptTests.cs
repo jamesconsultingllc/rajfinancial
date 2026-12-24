@@ -188,6 +188,31 @@ public sealed class EntraRegistrationScriptTests : IDisposable
         Values(App(ReadState(), "rajfinancial-api")["appRoles"]!).Should().HaveCount(3);
     }
 
+    [Theory]
+    [InlineData(PROD, "", false, false)]
+    [InlineData(PROD, "-ConfigureGitHubSignIn", false, true)]
+    [InlineData(PROD, "-ApplyEntra", true, false)]
+    [InlineData(DEV, "", false, true)]
+    public async Task Deployment_script_defaults(string environment, string arguments, bool apply, bool gitHubSignIn)
+    {
+        var infra = Path.Combine(work, "scripts", "infra");
+        var record = Path.Combine(work, "record.log");
+        await File.WriteAllTextAsync(Path.Combine(infra, "register-entra-apps.ps1"),
+            $"param($Environment, [switch]$Apply, $AzureSubscriptionId)\nAdd-Content '{record}' \"register apply=$Apply\"\n");
+        await File.WriteAllTextAsync(Path.Combine(work, "scripts", "add-entra-federated-credentials.ps1"),
+            $"param($EntraTenantId, $AppClientId)\nAdd-Content '{record}' 'github'\n");
+        await File.WriteAllTextAsync(Path.Combine(infra, $"entra-config-{environment}.json"),
+            """{ "spa": { "appId": "spa" } }""");
+
+        var run = await Run(EmptyTenant(environment),
+            $"& '{Path.Combine(infra, "deploy-environment.ps1")}' -Environment {environment} -SkipInfra -SkipSqlAccess {arguments}");
+
+        run.ExitCode.Should().Be(0, run.Output);
+        var recorded = await File.ReadAllLinesAsync(record);
+        recorded.Should().Contain($"register apply={apply}");
+        recorded.Contains("github").Should().Be(gitHubSignIn);
+    }
+
     private sealed record Result(int ExitCode, string Output, string[] Calls)
     {
         /// <summary>Calls that change something in the tenant or the key vault.</summary>

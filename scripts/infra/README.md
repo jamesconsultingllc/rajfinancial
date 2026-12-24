@@ -58,8 +58,21 @@ cd scripts/infra
 ### Deploy Production Environment
 
 ```powershell
+# Infrastructure, then a dry run of the Entra step: it lists changes and makes none
 .\deploy-environment.ps1 -Environment prod
+
+# Make the Entra app registration changes too
+.\deploy-environment.ps1 -Environment prod -ApplyEntra
+
+# Also set up GitHub sign-in (off for prod by default, see below)
+.\deploy-environment.ps1 -Environment prod -ConfigureGitHubSignIn
 ```
+
+**GitHub sign-in** (`add-entra-federated-credentials.ps1`) creates federated credentials for the
+`production`, `development` and `preview` GitHub environments on the SPA app and grants it
+`Application.ReadWrite.All`, which covers every app registration in the tenant. The dev deployment does
+this on each run; prod does it only with `-ConfigureGitHubSignIn`. See
+[README-ENTRA-OIDC.md](../README-ENTRA-OIDC.md) for what the workflows need and how to narrow it.
 
 ## What Gets Created
 

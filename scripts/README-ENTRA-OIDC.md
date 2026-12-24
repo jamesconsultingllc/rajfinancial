@@ -194,7 +194,7 @@ To narrow it:
 - Make the service principal an owner of the SPA app registration.
 - Add a branch policy to the `preview` environment.
 
-Running `add-entra-federated-credentials.ps1` again, directly or through `scripts/infra/deploy-environment.ps1`, undoes the first two: it re-creates the deleted credentials, and if Application.ReadWrite.All is missing it adds it back and tries to grant admin consent. Removing a permission from the app registration doesn't revoke a grant already given: also remove the service principal's app role assignment, under **Enterprise applications > Permissions**. After any run, check the app registration's federated credential subjects and the service principal's granted Microsoft Graph app roles.
+Running `add-entra-federated-credentials.ps1` again, directly or through `scripts/infra/deploy-environment.ps1` (for dev, or for prod with `-ConfigureGitHubSignIn`), undoes the first two: it re-creates the deleted credentials, and if Application.ReadWrite.All is missing it adds it back and tries to grant admin consent. Removing a permission from the app registration doesn't revoke a grant already given: also remove the service principal's app role assignment, under **Enterprise applications > Permissions**. After any run, check the app registration's federated credential subjects and the service principal's granted Microsoft Graph app roles.
 
 ## Additional Resources
 
