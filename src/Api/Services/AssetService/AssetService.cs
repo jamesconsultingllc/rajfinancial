@@ -61,7 +61,8 @@ public partial class AssetService(
         }
     }
 
-    public async Task<PortfolioSummaryDto> GetSummaryAsync(Guid requestingUserId, Guid ownerUserId)
+    public async Task<PortfolioSummaryDto> GetSummaryAsync(
+        Guid requestingUserId, Guid ownerUserId, CancellationToken cancellationToken = default)
     {
         using var activity = AssetsTelemetry.ActivitySource.StartActivity(AssetsTelemetry.ActivityGetSummaryService);
 
@@ -70,7 +71,7 @@ public partial class AssetService(
             await AuthorizeReadAsync(requestingUserId, ownerUserId, assetId: null);
             activity?.SetTag(AssetsTelemetry.TagOwnerUserId, ownerUserId);
 
-            return await db.GetSummaryAsync(ownerUserId);
+            return await db.GetSummaryAsync(ownerUserId, cancellationToken);
         }
         catch (Exception ex)
         {

@@ -177,7 +177,8 @@ public class AssetFunctionsTests
         var context = CreateAuthenticatedContext();
         var req = CreateMockRequest(context, ofAnotherUser ? new NameValueCollection { { "ownerUserId", OTHER_USER_ID } } : []);
         var summary = new PortfolioSummaryDto { TotalValue = 1, TotalAssets = 1, DisposedAssets = 0, ByType = [] };
-        assetServiceMock.Setup(s => s.GetSummaryAsync(TestUserId, ownerId)).ReturnsAsync(summary);
+        assetServiceMock.Setup(s => s.GetSummaryAsync(TestUserId, ownerId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(summary);
         SetupSerializationResponse(context);
 
         await sut.GetAssetSummary(req.Object, context);

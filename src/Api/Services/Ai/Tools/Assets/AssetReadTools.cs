@@ -38,15 +38,18 @@ internal static class AssetReadTools
         return new AssetAiList(own.Count, number, pageCount, items);
     }
 
-    internal static async Task<AssetAiSummary> SummaryAsync(VerifiedCaller caller, IServiceProvider services)
+    internal static async Task<AssetAiSummary> SummaryAsync(
+        VerifiedCaller caller, IServiceProvider services, CancellationToken cancellationToken)
     {
-        var totals = await services.GetRequiredService<IAssetTotalsProvider>()
-            .GetTotalsByTypeAsync(caller.ObjectId);
+        var owner = caller.ObjectId;
+        var summary = await Service(services).GetSummaryAsync(owner, owner, cancellationToken);
 
         return new AssetAiSummary(
-            totals.Sum(t => t.Count),
-            totals.Sum(t => t.Value),
-            totals.Select(t => new AssetAiTypeTotal(t.Type.ToString(), t.Count, t.Value)).ToList());
+            summary.TotalAssets,
+            Money(summary.TotalValue),
+            summary.ByType
+                .Select(t => new AssetAiTypeTotal(t.Type.ToString(), t.Count, Money(t.TotalValue)))
+                .ToList());
     }
 
     internal static decimal Money(double value) => Math.Round((decimal)value, 2);

@@ -21,8 +21,6 @@ internal static class AssetAiToolsRegistration
             return services;
         }
 
-        services.AddScoped<IAssetTotalsProvider, AssetListTotalsProvider>();
-
         Add(services, "assets_list", AssetReadTools.ListAsync,
             "Lists the signed-in user's own assets, largest value first, 25 per page: reference, type, value and dates. "
             + "Optionally filtered by assetType.");

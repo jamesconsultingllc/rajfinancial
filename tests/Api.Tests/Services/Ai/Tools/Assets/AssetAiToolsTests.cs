@@ -1,9 +1,11 @@
+using System.Data.Common;
 using System.Diagnostics;
 using System.Security.Claims;
 using System.Text.Json;
 using FluentAssertions;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Configuration;
@@ -43,6 +45,12 @@ public sealed class AssetAiToolsTests : IDisposable
     private const string LIST = "assets_list";
     private const string SUMMARY = "assets_summary";
 
+    private static readonly string[] COLUMNS_NO_TOOL_READS =
+    [
+        "Name", "Description", "Location", "InstitutionName", "MetadataJson", "ProtectedValueSuffixes",
+        "AccountNumber", "DisposalNotes",
+    ];
+
     private static readonly Guid Owner = Guid.Parse("aaaa0000-0000-0000-0000-000000000021");
     private static readonly Guid Other = Guid.Parse("aaaa0000-0000-0000-0000-000000000022");
     private static readonly Guid Grantee = Guid.Parse("aaaa0000-0000-0000-0000-000000000023");
@@ -51,6 +59,7 @@ public sealed class AssetAiToolsTests : IDisposable
     private readonly SqliteConnection connection = new("DataSource=:memory:");
     private readonly List<(Guid Requester, Guid Owner)> accessChecks = [];
     private readonly CapturedLogs logs = new();
+    private readonly CommandRecorder commands = new();
 
     public AssetAiToolsTests()
     {
@@ -97,8 +106,6 @@ public sealed class AssetAiToolsTests : IDisposable
 
         services.GetServices<AiToolDescriptor>().Should().BeEmpty();
         services.GetRequiredService<IAiToolRegistry>().IsEmpty.Should().BeTrue();
-        using var scope = services.CreateScope();
-        scope.ServiceProvider.GetService<IAssetTotalsProvider>().Should().BeNull();
     }
 
     [Fact]
@@ -412,6 +419,23 @@ public sealed class AssetAiToolsTests : IDisposable
         (await InvokeAsync(services, Owner, SUMMARY)).GetProperty("totalValue").GetDecimal().Should().Be(5);
     }
 
+    [Fact]
+    public async Task The_summary_is_added_up_by_the_database_under_the_callers_token()
+    {
+        Seed(Owner, value: 5);
+        Seed(Owner, value: 7);
+        using var services = BuildServices("true");
+        using var cancellation = new CancellationTokenSource();
+        commands.Executed.Clear();
+
+        var summary = await InvokeAsync(services, cancellation.Token, Owner, SUMMARY);
+
+        summary.GetProperty("totalValue").GetDecimal().Should().Be(12);
+        var (sql, token) = commands.Executed.Should().ContainSingle().Subject;
+        sql.Should().Contain("GROUP BY").And.NotContainAny(COLUMNS_NO_TOOL_READS);
+        token.Should().Be(cancellation.Token);
+    }
+
     // ------------------------------------------------------------------
     // Fixtures
     // ------------------------------------------------------------------
@@ -448,8 +472,13 @@ public sealed class AssetAiToolsTests : IDisposable
     private static AIFunction Tool(ServiceProvider services, string name) =>
         services.GetRequiredService<IAiToolRegistry>().GetByScope(AiToolScopes.Assets).Single(t => t.Name == name);
 
+    private static Task<JsonElement> InvokeAsync(
+        ServiceProvider services, Guid caller, string tool, params (string Key, object? Value)[] values) =>
+        InvokeAsync(services, CancellationToken.None, caller, tool, values);
+
     private static async Task<JsonElement> InvokeAsync(
-        ServiceProvider services, Guid caller, string tool, params (string Key, object? Value)[] values)
+        ServiceProvider services, CancellationToken cancellationToken, Guid caller, string tool,
+        params (string Key, object? Value)[] values)
     {
         using var scope = services.CreateScope();
         var principal = new ClaimsPrincipal(new ClaimsIdentity([new Claim(JwtClaimNames.Oid, caller.ToString())], "Test"));
@@ -462,7 +491,7 @@ public sealed class AssetAiToolsTests : IDisposable
             arguments[key] = value;
         }
 
-        var result = await Tool(services, tool).InvokeAsync(arguments);
+        var result = await Tool(services, tool).InvokeAsync(arguments, cancellationToken);
         return (JsonElement)result!;
     }
 
@@ -499,7 +528,21 @@ public sealed class AssetAiToolsTests : IDisposable
     }
 
     private ApplicationDbContext NewContext() => new GrantQueryContext(
-        new DbContextOptionsBuilder<ApplicationDbContext>().UseSqlite(connection).Options);
+        new DbContextOptionsBuilder<ApplicationDbContext>().UseSqlite(connection).AddInterceptors(commands).Options);
+
+    /// <summary>The queries sent to the database, each with the token it was sent under.</summary>
+    private sealed class CommandRecorder : DbCommandInterceptor
+    {
+        public List<(string Sql, CancellationToken Token)> Executed { get; } = [];
+
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+            DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result,
+            CancellationToken cancellationToken = default)
+        {
+            Executed.Add((command.CommandText, cancellationToken));
+            return ValueTask.FromResult(result);
+        }
+    }
 
     private sealed class GrantQueryContext(DbContextOptions<ApplicationDbContext> options)
         : SqliteApplicationDbContext(options)
