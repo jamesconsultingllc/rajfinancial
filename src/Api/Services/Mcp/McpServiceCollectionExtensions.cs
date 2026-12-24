@@ -17,6 +17,10 @@ internal static class McpServiceCollectionExtensions
     /// <summary>Service key of the signing keys for MCP tokens, apart from the API's.</summary>
     internal const string SigningKeysKey = "mcp";
 
+    // How long one fetch of the discovery document or the keys may take: well within a request's own
+    // time, so that an issuer that does not answer is recorded as such.
+    private static readonly TimeSpan DocumentTimeout = TimeSpan.FromSeconds(10);
+
     /// <summary>
     ///     Registers the MCP endpoint, or nothing at all while <c>Mcp:Enabled</c> is not <c>true</c>.
     ///     Call after the application services: it uses the tool registry and the rate-limit store.
@@ -36,7 +40,7 @@ internal static class McpServiceCollectionExtensions
             (_, _) => new ConfigurationManager<OpenIdConnectConfiguration>(
                 options.MetadataAddress,
                 new OpenIdConnectConfigurationRetriever(),
-                new HttpDocumentRetriever { RequireHttps = true }));
+                new HttpDocumentRetriever(new HttpClient { Timeout = DocumentTimeout }) { RequireHttps = true }));
         services.AddSingleton(provider => new McpSigningKeys(
             provider.GetRequiredKeyedService<IConfigurationManager<OpenIdConnectConfiguration>>(SigningKeysKey),
             provider.GetRequiredService<TimeProvider>()));

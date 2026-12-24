@@ -4,58 +4,56 @@ using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 namespace RajFinancial.Api.Services.Mcp;
 
 /// <summary>
-///     The issuer's discovery document and signing keys. Until one has loaded, one request at a time
-///     asks for it, and after a failure none does for a few seconds. From then on the configuration
-///     manager's own caching applies.
+///     The issuer's discovery document and signing keys. Until one has loaded there is one load at a
+///     time, which belongs to no request: each waits for it as long as its own time allows. After a
+///     failed load none is started for a few seconds. From then on the configuration manager's own
+///     caching applies.
 /// </summary>
 internal sealed class McpSigningKeys(
-    IConfigurationManager<OpenIdConnectConfiguration> documents, TimeProvider time) : IDisposable
+    IConfigurationManager<OpenIdConnectConfiguration> documents, TimeProvider time)
 {
     private static readonly TimeSpan PauseAfterFailure = TimeSpan.FromSeconds(5);
 
-    private readonly SemaphoreSlim firstLoad = new(1, 1);
+    private readonly Lock gate = new();
     private volatile bool loaded;
-    private long? failedAt;
+    private Task<OpenIdConnectConfiguration>? firstLoad;
+    private long failedAt;
 
-    /// <exception cref="InvalidOperationException">No document has loaded and one failed just now.</exception>
-    public async Task<OpenIdConnectConfiguration> GetAsync(CancellationToken cancellationToken)
-    {
-        if (loaded)
-        {
-            return await documents.GetConfigurationAsync(cancellationToken);
-        }
-
-        await firstLoad.WaitAsync(cancellationToken);
-        try
-        {
-            if (failedAt is { } at && time.GetElapsedTime(at) < PauseAfterFailure)
-            {
-                throw new InvalidOperationException("The discovery document failed to load a moment ago.");
-            }
-
-            return await LoadFirstAsync(cancellationToken);
-        }
-        finally
-        {
-            firstLoad.Release();
-        }
-    }
+    /// <exception cref="InvalidOperationException">No document has loaded and the last try failed.</exception>
+    public Task<OpenIdConnectConfiguration> GetAsync(CancellationToken cancellationToken) =>
+        loaded
+            ? documents.GetConfigurationAsync(cancellationToken)
+            : FirstLoad().WaitAsync(cancellationToken);
 
     public void RequestRefresh() => documents.RequestRefresh();
 
-    public void Dispose() => firstLoad.Dispose();
+    // The load under way, or the failed one while its pause lasts; otherwise a new one.
+    private Task<OpenIdConnectConfiguration> FirstLoad()
+    {
+        lock (gate)
+        {
+            var failed = firstLoad is { IsFaulted: true } or { IsCanceled: true };
+            if (firstLoad is null || (failed && time.GetElapsedTime(failedAt) >= PauseAfterFailure))
+            {
+                // Started off this thread, so that nothing of the fetch runs under the gate.
+                firstLoad = Task.Run(LoadAsync);
+            }
 
-    private async Task<OpenIdConnectConfiguration> LoadFirstAsync(CancellationToken cancellationToken)
+            return firstLoad;
+        }
+    }
+
+    private async Task<OpenIdConnectConfiguration> LoadAsync()
     {
         try
         {
-            var document = await documents.GetConfigurationAsync(cancellationToken);
+            var document = await documents.GetConfigurationAsync(CancellationToken.None);
             loaded = true;
             return document;
         }
-        // A request that gave up says nothing about the document.
-        catch when (!cancellationToken.IsCancellationRequested)
+        catch
         {
+            // Set before the task ends, so whoever sees it failed also sees when.
             failedAt = time.GetTimestamp();
             throw;
         }

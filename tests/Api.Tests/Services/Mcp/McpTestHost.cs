@@ -5,6 +5,7 @@ using System.Net.Http.Headers;
 using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
@@ -151,6 +152,21 @@ internal sealed class McpTestHost : IAsyncDisposable
         var discovery = new OpenIdConnectConfiguration { Issuer = issuer };
         discovery.SigningKeys.Add(SigningKey);
         return discovery;
+    }
+
+    /// <summary>The public part of the test key, as an issuer publishes it.</summary>
+    public static string KeySet()
+    {
+        var parameters = Key.ExportParameters(false);
+        var key = new
+        {
+            kty = "RSA",
+            use = "sig",
+            kid = SigningKey.KeyId,
+            n = Base64UrlEncoder.Encode(parameters.Modulus!),
+            e = Base64UrlEncoder.Encode(parameters.Exponent!),
+        };
+        return JsonSerializer.Serialize(new { keys = new[] { key } });
     }
 
     private static TestFunctionContext FunctionContextFor(HttpContext http)

@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Diagnostics.Metrics;
 using System.Net;
 using System.Net.Http.Headers;
+using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -34,6 +35,9 @@ namespace RajFinancial.Api.Tests.Services.Mcp;
 public class McpEndpointTests
 {
     private static readonly string[] Exported = ["assets_list", "assets_summary"];
+
+    // How long a test waits for an answer before it counts the request as stuck.
+    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(20);
 
     // ------------------------------------------------------------------
     // Off, and incomplete settings
@@ -1165,29 +1169,61 @@ public class McpEndpointTests
     }
 
     [Fact]
-    public async Task A_first_load_that_the_request_gave_up_on_does_not_hold_up_the_next_one()
+    public async Task A_first_load_outlives_the_request_that_asked_for_it()
     {
-        var calls = 0;
-        var keys = new Mock<IConfigurationManager<OpenIdConnectConfiguration>>();
-        keys.Setup(k => k.GetConfigurationAsync(It.IsAny<CancellationToken>()))
-            .Returns<CancellationToken>(async cancellationToken =>
-            {
-                if (Interlocked.Increment(ref calls) == 1)
-                {
-                    await Task.Delay(TimeSpan.FromMinutes(1), cancellationToken);
-                }
-
-                return McpTestHost.Discovery(McpTestHost.Issuer);
-            });
+        var documents = new SlowDocuments();
         await using var host = await McpTestHost.StartAsync(
             settings => settings["Mcp:TimeoutSeconds"] = "1",
-            services => services.AddKeyedSingleton(McpServiceCollectionExtensions.SigningKeysKey, keys.Object));
+            services => services.AddKeyedSingleton(McpServiceCollectionExtensions.SigningKeysKey, Keys(documents)));
 
-        var first = await host.PostAsync(McpTestHost.Token());
-        var second = await host.PostAsync(McpTestHost.Token());
+        var first = await host.PostAsync(McpTestHost.Token()).WaitAsync(Patience);
+        documents.Answer();
+        var second = await host.PostAsync(McpTestHost.Token()).WaitAsync(Patience);
 
         first.StatusCode.Should().Be(HttpStatusCode.GatewayTimeout);
         second.StatusCode.Should().Be(HttpStatusCode.OK);
+        documents.Fetches.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task A_slow_load_that_fails_after_its_requests_gave_up_still_starts_the_pause()
+    {
+        var time = new ManualTime();
+        var documents = new SlowDocuments();
+        await using var host = await McpTestHost.StartAsync(
+            settings => settings["Mcp:TimeoutSeconds"] = "1",
+            services =>
+            {
+                services.AddSingleton<TimeProvider>(time);
+                services.AddKeyedSingleton(McpServiceCollectionExtensions.SigningKeysKey, Keys(documents));
+            });
+
+        var givenUp = await Task.WhenAll(
+            Enumerable.Range(0, 10).Select(_ => host.PostAsync(McpTestHost.Token()))).WaitAsync(Patience);
+        documents.Fail();
+        var during = await host.PostAsync(McpTestHost.Token()).WaitAsync(Patience);
+
+        givenUp.Should().OnlyContain(r => r.StatusCode == HttpStatusCode.GatewayTimeout);
+        during.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        documents.Fetches.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task An_issuer_that_does_not_answer_is_given_up_on_within_the_time_of_a_request()
+    {
+        // Accepts the connection and says nothing, with the endpoint's own retriever asking it.
+        using var silent = new TcpListener(IPAddress.Loopback, 0);
+        silent.Start();
+        var port = ((IPEndPoint)silent.LocalEndpoint).Port;
+        await using var host = await McpTestHost.StartAsync(
+            settings => settings["Mcp:MetadataAddress"] = $"https://127.0.0.1:{port}/openid-configuration",
+            services => services.Remove(services.Last(
+                service => service.ServiceType == typeof(IConfigurationManager<OpenIdConnectConfiguration>))));
+
+        var response = await host.PostAsync(McpTestHost.Token()).WaitAsync(Patience);
+
+        response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        Refusals(host).Should().ContainSingle().Which.Should().Contain(" Reason=signing_keys_unavailable ");
     }
 
     [Fact]
@@ -1273,6 +1309,33 @@ public class McpEndpointTests
         {
             length = 0;
             return false;
+        }
+    }
+
+    // Answers as the issuer does, once told to, and like the real first load does not listen for a cancel.
+    private sealed class SlowDocuments : IDocumentRetriever
+    {
+        private const string KEYS_ADDRESS = "https://issuer.example.test/keys";
+
+        private readonly TaskCompletionSource answered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int fetches;
+
+        public int Fetches => fetches;
+
+        public void Answer() => answered.TrySetResult();
+
+        public void Fail() => answered.TrySetException(new IOException("The issuer did not answer."));
+
+        public async Task<string> GetDocumentAsync(string address, CancellationToken cancel)
+        {
+            if (address == KEYS_ADDRESS)
+            {
+                return McpTestHost.KeySet();
+            }
+
+            Interlocked.Increment(ref fetches);
+            await answered.Task;
+            return JsonSerializer.Serialize(new { issuer = McpTestHost.Issuer, jwks_uri = KEYS_ADDRESS });
         }
     }
 
