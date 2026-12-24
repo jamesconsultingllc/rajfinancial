@@ -633,7 +633,7 @@ The token must also be of the directory that owns the user IDs: exactly one `tid
 |--------|------|
 | 200 | An answer, including a tool's own error and a JSON-RPC error such as an unknown method or tool |
 | 202 | A notification |
-| 400 | Not a single JSON object; a message that cannot be read, such as a charset other than UTF-8, a repeated member or nesting over 64 levels (empty body); or one the protocol layer refuses, such as a session ID |
+| 400 | Not a single JSON object; a message that cannot be read, such as a charset other than UTF-8, a repeated member or nesting over 64 levels (empty body); or one the protocol layer refuses, such as a session ID or a bad JSON-RPC envelope (the SDK's own error body) |
 | 401 | No token, or one that is not a signed-in user's valid token for this endpoint, another directory's included. `WWW-Authenticate` names the resource metadata. |
 | 403 | Missing scope (`error="insufficient_scope"`), unknown client, or an `Origin` or host that is not allowed |
 | 404 | The endpoint is off |
@@ -642,7 +642,7 @@ The token must also be of the directory that owns the user IDs: exactly one `tid
 | 415 | Not `application/json` |
 | 429 | Over the rate limit (30 a minute and 300 an hour per user and client by default), with `Retry-After` |
 | 500 | A fault of the server |
-| 503 | The rate-limit store or the signing keys are unavailable, or the discovery document names another issuer (it is then asked for again); nothing runs |
+| 503 | The rate-limit store or the signing keys are unavailable, or the discovery document names another issuer (it is then asked for again); nothing runs. After a first load of the document fails, no request fetches it for five seconds. |
 | 504 | The call passed the time limit (30 seconds by default, 40 at most) |
 
 ### Settings
@@ -678,7 +678,8 @@ A refusal has one of these fixed reasons:
 `unreadable_message`, `protocol_refused`, `protocol_error`, `unknown_tool` or `timed_out`.
 
 Once the token's signature is verified, each refusal writes one Warning. The first eight
-reasons come before that, so anyone can cause them. Each such refusal is counted in
+reasons come before that, and so can `timed_out`, when the time runs out before the call is
+admitted (token check and rate limit). Anyone can cause these. Each such refusal is counted in
 `mcp.refusals.anonymous.count`, tagged with its reason, and each instance writes at most one
 Warning per reason per minute. Its `notLogged` says how many of that reason wrote no line
 since the one before, so it appears only when a later refusal writes. A fault of the server
@@ -695,7 +696,7 @@ subscription tier `unknown`.
 - The MCP C# SDK must be at 2.5.x. The endpoint is built and tested on 2.4.1.
 - The two switched-on scenarios of `McpEndpoint.feature` must pass on a real Functions host
   at the commit being turned on; CI runs with the endpoint off and skips them (see the
-  integration test README). Last result: 2026-12-24 at `e8d79024`, 2 of 2 passed on a local
+  integration test README). Last result: 2026-12-24 at `e372a44f`, 2 of 2 passed on a local
   Functions host with Azurite and LocalDB. They cover a call without a token (401 with the
   challenge) and the public metadata. Neither sends a token. **Run again after the SDK
   update and any later change.**
@@ -706,6 +707,11 @@ subscription tier `unknown`.
 - Decide about requests refused before a token is verified. Open: they are not rate
   limited. Only their log lines are bounded, per instance, so a limit would have to sit in
   front of the API.
+- Accepted for now: refusals of a verified token have no line limit. A caller with one validly
+  signed token for this endpoint but the wrong scope or client, or a caller over the rate
+  limit, can write one Warning per request. Each line carries a caller hash when the token has
+  a valid object ID, so the caller can be traced and blocked. If it matters in practice,
+  limit the lines per caller and reason with a bounded cache.
 
 ### Website, for when it is turned on
 
