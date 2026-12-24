@@ -129,8 +129,8 @@ internal sealed class TelemetryAIFunction : AIFunction
                 { AiToolTelemetry.TagToolOutcome, outcome },
             };
 
-            AiToolTelemetry.ToolInvocations.Add(1, tags);
-            AiToolTelemetry.ToolDurationMs.Record(stopwatch.Elapsed.TotalMilliseconds, tags);
+            AiToolTelemetry.ToolInvocations?.Add(1, tags);
+            AiToolTelemetry.ToolDurationMs?.Record(stopwatch.Elapsed.TotalMilliseconds, tags);
 
             if (activity is not null)
             {

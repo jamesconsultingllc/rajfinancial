@@ -11,10 +11,10 @@ namespace RajFinancial.Api.Services.Ai.Ask;
 
 /// <summary>
 /// Per-request telemetry primitives for <c>POST /api/ai/ask/multimodal</c>. Re-exposes
-/// (NOT re-declares) <see cref="AiToolTelemetry.ActivitySource"/> and
-/// <see cref="AiToolTelemetry.Meter"/> per the codebase convention — a single
+/// (NOT re-declares) <see cref="AiTelemetrySources.ActivitySource"/> and
+/// <see cref="AiTelemetrySources.Meter"/> per the codebase convention — a single
 /// <c>RajFinancial.Api.Ai</c> Meter/Source instance is owned by
-/// <see cref="AiToolTelemetry"/> and aliased here so callers don't import the
+/// <see cref="AiTelemetrySources"/> and aliased here so callers don't import the
 /// Telemetry namespace directly. (AB#688)
 /// </summary>
 internal sealed partial class AiAskMultimodalTelemetry(ILogger<AiMultimodalAskService> logger)
@@ -45,8 +45,8 @@ internal sealed partial class AiAskMultimodalTelemetry(ILogger<AiMultimodalAskSe
     internal const string TagErrorCode = "ai.ask.multimodal.error_code";
     internal const string TagFailureStage = "ai.ask.multimodal.failure_stage";
 
-    internal static ActivitySource ActivitySource => AiToolTelemetry.ActivitySource;
-    private static Meter Meter => AiToolTelemetry.Meter;
+    internal static ActivitySource ActivitySource => AiTelemetrySources.ActivitySource;
+    private static Meter Meter => AiTelemetrySources.Meter;
 
     // Pull rather than push: a broken synchronous listener must not be called recursively.
     private static long diagnosticFailures;

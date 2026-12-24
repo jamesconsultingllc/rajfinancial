@@ -287,8 +287,8 @@ public class CapabilityEnforcingChatClientTests
 
         // BOTH counters fire on rejection: ProviderCapabilityRejected (AC2 dashboard)
         // + BypassAttempt (AC8 catch-all). Names sourced from AiSafetyTelemetry.
-        var rejectedCounter = AiSafetyTelemetry.ProviderCapabilityRejected.Name;
-        var bypassCounter = AiSafetyTelemetry.BypassAttempt.Name;
+        var rejectedCounter = AiSafetyTelemetry.ProviderCapabilityRejected!.Name;
+        var bypassCounter = AiSafetyTelemetry.BypassAttempt!.Name;
 
         // Filter by decorator-specific tags. BypassAttempt is also fired by
         // SafetyAIFunction in parallel test classes; isolate by the

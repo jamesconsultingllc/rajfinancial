@@ -271,7 +271,7 @@ internal sealed partial class CitationValidatingChatClient : DelegatingChatClien
         activity?.SetTag(AiSafetyTelemetry.TagRetryAttempt, attempt);
         activity?.SetTag(AiSafetyTelemetry.TagErrorType, failure.ReasonCode);
 
-        AiSafetyTelemetry.CitationRetry.Add(
+        AiSafetyTelemetry.CitationRetry?.Add(
             1,
             new KeyValuePair<string, object?>(AiSafetyTelemetry.TagProviderKey, _providerId.ToString()),
             new KeyValuePair<string, object?>(
@@ -327,7 +327,7 @@ internal sealed partial class CitationValidatingChatClient : DelegatingChatClien
         activity?.SetTag(AiSafetyTelemetry.TagOutcome, AiSafetyTelemetry.OutcomeReject);
         activity?.SetTag(AiSafetyTelemetry.TagAiModel, ResolveModelTag(options));
 
-        AiSafetyTelemetry.StreamingRejected.Add(
+        AiSafetyTelemetry.StreamingRejected?.Add(
             1,
             new KeyValuePair<string, object?>(
                 AiSafetyTelemetry.TagSafetyInvariant,
@@ -390,7 +390,7 @@ internal sealed partial class CitationValidatingChatClient : DelegatingChatClien
         // skewed alerting. The bypass sentinel path (IsBypassed == true)
         // skips this method entirely, so a request that reaches
         // FailValidation by definition did not attempt a bypass.
-        AiSafetyTelemetry.CitationValidationFailed.Add(
+        AiSafetyTelemetry.CitationValidationFailed?.Add(
             1,
             new KeyValuePair<string, object?>(AiSafetyTelemetry.TagProviderKey, _providerId.ToString()),
             new KeyValuePair<string, object?>(

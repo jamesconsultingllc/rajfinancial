@@ -243,8 +243,8 @@ internal sealed partial class AiConfirmFunction : AIFunction
     private object? RejectPayloadHashRecomputeMismatch(Activity? activity, int presentedLength, int computedLength)
     {
         var tags = BuildAntiEnumTags();
-        AiSafetyTelemetry.PreviewRequired.Add(1, tags);
-        AiSafetyTelemetry.BypassAttempt.Add(1, tags);
+        AiSafetyTelemetry.PreviewRequired?.Add(1, tags);
+        AiSafetyTelemetry.BypassAttempt?.Add(1, tags);
         activity?.SetTag(AiSafetyTelemetry.TagConfirmOutcome, "PayloadHashRecomputeMismatch");
         // NEVER log either hash value — the presented one is attacker-
         // controlled and the computed one fingerprints the user's args
@@ -397,7 +397,7 @@ internal sealed partial class AiConfirmFunction : AIFunction
         EnsureEntityOwnership(ctx, entry);
 
         LogAlreadyCompleted(_inner.Name);
-        AiSafetyTelemetry.TokenIdempotentHit.Add(1, BuildToolTags());
+        AiSafetyTelemetry.TokenIdempotentHit?.Add(1, BuildToolTags());
 
 #pragma warning disable S125 // Explanatory narrative comment; not commented-out code.
         // Returning the cached payload as a JsonElement keeps the asymmetry vs
@@ -431,8 +431,8 @@ internal sealed partial class AiConfirmFunction : AIFunction
         }
 
         var tags = BuildAntiEnumTags();
-        AiSafetyTelemetry.PreviewRequired.Add(1, tags);
-        AiSafetyTelemetry.BypassAttempt.Add(1, tags);
+        AiSafetyTelemetry.PreviewRequired?.Add(1, tags);
+        AiSafetyTelemetry.BypassAttempt?.Add(1, tags);
         activity?.SetTag(AiSafetyTelemetry.TagConfirmOutcome, "ToolBindingMismatch");
         LogToolBindingMismatch(_inner.Name, _partnerPreviewToolName, entry.ToolName);
         return true;
@@ -459,8 +459,8 @@ internal sealed partial class AiConfirmFunction : AIFunction
     private object? RejectMalformedPayloadHash(Activity? activity, int presentedLength)
     {
         var tags = BuildAntiEnumTags();
-        AiSafetyTelemetry.PreviewRequired.Add(1, tags);
-        AiSafetyTelemetry.BypassAttempt.Add(1, tags);
+        AiSafetyTelemetry.PreviewRequired?.Add(1, tags);
+        AiSafetyTelemetry.BypassAttempt?.Add(1, tags);
         activity?.SetTag(AiSafetyTelemetry.TagConfirmOutcome, "MalformedPayloadHash");
         // NEVER log the raw presented value here — payload_hash is
         // attacker-controlled at the HTTP boundary. Log only the bounded
@@ -557,8 +557,8 @@ internal sealed partial class AiConfirmFunction : AIFunction
             { AiSafetyTelemetry.TagToolScope, _descriptor.Scope },
             { AiSafetyTelemetry.TagErrorType, reason },
         };
-        AiSafetyTelemetry.EntityScopeBlocked.Add(1, tags);
-        AiSafetyTelemetry.BypassAttempt.Add(1, tags);
+        AiSafetyTelemetry.EntityScopeBlocked?.Add(1, tags);
+        AiSafetyTelemetry.BypassAttempt?.Add(1, tags);
         LogEntityRecheckFailed(_inner.Name, entityId ?? string.Empty, reason);
     }
 
@@ -577,8 +577,8 @@ internal sealed partial class AiConfirmFunction : AIFunction
             { AiSafetyTelemetry.TagToolScope, _descriptor.Scope },
             { AiSafetyTelemetry.TagErrorType, "missing_" + argName },
         };
-        AiSafetyTelemetry.PreviewRequired.Add(1, tags);
-        AiSafetyTelemetry.BypassAttempt.Add(1, tags);
+        AiSafetyTelemetry.PreviewRequired?.Add(1, tags);
+        AiSafetyTelemetry.BypassAttempt?.Add(1, tags);
         activity?.SetTag(AiSafetyTelemetry.TagConfirmOutcome, "MissingArgument");
         LogMissingArgument(_inner.Name, argName);
         throw new AiSafetyInvariantViolationException(
@@ -589,8 +589,8 @@ internal sealed partial class AiConfirmFunction : AIFunction
     private object? ThrowAntiEnum(ConfirmTokenClaimKind outcome, AiRequestContext ctx, string hash)
     {
         var tags = BuildAntiEnumTags();
-        AiSafetyTelemetry.PreviewRequired.Add(1, tags);
-        AiSafetyTelemetry.BypassAttempt.Add(1, tags);
+        AiSafetyTelemetry.PreviewRequired?.Add(1, tags);
+        AiSafetyTelemetry.BypassAttempt?.Add(1, tags);
         // `hash` is the SERVER-RECOMPUTED canonical hash (call sites pass
         // the recomputed value because that's what was passed to ClaimAsync
         // and is what the store keyed on). The presented hash never reaches
@@ -615,8 +615,8 @@ internal sealed partial class AiConfirmFunction : AIFunction
             { AiSafetyTelemetry.TagToolScope, _descriptor.Scope },
             { AiSafetyTelemetry.TagErrorType, "token_expired" },
         };
-        AiSafetyTelemetry.TokenExpired.Add(1, tags);
-        AiSafetyTelemetry.BypassAttempt.Add(1, tags);
+        AiSafetyTelemetry.TokenExpired?.Add(1, tags);
+        AiSafetyTelemetry.BypassAttempt?.Add(1, tags);
         LogExpired(_inner.Name, ctx.CallerSubjectHash);
         throw new AiSafetyInvariantViolationException(
             AiSafetyErrorCodes.ConfirmTokenExpired,

@@ -512,7 +512,7 @@ internal sealed partial class AiToolRegistry : IAiToolRegistry
             { AiSafetyTelemetry.TagToolScope, toolScope },
             { AiSafetyTelemetry.TagToolName, toolName },
         };
-        AiSafetyTelemetry.RegistrationViolation.Add(1, tags);
+        AiSafetyTelemetry.RegistrationViolation?.Add(1, tags);
         LogRegistrationViolation(safetyInvariant, errorType, toolScope, toolName);
     }
 }

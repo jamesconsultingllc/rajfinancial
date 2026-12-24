@@ -148,12 +148,12 @@ internal sealed partial class CapabilityEnforcingChatClient : DelegatingChatClie
 
         activity?.SetTag(AiSafetyTelemetry.TagOutcome, AiSafetyTelemetry.OutcomeReject);
 
-        AiSafetyTelemetry.ProviderCapabilityRejected.Add(
+        AiSafetyTelemetry.ProviderCapabilityRejected?.Add(
             1,
             new KeyValuePair<string, object?>(AiSafetyTelemetry.TagProviderKey, _providerId.ToString()),
             new KeyValuePair<string, object?>(AiSafetyTelemetry.TagCapabilityMode, mode.ToString()));
 
-        AiSafetyTelemetry.BypassAttempt.Add(
+        AiSafetyTelemetry.BypassAttempt?.Add(
             1,
             new KeyValuePair<string, object?>(
                 AiSafetyTelemetry.TagSafetyInvariant,
