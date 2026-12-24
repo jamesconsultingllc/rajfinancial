@@ -51,6 +51,10 @@ internal static partial class AssetChanges
     public static Task SaveChangeAsync(this ApplicationDbContext db, ILogger logger, Guid assetId) =>
         db.SaveVersionedChangeAsync(ex => LogAssetConcurrentChange(logger, ex, assetId), Stale);
 
+    /// <summary>
+    ///     Writes the depreciation details of a request. An asset that stops being depreciable loses its
+    ///     details.
+    /// </summary>
     public static void SetDepreciation(this DepreciableAsset asset, UpdateAssetRequest request, bool isDepreciable)
     {
         asset.DepreciationMethod = isDepreciable ? request.DepreciationMethod!.Value : DepreciationMethod.None;

@@ -21,4 +21,15 @@ internal static class EntityVersionRule
     }
 
     public static PreconditionException Stale() => new(EntityErrorCodes.VersionStale, VERSION_STALE_MESSAGE);
+
+    /// <summary>The answer to a change that was not sent with a version: the caller only has to try again.</summary>
+    public static ConflictException ConcurrentChange() => new(
+        EntityErrorCodes.ConcurrentChange,
+        "The entity was changed by another request. Try again.");
+
+    /// <summary>
+    ///     A role or a child is part of what an entity's version covers. Writing the entity row in the same save
+    ///     moves the version, and makes writes based on the same read of the entity conflict.
+    /// </summary>
+    public static void Touch(Entity entity) => entity.UpdatedAt = DateTimeOffset.UtcNow;
 }

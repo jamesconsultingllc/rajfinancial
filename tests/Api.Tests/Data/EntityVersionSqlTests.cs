@@ -69,6 +69,63 @@ public sealed class EntityVersionSqlTests(SqlServerTestDatabase database) : ICla
     }
 
     [SqlServerFact]
+    public async Task Of_four_owner_roles_of_60_percent_sent_at_once_one_is_saved()
+    {
+        var created = await CreateAsync();
+
+        var results = await Task.WhenAll(Enumerable.Range(0, 4).Select(async _ =>
+        {
+            await using var db = database.NewContext();
+            try
+            {
+                await NewService(db).AssignRoleAsync(ownerId, created.Id, new CreateEntityRoleRequest
+                {
+                    ContactId = Guid.NewGuid(), RoleType = EntityRoleType.Owner, OwnershipPercent = 60
+                });
+                return true;
+            }
+            catch (ConflictException ex) when (ex.ErrorCode == EntityErrorCodes.ConcurrentChange)
+            {
+                return false;
+            }
+            catch (BusinessRuleException ex) when (ex.ErrorCode == EntityErrorCodes.RoleOwnershipExceeds100)
+            {
+                return false;
+            }
+        }));
+
+        results.Should().ContainSingle(saved => saved);
+        await using var check = database.NewContext();
+        (await check.EntityRoles.Where(r => r.EntityId == created.Id).SumAsync(r => r.OwnershipPercent)).Should().Be(60);
+    }
+
+    [SqlServerFact]
+    public async Task Children_created_at_once_are_saved_or_refused_and_move_the_parents_version()
+    {
+        var parent = await CreateAsync();
+
+        var results = await Task.WhenAll(Enumerable.Range(0, 3).Select(async i =>
+        {
+            await using var db = database.NewContext();
+            try
+            {
+                await NewService(db).CreateEntityAsync(ownerId,
+                    new CreateEntityRequest { Name = $"Child {i}", Type = EntityType.Business, ParentEntityId = parent.Id });
+                return true;
+            }
+            catch (ConflictException ex) when (ex.ErrorCode == EntityErrorCodes.ConcurrentChange)
+            {
+                return false;
+            }
+        }));
+
+        (await FindAsync(parent.Id)).RowVersion.Should().NotEqual(Convert.FromHexString(parent.Version));
+        await using var check = database.NewContext();
+        results.Should().Contain(true);
+        (await check.Entities.CountAsync(e => e.ParentEntityId == parent.Id)).Should().Be(results.Count(saved => saved));
+    }
+
+    [SqlServerFact]
     public async Task Down_and_Up_keep_every_entity()
     {
         var created = await CreateAsync();

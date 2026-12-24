@@ -92,4 +92,7 @@ public static class EntityErrorCodes
 
     /// <summary>412 - the entity changed after the version in <c>If-Match</c> was read.</summary>
     public const string VersionStale = "ENTITY_VERSION_STALE";
+
+    /// <summary>409 - another request changed the entity while a role or child entity change was being saved.</summary>
+    public const string ConcurrentChange = "ENTITY_CONCURRENT_CHANGE";
 }

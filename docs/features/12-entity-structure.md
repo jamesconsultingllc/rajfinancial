@@ -70,10 +70,16 @@ Every entity response carries `version`, and a single-entity response also sends
 | `428` | `ENTITY_VERSION_REQUIRED` | `If-Match` is missing |
 | `400` | `ENTITY_VERSION_INVALID` | `If-Match` is not one quoted version as the API returned it (`*`, weak tags and lists are refused) |
 | `412` | `ENTITY_VERSION_STALE` | The entity has changed since that version: nothing is written, reload it before trying again |
+| `409` | `ENTITY_CONCURRENT_CHANGE` | Another request changed the entity while a role or child change was being saved: nothing is written, try again |
+
+A `412` does not prove that an own change failed. When a change was saved but its answer was lost, sending it
+again also gives `412`. Reload the entity and compare it instead of assuming that nothing was saved.
 
 `version` is opaque text. In MemoryPack it is the last member of `EntityDto` and `EntityDetailDto`.
-Assigning and removing roles changes the `EntityRoles` table and not the entity, so those routes take no
-`If-Match` and leave the version as it is.
+A single-entity response includes the roles and the number of child entities, so assigning or removing a
+role, and creating or deleting a child, give the entity (for a child, its parent) a new version. Those requests
+take no `If-Match` for it. When two of them are based on the same state of one entity, one is saved and the
+other gets `409`, which also keeps the ownership and beneficial-interest totals at 100 or less.
 
 ### EntityType Enum
 
@@ -915,7 +921,8 @@ version keeps working against the new schema, so this migration needs no stop of
 - Once this version runs, a client that changes or deletes an entity without `If-Match` gets `428`. The website
   makes no such change; check any other client before the release.
 
-Reverting it drops the column. This API version needs the column, so stop it first. Versions read before a revert
+Reverting it drops the column, and reverting `ProtectEntityEin` reverts it too. This API version needs the column,
+so stop it first. Versions read before a revert
 are stale after the column is added again.
 
 ### Entities that the script lists
@@ -925,7 +932,7 @@ business and trust metadata. The script leaves it as it is. Ask the owner which 
 either number into a ticket, a log or a chat.
 
 The simplest way is to save the right number again: `PUT /api/entities/{id}`, with the entity's version in
-`If-Match` and
+`If-Match` (from `GET /api/entities/{id}`) and
 `"sensitive": { "ein": { "op": "replace", "value": "..." } }` stores it and removes the others. If that isn't
 possible, change the row directly. List the entities:
 
@@ -981,7 +988,8 @@ number, then run the migration or the script again.
 Going back to an earlier API version doesn't need this: the columns can stay. Reverting the migration writes each
 EIN back into the metadata and then drops the columns. It locks the `Entities` table until it is done, so writes
 wait. An EIN that is only in the metadata stays there. It reverts the later migrations first, `AddEntityRowVersion`
-among them, and they stay reverted when it stops. When run as a generated script, use `Invoke-Sqlcmd` with
+among them, and they stay reverted when it stops, so this API version can't run against the database until they
+are applied again. When run as a generated script, use `Invoke-Sqlcmd` with
 `-AbortOnError -ErrorAction Stop`, so that nothing runs after an error.
 
 It stops before it changes anything in two cases, because the value it doesn't write back is lost with the column:
@@ -1003,5 +1011,15 @@ WHERE [j].[key] = N'ein' AND [j].[value] IS NOT NULL
         OR ([e].[Type] = N'Trust' AND [e].[Trust] IS NOT NULL));
 ```
 
-Ask the owner for the formation type or the trust category and save it with `PUT /api/entities/{id}`, in
-`business` or `trust`. If the EIN isn't needed any more, clear it instead. Then revert again.
+Ask the owner for the formation type or the trust category. If the EIN isn't needed any more, clear it instead of
+saving metadata. The revert has already removed `AddEntityRowVersion`, so save the change this way:
+
+1. Apply the migrations again.
+2. Start this API version.
+3. Read the entity's version with `GET /api/entities/{id}`.
+4. Send `PUT /api/entities/{id}` with `If-Match: "<version>"`, with the type in `business` or `trust`, or with
+   `"sensitive": { "ein": { "op": "clear" } }`.
+5. Stop the API.
+6. Revert again.
+
+The same steps apply when you resolve a different EIN with a `PUT` after the revert has stopped.

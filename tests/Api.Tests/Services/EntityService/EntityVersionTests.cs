@@ -132,14 +132,140 @@ public sealed class EntityVersionTests : IDisposable
     }
 
     [Fact]
-    public async Task A_role_change_leaves_the_entity_version_as_it_is()
+    public async Task Assigning_and_removing_a_role_replace_the_entity_version()
     {
         var created = await CreateAsync();
 
-        await AddRoleAsync(created.Id);
+        var role = await RunAsync(s => s.AssignRoleAsync(OwnerId, created.Id, Owner(60)));
+        var assigned = await VersionAsync(created.Id);
+        await RunAsync(async s =>
+        {
+            await s.RemoveRoleAsync(OwnerId, created.Id, role.Id);
+            return true;
+        });
 
-        (await RunAsync(s => s.GetEntityByIdAsync(OwnerId, created.Id))).Version.Should().Be(created.Version);
+        assigned.Should().NotBe(created.Version);
+        (await VersionAsync(created.Id)).Should().NotBe(assigned).And.NotBe(created.Version);
     }
+
+    [Fact]
+    public async Task A_delete_based_on_the_version_before_a_role_was_assigned_removes_nothing()
+    {
+        var created = await CreateAsync();
+        await RunAsync(s => s.AssignRoleAsync(OwnerId, created.Id, Owner(60)));
+
+        await ShouldBeStaleAsync(s => s.DeleteEntityAsync(OwnerId, created.Id, created.Version));
+
+        await using var db = NewContext();
+        (await db.Entities.CountAsync()).Should().Be(1);
+        (await db.EntityRoles.CountAsync()).Should().Be(1);
+    }
+
+    [Fact]
+    public async Task A_role_assigned_while_another_was_being_checked_is_refused_and_the_total_holds()
+    {
+        var created = await CreateAsync();
+
+        var act = async () =>
+        {
+            await using var db = NewContext(beforeSave: () => RunAsync(s => s.AssignRoleAsync(OwnerId, created.Id, Owner(60))));
+            await NewService(db).AssignRoleAsync(OwnerId, created.Id, Owner(60));
+        };
+
+        (await act.Should().ThrowAsync<ConflictException>()).Which.ErrorCode.Should().Be(EntityErrorCodes.ConcurrentChange);
+        await using var check = NewContext();
+        (await check.EntityRoles.SingleAsync()).OwnershipPercent.Should().Be(60);
+    }
+
+    [Fact]
+    public async Task A_role_removed_while_the_entity_changed_is_refused()
+    {
+        var created = await CreateAsync();
+        var role = await RunAsync(s => s.AssignRoleAsync(OwnerId, created.Id, Owner(60)));
+
+        var act = async () =>
+        {
+            await using var db = NewContext(beforeSave: () => RunAsync(s => s.AssignRoleAsync(OwnerId, created.Id, Owner(10))));
+            await NewService(db).RemoveRoleAsync(OwnerId, created.Id, role.Id);
+        };
+
+        (await act.Should().ThrowAsync<ConflictException>()).Which.ErrorCode.Should().Be(EntityErrorCodes.ConcurrentChange);
+        await using var check = NewContext();
+        (await check.EntityRoles.CountAsync()).Should().Be(2);
+    }
+
+    [Fact]
+    public async Task Creating_and_deleting_a_child_replace_the_parents_version()
+    {
+        var parent = await CreateAsync();
+
+        var child = await CreateChildAsync(parent.Id, "Child");
+        var withChild = await VersionAsync(parent.Id);
+        await RunAsync(async s =>
+        {
+            await s.DeleteEntityAsync(OwnerId, child.Id, child.Version);
+            return true;
+        });
+
+        withChild.Should().NotBe(parent.Version);
+        (await VersionAsync(parent.Id)).Should().NotBe(withChild).And.NotBe(parent.Version);
+    }
+
+    [Fact]
+    public async Task A_child_created_while_its_parent_changed_is_refused_and_can_be_sent_again()
+    {
+        var parent = await CreateAsync();
+
+        var act = async () =>
+        {
+            await using var db = NewContext(beforeSave: () => CreateChildAsync(parent.Id, "First"));
+            await NewService(db).CreateEntityAsync(OwnerId, Child(parent.Id, "Second"));
+        };
+
+        (await act.Should().ThrowAsync<ConflictException>()).Which.ErrorCode.Should().Be(EntityErrorCodes.ConcurrentChange);
+        await CreateChildAsync(parent.Id, "Second");
+        (await RunAsync(s => s.GetEntityByIdAsync(OwnerId, parent.Id))).ChildEntityCount.Should().Be(2);
+    }
+
+    [Fact]
+    public async Task A_parent_that_gained_a_child_meanwhile_is_not_deleted()
+    {
+        var parent = await CreateAsync();
+
+        await ShouldBeStaleAsync(
+            s => s.DeleteEntityAsync(OwnerId, parent.Id, parent.Version),
+            afterRead: () => CreateChildAsync(parent.Id, "Child"));
+
+        await using var db = NewContext();
+        (await db.Entities.CountAsync()).Should().Be(2);
+    }
+
+    [Fact]
+    public async Task A_child_delete_while_its_parent_changed_is_refused_and_keeps_the_child()
+    {
+        var parent = await CreateAsync();
+        var child = await CreateChildAsync(parent.Id, "Child");
+
+        var act = async () =>
+        {
+            await using var db = NewContext(beforeSave: () => CreateChildAsync(parent.Id, "Sibling"));
+            await NewService(db).DeleteEntityAsync(OwnerId, child.Id, child.Version);
+        };
+
+        (await act.Should().ThrowAsync<ConflictException>()).Which.ErrorCode.Should().Be(EntityErrorCodes.ConcurrentChange);
+        (await VersionAsync(child.Id)).Should().Be(child.Version);
+    }
+
+    private static CreateEntityRoleRequest Owner(double percent) =>
+        new() { ContactId = Guid.NewGuid(), RoleType = EntityRoleType.Owner, OwnershipPercent = percent };
+
+    private static CreateEntityRequest Child(Guid parentId, string name) =>
+        new() { Name = name, Type = EntityType.Business, ParentEntityId = parentId };
+
+    private Task<EntityDto> CreateChildAsync(Guid parentId, string name) =>
+        RunAsync(s => s.CreateEntityAsync(OwnerId, Child(parentId, name)));
+
+    private async Task<string> VersionAsync(Guid id) => (await RunAsync(s => s.GetEntityByIdAsync(OwnerId, id))).Version;
 
     private static UpdateEntityRequest Named(string name) => new() { Name = name };
 
