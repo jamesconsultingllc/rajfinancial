@@ -274,7 +274,7 @@ if (-not $SkipEntra) {
     $entraScript = Join-Path $scriptDir "register-entra-apps.ps1"
     if (Test-Path $entraScript) {
         # A failure in the script stops this one too.
-        & $entraScript -Environment $Environment -Apply:$ApplyEntra -AzureSubscriptionId $envConfig.SubscriptionId
+        & $entraScript -Environment $Environment -Apply:$ApplyEntra
     } else {
         Write-Error "Entra registration script not found: $entraScript"
         exit 1

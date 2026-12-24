@@ -133,36 +133,29 @@ Fine-grained access (spouses, CPAs, attorneys) is handled through **DataAccessGr
 
 ### `register-entra-apps.ps1`
 
-Registers SPA and API applications in Entra External ID and optionally stores IDs in Key Vault:
+Registers SPA and API applications in Entra External ID:
 
 ```powershell
-# Basic registration (outputs config, stores in Key Vault)
+# Basic registration (outputs config)
 .\register-entra-apps.ps1 -Environment dev
 
 # Production: list the planned changes without making them
 .\register-entra-apps.ps1 -Environment prod
 
 # Production: make them
-.\register-entra-apps.ps1 -Environment prod -Apply -AzureSubscriptionId "your-subscription-id"
+.\register-entra-apps.ps1 -Environment prod -Apply
 
-# Full automation: register apps, store in Key Vault, update Bicep params
-.\register-entra-apps.ps1 -Environment dev `
-    -KeyVaultName "kv-rajfinancial-dev" `
-    -AzureSubscriptionId "your-subscription-id" `
-    -UpdateBicepParams
-
-# Skip Key Vault storage (just register apps)
-.\register-entra-apps.ps1 -Environment dev -SkipKeyVault
+# Register apps and update the API client ID in the Bicep parameter file
+.\register-entra-apps.ps1 -Environment dev -UpdateBicepParams
 ```
 
 **Parameters:**
 | Parameter | Description |
 |-----------|-------------|
 | `-Environment` | Required. `dev` or `prod` |
-| `-KeyVaultName` | Key Vault to store secrets (defaults to `kv-rajfinancial-{env}`) |
-| `-AzureSubscriptionId` | Azure subscription for Key Vault access |
+| `-SpaClientId` | Client ID of the SPA app (defaults to the one in `entra-config-{env}.json`) |
+| `-CreateRecordedApps` | Create an app whose recorded client ID no app has |
 | `-UpdateBicepParams` | Auto-update `infra/parameters/{env}.bicepparam` |
-| `-SkipKeyVault` | Skip storing secrets in Key Vault |
 | `-Apply` | Make the changes in `prod`. Without it a `prod` run only reads and lists them. `dev` applies without it |
 | `-WhatIf` | Dry run in either environment |
 | `-VerifyDelaySeconds` | Pause between attempts to read a change back (default 5) |
@@ -171,27 +164,26 @@ Registers SPA and API applications in Entra External ID and optionally stores ID
 - It merges. App roles, scopes, identifier URIs, redirect URIs and requested permissions that are already
   there are kept, missing ones are added, and only the roles and scopes the script defines are updated.
 - It never removes or disables anything. It lists what is live but not in its config.
-- It stops before changing anything if a role or scope matches by value or by ID but not both, or if the
-  API app of that name doesn't have the client ID in the parameter file. A brand-new API app gets a new
-  client ID: put it in the parameter file (`-UpdateBicepParams` does) before running the script again.
+- It finds each app by its recorded client ID first (parameter file for the API, `-SpaClientId` or
+  `entra-config-{env}.json` for the SPA), so a renamed app is not duplicated.
+- It stops before changing anything if a role or scope matches by value or by ID but not both, if the ID
+  and the name point to different apps, if another app holds the identifier URI, or if no app has a
+  recorded ID and `-CreateRecordedApps` is not given. A brand-new API app gets a new client ID: put it in
+  the parameter file (`-UpdateBicepParams` does) before running the script again.
+- It reads each app again just before changing it, and after the change checks that nothing listed
+  before is missing.
+- A consent grant that lacks a scope gets it added, keeping the scopes it has.
 - Scope IDs are the ones in the script. If a live scope was created with another ID, the script stops:
   change the script to the live ID, not the registration.
 - Any failed Azure CLI call, or a change that doesn't show when read back, ends the script with an error.
-- Key Vault secrets are written on every applying run, unless `-SkipKeyVault` is given.
-
 **Creates:**
 - SPA app with redirect URIs
 - API app with OAuth2 scopes
 - App roles (Client, Administrator, Advisor)
 - Service principals
 
-**Stores in Key Vault:**
-- `EntraExternalId-TenantId`
-- `EntraExternalId-ClientId`
-- `EntraExternalId-ServicePrincipalId`
-- `EntraExternalId-SpaClientId`
-- `AppRoles-Client`
-- `AppRoles-Administrator`
+The script stores nothing in Key Vault: nothing in this repository reads Entra identifiers from there.
+The app's settings come from the Bicep parameter files.
 
 ### `configure-sql-access.ps1`
 

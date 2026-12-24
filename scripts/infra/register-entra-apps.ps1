@@ -9,6 +9,11 @@
 # and lists what is live but not in its config. A role or scope that matches by value
 # or by ID but not both stops it before any change. Any failed call stops it.
 #
+# An app is found by its recorded client ID first: the API app's from the parameter file,
+# the SPA app's from -SpaClientId or entra-config-<env>.json. It stops if the ID and the
+# name point to different apps, or if another app holds the API identifier URI.
+# -CreateRecordedApps allows creating an app whose recorded ID no app has.
+#
 # Production is a dry run (reads only) unless -Apply is given. -WhatIf makes any run
 # a dry run. -VerifyDelaySeconds sets the pause between read-back attempts.
 #
@@ -38,16 +43,14 @@ param(
     [string]$Environment,
 
     [Parameter(Mandatory = $false)]
-    [string]$KeyVaultName,
+    [ValidatePattern('^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$')]
+    [string]$SpaClientId,
 
     [Parameter(Mandatory = $false)]
-    [string]$AzureSubscriptionId,
+    [switch]$CreateRecordedApps,
 
     [Parameter(Mandatory = $false)]
     [switch]$UpdateBicepParams,
-
-    [Parameter(Mandatory = $false)]
-    [switch]$SkipKeyVault,
 
     [Parameter(Mandatory = $false)]
     [switch]$Apply,
@@ -146,11 +149,28 @@ function Invoke-Graph {
     }
 }
 
-function Find-Application {
-    param([string]$Name)
-    $found = @((Invoke-Graph GET "v1.0/applications?`$filter=displayName eq '$Name'").value)
-    if ($found.Count -gt 1) { throw "$($found.Count) app registrations are named '$Name'. Nothing was changed." }
-    if ($found.Count -eq 1) { $found[0] }
+function Get-Applications {
+    param([string]$Filter)
+    @((Invoke-Graph GET "v1.0/applications?`$filter=$Filter").value)
+}
+
+# The app to change: the one with the recorded client ID, else the one with the name.
+function Resolve-Application {
+    param([string]$Name, [string]$RecordedId)
+
+    $byId = if ($RecordedId) { @(Get-Applications "appId eq '$RecordedId'")[0] }
+    $byName = @(Get-Applications "displayName eq '$Name'")
+    $others = @($byName | Where-Object { $_.appId -ne $RecordedId })
+    $conflict = if ($RecordedId -and $others) {
+        "The app named '$Name' has client ID $($others.appId -join ', '), not the recorded $RecordedId."
+    }
+    elseif ($RecordedId -and -not $byId -and -not $CreateRecordedApps) {
+        "No app has the recorded client ID $RecordedId of '$Name'. Use -CreateRecordedApps to create a new one."
+    }
+    elseif (-not $RecordedId -and $byName.Count -gt 1) {
+        "$($byName.Count) app registrations are named '$Name'."
+    }
+    @{ App = $(if ($byId) { $byId } elseif (-not $RecordedId) { $byName[0] }); Conflict = $conflict }
 }
 
 function Find-ServicePrincipal {
@@ -164,7 +184,7 @@ function Test-Linked {
     [bool](@($linked.value) | Where-Object { $_.appId -eq $AppId })
 }
 
-# Admin consent for all users. An existing grant is left as it is.
+# Admin consent for all users. An existing grant keeps its scopes and gets the missing ones.
 function Get-MissingGrant {
     param($SpaSp, $ApiSp, $GraphSp)
 
@@ -177,8 +197,14 @@ function Get-MissingGrant {
         if ($grant.Client -and $grant.Resource) {
             $existing = @((Invoke-Graph GET "v1.0/oauth2PermissionGrants?`$filter=clientId eq '$($grant.Client.id)' and resourceId eq '$($grant.Resource.id)' and consentType eq 'AllPrincipals'").value)
             if ($existing.Count -gt 0) {
-                $missing = @($grant.Scope -split ' ' | Where-Object { @($existing.scope -split ' ') -notcontains $_ })
-                if ($missing) { Write-Host "  Left as is: the $($grant.Name) consent lacks $($missing -join ', ')." -ForegroundColor Yellow }
+                $have = @("$($existing[0].scope)" -split ' ' | Where-Object { $_ })
+                $missing = @($grant.Scope -split ' ' | Where-Object { $have -notcontains $_ })
+                if ($missing) {
+                    $grant.Id = $existing[0].id
+                    $grant.Adds = $missing -join ' '
+                    $grant.Scope = @($have + $missing) -join ' '
+                    $grant
+                }
                 continue
             }
         }
@@ -310,8 +336,17 @@ if ($account.tenantId -ne $envConfig.TenantId) {
     Invoke-Az login --tenant $envConfig.TenantId --allow-no-subscriptions --output none
 }
 
-$apiApp = Find-Application $envConfig.ApiName
-$spaApp = Find-Application $envConfig.SpaName
+$configPath = Join-Path $PSScriptRoot "entra-config-$Environment.json"
+$recordedSpaId = $SpaClientId
+if (-not $recordedSpaId -and (Test-Path $configPath)) {
+    $recordedSpaId = (Get-Content -Raw $configPath | ConvertFrom-Json).spa.appId
+}
+$apiFound = Resolve-Application $envConfig.ApiName $entra.ApiClientId
+$spaFound = Resolve-Application $envConfig.SpaName $recordedSpaId
+$apiApp = $apiFound.App
+$spaApp = $spaFound.App
+$uriHolders = @(Get-Applications "identifierUris/any(u:u eq '$($envConfig.ApiAppIdUri)')" |
+        Where-Object { $_.id -ne $apiApp.id })
 $apiSp = Find-ServicePrincipal $apiApp.appId
 $spaSp = Find-ServicePrincipal $spaApp.appId
 $graphSp = Find-ServicePrincipal $graphAppId
@@ -323,9 +358,9 @@ $linked = $flow -and $spaApp -and (Test-Linked $flow.id $spaApp.appId)
 $apiChange = Get-EntraApiAppChange -Current $apiApp -Wanted $apiWanted
 $spaChange = Get-EntraSpaAppChange -Current $spaApp -Wanted (Get-SpaWanted ($apiApp.appId ?? '<new API app>'))
 
-$conflicts = @($apiChange.Conflicts)
-if ($apiApp -and $apiApp.appId -ne $entra.ApiClientId) {
-    $conflicts += "The app named '$($envConfig.ApiName)' has client ID $($apiApp.appId), but $Environment.bicepparam has $($entra.ApiClientId)."
+$conflicts = @($apiFound.Conflict, $spaFound.Conflict | Where-Object { $_ }) + @($apiChange.Conflicts)
+if ($uriHolders) {
+    $conflicts += "$($envConfig.ApiAppIdUri) is already the identifier URI of $(($uriHolders | ForEach-Object { "'$($_.displayName)' ($($_.appId))" }) -join ', ')."
 }
 if ($conflicts) {
     $conflicts | ForEach-Object { Write-Host "  Conflict: $_" -ForegroundColor Red }
@@ -340,10 +375,9 @@ if (-not $spaApp) { $plan += "create SPA app $($envConfig.SpaName)" }
 $plan += @($spaChange.Lines | ForEach-Object { "SPA app: $_" })
 if (-not $spaSp) { $plan += 'create the SPA service principal' }
 if ($flow -and -not $linked) { $plan += "link the SPA app to user flow $($envConfig.UserFlowName)" }
-$plan += @(Get-MissingGrant $spaSp $apiSp $graphSp | ForEach-Object { "grant admin consent, $($_.Name): $($_.Scope)" })
-
-$vaultName = if ($KeyVaultName) { $KeyVaultName } else { "kv-rajfinancial-$Environment" }
-if (-not $SkipKeyVault) { $plan += "write the identifier secrets to Key Vault $vaultName" }
+$plan += @(Get-MissingGrant $spaSp $apiSp $graphSp | ForEach-Object {
+        if ($_.Id) { "add to the admin consent, $($_.Name): $($_.Adds)" } else { "grant admin consent, $($_.Name): $($_.Scope)" }
+    })
 
 Write-Host "Planned changes:" -ForegroundColor Yellow
 if (-not $plan) { Write-Host "  none" }
@@ -374,7 +408,8 @@ function Write-Graph {
     }
 }
 
-# Brings one app registration up to date, creating it first if needed.
+# Brings one app registration up to date, creating it first if needed. It is read again just
+# before the change, so the change is worked out from what is there now. Returns that reading.
 function Update-Application {
     param($App, [string]$Name, [scriptblock]$GetChange)
 
@@ -386,9 +421,12 @@ function Update-Application {
         $body.signInAudience = 'AzureADMyOrg'
         $App = Write-Graph "create app $Name" POST 'v1.0/applications' $body
         if (-not $App.id) { throw "The app registration '$Name' was not created." }
-        $App = Invoke-Graph GET "v1.0/applications/$($App.id)"
     }
+    $App = Invoke-Graph GET "v1.0/applications/$($App.id)"
     $change = & $GetChange $App
+    if ($change.Conflicts) {
+        throw "Stopped: '$Name' changed since it was planned, and was not updated: $($change.Conflicts -join ' ')"
+    }
     if ($change.Patch.Count -gt 0) {
         Write-Graph "update app $Name ($($change.Patch.Keys -join ', '))" PATCH "v1.0/applications/$($App.id)" $change.Patch
     }
@@ -417,8 +455,14 @@ if ($flow -and -not $linked) {
 }
 
 foreach ($grant in @(Get-MissingGrant $spaSp $apiSp $graphSp)) {
-    $null = Write-Graph "grant admin consent, $($grant.Name): $($grant.Scope)" POST 'v1.0/oauth2PermissionGrants' @{
-        clientId = $grant.Client.id; consentType = 'AllPrincipals'; resourceId = $grant.Resource.id; scope = $grant.Scope
+    if ($grant.Id) {
+        $null = Write-Graph "add to the admin consent, $($grant.Name): $($grant.Adds)" PATCH `
+            "v1.0/oauth2PermissionGrants/$($grant.Id)" @{ scope = $grant.Scope }
+    }
+    else {
+        $null = Write-Graph "grant admin consent, $($grant.Name): $($grant.Scope)" POST 'v1.0/oauth2PermissionGrants' @{
+            clientId = $grant.Client.id; consentType = 'AllPrincipals'; resourceId = $grant.Resource.id; scope = $grant.Scope
+        }
     }
 }
 
@@ -427,8 +471,10 @@ foreach ($grant in @(Get-MissingGrant $spaSp $apiSp $graphSp)) {
 # ============================================================================
 
 foreach ($attempt in 1..6) {
-    $pending = @((& $getApiChange (Invoke-Graph GET "v1.0/applications/$($apiApp.id)")).Lines) +
-        @((& $getSpaChange (Invoke-Graph GET "v1.0/applications/$($spaApp.id)")).Lines)
+    $apiNow = Invoke-Graph GET "v1.0/applications/$($apiApp.id)"
+    $spaNow = Invoke-Graph GET "v1.0/applications/$($spaApp.id)"
+    $pending = @((& $getApiChange $apiNow).Lines) + @((& $getSpaChange $spaNow).Lines) +
+        @(Get-EntraLostEntry $apiApp $apiNow 'API app') + @(Get-EntraLostEntry $spaApp $spaNow 'SPA app')
     if ($flow -and -not (Test-Linked $flow.id $spaApp.appId)) { $pending += 'user flow link' }
     $pending += @(Get-MissingGrant $spaSp $apiSp $graphSp | ForEach-Object { "admin consent, $($_.Name)" })
     if (-not $pending) { break }
@@ -440,7 +486,7 @@ $apiIdentifierUri = $envConfig.ApiAppIdUri
 $servicePrincipalId = $apiSp.id
 
 # ============================================================================
-# Step 4: Generate Configuration Files
+# Generate Configuration Files
 # ============================================================================
 
 Write-Host "Generating configuration snippets..." -ForegroundColor Yellow
@@ -518,44 +564,11 @@ Write-Host "Configuration saved to: $outputPath" -ForegroundColor Green
 Write-Host ""
 
 # ============================================================================
-# Step 6: Store Secrets in Key Vault (optional)
-# ============================================================================
-
-if (-not $SkipKeyVault) {
-    Write-Host "Step 6: Storing secrets in Key Vault ($vaultName)..." -ForegroundColor Yellow
-
-    # The vault is in the Azure subscription, not the Entra tenant.
-    if ($AzureSubscriptionId) {
-        Invoke-Az account set --subscription $AzureSubscriptionId
-    } else {
-        Write-Host "Note: Using current Azure subscription. Use -AzureSubscriptionId to specify." -ForegroundColor Yellow
-    }
-
-    $secrets = [ordered]@{
-        "EntraExternalId-TenantId" = $envConfig.TenantId
-        "EntraExternalId-ClientId" = $apiApp.appId
-        "EntraExternalId-ServicePrincipalId" = $servicePrincipalId
-        "EntraExternalId-SpaClientId" = $spaApp.appId
-        "AppRoles-Client" = $envConfig.RoleGuids.Client
-        "AppRoles-Administrator" = $envConfig.RoleGuids.Administrator
-    }
-
-    foreach ($secret in $secrets.GetEnumerator()) {
-        if ($PSCmdlet.ShouldProcess($vaultName, "set secret $($secret.Key)")) {
-            Invoke-Az keyvault secret set --vault-name $vaultName --name $secret.Key --value $secret.Value --output none
-            Write-Host "    Stored: $($secret.Key)" -ForegroundColor Green
-        }
-    }
-
-    Write-Host ""
-}
-
-# ============================================================================
-# Step 7: Update Bicep Parameter Files (optional)
+# Update Bicep Parameter Files (optional)
 # ============================================================================
 
 if ($UpdateBicepParams) {
-    Write-Host "Step 7: Updating Bicep parameter files..." -ForegroundColor Yellow
+    Write-Host "Updating Bicep parameter files..." -ForegroundColor Yellow
 
     $bicepParamPath = Join-Path $PSScriptRoot "..\..\infra\parameters\$Environment.bicepparam"
 
@@ -573,7 +586,7 @@ if ($UpdateBicepParams) {
 
     Write-Host ""
 } else {
-    Write-Host "Step 7: Skipping Bicep parameter update (use -UpdateBicepParams to enable)" -ForegroundColor Yellow
+    Write-Host "Skipping Bicep parameter update (use -UpdateBicepParams to enable)" -ForegroundColor Yellow
     Write-Host ""
 }
 
@@ -593,17 +606,6 @@ Write-Host "  API Object ID:        $($apiApp.id)"
 Write-Host "  Service Principal ID: $servicePrincipalId"
 Write-Host "  SPA App ID:           $($spaApp.appId)"
 Write-Host ""
-
-if (-not $SkipKeyVault) {
-    Write-Host "Key Vault Secrets Stored:" -ForegroundColor Cyan
-    Write-Host "  EntraExternalId-TenantId"
-    Write-Host "  EntraExternalId-ClientId"
-    Write-Host "  EntraExternalId-ServicePrincipalId"
-    Write-Host "  EntraExternalId-SpaClientId"
-    Write-Host "  AppRoles-Client"
-    Write-Host "  AppRoles-Administrator"
-    Write-Host ""
-}
 
 Write-Host "============================================" -ForegroundColor Yellow
 Write-Host " Next Steps" -ForegroundColor Yellow

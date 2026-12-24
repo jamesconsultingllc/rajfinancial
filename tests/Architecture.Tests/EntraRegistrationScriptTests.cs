@@ -47,7 +47,7 @@ public sealed partial class EntraRegistrationScriptTests : IDisposable
     public async Task Hand_made_entries_survive_and_missing_ones_are_added()
     {
         var state = EmptyTenant(DEV);
-        await Register(DEV, state);
+        await Register(DEV, state, "-CreateRecordedApps");
         var tenant = ReadState();
         var api = App(tenant, "rajfinancial-api-dev");
         var spa = App(tenant, "rajfinancial-spa-dev");
@@ -86,7 +86,7 @@ public sealed partial class EntraRegistrationScriptTests : IDisposable
     [Fact]
     public async Task Nothing_to_change_makes_no_write_calls()
     {
-        await Register(DEV, EmptyTenant(DEV));
+        await Register(DEV, EmptyTenant(DEV), "-CreateRecordedApps");
 
         var run = await Register(DEV, ReadState());
 
@@ -102,7 +102,7 @@ public sealed partial class EntraRegistrationScriptTests : IDisposable
     public async Task Identifier_conflict_stops_before_any_write(
         string collection, string key, string match, string change, string replacement)
     {
-        await Register(DEV, EmptyTenant(DEV));
+        await Register(DEV, EmptyTenant(DEV), "-CreateRecordedApps");
         var tenant = ReadState();
         var api = App(tenant, "rajfinancial-api-dev");
         var entries = (collection == "appRoles" ? api[collection] : api["api"]![collection])!.AsArray();
@@ -123,7 +123,6 @@ public sealed partial class EntraRegistrationScriptTests : IDisposable
     [InlineData("^POST .*servicePrincipals")]
     [InlineData("^POST .*oauth2PermissionGrants")]
     [InlineData("^POST .*includeApplications")]
-    [InlineData("^keyvault secret set")]
     public async Task Failing_call_ends_with_an_error(string failing)
     {
         var tenant = EmptyTenant(DEV);
@@ -133,7 +132,7 @@ public sealed partial class EntraRegistrationScriptTests : IDisposable
             ["displayName"] = "rajfinancial-api-dev"
         });
 
-        var run = await Register(DEV, tenant, "", failing, skipKeyVault: false);
+        var run = await Register(DEV, tenant, "", failing);
 
         run.Calls.Should().Contain(call => Regex.IsMatch(call, failing));
         run.ExitCode.Should().NotBe(0, run.Output);
@@ -143,7 +142,7 @@ public sealed partial class EntraRegistrationScriptTests : IDisposable
     [Fact]
     public async Task Change_that_does_not_read_back_ends_with_an_error()
     {
-        await Register(DEV, EmptyTenant(DEV));
+        await Register(DEV, EmptyTenant(DEV), "-CreateRecordedApps");
         var tenant = ReadState();
         RemoveWhere(App(tenant, "rajfinancial-spa-dev")["spa"]!["redirectUris"]!.AsArray(), _ => true);
 
@@ -173,10 +172,11 @@ public sealed partial class EntraRegistrationScriptTests : IDisposable
     [InlineData("-Apply -WhatIf")]
     public async Task Production_writes_nothing_without_the_apply_switch(string arguments)
     {
-        var run = await Register(PROD, EmptyTenant(PROD), arguments, skipKeyVault: false);
+        var run = await Register(PROD, EmptyTenant(PROD), arguments + " -CreateRecordedApps");
 
         run.ExitCode.Should().Be(0, run.Output);
         run.Writes.Should().BeEmpty();
+        run.Calls.Should().NotContain(c => c.StartsWith("keyvault"));
         run.Output.Should().ContainAll("rajfinancial-api", "https://app.rajfinancial.net", "Advisor");
         File.Exists(Path.Combine(work, "scripts", "infra", "entra-config-prod.json")).Should().BeFalse();
     }
@@ -184,7 +184,7 @@ public sealed partial class EntraRegistrationScriptTests : IDisposable
     [Fact]
     public async Task Production_writes_with_the_apply_switch()
     {
-        var run = await Register(PROD, EmptyTenant(PROD), "-Apply");
+        var run = await Register(PROD, EmptyTenant(PROD), "-Apply -CreateRecordedApps");
 
         run.ExitCode.Should().Be(0, run.Output);
         Values(App(ReadState(), "rajfinancial-api")["appRoles"]!).Should().HaveCount(3);
@@ -200,7 +200,7 @@ public sealed partial class EntraRegistrationScriptTests : IDisposable
         var infra = Path.Combine(work, "scripts", "infra");
         var record = Path.Combine(work, "record.log");
         await File.WriteAllTextAsync(Path.Combine(infra, "register-entra-apps.ps1"),
-            $"param($Environment, [switch]$Apply, $AzureSubscriptionId)\nAdd-Content '{record}' \"register apply=$Apply\"\n");
+            $"param($Environment, [switch]$Apply)\nAdd-Content '{record}' \"register apply=$Apply\"\n");
         await File.WriteAllTextAsync(Path.Combine(work, "scripts", "add-entra-federated-credentials.ps1"),
             $"param($Environment, $EntraTenantId, $AppClientId)\nAdd-Content '{record}' 'github'\n");
         await File.WriteAllTextAsync(Path.Combine(infra, $"entra-config-{environment}.json"),
@@ -220,15 +220,15 @@ public sealed partial class EntraRegistrationScriptTests : IDisposable
         /// <summary>Calls that change something in the tenant or the key vault.</summary>
         public IEnumerable<string> Writes =>
             Calls.Where(c => Regex.IsMatch(c,
-                "^(POST|PATCH|PUT|DELETE) |^keyvault secret set|^ad (sp create|app owner add|app permission|app federated-credential create)"));
+                "^(POST|PATCH|PUT|DELETE) |^keyvault |^ad (sp create|app owner add|app permission|app federated-credential create)"));
     }
 
     private Task<Result> Register(string environment, JsonNode tenant, string arguments = "",
-        string? failing = null, bool skipKeyVault = true, string? ignore = null) =>
+        string? failing = null, string? ignore = null, string? change = null) =>
         Run(tenant,
             $"& '{Path.Combine(work, "scripts", "infra", "register-entra-apps.ps1")}' -Environment {environment} " +
-            $"{(skipKeyVault ? "-SkipKeyVault" : "")} {arguments}",
-            failing, ignore);
+            arguments,
+            failing, ignore, change);
 
     private async Task<Result> Run(JsonNode tenant, string command, string? failing = null, string? ignore = null,
         string? change = null)

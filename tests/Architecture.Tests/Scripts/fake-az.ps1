@@ -123,6 +123,10 @@ function global:az {
         '^GET oauth2PermissionGrants$' {
             $result = @{ value = @($state.grants | Where-Object { $query -match "clientId eq '$($_.clientId)' and resourceId eq '$($_.resourceId)'" }) }
         }
+        '^PATCH oauth2PermissionGrants/(.+)$' {
+            $id = $Matches[1]
+            if (-not $ignored) { @($state.grants | Where-Object { $_.id -eq $id })[0].scope = $body.scope }
+        }
         '^POST oauth2PermissionGrants$' { $body.id = "grant-$($state.grants.Count)"; $state.grants = @($state.grants) + $body; $result = $body }
         default { $global:LASTEXITCODE = 1; return }
     }

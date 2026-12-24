@@ -156,3 +156,30 @@ function Get-EntraSpaAppChange {
     $change.Unmanaged += @($access.Unmanaged | ForEach-Object { "requested permission $_" })
     $change
 }
+
+# Names each entry of a collection in $Before that $After no longer has. Single values may change.
+function Get-EntraLostEntry {
+    param($Before, $After, [string]$Path)
+
+    if ($Before -is [System.Collections.IDictionary]) {
+        foreach ($key in $Before.Keys) { Get-EntraLostEntry $Before[$key] $After.$key "$Path.$key" }
+    }
+    elseif ($Before -is [System.Collections.IList]) {
+        foreach ($item in $Before) {
+            if ($item -isnot [System.Collections.IDictionary]) {
+                if (@($After) -cnotcontains $item) { "$Path lost $item" }
+                continue
+            }
+            $name = @('id', 'appId', 'resourceAppId', 'keyId' | Where-Object { $item[$_] })[0]
+            if ($name) {
+                $match = @($After | Where-Object { $_[$name] -eq $item[$name] })[0]
+                if ($match) { Get-EntraLostEntry $item $match "$Path[$($item[$name])]" }
+                else { "$Path lost $($item[$name])" }
+            }
+            elseif (@($After | ForEach-Object { ConvertTo-Json $_ -Compress -Depth 20 }) -cnotcontains
+                (ConvertTo-Json $item -Compress -Depth 20)) {
+                "$Path lost an entry"
+            }
+        }
+    }
+}
