@@ -7,8 +7,9 @@
 #
 # Usage:
 #   .\deploy-environment.ps1 -Environment dev
-#   .\deploy-environment.ps1 -Environment prod                 # Entra step is a dry run
-#   .\deploy-environment.ps1 -Environment prod -ApplyEntra     # Entra step makes changes
+#   .\deploy-environment.ps1 -Environment prod                 # what-if only: changes nothing
+#   .\deploy-environment.ps1 -Environment prod -Apply          # infrastructure; Entra step is a dry run
+#   .\deploy-environment.ps1 -Environment prod -Apply -ApplyEntra
 #   .\deploy-environment.ps1 -Environment prod -ConfigureGitHubSignIn
 #   .\deploy-environment.ps1 -Environment dev -SkipInfra  # Entra only
 #   .\deploy-environment.ps1 -Environment dev -SkipEntra  # Infra only
@@ -33,6 +34,10 @@ param(
 
     [Parameter()]
     [switch]$SkipSqlAccess,
+
+    # Deploy the prod infrastructure. Without it prod only shows what would change, and stops.
+    [Parameter()]
+    [switch]$Apply,
 
     # Make the Entra app registration changes in prod. Without it they are only listed.
     [Parameter()]
@@ -76,6 +81,7 @@ function Invoke-Az {
 . (Join-Path $scriptDir "entra-environment.ps1")
 $entra = Get-EntraEnvironment -Environment $Environment
 
+# Dev and prod share one Azure subscription on purpose. They are kept apart by resource group.
 $config = @{
     dev = @{
         SubscriptionId = "3f3156c6-94bc-4752-a9d7-0d43fe99c92a"  # Visual Studio Enterprise
@@ -132,6 +138,12 @@ if (-not $SkipInfra) {
     Write-Host "═══════════════════════════════════════════════════════════════" -ForegroundColor Cyan
     Write-Host "  Step 1: Deploying Azure Infrastructure" -ForegroundColor Cyan
     Write-Host "═══════════════════════════════════════════════════════════════" -ForegroundColor Cyan
+
+    # Checked before anything is written, so a run does not stop half way at the database step.
+    if (-not $SkipSqlAccess -and ($Environment -ne 'prod' -or $Apply)) {
+        . (Join-Path $scriptDir "sqlcmd-check.ps1")
+        Assert-GoSqlcmd
+    }
 
     # Switch to Azure subscription (different tenant from Entra External ID)
     Write-Host "  Switching to Azure subscription..." -ForegroundColor Yellow
@@ -199,7 +211,20 @@ if (-not $SkipInfra) {
     Write-Host "  Parameters: $paramFile" -ForegroundColor Gray
     Write-Host ""
 
-    # Deploy to existing resource group instead of subscription scope
+    if ($Environment -eq 'prod') {
+        Write-Host "  What would change (what-if):" -ForegroundColor Yellow
+        Invoke-Az deployment sub what-if `
+            --location $Location `
+            --template-file $templateFile `
+            --parameters $paramFile `
+            --subscription $envConfig.SubscriptionId | Out-Host
+        if (-not $Apply) {
+            Write-Host ""
+            Write-Host "Nothing was changed, and the database and Entra steps were not run. Review the changes above, then run again with -Apply." -ForegroundColor Cyan
+            return
+        }
+    }
+
     Write-Host "  Deploying infrastructure (this may take 10-15 minutes)..." -ForegroundColor Yellow
 
     $deploymentName = "rajfinancial-$Environment-$(Get-Date -Format 'yyyyMMddHHmmss')"

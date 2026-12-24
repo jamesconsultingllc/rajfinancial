@@ -26,6 +26,10 @@ public sealed partial class DeploymentSubscriptionTests : IDisposable
                 '^deployment sub create' { '{ "properties": { "outputs": {} } }' }
             }
         }
+        # Only the current (Go) sqlcmd knows --version.
+        function global:sqlcmd {
+            $global:LASTEXITCODE = if ($env:FAKE_SQLCMD -eq 'legacy') { 1 } else { 0 }
+        }
         """;
 
     private static readonly string Root = FindRoot();
@@ -59,7 +63,7 @@ public sealed partial class DeploymentSubscriptionTests : IDisposable
         run.ExitCode.Should().Be(0, run.Output);
         run.Output.Should().Contain($"Resource Group: raj-financial-{environment}-rg");
         var resourceCalls = run.Calls.Where(c => ResourceCall().IsMatch(c)).ToArray();
-        resourceCalls.Should().HaveCount(3)
+        resourceCalls.Should().HaveCount(environment == "prod" ? 4 : 3)
             .And.OnlyContain(c => c.Contains($"--subscription {Subscription(environment)}"));
         Array.FindIndex(run.Calls, c => c.StartsWith("account show", StringComparison.Ordinal) && c.Contains("json"))
             .Should().BeLessThan(Array.IndexOf(run.Calls, resourceCalls[0]));
@@ -77,7 +81,68 @@ public sealed partial class DeploymentSubscriptionTests : IDisposable
         run.Calls.Should().NotContain(c => ResourceCall().IsMatch(c));
     }
 
+    [Fact]
+    public async Task Production_infrastructure_is_only_previewed_without_the_apply_switch()
+    {
+        var run = await Deploy("prod", apply: false);
+
+        run.ExitCode.Should().Be(0, run.Output);
+        run.Calls.Should().Contain(c => c.StartsWith("deployment sub what-if"))
+            .And.NotContain(c => c.StartsWith("deployment sub create") || c.StartsWith("group create"));
+        run.Output.Should().Contain("-Apply").And.NotContain("Deployment Complete");
+    }
+
+    [Fact]
+    public async Task Production_is_previewed_before_it_is_changed()
+    {
+        var run = await Deploy("prod");
+
+        var preview = Array.FindIndex(run.Calls, c => c.StartsWith("deployment sub what-if"));
+        preview.Should().BeGreaterThan(-1).And.BeLessThan(
+            Array.FindIndex(run.Calls, c => c.StartsWith("group create")));
+    }
+
+    [Fact]
+    public async Task Subscription_in_another_tenant_stops_before_any_write()
+    {
+        var run = await Deploy("prod", tenant: "00000000-0000-0000-0000-000000000000");
+
+        run.ExitCode.Should().NotBe(0, run.Output);
+        run.Calls.Should().NotContain(c => ResourceCall().IsMatch(c));
+    }
+
     [Theory]
+    [InlineData("dev")]
+    [InlineData("prod")]
+    public async Task Old_sqlcmd_stops_the_deployment_before_any_write(string environment)
+    {
+        var run = await Deploy(environment, skipSql: false, sqlcmd: "legacy");
+
+        run.ExitCode.Should().NotBe(0, run.Output);
+        run.Calls.Should().NotContain(c => ResourceCall().IsMatch(c));
+        run.Output.Should().Contain("-SkipSqlAccess");
+    }
+
+    [Fact]
+    public async Task Old_sqlcmd_does_not_matter_when_database_access_is_skipped()
+    {
+        var run = await Deploy("dev", sqlcmd: "legacy");
+
+        run.ExitCode.Should().Be(0, run.Output);
+    }
+
+    [Fact]
+    public async Task Database_access_script_refuses_an_old_sqlcmd()
+    {
+        var run = await Run($"& '{Path.Combine(Infra, "configure-sql-access.ps1")}' -Environment dev", sqlcmd: "legacy");
+
+        run.ExitCode.Should().NotBe(0, run.Output);
+        run.Calls.Should().BeEmpty();
+        run.Output.Should().Contain("-SkipSqlAccess");
+    }
+
+    [Theory]
+    [InlineData("^deployment sub what-if")]
     [InlineData("^group exists")]
     [InlineData("^group create")]
     [InlineData("^deployment sub create")]
@@ -104,24 +169,30 @@ public sealed partial class DeploymentSubscriptionTests : IDisposable
 
     private sealed record Result(int ExitCode, string Output, string[] Calls);
 
-    private async Task<Result> Deploy(string environment, string? failing = null, bool ignoreSet = false,
-        bool skipSql = true)
+    private Task<Result> Deploy(string environment, string? failing = null, bool ignoreSet = false,
+        bool skipSql = true, bool apply = true, string? tenant = null, string sqlcmd = "go") =>
+        Run($"& '{Path.Combine(Infra, "deploy-environment.ps1")}' -Environment {environment} -SkipEntra " +
+            $"{(skipSql ? "-SkipSqlAccess" : "")} {(apply && environment == "prod" ? "-Apply" : "")}",
+            failing, ignoreSet, tenant ?? ScriptSetting(environment, "SubscriptionTenantId"), sqlcmd);
+
+    private async Task<Result> Run(string command, string? failing = null, bool ignoreSet = false,
+        string tenant = "", string sqlcmd = "go")
     {
         await File.WriteAllTextAsync(LogFile, "");
         var start = new ProcessStartInfo("pwsh") { RedirectStandardOutput = true, RedirectStandardError = true };
         foreach (var argument in new[]
                  {
-                     "-NoProfile", "-NonInteractive", "-Command",
-                     $". '{Path.Combine(work, "fake-az.ps1")}'; & '{Path.Combine(Infra, "deploy-environment.ps1")}' " +
-                     $"-Environment {environment} -SkipEntra {(skipSql ? "-SkipSqlAccess" : "")}"
+                     "-NoProfile", "-NonInteractive", "-Command", $". '{Path.Combine(work, "fake-az.ps1")}'; {command}"
                  })
             start.ArgumentList.Add(argument);
         start.Environment["FAKE_AZ_LOG"] = LogFile;
         start.Environment["FAKE_AZ_FAIL"] = failing ?? "";
         start.Environment["FAKE_AZ_IGNORE_SET"] = ignoreSet ? "1" : "";
-        start.Environment["FAKE_AZ_TENANT"] = ScriptSetting(environment, "SubscriptionTenantId");
+        start.Environment["FAKE_AZ_TENANT"] = tenant;
+        start.Environment["FAKE_SQLCMD"] = sqlcmd;
         // Not a secret: the script only checks that a value of this length is present.
-        start.Environment[$"AI_MERCHANT_HASH_SECRET_{environment.ToUpperInvariant()}"] = new string('x', 40);
+        foreach (var environment in new[] { "DEV", "PROD" })
+            start.Environment[$"AI_MERCHANT_HASH_SECRET_{environment}"] = new string('x', 40);
         start.Environment["NO_COLOR"] = "1";
 
         using var process = Process.Start(start)!;
