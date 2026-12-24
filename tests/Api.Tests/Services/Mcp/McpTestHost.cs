@@ -53,8 +53,12 @@ internal sealed class McpTestHost : IAsyncDisposable
     private static readonly RSA Key = RSA.Create(2048);
     private static readonly RsaSecurityKey SigningKey = new(Key) { KeyId = "mcp-test-key" };
 
-    private readonly SqliteConnection connection = new("DataSource=:memory:");
+    // Named and shared, so that each context has a connection of its own and calls can read at once.
+    private readonly string database = $"Data Source=mcp-{Guid.NewGuid():N};Mode=Memory;Cache=Shared";
+    private readonly SqliteConnection connection;
     private WebApplication app = null!;
+
+    private McpTestHost() => connection = new SqliteConnection(database);
 
     public CapturingLoggerProvider Logs { get; } = new();
 
@@ -156,7 +160,7 @@ internal sealed class McpTestHost : IAsyncDisposable
     }
 
     public ApplicationDbContext NewContext() => new SqliteApplicationDbContext(
-        new DbContextOptionsBuilder<ApplicationDbContext>().UseSqlite(connection).Options);
+        new DbContextOptionsBuilder<ApplicationDbContext>().UseSqlite(database).Options);
 
     public Guid Seed(Guid user, decimal value = 100, string sensitiveText = "Sample")
     {
@@ -255,7 +259,11 @@ internal sealed class McpTestHost : IAsyncDisposable
         public Task<RateLimitDecision> TryConsumeAsync(
             string userIdHash, RateLimitPolicy policy, CancellationToken cancellationToken)
         {
-            Consumed.Add((userIdHash, policy));
+            lock (Consumed)
+            {
+                Consumed.Add((userIdHash, policy));
+            }
+
             return Task.FromResult(Decide());
         }
 

@@ -10,6 +10,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.IdentityModel.Tokens;
 using ModelContextProtocol.Protocol;
+using ModelContextProtocol.Server;
 using RajFinancial.Api.Configuration;
 using RajFinancial.Api.Services.Ai.Safety;
 using RajFinancial.Api.Services.Ai.Tools;
@@ -439,6 +440,63 @@ public class McpEndpointTests
         summary.Should().NotContain("Private");
     }
 
+    [Fact]
+    public async Task Overlapping_calls_of_two_users_each_see_only_their_own_records()
+    {
+        const int callsPerUserAndTool = 8;
+        // Every call is held twice: once it has its caller and before its tool starts, and a list
+        // also inside the tool's read. Nothing goes on until all of them are there at once.
+        var beforeTools = new Gate(4 * callsPerUserAndTool);
+        var insideReads = new Gate(2 * callsPerUserAndTool);
+        await using var host = await McpTestHost.StartAsync(replace: services =>
+        {
+            services.Configure<McpServerOptions>(server => server.Filters.Request.CallToolFilters.Add(
+                next => async (request, cancellationToken) =>
+                {
+                    await beforeTools.ArriveAsync(cancellationToken);
+                    return await next(request, cancellationToken);
+                }));
+            services.AddScoped<IAssetValueReader>(provider => new GatedValueReader(
+                ActivatorUtilities.CreateInstance<AssetValueReader>(provider), insideReads));
+        });
+        var (first, second) = (Guid.NewGuid(), Guid.NewGuid());
+        Guid[] firstAssets = [host.Seed(first, 100), host.Seed(first, 200)];
+        Guid[] secondAssets = [host.Seed(second, 1000), host.Seed(second, 2000), host.Seed(second, 3000)];
+        await using var firstClient = await host.ConnectAsync(McpTestHost.Token(first));
+        await using var secondClient = await host.ConnectAsync(McpTestHost.Token(second));
+        var callers = new[]
+        {
+            (Client: firstClient, User: first, Assets: firstAssets, Total: 300m),
+            (Client: secondClient, User: second, Assets: secondAssets, Total: 6000m),
+        };
+
+        var calls = Enumerable.Range(0, callsPerUserAndTool).SelectMany(_ => callers).Select(async caller =>
+        {
+            var list = caller.Client.CallToolAsync("assets_list").AsTask();
+            var summary = caller.Client.CallToolAsync("assets_summary").AsTask();
+            return (caller.Assets, caller.Total, List: Text(await list), Summary: Text(await summary));
+        }).ToList();
+        var answers = await Task.WhenAll(calls);
+
+        answers.Should().HaveCount(2 * callsPerUserAndTool).And.AllSatisfy(answer =>
+        {
+            JsonDocument.Parse(answer.List).RootElement.GetProperty("assets").EnumerateArray()
+                .Select(item => Guid.Parse(item.GetProperty("reference").GetString()!))
+                .Should().BeEquivalentTo(answer.Assets);
+            var totals = JsonDocument.Parse(answer.Summary).RootElement;
+            totals.GetProperty("count").GetInt32().Should().Be(answer.Assets.Length);
+            totals.GetProperty("totalValue").GetDecimal().Should().Be(answer.Total);
+        });
+        var audit = host.Logs.Entries.Where(e => e.Category.EndsWith("McpToolAudit", StringComparison.Ordinal))
+            .Select(e => e.Text).ToList();
+        foreach (var caller in callers)
+        {
+            var hash = $"callerHash={CallerSubjectHasher.Hash(caller.User.ToString())} ";
+            audit.Count(line => line.Contains(hash, StringComparison.Ordinal))
+                .Should().Be(2 * callsPerUserAndTool);
+        }
+    }
+
     [Theory]
     [InlineData("userId")]
     [InlineData("ownerUserId")]
@@ -507,6 +565,33 @@ public class McpEndpointTests
 
     private static IConfiguration Configuration(Dictionary<string, string?> settings) =>
         new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
+
+    /// <summary>Lets nobody through until <paramref name="expected"/> calls are waiting.</summary>
+    private sealed class Gate(int expected)
+    {
+        private readonly TaskCompletionSource open = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int arrived;
+
+        public Task ArriveAsync(CancellationToken cancellationToken)
+        {
+            if (Interlocked.Increment(ref arrived) == expected)
+            {
+                open.SetResult();
+            }
+
+            return open.Task.WaitAsync(TimeSpan.FromSeconds(20), cancellationToken);
+        }
+    }
+
+    private sealed class GatedValueReader(IAssetValueReader inner, Gate gate) : IAssetValueReader
+    {
+        public async Task<AssetValuePage> GetOwnPageAsync(
+            Guid userId, AssetType? type, int skip, int take, CancellationToken cancellationToken)
+        {
+            await gate.ArriveAsync(cancellationToken);
+            return await inner.GetOwnPageAsync(userId, type, skip, take, cancellationToken);
+        }
+    }
 
     private sealed class SlowValueReader : IAssetValueReader
     {
