@@ -2,8 +2,6 @@ using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Design;
 using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.Hosting;
-using RajFinancial.Api.Configuration;
 
 namespace RajFinancial.Api.Data;
 
@@ -20,7 +18,13 @@ public class DesignTimeDbContextFactory : IDesignTimeDbContextFactory<Applicatio
     /// <inheritdoc/>
     public ApplicationDbContext CreateDbContext(string[] args)
     {
-        var environment = ResolveEnvironmentName(Environment.GetEnvironmentVariable);
+        // Picks the appsettings.{environment}.json to load. `dotnet ef` sets ASPNETCORE_ENVIRONMENT before
+        // calling this factory (from DOTNET_ENVIRONMENT, or Development when both are unset), so
+        // AZURE_FUNCTIONS_ENVIRONMENT and the fallback below apply only to direct callers. This differs
+        // from the running host, where an unset environment means Production.
+        var environment = Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT")
+            ?? Environment.GetEnvironmentVariable("AZURE_FUNCTIONS_ENVIRONMENT")
+            ?? "Development";
 
         // Build configuration from multiple sources (order matters - later sources override earlier)
         var configuration = new ConfigurationBuilder()
@@ -63,21 +67,6 @@ public class DesignTimeDbContextFactory : IDesignTimeDbContextFactory<Applicatio
         });
 
         return new ApplicationDbContext(optionsBuilder.Options);
-    }
-
-    /// <summary>
-    /// Names the environment whose settings file design-time tooling loads. Unset or blank means
-    /// Production, as it does for the host.
-    /// </summary>
-    internal static string ResolveEnvironmentName(Func<string, string?> getVariable)
-    {
-        string?[] candidates =
-        [
-            getVariable("ASPNETCORE_ENVIRONMENT"),
-            getVariable(ConfigurationKeys.AzureFunctionsEnvironment),
-        ];
-
-        return candidates.FirstOrDefault(name => !string.IsNullOrWhiteSpace(name)) ?? Environments.Production;
     }
 
     /// <summary>
