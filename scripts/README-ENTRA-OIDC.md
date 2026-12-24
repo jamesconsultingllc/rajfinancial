@@ -8,7 +8,7 @@ This guide will help you configure OIDC authentication so GitHub Actions can man
 - **PowerShell** (Windows built-in or [PowerShell Core](https://github.com/PowerShell/PowerShell))
 - **Permissions** in your Entra External ID tenant:
   - Application Administrator, Cloud Application Administrator, or Global Administrator
-  - Ability to grant admin consent for API permissions
+  - Privileged Role Administrator or Global Administrator, to grant a Microsoft Graph application permission
 
 ## Step 1: Get Your Entra External ID Tenant ID
 
@@ -34,36 +34,28 @@ Open PowerShell and run:
 ```powershell
 cd D:\Code\rajfinancial\scripts
 
-.\add-entra-federated-credentials.ps1 -EntraTenantId "YOUR-ENTRA-TENANT-ID" -AppClientId "YOUR-APP-CLIENT-ID"
+.\add-entra-federated-credentials.ps1 -Environment dev -EntraTenantId "YOUR-ENTRA-TENANT-ID" -AppClientId "YOUR-APP-CLIENT-ID"
 ```
 
 **Example:**
 ```powershell
 .\add-entra-federated-credentials.ps1 `
+    -Environment dev `
     -EntraTenantId "12345678-1234-1234-1234-123456789abc" `
     -AppClientId "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
 ```
 
 ### What the Script Does
 
-1. ✅ Logs into your Entra External ID tenant
-2. ✅ Finds your existing app registration (`rajfinancial-spa-dev`)
-3. ✅ Creates a service principal (if needed)
-4. ✅ Adds **Application.ReadWrite.All** permission (if not present)
-5. ✅ Grants admin consent
-6. ✅ Creates federated credentials for:
-   - `production` environment
-   - `development` environment
-   - `preview` environments
+1. Signs in to your Entra External ID tenant and confirms it is the one asked for
+2. Finds your existing app registration (`rajfinancial-spa-dev`)
+3. Creates its service principal if needed and makes it an owner of the app
+4. Grants it **Application.ReadWrite.OwnedBy**
+5. Creates one federated credential: `preview` for dev, `production` for prod
+6. Reads all of it back
 
-### Handling Errors
-
-**If admin consent fails:**
-The script will provide instructions to grant consent manually:
-1. Go to: https://entra.microsoft.com/
-2. Navigate to: **Applications > App registrations**
-3. Find: **rajfinancial-spa-dev**
-4. Click: **API permissions > Grant admin consent**
+It stops before changing anything if a credential with that name or subject differs from what it expects,
+and any failed step ends it with an error. Fix the cause and run it again.
 
 ## Step 4: Add GitHub Secrets
 
@@ -145,13 +137,9 @@ Check that the redirect URI was added:
 
 ### Error: "Insufficient privileges to complete the operation"
 
-**Cause:** The service principal doesn't have admin consent for `Application.ReadWrite.All`.
+**Cause:** The service principal hasn't been granted the permission, or isn't an owner of the SPA app registration.
 
-**Fix:**
-1. Go to [Entra Admin Center](https://entra.microsoft.com/)
-2. Navigate to **Applications > App registrations**
-3. Find **rajfinancial-spa-dev**
-4. Click **API permissions > Grant admin consent for [tenant]**
+**Fix:** Run `add-entra-federated-credentials.ps1` again. It adds whichever is missing.
 
 ### Error: "Couldn't find 'web' in ''" or the redirect URI sync can't read the app
 
@@ -169,32 +157,29 @@ OIDC (OpenID Connect) authentication eliminates the need for storing long-lived 
 - Azure validates the token matches the federated credential
 - Token expires after the workflow completes
 
-### Federated Credentials
+### Federated Credential
 
-The setup script creates three federated credentials:
+The setup script creates one credential per tenant:
 
-| Credential | Subject Identifier | Usage |
-|-----------|-------------------|-------|
-| `github-oidc-production` | `repo:jamesconsultingllc/rajfinancial:environment:production` | Production deployments |
-| `github-oidc-development` | `repo:jamesconsultingllc/rajfinancial:environment:development` | Development deployments |
-| `github-oidc-preview` | `repo:jamesconsultingllc/rajfinancial:environment:preview` | Preview environments |
+| Environment | Credential | Subject Identifier |
+|-------------|------------|--------------------|
+| `dev` | `github-oidc-preview` | `repo:jamesconsultingllc/rajfinancial:environment:preview` |
+| `prod` | `github-oidc-production` | `repo:jamesconsultingllc/rajfinancial:environment:production` |
 
-The Static Web Apps workflow signs in to Entra External ID only from the `preview` environment, including for `develop`, so it uses only `github-oidc-preview`. No other workflow uses this identity. The other two credentials still let any job in this repository's `production` or `development` GitHub environment sign in as it.
+The Static Web Apps workflow signs in to the dev tenant from the `preview` environment, including for
+`develop`. No workflow currently signs in to the prod tenant.
 
 ### Permissions
 
-Your app registration (`rajfinancial-spa-dev`) has **Application.ReadWrite.All** permission. The workflow uses it only to read and update the SPA app registration's redirect URIs.
+The identity gets **Application.ReadWrite.OwnedBy** and owns the SPA app registration, so it can read and
+update that app. No long-lived secret is stored in GitHub. A branch policy on the GitHub environment limits
+which branches can use the credential.
 
-**Note:** Application.ReadWrite.All lets this identity change any app registration in the tenant, not only its own. No long-lived secret is stored in GitHub, but each federated credential in the table lets jobs in its GitHub environment sign in as this identity. That is the `production`, `development` and `preview` environments, although only `preview` needs to.
-
-To narrow it:
-
-- Delete the unused `github-oidc-production` and `github-oidc-development` credentials, so only `preview` can sign in.
-- Grant **Application.ReadWrite.OwnedBy** instead.
-- Make the service principal an owner of the SPA app registration.
-- Add a branch policy to the `preview` environment.
-
-Running `add-entra-federated-credentials.ps1` again, directly or through `scripts/infra/deploy-environment.ps1`, undoes the first two: it re-creates the deleted credentials, and if Application.ReadWrite.All is missing it adds it back and tries to grant admin consent. Removing a permission from the app registration doesn't revoke a grant already given: also remove the service principal's app role assignment, under **Enterprise applications > Permissions**. After any run, check the app registration's federated credential subjects and the service principal's granted Microsoft Graph app roles.
+An app set up by an earlier version of the script may still hold **Application.ReadWrite.All** and the
+`production`, `development` and `preview` credentials. The script lists these and leaves them. After the
+redirect URI sync has run successfully with the new setup, remove what is unused: the extra credentials
+under **Certificates & secrets**, and the permission both on the app registration and under
+**Enterprise applications > Permissions**.
 
 ## Additional Resources
 
@@ -213,5 +198,5 @@ If you encounter issues:
 
 ---
 
-**Last Updated:** 2025-12-19
-**Script Version:** 1.0.0
+**Last Updated:** 2026-12-23
+**Script Version:** 2.0.0
