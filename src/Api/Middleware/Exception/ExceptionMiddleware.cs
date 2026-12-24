@@ -1,4 +1,4 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 using System.Net;
 using Microsoft.Azure.Functions.Worker;
 using Microsoft.Azure.Functions.Worker.Http;
@@ -224,7 +224,7 @@ public partial class ExceptionMiddleware(
         switch (ex)
         {
             case NotFoundException nfe:
-                LogResourceNotFound(nfe, nfe.ErrorCode, ExceptionLogFields.ResourceId(nfe), function, invocation);
+                LogResourceNotFound(nfe, nfe.ErrorCode, ExceptionLogFields.ResourceIds(nfe), function, invocation);
                 return new ErrorBody(nfe.ErrorCode, nfe.Message);
             case ValidationException vex:
                 LogValidationFailed(
@@ -285,7 +285,7 @@ public partial class ExceptionMiddleware(
 
     [LoggerMessage(EventId = 5001, Level = LogLevel.Warning, Message = "Resource not found: {Code} resource={ResourceId} in {FunctionName} (invocation {InvocationId})")]
     private partial void LogResourceNotFound(
-        System.Exception ex, string code, Guid? resourceId, string functionName, string invocationId);
+        System.Exception ex, string code, string? resourceId, string functionName, string invocationId);
 
     [LoggerMessage(EventId = 5002, Level = LogLevel.Warning, Message = "Validation failed: {Code} fields={Fields} in {FunctionName} (invocation {InvocationId})")]
     private partial void LogValidationFailed(

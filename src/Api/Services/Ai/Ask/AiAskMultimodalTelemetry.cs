@@ -132,7 +132,7 @@ internal sealed partial class AiAskMultimodalTelemetry(ILogger<AiMultimodalAskSe
         activity?.SetTag(TagOutcome, OutcomeRejected);
         activity?.SetTag(TagFailureStage, Stage);
         activity?.SetTag(AiSafetyTelemetry.TagErrorType, errorType);
-        activity?.RecordExceptionOutcome(exception, callerToken);
+        activity?.RecordExceptionOutcome(exception, callerToken: callerToken);
         // The function already logs delivery failures, even when this span is not sampled.
         if (Stage != AnswerResponse && !ExceptionClassification.IsHandledClientException(exception))
             LogAskFailed(Stage, errorType);

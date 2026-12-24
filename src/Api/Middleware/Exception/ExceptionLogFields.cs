@@ -17,13 +17,20 @@ internal static partial class ExceptionLogFields
         : LogText.Sanitize(string.Join(",", error.Errors.Keys.Select(WithoutIndexes)));
 
     /// <summary>
-    ///     The ID a not-found message names. Only a GUID is taken from the message, never its text.
+    ///     The IDs a not-found message names: at most two, as in "role X was not found on entity Y".
+    ///     Only GUIDs are taken from the message, never its text.
     /// </summary>
-    public static Guid? ResourceId(NotFoundException error) =>
-        Guid.TryParse(GuidPattern().Match(error.Message).Value, out var id) ? id : null;
+    public static string? ResourceIds(NotFoundException error)
+    {
+        var ids = GuidPattern().Matches(error.Message).Take(2).Select(match => Guid.Parse(match.Value).ToString());
+        var joined = string.Join(",", ids);
+        return joined.Length > 0 ? joined : null;
+    }
 
     private static string WithoutIndexes(string field)
     {
+        // A caller-chosen key can itself hold brackets, so indexers cannot be paired reliably.
+        // Cutting from the first "[" to the last "]" turns Items[0].Children[1].Name into Items[].Name.
         var open = field.IndexOf('[', StringComparison.Ordinal);
         if (open < 0)
             return field;

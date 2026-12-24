@@ -202,6 +202,22 @@ public sealed class ErrorTextRedactionTests : IDisposable
     }
 
     [Fact]
+    public async Task A_not_found_message_that_names_two_resources_logs_both_IDs_and_no_text()
+    {
+        var factory = CreateMemoryPackNegotiatingFactory();
+        var middleware = new ExceptionMiddleware(
+            services.GetRequiredService<ILogger<ExceptionMiddleware>>(), factory);
+        var (context, _, _) = CreateContext(factory);
+        var role = Guid.NewGuid();
+        var entity = Guid.NewGuid();
+
+        await middleware.Invoke(context, _ => throw new NotFoundException(
+            "SYNTHETIC_NOT_FOUND", $"Role {role} was not found on entity {entity}. {MARKER}"));
+
+        logs.Text.Should().NotContain(MARKER).And.Contain($"resource={role},{entity} ");
+    }
+
+    [Fact]
     public async Task A_failing_tool_leaves_no_exception_text_or_call_id_on_the_tool_span()
     {
         var tool = AIFunctionFactory.Create(

@@ -1,4 +1,4 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 using FluentAssertions;
 using RajFinancial.Api.Middleware;
 using RajFinancial.Api.Observability;
