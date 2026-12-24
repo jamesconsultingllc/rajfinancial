@@ -68,6 +68,8 @@ const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
   });
 });
 
+const serve = fetchMock.getMockImplementation()!;
+
 const listRequests = () => fetchMock.mock.calls
   .map(([url]) => String(url))
   .filter((url) => /\/assets(\?|$)/.test(url));
@@ -249,6 +251,108 @@ describe("trying the totals again", () => {
 
     await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
     expect(screen.getByRole("link", { name: "Asset 1" })).toHaveFocus();
+  });
+});
+
+describe("a list that could not be read again", () => {
+  const broken = () => json({ code: "SERVER_ERROR", message: "x" }, 500);
+  let listFails = false;
+  let summaryFails = false;
+
+  beforeEach(() => {
+    listFails = summaryFails = false;
+    summaryResponse = () => (summaryFails ? broken() : json(list.summary));
+    const normal = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (url, init) =>
+      listFails && /\/assets(\?|$)/.test(String(url)) ? broken() : normal(url, init));
+  });
+  afterEach(() => fetchMock.mockImplementation(serve));
+
+  async function reread(totalsToo = false) {
+    const client = createQueryClient({ retry: false });
+    const view = open("/assets", client);
+    await screen.findByRole("link", { name: "Asset 2" });
+    await screen.findByText("Total Assets Value");
+    listFails = true;
+    summaryFails = totalsToo;
+    await act(() => client.invalidateQueries({ queryKey: ["assets"] }));
+    await screen.findByRole("alert");
+    return { ...view, client, user: userEvent.setup() };
+  }
+  const again = () => screen.getByRole("button", { name: "Try again" });
+  const heading = () => screen.getByRole("heading", { level: 1, name: "Assets" });
+
+  it("stays on screen with a warning, and no second one about loading more", async () => {
+    const { container, user } = await reread();
+
+    expect(screen.getByRole("alert")).toHaveTextContent("This list may be out of date. It could not be refreshed.");
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
+    expect(names()).toEqual(["Asset 1", "Asset 2"]);
+    expect(screen.queryByText("More assets could not be loaded.")).not.toBeInTheDocument();
+    // Loading more would take the warning away with the old pages still on screen.
+    expect(screen.queryByRole("button", { name: "Load more" })).not.toBeInTheDocument();
+    expect(await axe(container)).toHaveNoViolations();
+
+    listFails = false;
+    await user.click(again());
+
+    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+    expect(heading()).toHaveFocus();
+    expect(loadMore()).toBeInTheDocument();
+  }, 20000);
+
+  it("shares one warning with the totals, whose button reads both again", async () => {
+    const { user } = await reread(true);
+    await waitFor(() => expect(screen.getByRole("alert"))
+      .toHaveTextContent("Your list and totals may be out of date. They could not be refreshed."));
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: "Try again" })).toHaveLength(1);
+    listFails = summaryFails = false;
+    fetchMock.mockClear();
+
+    await user.click(again());
+
+    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+    expect(listRequests()).toContain("/api/assets");
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes("summary"))).toBe(true);
+    expect(screen.getByRole("group", { name: "Totals" })).toHaveFocus();
+  });
+
+  it("keeps its warning when only the totals could be read again", async () => {
+    const { user } = await reread(true);
+    summaryFails = false;
+
+    await user.click(again());
+
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("This list may be out of date."));
+    expect(again()).toHaveFocus();
+  });
+});
+
+describe("a slow second try for totals that were never read", () => {
+  it("keeps the button, and focus on it, until the answer is known", async () => {
+    summaryResponse = () => json({ code: "SERVER_ERROR", message: "x" }, 500);
+    open();
+    const user = userEvent.setup();
+    await screen.findByRole("link", { name: "Asset 2" });
+    await screen.findByRole("alert");
+    let answer: () => void = () => {};
+    const held = new Promise<void>((resolve) => { answer = resolve; });
+    const normal = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementationOnce(async (url, init) => { await held; return normal(url, init); });
+    const button = screen.getByRole("button", { name: "Try again" });
+
+    await user.click(button);
+
+    expect(button).toHaveFocus();
+    expect(button).toHaveAttribute("aria-disabled", "true");
+    expect(button).toHaveAccessibleName("Trying again...");
+    expect(screen.getAllByRole("status").some((el) => el.textContent === "Trying again...")).toBe(true);
+    await act(async () => answer());
+    await waitFor(() => expect(button).toHaveAccessibleName("Try again"));
+    expect(button).toHaveFocus();
+    expect(button).not.toHaveAttribute("aria-disabled");
+    expect(screen.getByRole("alert")).toHaveTextContent("Your totals could not be loaded.");
   });
 });
 

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { type RefObject, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -8,33 +8,69 @@ import { type AssetDto, formatCurrency } from "@/types/assets";
 import { topCategory } from "./assets-summary";
 import { OUTLINE_BUTTON, RING } from "./styles";
 
+interface SummaryCardsProps {
+  allAssets?: AssetDto[];
+  /** The list below, whose failure to be read again is reported here too. */
+  list: { stale: boolean; refetch: () => Promise<{ isError: boolean }> };
+  /** Where focus goes when what it was on has gone and there are no totals to take it. */
+  fallback: RefObject<HTMLElement>;
+}
+
+/** What could not be read, as the key of the one message that says so. */
+function failureKey(totals: boolean, hasTotals: boolean, list: boolean) {
+  if (!totals) return list ? "list.stale" : undefined;
+  if (list) return hasTotals ? "summary.staleWithList" : "summary.loadFailedWithList";
+  return hasTotals ? "summary.stale" : "summary.loadFailed";
+}
+
 /**
- * The figures above the list. `allAssets` is the whole portfolio once every page of the
- * unfiltered list is loaded: the summary does not count assets without beneficiaries.
+ * The figures above the list, and the warning when they or the list could not be read.
+ * `allAssets` is the whole portfolio once every page of the unfiltered list is loaded: the
+ * summary does not count assets without beneficiaries.
  */
-export function SummaryCards({ allAssets }: { allAssets?: AssetDto[] }) {
+export function SummaryCards({ allAssets, list, fallback }: SummaryCardsProps) {
   const { t } = useTranslation("assets");
   const { data: summary, isError, refetch } = useAssetSummary();
+  const current = failureKey(isError, !!summary, list.stale);
 
-  // The retry button goes once the totals arrive, so focus moves to them.
+  // Totals never read count as loading again during a second try, so what was said is kept
+  // to leave the button, and focus, where they are until the answer is known.
+  const [retrying, setRetrying] = useState<string>();
+  // A new alert each time, so that a second failure is announced too.
+  const [attempts, setAttempts] = useState(0);
+  const failed = retrying ?? current;
+
+  // The retry button goes once everything arrives, so focus moves to what was read.
   const totals = useRef<HTMLDivElement>(null);
-  const [retried, setRetried] = useState(false);
+  const [recovered, setRecovered] = useState<"totals" | "list">();
   useEffect(() => {
-    if (!retried || isError) return;
+    if (!recovered || failed) return;
     // Only if focus went with the button; wherever the person has moved it, it stays.
-    if (document.activeElement === document.body) totals.current?.focus();
-    setRetried(false);
-  }, [retried, isError]);
+    if (document.activeElement === document.body) {
+      ((recovered === "totals" && totals.current) || fallback.current)?.focus();
+    }
+    setRecovered(undefined);
+  }, [recovered, failed, fallback]);
 
-  const failure = isError && (
+  async function retry() {
+    if (retrying) return;
+    const read = { totals: isError, list: list.stale };
+    setRetrying(current);
+    const results = await Promise.all([read.totals ? refetch() : undefined, read.list ? list.refetch() : undefined]);
+    setRetrying(undefined);
+    setAttempts((count) => count + 1);
+    if (results.every((result) => !result?.isError)) setRecovered(read.totals ? "totals" : "list");
+  }
+
+  const failure = failed && (
     <div className="flex flex-wrap items-center gap-3">
-      <p role="alert" className="text-sm font-medium text-foreground">
-        {t(summary ? "summary.stale" : "summary.loadFailed")}
-      </p>
-      <Button type="button" variant="outline" className={OUTLINE_BUTTON}
-        onClick={() => refetch().then((result) => setRetried(!result.isError))}>
-        {t("editor.retry")}
+      <p key={attempts} role="alert" className="text-sm font-medium text-foreground">{t(failed)}</p>
+      {/* aria-disabled, not disabled: focus stays here while it is read. */}
+      <Button type="button" variant="outline" className={cn(OUTLINE_BUTTON, "aria-disabled:opacity-50")}
+        aria-disabled={retrying ? true : undefined} onClick={retry}>
+        {t(retrying ? "editor.retrying" : "editor.retry")}
       </Button>
+      <p role="status" className="sr-only">{retrying ? t("editor.retrying") : ""}</p>
     </div>
   );
   if (!summary || summary.totalAssets === 0) return failure || null;

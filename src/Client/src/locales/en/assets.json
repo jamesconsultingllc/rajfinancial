@@ -32,7 +32,9 @@
     "needsAttention": "Needs Attention",
     "loadFailed": "Your totals could not be loaded.",
     "stale": "These totals may be out of date. They could not be refreshed.",
-    "label": "Totals"
+    "label": "Totals",
+    "staleWithList": "Your list and totals may be out of date. They could not be refreshed.",
+    "loadFailedWithList": "Your totals could not be loaded, and this list may be out of date."
   },
   "actions": {
     "edit": "Edit",
@@ -389,6 +391,7 @@
     "back": "Back to Assets",
     "loadFailed": "This asset could not be loaded.",
     "retry": "Try again",
+    "retrying": "Trying again...",
     "removes": "Saving will remove the {{details}} details.",
     "unsaved": "Unsaved changes",
     "assignBeneficiaries": "Assign beneficiaries",
@@ -579,6 +582,7 @@
     "loadMore": "Load more",
     "loadingMore": "Loading more...",
     "moreFailed": "More assets could not be loaded.",
+    "stale": "This list may be out of date. It could not be refreshed.",
     "added_one": "{{count}} more asset loaded.",
     "added_other": "{{count}} more assets loaded.",
     "allShown": "All assets are shown.",

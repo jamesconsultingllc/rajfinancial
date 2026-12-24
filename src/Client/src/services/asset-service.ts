@@ -93,9 +93,10 @@ const cancelReads = (qc: QueryClient) =>
  * Some refusals show that the list and totals are behind. Any other failure but a refusal
  * (a lost connection, a server's failure) leaves it unknown whether the change was made.
  */
-function refreshIfBehind(qc: QueryClient, error: unknown) {
+async function refreshIfBehind(qc: QueryClient, error: unknown) {
   const refused = error instanceof ApiError && error.status >= 400 && error.status < 500;
   if (!refused || [404, 409, 412].includes(error.status)) {
+    await cancelReads(qc);
     qc.invalidateQueries({ queryKey: LIST_KEY, refetchType: "all" });
     qc.invalidateQueries({ queryKey: SUMMARY_KEY, refetchType: "all" });
   }

@@ -408,7 +408,8 @@ export default function Assets() {
       </Helmet>
 
       <div className={cn("space-y-6", DARK_TEXT)}>
-        <SummaryCards allAssets={BENEFICIARIES_AVAILABLE && everything ? assets : undefined} />
+        <SummaryCards allAssets={BENEFICIARIES_AVAILABLE && everything ? assets : undefined}
+          list={{ stale: list.isRefetchError, refetch }} fallback={heading} />
 
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <h1 ref={heading} tabIndex={-1} className={cn("rounded-sm text-2xl font-bold text-foreground", RING)}>{t("page.heading")}</h1>
@@ -481,8 +482,10 @@ export default function Assets() {
           )
         )}
 
-        {!isLoading && filteredAssets.length > 0 && list.hasNextPage && (
-          <LoadMore loading={list.isFetchingNextPage} failed={isError && !list.isFetching} onLoad={loadMore} />
+        {/* Not while the list is out of date: a further page would not read the others again. */}
+        {!isLoading && !list.isRefetchError && filteredAssets.length > 0 && list.hasNextPage && (
+          <LoadMore loading={list.isFetchingNextPage} failed={list.isFetchNextPageError && !list.isFetching}
+            onLoad={loadMore} />
         )}
         {/* Always present, so what is put into it is announced. */}
         <p role="status" data-testid="list-status" className="sr-only">

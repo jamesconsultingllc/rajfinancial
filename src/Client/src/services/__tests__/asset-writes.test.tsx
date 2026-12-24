@@ -134,6 +134,28 @@ describe("asset writes", () => {
     await waitFor(() => expect(totals.result.current.data).toEqual({ totalAssets: 2 }));
   });
 
+  it.each([["unsure", 503], ["refused as behind", 412]])(
+    "does not take totals read before a change that was %s for current ones", async (_case, status) => {
+      server();
+      const { wrapper } = setup();
+      let answerOld: (response: Response) => void = () => {};
+      let summaries = 0;
+      vi.mocked(fetch).mockImplementation(async (url, init) => {
+        if (init?.method === "PUT") return json({ code: "X", message: "x" }, status);
+        if (!String(url).includes("summary")) return json({ items: [] });
+        summaries += 1;
+        return summaries === 1 ? new Promise<Response>((resolve) => { answerOld = resolve; }) : json({ totalAssets: 2 });
+      });
+      const totals = renderHook(() => useAssetSummary(), { wrapper });
+      await waitFor(() => expect(summaries).toBe(1));
+      const { result } = renderHook(() => useUpdateAsset(), { wrapper });
+
+      await act(() => result.current.mutateAsync({ id: "a", data: {} as never, version: "1" }).catch(() => {}));
+      await act(async () => answerOld(json({ totalAssets: 1 })));
+
+      await waitFor(() => expect(totals.result.current.data).toEqual({ totalAssets: 2 }));
+    });
+
   it("takes a deleted asset out of the cached lists even if they cannot be read again", async () => {
     const state = server();
     const { wrapper, ids, visit } = setup();
