@@ -1,12 +1,16 @@
 using System.Net;
+using System.Text.Json;
 using FluentAssertions;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Azure.Functions.Worker.Http;
 using Microsoft.Extensions.Logging;
 using Moq;
+using RajFinancial.Api.Data;
 using RajFinancial.Api.Middleware;
 using RajFinancial.Api.Functions;
 using RajFinancial.Api.Services.UserProfile;
 using RajFinancial.Api.Tests.Middleware;
+using RajFinancial.Shared.Contracts.Auth;
 using RajFinancial.Shared.Entities.Users;
 
 namespace RajFinancial.Api.Tests.Functions;
@@ -724,6 +728,134 @@ public class AuthFunctionsTests
                 It.IsAny<Guid?>(),
                 It.IsAny<CancellationToken>()),
             Times.Never);
+    }
+
+    // =========================================================================
+    // GET /api/auth/me after PUT /api/profile/me (real service, in-memory data)
+    // =========================================================================
+
+    private static ApplicationDbContext CreateDatabase(string name) => new(
+        new DbContextOptionsBuilder<ApplicationDbContext>().UseInMemoryDatabase(name).Options);
+
+    /// <summary>Calls <c>/api/auth/me</c> the way a later request would, with a fresh data context.</summary>
+    private async Task<JsonElement> GetMeFromDatabaseAsync(string database, string tokenName)
+    {
+        await using var db = CreateDatabase(database);
+        var functions = new AuthFunctions(
+            loggerMock.Object, new UserProfileService(db, Mock.Of<ILogger<UserProfileService>>()));
+        var (request, context) = CreateAuthenticatedRequest(TestUserId, displayName: tokenName);
+
+        var response = await functions.GetMe(request, context);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        return JsonDocument.Parse(await ReadResponseBody(response)).RootElement;
+    }
+
+    private static async Task SaveProfileAsync(string database, UpdateProfileRequest update)
+    {
+        await using var db = CreateDatabase(database);
+        var service = new UserProfileService(db, Mock.Of<ILogger<UserProfileService>>());
+
+        (await service.UpdateProfileAsync(TestUserId, update)).Should().NotBeNull();
+    }
+
+    [Theory]
+    [InlineData("Token Name")]
+    [InlineData("")]
+    public async Task GetMe_AfterTheUserSavedADisplayName_ReturnsTheSavedName(string tokenName)
+    {
+        // Arrange
+        var database = Guid.NewGuid().ToString();
+        await GetMeFromDatabaseAsync(database, "Token Name");
+        await SaveProfileAsync(database, new UpdateProfileRequest
+        {
+            DisplayName = "My Own Name",
+            Locale = "en-US",
+            Timezone = "America/New_York",
+            Currency = "USD"
+        });
+
+        // Act
+        var me = await GetMeFromDatabaseAsync(database, tokenName);
+
+        // Assert
+        me.GetProperty("displayName").GetString().Should().Be("My Own Name");
+    }
+
+    // =========================================================================
+    // GET /api/auth/me returns the saved preferences
+    // =========================================================================
+
+    private async Task<JsonElement> GetMeForStoredPreferencesAsync(string? preferencesJson)
+    {
+        var profile = CreateTestProfile();
+        profile.PreferencesJson = preferencesJson;
+        SetupEnsureProfileExists("user@rajfinancial.com", "Test User", ["Client"], profile);
+        var (request, context) = CreateAuthenticatedRequest(TestUserId);
+
+        var response = await CreateFunctions().GetMe(request, context);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        return JsonDocument.Parse(await ReadResponseBody(response)).RootElement;
+    }
+
+    private static void ShouldHavePreferences(JsonElement me, string locale, string timezone, string currency)
+    {
+        me.GetProperty("locale").GetString().Should().Be(locale);
+        me.GetProperty("timezone").GetString().Should().Be(timezone);
+        me.GetProperty("currency").GetString().Should().Be(currency);
+    }
+
+    [Fact]
+    public async Task GetMe_WithSavedPreferences_ReturnsThem()
+    {
+        var me = await GetMeForStoredPreferencesAsync(
+            """{"locale":"es-MX","timezone":"Europe/Paris","currency":"EUR"}""");
+
+        ShouldHavePreferences(me, "es-MX", "Europe/Paris", "EUR");
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("not json")]
+    [InlineData("[1]")]
+    [InlineData("""{"locale":1,"timezone":null,"currency":{}}""")]
+    public async Task GetMe_WithoutUsablePreferences_ReturnsDefaults(string? preferencesJson)
+    {
+        var me = await GetMeForStoredPreferencesAsync(preferencesJson);
+
+        ShouldHavePreferences(me, "en-US", "America/New_York", "USD");
+    }
+
+    [Fact]
+    public async Task GetMe_AfterSavingOnlyANewNameOverSavedPreferences_KeepsThePreferences()
+    {
+        // Arrange: save EUR and Europe/Paris, then reload
+        var database = Guid.NewGuid().ToString();
+        await GetMeFromDatabaseAsync(database, "Token Name");
+        await SaveProfileAsync(database, new UpdateProfileRequest
+        {
+            DisplayName = "Token Name",
+            Locale = "en-US",
+            Timezone = "Europe/Paris",
+            Currency = "EUR"
+        });
+        var reloaded = await GetMeFromDatabaseAsync(database, "Token Name");
+
+        // Act: change only the name, sending back what was loaded, then reload
+        await SaveProfileAsync(database, new UpdateProfileRequest
+        {
+            DisplayName = "My Own Name",
+            Locale = reloaded.GetProperty("locale").GetString()!,
+            Timezone = reloaded.GetProperty("timezone").GetString()!,
+            Currency = reloaded.GetProperty("currency").GetString()!
+        });
+        var me = await GetMeFromDatabaseAsync(database, "Token Name");
+
+        // Assert
+        me.GetProperty("displayName").GetString().Should().Be("My Own Name");
+        ShouldHavePreferences(me, "en-US", "Europe/Paris", "EUR");
     }
 
     // =========================================================================

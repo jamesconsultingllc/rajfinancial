@@ -11,7 +11,7 @@ import { ThemeProvider } from "@/hooks/use-theme";
 import { AuthProvider } from "@/auth/AuthProvider";
 import { ProtectedRoute } from "@/auth/ProtectedRoute";
 import { ApiErrorBoundary } from "@/components/errors/ApiErrorBoundary";
-import { ApiError } from "@/types/api";
+import { shouldThrowApiError, shouldThrowQueryError } from "@/lib/query-errors";
 
 const skipFocusTimeoutMs = 15_000;
 
@@ -142,22 +142,6 @@ const Assets = lazyPage(() => import("./pages/Assets"));
 const Contacts = lazyPage(() => import("./pages/Contacts"));
 const NotFound = lazyPage(() => import("./pages/NotFound"));
 
-/**
- * Predicate that determines which errors should bubble up to the nearest
- * error boundary (ApiErrorBoundary) rather than being handled in-component.
- *
- * @description Routes 401 (needs silent/interactive refresh), 403 (access
- * denied UI), and status 0 (network/API unreachable) into the global
- * boundary. Validation and other 4xx/5xx errors still surface via the
- * query's `error` property so individual screens can show inline UI.
- */
-function shouldThrowApiError(error: unknown): boolean {
-  return (
-    error instanceof ApiError &&
-    (error.status === 401 || error.status === 403 || error.status === 0)
-  );
-}
-
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
@@ -166,7 +150,7 @@ const queryClient = new QueryClient({
       refetchOnWindowFocus: false,
       refetchOnMount: false,
       retry: 1,
-      throwOnError: shouldThrowApiError,
+      throwOnError: shouldThrowQueryError,
     },
     mutations: {
       throwOnError: shouldThrowApiError,
