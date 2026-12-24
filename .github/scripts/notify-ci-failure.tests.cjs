@@ -69,6 +69,7 @@ const env = {
   RUN_URL: 'https://github.com/octo/app/actions/runs/123',
   BRANCH: 'develop',
   COMMIT: 'abc123',
+  CHANGES: 'success',
   BUILD: 'failure',
   MIGRATE_DEV: 'skipped',
   DEPLOY_DEV: 'skipped',
@@ -105,6 +106,7 @@ test('opens a labelled issue with the run summary when none is open', async () =
   assert.match(params.body, /- \*\*Run:\*\* https:\/\/github\.com\/octo\/app\/actions\/runs\/123\n/);
   assert.match(params.body, /- \*\*Commit:\*\* `abc123`\n/);
   assert.match(params.body, /- \*\*Triggered by:\*\* @octocat\n/);
+  assert.match(params.body, /\| Check release paths \| :white_check_mark: success \|/);
   assert.match(params.body, /\| Build and Test \| :x: \*\*failure\*\* \|/);
   assert.match(params.body, /\| Migrate Dev DB \| :fast_forward: skipped \|/);
   assert.match(params.body, /\| Migrate Prod DB \| :no_entry: cancelled \|/);
