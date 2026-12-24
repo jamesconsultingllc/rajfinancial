@@ -3,6 +3,9 @@
   "private": true,
   "version": "0.0.0",
   "type": "module",
+  "engines": {
+    "node": ">=22.13.0"
+  },
   "scripts": {
     "gen:dtos": "dotnet build ../Shared/RajFinancial.Shared.csproj -f net10.0 --nologo -v:q",
     "predev": "npm run gen:dtos",
