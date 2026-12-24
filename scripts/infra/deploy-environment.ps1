@@ -39,14 +39,26 @@ param(
 $ErrorActionPreference = "Stop"
 $scriptDir = $PSScriptRoot
 
+# Runs an Azure CLI command and stops the script if it fails.
+function Invoke-Az {
+    $output = & az @args
+    if ($LASTEXITCODE -ne 0) {
+        throw "Azure CLI call failed (exit $LASTEXITCODE): az $($args[0..2] -join ' ')"
+    }
+    $output
+}
+
 # ============================================================================
 # Configuration
 # ============================================================================
 
+. (Join-Path $scriptDir "azure-subscription.ps1")
+$subscription = Get-AzureSubscription -Environment $Environment
+
 $config = @{
     dev = @{
-        SubscriptionId = "3f3156c6-94bc-4752-a9d7-0d43fe99c92a"  # Visual Studio Enterprise
-        SubscriptionTenantId = "a2bc6fb5-fba9-40b4-9ecc-2acf61cae876"  # Azure subscription tenant
+        SubscriptionId = $subscription.Id
+        SubscriptionTenantId = $subscription.TenantId  # Azure subscription tenant
         ResourceGroup = "raj-financial-dev-rg"
         EntraTenantId = "496527a2-41f8-4297-a979-c916e7255a22"  # Entra External ID tenant
         EntraTenantDomain = "rajfinancialdev.onmicrosoft.com"
@@ -56,8 +68,8 @@ $config = @{
         }
     }
     prod = @{
-        SubscriptionId = "3f3156c6-94bc-4752-a9d7-0d43fe99c92a"  # Visual Studio Enterprise (or separate prod sub)
-        SubscriptionTenantId = "a2bc6fb5-fba9-40b4-9ecc-2acf61cae876"  # Azure subscription tenant
+        SubscriptionId = $subscription.Id
+        SubscriptionTenantId = $subscription.TenantId  # Azure subscription tenant
         ResourceGroup = "raj-financial-prod-rg"
         EntraTenantId = "cc4d96fb-ebb5-4aef-8ac3-1d4f947dd2b6"  # Entra External ID tenant
         EntraTenantDomain = "rajfinancialprod.onmicrosoft.com"
@@ -90,13 +102,14 @@ if (-not (Get-Command az -ErrorAction SilentlyContinue)) {
 }
 
 # Check if logged in
-$account = az account show 2>$null | ConvertFrom-Json
-if (-not $account) {
+# Every az call that is read names its format: the user's default may be table or none.
+$userName = az account show --query user.name --output tsv 2>$null
+if ($LASTEXITCODE -ne 0 -or -not $userName) {
     Write-Error "Not logged into Azure CLI. Run: az login"
     exit 1
 }
 
-Write-Host "  ✓ Azure CLI authenticated as: $($account.user.name)" -ForegroundColor Green
+Write-Host "  ✓ Azure CLI authenticated as: $userName" -ForegroundColor Green
 
 # ============================================================================
 # Step 1: Deploy Azure Infrastructure
@@ -113,9 +126,11 @@ if (-not $SkipInfra) {
     az account set --subscription $envConfig.SubscriptionId 2>$null
     if ($LASTEXITCODE -ne 0) {
         Write-Host "  Logging into Azure subscription tenant..." -ForegroundColor Yellow
-        az login --tenant $envConfig.SubscriptionTenantId --output none
-        az account set --subscription $envConfig.SubscriptionId
+        Invoke-Az login --tenant $envConfig.SubscriptionTenantId --output none
+        Invoke-Az account set --subscription $envConfig.SubscriptionId
     }
+    # Confirm where the CLI is pointing before anything is written.
+    Assert-AzureSubscription -Expected $subscription
     Write-Host "  ✓ Using subscription: $($envConfig.SubscriptionId)" -ForegroundColor Green
 
     $infraDir = Join-Path $scriptDir ".." ".." "infra"
@@ -175,25 +190,28 @@ if (-not $SkipInfra) {
     $deploymentName = "rajfinancial-$Environment-$(Get-Date -Format 'yyyyMMddHHmmss')"
 
     # Check if resource group exists
-    $rgExists = az group exists --name $envConfig.ResourceGroup 2>$null
+    $rgExists = (Invoke-Az group exists --name $envConfig.ResourceGroup --subscription $envConfig.SubscriptionId --output json | Out-String).Trim()
+    if ($rgExists -notin 'true', 'false') {
+        throw "Could not tell whether resource group $($envConfig.ResourceGroup) exists."
+    }
     if ($rgExists -eq "false") {
         Write-Host "  Creating resource group: $($envConfig.ResourceGroup)" -ForegroundColor Yellow
-        az group create --name $envConfig.ResourceGroup --location $Location --output none
+        Invoke-Az group create --name $envConfig.ResourceGroup --location $Location --subscription $envConfig.SubscriptionId --output none
     }
 
-    $deployment = az deployment sub create `
+    # Warnings and errors go to the console, so the JSON on stdout stays parseable.
+    $deployment = Invoke-Az deployment sub create `
         --name $deploymentName `
         --location $Location `
         --template-file $templateFile `
         --parameters $paramFile `
-        --output json 2>&1
-
-    if ($LASTEXITCODE -ne 0) {
-        Write-Error "Infrastructure deployment failed: $deployment"
-        exit 1
-    }
+        --subscription $envConfig.SubscriptionId `
+        --output json
 
     $outputs = $deployment | ConvertFrom-Json
+    if (-not $outputs.properties) {
+        throw "The deployment answered with no result. Check $deploymentName in the Azure portal."
+    }
     Write-Host "  ✓ Infrastructure deployed successfully" -ForegroundColor Green
     Write-Host ""
     Write-Host "  Resources created:" -ForegroundColor Cyan
@@ -222,7 +240,11 @@ if (-not $SkipInfra -and -not $SkipSqlAccess) {
 
     $sqlAccessScript = Join-Path $scriptDir "configure-sql-access.ps1"
     if (Test-Path $sqlAccessScript) {
+        $global:LASTEXITCODE = 0
         & $sqlAccessScript -Environment $Environment
+        if ($LASTEXITCODE -ne 0) {
+            throw "Configuring SQL database access failed."
+        }
     } else {
         Write-Host "  ⚠ SQL access script not found. Run manually:" -ForegroundColor Yellow
         Write-Host "    .\configure-sql-access.ps1 -Environment $Environment" -ForegroundColor Gray
