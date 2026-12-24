@@ -21,6 +21,7 @@ using RajFinancial.Api.Services.Ai.Tools.Assets;
 using RajFinancial.Api.Services.AssetService;
 using RajFinancial.Api.Services.Auth;
 using RajFinancial.Api.Services.Authorization;
+using RajFinancial.Api.Tests.Data;
 using RajFinancial.Shared.Contracts.Ai;
 using RajFinancial.Shared.Entities.Access;
 using RajFinancial.Shared.Entities.Assets;
@@ -544,18 +545,17 @@ public sealed class AssetAiToolsTests : IDisposable
         return services.BuildServiceProvider();
     }
 
-    private ApplicationDbContext NewContext() => new SqliteApplicationDbContext(
+    private ApplicationDbContext NewContext() => new GrantQueryContext(
         new DbContextOptionsBuilder<ApplicationDbContext>().UseSqlite(connection).Options);
 
-    private sealed class SqliteApplicationDbContext(DbContextOptions<ApplicationDbContext> options)
-        : ApplicationDbContext(options)
+    private sealed class GrantQueryContext(DbContextOptions<ApplicationDbContext> options)
+        : SqliteApplicationDbContext(options)
     {
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
             base.OnModelCreating(modelBuilder);
             foreach (var property in modelBuilder.Model.GetEntityTypes().SelectMany(entity => entity.GetDeclaredProperties()))
             {
-                property.SetColumnType(null);
                 // SQLite cannot compare DateTimeOffset, which the grant query does.
                 if (property.ClrType == typeof(DateTimeOffset) || property.ClrType == typeof(DateTimeOffset?))
                 {

@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using RajFinancial.Shared.Entities.Assets;
 using RajFinancial.Shared.Entities.Users;
@@ -12,20 +13,32 @@ namespace RajFinancial.Api.Data.Configurations;
 /// </summary>
 public class AssetConfiguration : IEntityTypeConfiguration<Asset>
 {
+    internal const string DISCRIMINATOR_PROPERTY = "AssetDiscriminator";
+    internal const string ASSET_DISCRIMINATOR = "Asset";
+    internal const string DEPRECIABLE_DISCRIMINATOR = "DepreciableAsset";
+
     /// <inheritdoc/>
     public void Configure(EntityTypeBuilder<Asset> builder)
     {
         builder.HasKey(e => e.Id);
 
         // TPH discriminator
-        builder.HasDiscriminator<string>("AssetDiscriminator")
-            .HasValue<Asset>("Asset")
-            .HasValue<DepreciableAsset>("DepreciableAsset");
+        builder.HasDiscriminator<string>(DISCRIMINATOR_PROPERTY)
+            .HasValue<Asset>(ASSET_DISCRIMINATOR)
+            .HasValue<DepreciableAsset>(DEPRECIABLE_DISCRIMINATOR);
+
+        // EF Core treats a discriminator as read-only after insert. A change between depreciable and
+        // other assets updates it in place (see AssetTypeSwitcher).
+        builder.Property<string>(DISCRIMINATOR_PROPERTY)
+            .Metadata.SetAfterSaveBehavior(PropertySaveBehavior.Save);
+
+        builder.Property(e => e.RowVersion).IsRowVersion();
 
         // Indexes for efficient queries
         builder.HasIndex(e => e.UserId);
         builder.HasIndex(e => new { e.UserId, e.Type });
         builder.HasIndex(e => new { e.UserId, e.IsDisposed });
+        builder.HasIndex(e => new { e.UserId, e.Name, e.Id });
 
         // Property constraints
         builder.Property(e => e.Name).IsRequired().HasMaxLength(200);

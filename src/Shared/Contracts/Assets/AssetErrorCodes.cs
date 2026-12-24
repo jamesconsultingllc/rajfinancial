@@ -43,6 +43,15 @@ public static class AssetErrorCodes
     public const string MarketValueNegative = "ASSET_MARKET_VALUE_NEGATIVE";
 
     // =========================================================================
+    // Disposal
+    // =========================================================================
+
+    public const string DisposalDateRequired = "ASSET_DISPOSAL_DATE_REQUIRED";
+    public const string DisposalDateInFuture = "ASSET_DISPOSAL_DATE_IN_FUTURE";
+    public const string DisposalPriceNegative = "ASSET_DISPOSAL_PRICE_NEGATIVE";
+    public const string DisposalNotesMaxLength = "ASSET_DISPOSAL_NOTES_MAX_LENGTH";
+
+    // =========================================================================
     // Type-specific metadata
     // =========================================================================
 
@@ -74,4 +83,31 @@ public static class AssetErrorCodes
     // =========================================================================
 
     public const string NotFound = "ASSET_NOT_FOUND";
+
+    /// <summary>400 - the query string has a parameter the endpoint does not support.</summary>
+    public const string QueryParameterUnknown = "ASSET_QUERY_PARAMETER_UNKNOWN";
+
+    /// <summary>400 - a query parameter has an unsupported value.</summary>
+    public const string QueryValueInvalid = "ASSET_QUERY_VALUE_INVALID";
+
+    /// <summary>400 - the cursor cannot be used; read the list again from the first page.</summary>
+    public const string CursorInvalid = "ASSET_CURSOR_INVALID";
+
+    /// <summary>400 - the disposal date of an asset would be before its purchase date.</summary>
+    public const string DisposalBeforePurchase = "ASSET_DISPOSAL_BEFORE_PURCHASE";
+
+    /// <summary>409 - the asset is already disposed.</summary>
+    public const string AlreadyDisposed = "ASSET_ALREADY_DISPOSED";
+
+    /// <summary>409 - the asset to restore is not disposed.</summary>
+    public const string NotDisposed = "ASSET_NOT_DISPOSED";
+
+    /// <summary>428 - a change was sent without the <c>If-Match</c> header.</summary>
+    public const string VersionRequired = "ASSET_VERSION_REQUIRED";
+
+    /// <summary>400 - the <c>If-Match</c> header does not hold one version.</summary>
+    public const string VersionInvalid = "ASSET_VERSION_INVALID";
+
+    /// <summary>412 - the asset changed after the version in <c>If-Match</c> was read.</summary>
+    public const string VersionStale = "ASSET_VERSION_STALE";
 }

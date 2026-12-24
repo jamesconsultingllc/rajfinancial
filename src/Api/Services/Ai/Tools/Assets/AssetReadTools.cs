@@ -21,7 +21,7 @@ internal static class AssetReadTools
         var owner = caller.ObjectId;
         var type = ParseType(assetType);
 
-        var own = await Service(services).GetAssetsAsync(owner, owner, type);
+        var own = await Service(services).AllOwnAssetsAsync(owner, type);
 
         var number = Math.Max(page ?? 1, 1);
         var pageCount = (own.Count + PageSize - 1) / PageSize;
@@ -51,7 +51,7 @@ internal static class AssetReadTools
         // Ownership is settled before the asset is read: the detail read alone would also
         // return an asset that a grant or a role lets the caller see.
         var service = Service(services);
-        if (!(await service.GetAssetsAsync(owner, owner)).Any(a => a.Id == id))
+        if (!(await service.AllOwnAssetsAsync(owner)).Any(a => a.Id == id))
         {
             return missing;
         }

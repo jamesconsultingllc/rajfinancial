@@ -40,7 +40,7 @@ public sealed class AssetMetadataValidatorTests
     public void Every_metadata_date_is_checked()
     {
         var checkedDates = new List<string>();
-        foreach (var (type, sample) in AssetTypeSamples.All)
+        foreach (var (type, sample) in AssetTypeSamples.Create())
         {
             foreach (var (path, owner, property) in Dates(sample, "Metadata"))
             {

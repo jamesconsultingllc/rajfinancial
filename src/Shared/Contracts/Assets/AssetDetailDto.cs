@@ -165,4 +165,11 @@ public sealed partial record AssetDetailDto
     /// <summary>Per-type metadata (vehicle details, real estate details, etc.).</summary>
     [MemoryPackOrder(29)]
     public IAssetMetadata? Metadata { get; init; }
+
+    /// <summary>
+    ///     Opaque version of the asset, equal to the <c>ETag</c> without its quotes. Send it quoted in
+    ///     <c>If-Match</c> to change or delete the asset.
+    /// </summary>
+    [MemoryPackOrder(30)]
+    public required string Version { get; init; }
 }

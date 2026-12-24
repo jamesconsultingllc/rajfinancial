@@ -3,15 +3,22 @@
     "name": "get-assets-list",
     "method": "GET",
     "url": "/api/assets",
-    "type": "AssetDto",
-    "shape": "array"
+    "type": "AssetPageDto",
+    "shape": "single"
   },
   {
     "name": "get-assets-empty",
     "method": "GET",
     "url": "/api/assets",
-    "type": "AssetDto",
-    "shape": "array"
+    "type": "AssetPageDto",
+    "shape": "single"
+  },
+  {
+    "name": "get-assets-summary",
+    "method": "GET",
+    "url": "/api/assets/summary",
+    "type": "PortfolioSummaryDto",
+    "shape": "single"
   },
   {
     "name": "get-assets-id",
@@ -32,6 +39,20 @@
     "method": "PUT",
     "url": "/api/assets/11111111-1111-1111-1111-111111111111",
     "type": "AssetDto",
+    "shape": "single"
+  },
+  {
+    "name": "post-assets-id-dispose",
+    "method": "POST",
+    "url": "/api/assets/11111111-1111-1111-1111-111111111111/dispose",
+    "type": "AssetDetailDto",
+    "shape": "single"
+  },
+  {
+    "name": "post-assets-id-restore",
+    "method": "POST",
+    "url": "/api/assets/11111111-1111-1111-1111-111111111111/restore",
+    "type": "AssetDetailDto",
     "shape": "single"
   },
   {

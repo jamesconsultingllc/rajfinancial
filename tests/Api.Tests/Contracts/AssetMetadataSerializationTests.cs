@@ -677,6 +677,7 @@ public class AssetMetadataSerializationTests
             IsDepreciable = true,
             IsDisposed = false,
             HasBeneficiaries = false,
+            Version = "00000000000007d1",
             CreatedAt = DateTime.UtcNow,
             Metadata = new VehicleMetadata
             {
@@ -704,6 +705,7 @@ public class AssetMetadataSerializationTests
             IsDepreciable = false,
             IsDisposed = false,
             HasBeneficiaries = false,
+            Version = "00000000000007d1",
             CreatedAt = DateTime.UtcNow,
             Metadata = null
         };
@@ -725,6 +727,7 @@ public class AssetMetadataSerializationTests
             IsDepreciable = false,
             IsDisposed = false,
             HasBeneficiaries = false,
+            Version = "00000000000007d1",
             CreatedAt = DateTime.UtcNow,
             Metadata = new RealEstateMetadata
             {

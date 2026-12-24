@@ -177,6 +177,12 @@ namespace RajFinancial.Api.Data.Migrations
                         .HasPrecision(18, 2)
                         .HasColumnType("decimal(18,2)");
 
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
                     b.Property<string>("Type")
                         .IsRequired()
                         .HasMaxLength(50)
@@ -195,6 +201,8 @@ namespace RajFinancial.Api.Data.Migrations
                     b.HasIndex("UserId", "IsDisposed");
 
                     b.HasIndex("UserId", "Type");
+
+                    b.HasIndex("UserId", "Name", "Id");
 
                     b.ToTable("Assets");
 
