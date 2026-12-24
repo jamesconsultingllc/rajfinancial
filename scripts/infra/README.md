@@ -95,7 +95,7 @@ of that app. The dev deployment does this on each run; prod does it only with `-
 | Function App | `func-rajfinancial-dev` | `func-rajfinancial-prod` | API backend |
 | Static Web App | `stapp-rajfinancial-dev` | `stapp-rajfinancial-prod` | Blazor WASM frontend |
 | Storage Account | `strajfinancialdev` | `strajfinancialprod` | Documents and blobs |
-| Key Vault | `kv-rajfinancial-dev` | `kv-rajfinancial-prod` | Secrets management |
+| Key Vault | `kv-rajfinancial-dev` | `kv-rajfinancial-prod` | Test user passwords. Not deployed by `main.bicep`: create it first, or run the test user scripts with `-SkipKeyVault` |
 | Redis Cache | `redis-rajfinancial-dev` | `redis-rajfinancial-prod` | Session state |
 | App Insights | `appi-rajfinancial-dev` | `appi-rajfinancial-prod` | Monitoring |
 

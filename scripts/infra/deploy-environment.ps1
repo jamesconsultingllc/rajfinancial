@@ -10,7 +10,7 @@
 #   .\deploy-environment.ps1 -Environment prod                 # what-if only: changes nothing
 #   .\deploy-environment.ps1 -Environment prod -Apply          # infrastructure; Entra step is a dry run
 #   .\deploy-environment.ps1 -Environment prod -Apply -ApplyEntra
-#   .\deploy-environment.ps1 -Environment prod -ConfigureGitHubSignIn
+#   .\deploy-environment.ps1 -Environment prod -Apply -ConfigureGitHubSignIn
 #   .\deploy-environment.ps1 -Environment dev -SkipInfra  # Entra only
 #   .\deploy-environment.ps1 -Environment dev -SkipEntra  # Infra only
 #
@@ -220,7 +220,7 @@ if (-not $SkipInfra) {
             --subscription $envConfig.SubscriptionId | Out-Host
         if (-not $Apply) {
             Write-Host ""
-            Write-Host "Nothing was changed, and the database and Entra steps were not run. Review the changes above, then run again with -Apply." -ForegroundColor Cyan
+            Write-Host "Nothing was changed, and the database and Entra steps were not run, so -ApplyEntra and -ConfigureGitHubSignIn had no effect. Review the changes above, then run again with -Apply." -ForegroundColor Cyan
             return
         }
     }
