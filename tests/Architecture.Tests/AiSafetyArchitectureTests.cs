@@ -714,7 +714,7 @@ public class AiSafetyArchitectureTests
         var offenders = enforcementFiles
             .Where(rel =>
             {
-                var path = Path.Combine(apiSrcRoot, rel.Replace('/', Path.DirectorySeparatorChar));
+                var path = Path.Join(apiSrcRoot, rel.Replace('/', Path.DirectorySeparatorChar));
                 File.Exists(path).Should().BeTrue("allow-listed file {0} must exist", rel);
                 return registrationRegex.IsMatch(StripCommentsForScan(File.ReadAllText(path)));
             })
