@@ -73,6 +73,8 @@ export function useCreateAsset() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: createAsset,
+    // The form shows save failures itself; an error boundary would discard what was typed.
+    throwOnError: false,
     onSuccess: () => qc.invalidateQueries({ queryKey: ["assets"] }),
   });
 }
@@ -81,6 +83,7 @@ export function useUpdateAsset() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: ({ id, data }: { id: string; data: UpdateAssetRequest }) => updateAsset(id, data),
+    throwOnError: false,
     onSuccess: () => qc.invalidateQueries({ queryKey: ["assets"] }),
   });
 }

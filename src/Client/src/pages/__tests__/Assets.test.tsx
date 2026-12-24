@@ -26,36 +26,37 @@ vi.mock("@/auth/useAuth", () => ({
 }));
 
 // Mock the asset service
+const { mockAssets, useAssets } = vi.hoisted(() => {
+  const mockAssets = [
+    {
+      id: "1",
+      name: "123 Main Street",
+      type: "RealEstate",
+      currentValue: 500000,
+      purchasePrice: 400000,
+      hasBeneficiaries: true,
+    },
+    {
+      id: "2",
+      name: "Tesla Model 3",
+      type: "Vehicle",
+      currentValue: 35000,
+      purchasePrice: 45000,
+      hasBeneficiaries: false,
+    },
+    {
+      id: "3",
+      name: "Vanguard 401k",
+      type: "Retirement",
+      currentValue: 150000,
+      purchasePrice: null,
+      hasBeneficiaries: true,
+    },
+  ];
+  return { mockAssets, useAssets: vi.fn() };
+});
 vi.mock("@/services/asset-service", () => ({
-  useAssets: () => ({
-    data: [
-      {
-        id: "1",
-        name: "123 Main Street",
-        type: "RealEstate",
-        currentValue: 500000,
-        purchasePrice: 400000,
-        hasBeneficiaries: true,
-      },
-      {
-        id: "2",
-        name: "Tesla Model 3",
-        type: "Vehicle",
-        currentValue: 35000,
-        purchasePrice: 45000,
-        hasBeneficiaries: false,
-      },
-      {
-        id: "3",
-        name: "Vanguard 401k",
-        type: "Retirement",
-        currentValue: 150000,
-        purchasePrice: null,
-        hasBeneficiaries: true,
-      },
-    ],
-    isLoading: false,
-  }),
+  useAssets,
   useCreateAsset: () => ({
     mutate: vi.fn(),
     isPending: false,
@@ -80,6 +81,10 @@ vi.mock("sonner", () => ({
 
 import Assets from "@/pages/Assets";
 
+beforeEach(() => {
+  useAssets.mockReset().mockReturnValue({ data: mockAssets, isLoading: false });
+});
+
 function createTestWrapper() {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
@@ -99,6 +104,31 @@ function createTestWrapper() {
     );
   };
 }
+
+describe("Assets Page — adding", () => {
+  it("links the add button to the add page", () => {
+    render(<Assets />, { wrapper: createTestWrapper() });
+    expect(screen.getByRole("link", { name: "Add Asset" })).toHaveAttribute("href", "/assets/new");
+  });
+
+  it("links the empty list's button to the add page (AB#1213)", () => {
+    useAssets.mockReturnValueOnce({ data: [], isLoading: false } as never);
+    render(<Assets />, { wrapper: createTestWrapper() });
+    expect(screen.getByRole("link", { name: "Add Your First Asset" })).toHaveAttribute("href", "/assets/new");
+  });
+
+  it("says a filter matched nothing and offers to show all (AB#1214)", async () => {
+    useAssets.mockImplementation((params?: { type?: string }) =>
+      ({ data: params ? [] : mockAssets, isLoading: false }));
+    render(<Assets />, { wrapper: createTestWrapper() });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("radio", { name: "Business" }));
+    expect(screen.getByRole("heading", { name: "No assets match this filter" })).toBeInTheDocument();
+    expect(screen.queryByText("No assets yet")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Show all assets" }));
+    expect(screen.getByRole("radio", { name: "All" })).toBeChecked();
+  });
+});
 
 describe("Assets Page — View Toggle", () => {
   beforeEach(() => {

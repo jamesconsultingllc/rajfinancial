@@ -1,0 +1,313 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { axe, toHaveNoViolations } from "jest-axe";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { HelmetProvider } from "react-helmet-async";
+import { createMemoryRouter, RouterProvider } from "react-router-dom";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import { ApiError } from "@/types/api";
+import { createAsset, updateAsset } from "@/services/asset-service";
+import AssetEditor from "../AssetEditor";
+
+expect.extend(toHaveNoViolations);
+
+const silentSignIn = vi.hoisted(() => vi.fn());
+vi.mock("@/auth/silent-sign-in", () => ({ trySilentSignIn: silentSignIn }));
+vi.mock("@/components/dashboard/DashboardLayout", () => ({
+  DashboardLayout: ({ children }: { children: React.ReactNode }) => <main>{children}</main>,
+}));
+const toastSuccess = vi.hoisted(() => vi.fn());
+vi.mock("sonner", () => ({ toast: { success: toastSuccess, error: vi.fn() } }));
+vi.mock("@/services/asset-service", async (original) => {
+  const actual = await original<typeof import("@/services/asset-service")>();
+  const { useMutation, useQuery } = await import("@tanstack/react-query");
+  return {
+    ...actual,
+    createAsset: vi.fn(),
+    updateAsset: vi.fn(),
+    useCreateAsset: () => useMutation({ mutationFn: (data: never) => createAsset(data), throwOnError: false }),
+    useUpdateAsset: () => useMutation({
+      mutationFn: ({ id, data }: { id: string; data: never }) => updateAsset(id, data), throwOnError: false,
+    }),
+    useAsset: (id: string) => useQuery({ queryKey: ["assets", id], queryFn: () => actual.getAsset(id), retry: false }),
+  };
+});
+
+function renderAt(path: string) {
+  const router = createMemoryRouter(
+    [
+      { path: "/assets", element: <h1>Assets list</h1> },
+      { path: "/assets/new", element: <AssetEditor key="new" /> },
+      { path: "/assets/:id/edit", element: <AssetEditor key="edit" /> },
+      { path: "/elsewhere", element: <h1>Elsewhere</h1> },
+    ],
+    { initialEntries: ["/assets", path], initialIndex: 1 },
+  );
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const view = render(
+    <HelmetProvider>
+      <QueryClientProvider client={client}>
+        <TooltipProvider>
+          <RouterProvider router={router} />
+        </TooltipProvider>
+      </QueryClientProvider>
+    </HelmetProvider>,
+  );
+  return { router, client, ...view };
+}
+
+const textbox = (name: RegExp | string) => screen.getByRole("textbox", { name });
+const submit = (name = "Add asset") => screen.getByRole("button", { name });
+
+async function fillRequired(user: ReturnType<typeof userEvent.setup>) {
+  await user.type(textbox(/^Name/), "Emergency fund");
+  await user.type(textbox(/^Current value/), "1,200.50");
+}
+
+beforeEach(() => {
+  vi.mocked(createAsset).mockReset().mockResolvedValue({ id: "new-1", name: "Emergency fund" } as never);
+  vi.mocked(updateAsset).mockReset();
+  toastSuccess.mockReset();
+  silentSignIn.mockReset();
+  window.HTMLElement.prototype.scrollIntoView = vi.fn();
+  window.HTMLElement.prototype.hasPointerCapture = vi.fn().mockReturnValue(false);
+});
+
+afterEach(() => vi.restoreAllMocks());
+
+describe("choosing a type", () => {
+  it.each(["/assets/new", "/assets/new?type=Spaceship"])("lists the twelve types at %s", path => {
+    renderAt(path);
+    expect(screen.getByRole("heading", { level: 1, name: "Add an asset" })).toHaveFocus();
+    const list = screen.getByRole("list", { name: "What do you want to add?" });
+    expect(within(list).getAllByRole("link")).toHaveLength(12);
+    expect(within(list).getByRole("link", { name: "Real estate" })).toHaveAttribute("href", "/assets/new?type=RealEstate");
+    expect(screen.getByRole("navigation", { name: "Breadcrumb" })).toContainElement(screen.getByRole("link", { name: "Assets" }));
+  });
+
+  it("opens the form for the chosen type with focus on its heading", async () => {
+    renderAt("/assets/new");
+    await userEvent.setup().click(screen.getByRole("link", { name: "Vehicle" }));
+    expect(await screen.findByRole("heading", { level: 1, name: "Add vehicle" })).toHaveFocus();
+    expect(textbox(/^VIN/)).toBeInTheDocument();
+  });
+});
+
+describe("the add form", () => {
+  it("shows its sections and required fields", () => {
+    renderAt("/assets/new?type=RealEstate");
+    for (const name of ["Basics", "Property", "Purchase and valuation", "Depreciation", "Notes", "Beneficiaries"]) {
+      expect(screen.getByRole("region", { name })).toBeInTheDocument();
+    }
+    expect(textbox(/^Name/)).toHaveAttribute("aria-required", "true");
+    expect(screen.getByText("You can assign beneficiaries after you add this asset.")).toBeInTheDocument();
+    expect(screen.queryByRole("textbox", { name: /^Useful life/ })).not.toBeInTheDocument();
+  });
+
+  it("keeps purchase fields closed for a bank account until opened", async () => {
+    renderAt("/assets/new?type=BankAccount");
+    const toggle = screen.getByRole("button", { name: "Purchase and valuation" });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("textbox", { name: /^Purchase price/ })).not.toBeInTheDocument();
+    await userEvent.setup().click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(textbox(/^Purchase price/)).toBeInTheDocument();
+  });
+
+  it("opens help on click and names it after the field", async () => {
+    renderAt("/assets/new?type=RealEstate");
+    await userEvent.setup().click(screen.getByRole("button", { name: "About lot size" }));
+    expect(screen.getByRole("dialog", { name: "About lot size" })).toHaveTextContent("Total land area");
+  });
+
+  it("adds the asset, returns to the list and offers beneficiaries", async () => {
+    const { router, client } = renderAt("/assets/new?type=Other");
+    const invalidate = vi.spyOn(client, "invalidateQueries");
+    const user = userEvent.setup();
+    await fillRequired(user);
+    expect(screen.getByRole("status")).toHaveTextContent("Unsaved changes");
+    await user.click(submit());
+
+    expect(await screen.findByRole("heading", { name: "Assets list" })).toBeInTheDocument();
+    expect(createAsset).toHaveBeenCalledWith(expect.objectContaining({
+      type: "Other", name: "Emergency fund", currentValue: 1200.5,
+    }));
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["assets"], refetchType: "all" });
+    expect(router.state.location.state).toEqual({ focusAssetId: "new-1" });
+    expect(toastSuccess).toHaveBeenCalledWith("Asset added", expect.objectContaining({
+      action: expect.objectContaining({ label: "Assign beneficiaries" }),
+    }));
+    await act(async () => toastSuccess.mock.calls[0][1].action.onClick());
+    expect(router.state.location.state).toEqual({ focusAssetId: "new-1", assignAssetId: "new-1" });
+  });
+
+  it("lists the errors, links to each field and marks the title", async () => {
+    renderAt("/assets/new?type=RealEstate");
+    const user = userEvent.setup();
+    await user.click(submit());
+
+    const summary = await screen.findByRole("group", { name: "Fix 7 fields to save this asset" });
+    await waitFor(() => expect(summary).toHaveFocus());
+    expect(within(summary).getAllByRole("link").map(link => link.textContent)).toEqual([
+      "Enter a name for this asset.", "Enter a current value of 0 or more.", "Choose a property type.",
+      "Enter the address.", "Enter the city.", "Enter the state.", "Enter the ZIP code.",
+    ]);
+    expect(textbox(/^ZIP code/)).toHaveAttribute("aria-invalid", "true");
+    expect(textbox(/^ZIP code/)).toHaveAccessibleDescription("Enter the ZIP code.");
+    await waitFor(() => expect(document.title).toBe("Error: Add real estate | RAJ Financial"));
+    await user.click(within(summary).getByRole("link", { name: "Enter the ZIP code." }));
+    expect(textbox(/^ZIP code/)).toHaveFocus();
+    expect(createAsset).not.toHaveBeenCalled();
+  });
+
+  it("opens a closed section when a field in it has an error", async () => {
+    renderAt("/assets/new?type=BankAccount");
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Purchase and valuation" }));
+    await user.type(textbox(/^Purchase date/), "02/30/2024");
+    await user.click(screen.getByRole("button", { name: "Purchase and valuation" }));
+    await user.click(submit());
+    expect(await screen.findByRole("link", { name: "Enter a date as MM/DD/YYYY." })).toBeInTheDocument();
+    expect(textbox(/^Purchase date/)).toHaveValue("02/30/2024");
+  });
+
+  it.each([
+    [new ApiError("NETWORK", "x", 0), "The asset was not saved. Check your connection and try again."],
+    [new ApiError("AUTH_FORBIDDEN", "x", 403), "The asset was not saved. You don't have permission to change it."],
+    [new ApiError("SERVER", "x", 500), "The asset was not saved. Try again in a few minutes."],
+  ])("keeps the values when saving fails with %s", async (error, message) => {
+    vi.mocked(createAsset).mockRejectedValue(error);
+    renderAt("/assets/new?type=Other");
+    const user = userEvent.setup();
+    await fillRequired(user);
+    await user.click(submit());
+    expect(await screen.findByText(message)).toBeInTheDocument();
+    expect(textbox(/^Name/)).toHaveValue("Emergency fund");
+  });
+
+  it("shows a server field error on the field", async () => {
+    vi.mocked(createAsset).mockRejectedValue(new ApiError("ASSET_NAME_MAX_LENGTH", "x", 400));
+    renderAt("/assets/new?type=Other");
+    const user = userEvent.setup();
+    await fillRequired(user);
+    await user.click(submit());
+    await waitFor(() => expect(textbox(/^Name/)).toHaveAttribute("aria-invalid", "true"));
+    expect(textbox(/^Name/)).toHaveAccessibleDescription("Name can have up to 200 characters.");
+  });
+
+  it("signs in silently and saves once more after a 401", async () => {
+    vi.mocked(createAsset).mockRejectedValueOnce(new ApiError("AUTH_REQUIRED", "x", 401));
+    silentSignIn.mockResolvedValue(true);
+    renderAt("/assets/new?type=Other");
+    const user = userEvent.setup();
+    await fillRequired(user);
+    await user.click(submit());
+    expect(await screen.findByRole("heading", { name: "Assets list" })).toBeInTheDocument();
+    expect(createAsset).toHaveBeenCalledTimes(2);
+  });
+
+  it("says to sign in again when the silent sign-in fails", async () => {
+    vi.mocked(createAsset).mockRejectedValue(new ApiError("AUTH_REQUIRED", "x", 401));
+    silentSignIn.mockResolvedValue(false);
+    renderAt("/assets/new?type=Other");
+    const user = userEvent.setup();
+    await fillRequired(user);
+    await user.click(submit());
+    expect(await screen.findByText("The asset was not saved. Sign in again, then save.")).toBeInTheDocument();
+    expect(createAsset).toHaveBeenCalledTimes(1);
+  });
+
+  it("ignores a second press while saving", async () => {
+    vi.mocked(createAsset).mockReturnValue(new Promise(() => {}));
+    renderAt("/assets/new?type=Other");
+    const user = userEvent.setup();
+    await fillRequired(user);
+    await user.click(submit());
+    const saving = await screen.findByRole("button", { name: "Saving..." });
+    expect(saving).toHaveAttribute("aria-disabled", "true");
+    await user.click(saving);
+    expect(createAsset).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps shared values and each type's details when the type changes", async () => {
+    const { router } = renderAt("/assets/new?type=Vehicle");
+    const user = userEvent.setup();
+    await user.type(textbox(/^Name/), "Truck");
+    await user.type(textbox(/^Make/), "Ford");
+    const chooseType = async (name: string) => {
+      await user.click(screen.getByRole("combobox", { name: /Asset type/ }));
+      await user.click(screen.getByRole("option", { name }));
+    };
+
+    await chooseType("Other");
+    expect(screen.getByRole("heading", { level: 1, name: "Add an asset" })).toBeInTheDocument();
+    expect(router.state.location.search).toBe("?type=Other");
+    expect(router.state.historyAction).toBe("REPLACE");
+    expect(screen.queryByRole("textbox", { name: /^Make/ })).not.toBeInTheDocument();
+
+    await chooseType("Vehicle");
+    expect(textbox(/^Name/)).toHaveValue("Truck");
+    expect(textbox(/^Make/)).toHaveValue("Ford");
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+  });
+});
+
+describe("leaving with changes", () => {
+  it("asks before in-app navigation and keeps editing", async () => {
+    const { router } = renderAt("/assets/new?type=Other");
+    const user = userEvent.setup();
+    await user.type(textbox(/^Name/), "Truck");
+    await user.click(screen.getByRole("link", { name: "Cancel" }));
+    const dialog = await screen.findByRole("alertdialog", { name: "Leave without saving?" });
+    expect(dialog).toHaveTextContent("Your changes to this asset will be lost.");
+    await user.click(within(dialog).getByRole("button", { name: "Keep editing" }));
+    expect(textbox(/^Name/)).toHaveValue("Truck");
+    expect(router.state.location.pathname).toBe("/assets/new");
+  });
+
+  it("leaves when confirmed, including with the browser's back button", async () => {
+    const { router } = renderAt("/assets/new?type=Other");
+    const user = userEvent.setup();
+    await user.type(textbox(/^Name/), "Truck");
+    await act(async () => { await router.navigate(-1); });
+    await user.click(await screen.findByRole("button", { name: "Leave without saving" }));
+    expect(await screen.findByRole("heading", { name: "Assets list" })).toBeInTheDocument();
+  });
+
+  it("does not ask when nothing changed", async () => {
+    renderAt("/assets/new?type=Other");
+    await userEvent.setup().click(screen.getByRole("link", { name: "Cancel" }));
+    expect(await screen.findByRole("heading", { name: "Assets list" })).toBeInTheDocument();
+  });
+
+  it("warns before the tab closes only while there are changes", async () => {
+    renderAt("/assets/new?type=Other");
+    const closing = () => {
+      const event = new Event("beforeunload", { cancelable: true });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    expect(closing()).toBe(false);
+    await userEvent.setup().type(textbox(/^Name/), "Truck");
+    expect(closing()).toBe(true);
+  });
+});
+
+describe("accessibility", () => {
+  const scan = async (element: Element) =>
+    expect(await axe(element)).toHaveNoViolations();
+
+  it("has no violations on the type list", async () => {
+    const { container } = renderAt("/assets/new");
+    await scan(container);
+  });
+
+  it("has no violations on the form and its error state", async () => {
+    const { container } = renderAt("/assets/new?type=RealEstate");
+    await scan(container);
+    await userEvent.setup().click(submit());
+    await screen.findByRole("group", { name: /to save this asset/ });
+    await scan(container);
+  }, 20000);
+});

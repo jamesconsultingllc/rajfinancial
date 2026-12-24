@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
 import { useTranslation } from "react-i18next";
+import { Link } from "react-router-dom";
 import { Helmet } from "react-helmet-async";
 import { DashboardLayout } from "@/components/dashboard/DashboardLayout";
 import { Card, CardContent } from "@/components/ui/card";
@@ -243,6 +244,17 @@ function LoadingState() {
   );
 }
 
+function NoMatches({ onShowAll }: { onShowAll: () => void }) {
+  const { t } = useTranslation("assets");
+  return (
+    <div className="flex flex-col items-center justify-center py-16 text-center">
+      <h2 className="text-lg font-semibold text-foreground mb-1">{t("empty.filteredTitle")}</h2>
+      <p className="text-sm text-foreground mb-6 max-w-sm">{t("empty.filteredDescription")}</p>
+      <Button type="button" variant="outline" onClick={onShowAll}>{t("empty.showAll")}</Button>
+    </div>
+  );
+}
+
 function EmptyState() {
   const { t } = useTranslation("assets");
   return (
@@ -254,8 +266,10 @@ function EmptyState() {
       <p className="text-sm text-muted-foreground mb-6 max-w-sm">
         {t("empty.description")}
       </p>
-      <Button variant="gold">
-        <Plus className="w-4 h-4" /> {t("empty.addFirst")}
+      <Button asChild variant="gold">
+        <Link to="/assets/new">
+          <Plus className="w-4 h-4" aria-hidden="true" /> {t("empty.addFirst")}
+        </Link>
       </Button>
     </div>
   );
@@ -286,11 +300,6 @@ export default function Assets() {
 
   const filteredAssets = assets ?? [];
 
-  function handleOpenAdd() {
-    setEditingAsset(null);
-    setSheetOpen(true);
-  }
-
   function handleOpenEdit(asset: AssetDto) {
     setEditingAsset(asset);
     setSheetOpen(true);
@@ -316,7 +325,8 @@ export default function Assets() {
     });
   }
 
-  function handleFormSubmit(values: any) {
+  function handleFormSubmit(input: Record<string, unknown>) {
+    const values = input as unknown as Parameters<typeof createAsset.mutate>[0];
     if (editingAsset) {
       updateAsset.mutate(
         { id: editingAsset.id, data: values },
@@ -381,8 +391,10 @@ export default function Assets() {
                 <List className="w-4 h-4" />
               </button>
             </div>
-            <Button variant="gold" className="sm:w-auto w-full" onClick={handleOpenAdd}>
-              <Plus className="w-4 h-4" /> {t("page.addAsset")}
+            <Button asChild variant="gold" className="sm:w-auto w-full">
+              <Link to="/assets/new">
+                <Plus className="w-4 h-4" aria-hidden="true" /> {t("page.addAsset")}
+              </Link>
             </Button>
           </div>
         </div>
@@ -409,7 +421,7 @@ export default function Assets() {
         {isLoading ? (
           <LoadingState />
         ) : filteredAssets.length === 0 ? (
-          <EmptyState />
+          activeFilter === "All" ? <EmptyState /> : <NoMatches onShowAll={() => setActiveFilter("All")} />
         ) : (
           viewMode === "table" ? (
             <AssetTable assets={filteredAssets} onEdit={handleOpenEdit} onDelete={handleDeleteClick} onManageBeneficiaries={setBeneficiaryAsset} />
