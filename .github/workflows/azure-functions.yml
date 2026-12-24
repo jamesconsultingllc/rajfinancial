@@ -28,6 +28,9 @@ on:
       - 'tests/IntegrationTests/**'
       - '.github/workflows/azure-functions.yml'
       - '.github/actions/functions-warmup/**'
+      - '.github/actions/check-production-settings/**'
+      - 'infra/modules/functions.bicep'
+      - 'infra/parameters/prod.bicepparam'
       # PR-only: changes to the notify script get its tests in the build job,
       # but on their own must not start a post-merge migrate/deploy run.
       - '.github/scripts/notify-ci-failure.cjs'
@@ -56,6 +59,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
+  PROD_FUNCTION_APP: func-rajfinancial-prod
   PRODUCTION_RELEASE: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.environment == 'prod') }}
   DOTNET_VERSION: '10.0.x'
   # dotnet-ef must equal the Microsoft.EntityFrameworkCore.Design version in the
@@ -128,6 +132,10 @@ jobs:
 
       - name: Test CI-failure notify script
         run: node --test .github/scripts/notify-ci-failure.tests.cjs
+
+      - name: Verify production setting names can be derived from Bicep
+        shell: pwsh
+        run: ./.github/actions/check-production-settings/required-names.ps1 | Out-Null
 
       - name: Setup .NET
         uses: actions/setup-dotnet@2016bd2012dba4e32de620c46fe006a3ac9f0602 # v5.0.1
@@ -414,12 +422,15 @@ jobs:
     needs: [changes, build]
     environment: production
     steps:
-      - name: Checkout (composite actions only)
+      - name: Checkout actions and production settings contract
         uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
         with:
           sparse-checkout: |
             .github/actions
+            infra/modules/functions.bicep
+            infra/parameters/prod.bicepparam
           sparse-checkout-cone-mode: false
+          persist-credentials: false
 
       - name: Download migration script
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
@@ -439,6 +450,12 @@ jobs:
       - name: Prefetch Azure SQL access token
         run: az account get-access-token --resource https://database.windows.net/ --output none
 
+      - name: Require production settings before migration
+        uses: ./.github/actions/check-production-settings
+        timeout-minutes: 4
+        with:
+          app-name: ${{ env.PROD_FUNCTION_APP }}
+
       - name: Apply migration to prod database
         uses: ./.github/actions/apply-sql-migration
         with:
@@ -452,14 +469,15 @@ jobs:
     if: needs.build.result == 'success' && needs.migrate-prod.result == 'success'
     environment: production
     steps:
-      # Required so the local composite action at .github/actions/functions-warmup
-      # is on disk. Sparse-checkout limits this to just the actions tree.
-      - name: Checkout (composite actions only)
+      - name: Checkout actions and production settings contract
         uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
         with:
           sparse-checkout: |
             .github/actions
+            infra/modules/functions.bicep
+            infra/parameters/prod.bicepparam
           sparse-checkout-cone-mode: false
+          persist-credentials: false
 
       - name: Download artifact
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
@@ -474,17 +492,23 @@ jobs:
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
+      - name: Require production settings before deployment
+        uses: ./.github/actions/check-production-settings
+        timeout-minutes: 4
+        with:
+          app-name: ${{ env.PROD_FUNCTION_APP }}
+
       - name: Deploy to Azure Functions
         uses: Azure/functions-action@0bd707f87c0b6385742bab336c74e1afc61f6369 # v1
         with:
-          app-name: func-rajfinancial-prod
+          app-name: ${{ env.PROD_FUNCTION_APP }}
           package: ./publish
           respect-funcignore: true
 
       - name: Health check and warmup
         uses: ./.github/actions/functions-warmup
         with:
-          base-url: https://func-rajfinancial-prod.azurewebsites.net
+          base-url: https://${{ env.PROD_FUNCTION_APP }}.azurewebsites.net
 
   # TODO: Re-enable once CIAM tenant secrets and test user credentials are stable
   # integration-test-prod:
