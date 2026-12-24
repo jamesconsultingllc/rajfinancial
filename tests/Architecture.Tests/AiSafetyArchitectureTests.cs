@@ -568,6 +568,165 @@ public class AiSafetyArchitectureTests
             string.Join(", ", violations));
     }
 
+    // A cast from any operand, an "as" cast, or a System.Enum call that names the type.
+    private static readonly Regex EntityScopeConversionRegex = new(
+        @"(?<!\b(?:typeof|nameof|default|sizeof)\s*)\(\s*(?:[\w.:]+[.:])?EntityScopeRequirement\s*\??\s*\)\s*[\w(@~+-]"
+        + @"|\bas\s+(?:[\w.:]+[.:])?EntityScopeRequirement\b"
+        + @"|\bEnum\s*\.\s*\w+[^;{}]*\bEntityScopeRequirement\b",
+        RegexOptions.CultureInvariant);
+
+    [Theory]
+    [InlineData("var s = (EntityScopeRequirement)4;", true)]
+    [InlineData("var s = (EntityScopeRequirement)value;", true)]
+    [InlineData("var s = (Safety.EntityScopeRequirement) (value + 1);", true)]
+    [InlineData("var s = (global::RajFinancial.EntityScopeRequirement?)value;", true)]
+    [InlineData("var s = boxed as EntityScopeRequirement?;", true)]
+    [InlineData("var s = Enum.Parse<EntityScopeRequirement>(name);", true)]
+    [InlineData("var s = Enum.Parse(typeof(EntityScopeRequirement), name);", true)]
+    [InlineData("Enum.TryParse(name, out EntityScopeRequirement s);", true)]
+    [InlineData("var s = Enum.ToObject(typeof(EntityScopeRequirement), 4);", true)]
+    [InlineData("var s = System.Enum.GetValues<EntityScopeRequirement>()[4];", true)]
+    [InlineData("void Add(string name, EntityScopeRequirement scope) { }", false)]
+    [InlineData("var s = nameof(EntityScopeRequirement) + name;", false)]
+    [InlineData("var s = descriptor.EntityScope == EntityScopeRequirement.None;", false)]
+    public void Entity_scope_conversion_scan_matches_casts_and_enum_calls(string source, bool expected)
+    {
+        EntityScopeConversionRegex.IsMatch(source).Should().Be(expected);
+    }
+
+    [Fact]
+    public void Only_the_scope_check_verifies_and_publishes_the_caller()
+    {
+        // The compiler already limits creation to VerifiedCaller.Verify (private
+        // constructor). A tool must not verify a principal of its own choosing.
+        var pattern = new Regex(@"\bVerifiedCaller\s*\.\s*Verify\s*\(|\.\s*PublishTo\s*\(", RegexOptions.CultureInvariant);
+
+        ApiSourceFiles().Where(f => pattern.IsMatch(f.Text)).Select(f => f.Rel)
+            .Should().BeEquivalentTo("Services/Ai/Safety/EntityClaimMatcher.cs");
+    }
+
+    private static readonly Regex CallerOwnedToolCreateRegex = new(
+        @"\bCallerOwnedTool\s*\.\s*Create\s*\(", RegexOptions.CultureInvariant);
+
+    private static readonly Regex OwnIdentityReadRegex = new(
+        @"\b(?:ClaimsPrincipal|IAiRequestContextAccessor|FindFirst\w*|FindAll|JwtClaimNames)\b", RegexOptions.CultureInvariant);
+
+    private static bool BuildsCallerOwnedToolAndReadsIdentity(string source) =>
+        CallerOwnedToolCreateRegex.IsMatch(source) && OwnIdentityReadRegex.IsMatch(source);
+
+    [Fact]
+    public void Files_that_build_caller_owned_tools_do_not_read_the_identity_themselves()
+    {
+        // The owner comes from the VerifiedCaller parameter only. This is a text
+        // scan of the file that calls CallerOwnedTool.Create: it does not follow
+        // calls into services in other files.
+        ApiSourceFiles().Where(f => BuildsCallerOwnedToolAndReadsIdentity(f.Text)).Select(f => f.Rel)
+            .Should().BeEmpty("a caller-owned tool takes the owner from its VerifiedCaller parameter only");
+    }
+
+    [Theory]
+    [InlineData("CallerOwnedTool.Create((VerifiedCaller c) => c.ObjectId, name);", false)]
+    [InlineData("CallerOwnedTool.Create((ClaimsPrincipal p) => 1, name);", true)]
+    [InlineData("CallerOwnedTool.Create(M, name); services.GetRequiredService<IAiRequestContextAccessor>();", true)]
+    [InlineData("CallerOwnedTool.Create(M, name); p.FindFirstValue(x);", true)]
+    [InlineData("CallerOwnedTool.Create(M, name); p.FindFirst(x);", true)]
+    [InlineData("CallerOwnedTool.Create(M, name); p.FindAll(x);", true)]
+    [InlineData("CallerOwnedTool.Create(M, name); var t = JwtClaimNames.Oid;", true)]
+    [InlineData("var t = JwtClaimNames.Oid;", false)]
+    public void Identity_read_scan_matches_only_files_that_build_caller_owned_tools(string source, bool expected)
+    {
+        BuildsCallerOwnedToolAndReadsIdentity(source).Should().Be(expected);
+    }
+
+    private static IEnumerable<(string Rel, string Text)> ApiSourceFiles()
+    {
+        var apiSrcRoot = LocateApiSrcRoot();
+        return Directory.EnumerateFiles(apiSrcRoot, "*.cs", SearchOption.AllDirectories)
+            .Select(f => (Path: f, Rel: Path.GetRelativePath(apiSrcRoot, f).Replace('\\', '/')))
+            .Where(f => !f.Rel.StartsWith("obj/", StringComparison.Ordinal) && !f.Rel.StartsWith("bin/", StringComparison.Ordinal))
+            .Select(f => (f.Rel, StripCommentsForScan(File.ReadAllText(f.Path))));
+    }
+
+    [Fact]
+    public void Production_code_registers_no_CallerOwned_AI_tool()
+    {
+        // EntityScopeRequirement.CallerOwned is available to tools registered in
+        // tests only. Production code may name the value solely where it is
+        // declared and enforced; any other reference (an AddAiTool call, a
+        // descriptor, a helper that builds one) would register a caller-owned
+        // tool without its own review. Casts to EntityScopeRequirement and
+        // System.Enum calls on it are forbidden everywhere, so the value cannot
+        // be reached by number or by name.
+        //
+        // This is a text scan. It cannot see a value produced through a type
+        // alias, a generic helper, reflection or JSON deserialization.
+        // ApplicationServicesRegistrationTests.AddApplicationServices_registers_no_CallerOwned_AI_tool
+        // checks the descriptors that are really registered, which covers those.
+        var apiSrcRoot = LocateApiSrcRoot();
+        var allowed = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "Services/Ai/Safety/EntityScopeRequirement.cs",
+            "Services/Ai/Safety/SafetyAIFunction.cs",
+            "Services/Ai/Safety/AiConfirmFunction.cs",
+            "Services/Ai/Tools/AiToolRegistry.cs",
+        };
+        var callerOwnedRegex = new Regex(@"\bCallerOwned\b", RegexOptions.CultureInvariant);
+        var violations = new List<string>();
+
+        foreach (var file in Directory.EnumerateFiles(apiSrcRoot, "*.cs", SearchOption.AllDirectories))
+        {
+            var rel = Path.GetRelativePath(apiSrcRoot, file).Replace('\\', '/');
+            if (rel.StartsWith("obj/", StringComparison.Ordinal) || rel.StartsWith("bin/", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var text = StripCommentsForScan(File.ReadAllText(file));
+            if (!allowed.Contains(rel) && callerOwnedRegex.IsMatch(text))
+            {
+                violations.Add($"{rel} (references CallerOwned)");
+            }
+            if (EntityScopeConversionRegex.IsMatch(text))
+            {
+                violations.Add($"{rel} (conversion to EntityScopeRequirement)");
+            }
+        }
+
+        violations.Should().BeEmpty(
+            "production code must not register a CallerOwned AI tool; the value may only be named " +
+            "where it is declared and enforced. Violations: {0}",
+            string.Join(", ", violations));
+    }
+
+    [Fact]
+    public void CallerOwned_allowlisted_files_do_not_register_AI_tools()
+    {
+        // The allow-list above lets the enforcement files name CallerOwned; it
+        // must not become a back door for a registration in those same files.
+        var apiSrcRoot = LocateApiSrcRoot();
+        string[] enforcementFiles =
+        [
+            "Services/Ai/Safety/EntityScopeRequirement.cs",
+            "Services/Ai/Safety/SafetyAIFunction.cs",
+            "Services/Ai/Safety/AiConfirmFunction.cs",
+            "Services/Ai/Tools/AiToolRegistry.cs",
+        ];
+        var registrationRegex = new Regex(@"\bAddAiTool\s*\(|new\s+AiToolDescriptor\s*\(", RegexOptions.CultureInvariant);
+
+        var offenders = enforcementFiles
+            .Where(rel =>
+            {
+                var path = Path.Join(apiSrcRoot, rel.Replace('/', Path.DirectorySeparatorChar));
+                File.Exists(path).Should().BeTrue("allow-listed file {0} must exist", rel);
+                return registrationRegex.IsMatch(StripCommentsForScan(File.ReadAllText(path)));
+            })
+            .ToList();
+
+        offenders.Should().BeEmpty(
+            "files allowed to name CallerOwned must not register AI tools. Offenders: {0}",
+            string.Join(", ", offenders));
+    }
+
     private static string LocateApiSrcRoot()
     {
         // Walk up from the test assembly location to find the repo root, then

@@ -8,6 +8,8 @@ using Microsoft.Extensions.Options;
 using OllamaSharp;
 using RajFinancial.Api.Configuration;
 using RajFinancial.Api.Services.Ai.Abstractions;
+using RajFinancial.Api.Services.Ai.Safety;
+using RajFinancial.Api.Services.Ai.Tools;
 using RajFinancial.Shared.Contracts.Ai;
 
 namespace RajFinancial.Api.Tests.Configuration;
@@ -67,6 +69,17 @@ public class ApplicationServicesRegistrationTests
         ollama.Should().NotBeNull();
         ollama!.SelectedModel.Should().Be(OLLAMA_MODEL);
         (ollama.Uri?.AbsoluteUri).Should().Be(new Uri(OLLAMA_BASE_URL).AbsoluteUri);
+    }
+
+    [Fact]
+    public void AddApplicationServices_registers_no_CallerOwned_AI_tool()
+    {
+        // CallerOwned is available to tools registered in tests only until a
+        // production tool is deliberately introduced with its own review.
+        using var services = BuildServices(OllamaSettings(AiProviderId.Ollama));
+
+        services.GetServices<AiToolDescriptor>()
+            .Should().NotContain(d => d.EntityScope == EntityScopeRequirement.CallerOwned);
     }
 
     private static Dictionary<string, string?> OllamaSettings(AiProviderId defaultProvider) => new()

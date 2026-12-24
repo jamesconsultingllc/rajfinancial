@@ -1,7 +1,8 @@
 import { type ComponentType, type PropsWithChildren } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, render, screen } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { MemoryRouter } from "react-router-dom";
 import { MsalContext, useMsal } from "@azure/msal-react";
 import { InteractionStatus } from "@azure/msal-browser";
 import { createMockUseAuth, setMockAuthState, resetMockAuthState } from "@/test/msal-mocks";
@@ -29,6 +30,8 @@ function TestAuthProvider({ children }: PropsWithChildren) {
     </MsalContext.Provider>
   );
 }
+
+vi.mock("@/hooks/use-auth-profile", () => ({ useAuthProfile: () => ({ profile: null, isLoading: false }) }));
 
 vi.mock("@/auth/AuthProvider", () => ({
   AuthProvider: TestAuthProvider,
@@ -204,7 +207,7 @@ describe("page downloads", () => {
   });
 
   it("downloads the next authorized page only on first navigation", async () => {
-    openRoute("/portfolio", "Client");
+    openRoute("/dashboard", "Client");
     expect(await screen.findByRole("heading", { name: "Dashboard" })).toBeVisible();
     expect(imports).toEqual(["Dashboard"]);
     navigate("/contacts");
@@ -217,7 +220,6 @@ describe("page downloads", () => {
     ["/", "", "Index"],
     ["/missing", "", "NotFound"],
     ["/dashboard", "Client", "Dashboard"],
-    ["/portfolio", "Client", "Dashboard"],
     ["/assets", "Client", "Assets"],
     ["/assets/new", "Client", "AssetEditor"],
     ["/assets/abc/edit", "Client", "AssetEditor"],
@@ -235,6 +237,48 @@ describe("page downloads", () => {
     expect(imports).toEqual([name]);
     expect(history.length).toBe(length);
     expect(location.pathname).toBe(["/profile", "/settings"].includes(path) ? "/settings/profile" : path);
+  });
+
+  it("redirects the old portfolio address to the dashboard without a history entry", async () => {
+    const length = history.length;
+    openRoute("/portfolio", "Client");
+    expect(await screen.findByRole("heading", { name: "Dashboard" })).toBeVisible();
+    expect(location.pathname).toBe("/dashboard");
+    expect(history.length).toBe(length);
+  });
+
+  it("has a page of its own behind every client menu link", async () => {
+    const { DashboardLayout } = await import("@/components/dashboard/DashboardLayout");
+    const { ThemeProvider } = await import("@/hooks/use-theme");
+    setMockAuthState({ isAuthenticated: true, roles: ["Client"] });
+    const menu = render(
+      <TestAuthProvider>
+        <ThemeProvider>
+          <MemoryRouter><DashboardLayout>Content</DashboardLayout></MemoryRouter>
+        </ThemeProvider>
+      </TestAuthProvider>,
+    );
+    const paths = within(menu.getByTestId("sidebar")).getAllByRole("link").map(link => link.getAttribute("href")!);
+    menu.unmount();
+    expect(paths.length).toBeGreaterThan(0);
+
+    const pageAt: Record<string, [string, string]> = {};
+    for (const path of paths) {
+      history.replaceState(null, "", path);
+      const app = render(<App />);
+      const heading = await screen.findByRole("heading");
+      pageAt[path] = [heading.textContent!, location.pathname];
+      app.unmount();
+    }
+
+    // A missing route shows NotFound; an alias would repeat a page or move the address.
+    expect(pageAt).toEqual({
+      "/": ["Index", "/"],
+      "/dashboard": ["Dashboard", "/dashboard"],
+      "/assets": ["Assets", "/assets"],
+      "/contacts": ["Contacts", "/contacts"],
+      "/settings": ["Settings", "/settings/profile"],
+    });
   });
 
   it("delegates render errors to ApiErrorBoundary and preserves skip focus", async () => {

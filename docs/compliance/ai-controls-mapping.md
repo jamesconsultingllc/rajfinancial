@@ -50,6 +50,51 @@
 | **LLM09** | Misinformation | Citation validator + provider capability matrix together force grounded numerics; non-numeric prose is *not* validated (documented limitation) | Same as LLM05 |
 | **LLM10** | Unbounded Consumption | Per-user rate limiter (Azure Table Storage backed) on `/api/ai/ask` and all future AI endpoints; `[RateLimitPolicy(AiToolCalling)]` enforced by architecture test | `src/Api/Middleware/RateLimit/RateLimitMiddleware.cs`; `src/Api/Functions/Ai/AiAskFunction.cs:70`; `tests/Architecture.Tests/AiSafetyArchitectureTests.cs::All_Ai_functions_must_carry_AiToolCalling_RateLimitPolicy` |
 
+### 2.1 Tool entity-scope requirements
+
+Every registered AI tool declares an `EntityScopeRequirement`
+(`src/Api/Services/Ai/Safety/EntityScopeRequirement.cs`). `SafetyAIFunction`
+checks it on every invocation, and `AiConfirmFunction` checks it again when a
+confirmation token is redeemed. `AiToolRegistry` validates the declarations at
+startup: a preview tool and its confirm tool must declare the same value.
+
+| Value | Requirement |
+|-------|-------------|
+| `Unknown` | Default value. The registry rejects it at startup. |
+| `None` | No entity check. Allowed only on `Diagnostic` tools. |
+| `RequiresEntityClaim` | The `entity_id` argument must match an `entity_id` claim on the caller. |
+| `RequiresHouseholdClaim` | The caller must hold a non-empty `household_id` claim. |
+| `CallerOwned` | The tool acts only on the signed-in caller's own records. The caller must be authenticated and have exactly one valid object id (`oid`) that matches the request's caller hash. See below. No production tool uses this value; an architecture test checks this. |
+
+For `CallerOwned`, the boundary is where the owner comes from. After the check,
+the caller's object id is published as a `VerifiedCaller`, and a tool takes the
+owner from that value only. It never reads claims, and it never takes an owner
+from the model. The registry refuses a tool that does not take a
+`VerifiedCaller`. A grant or an administrator role does not widen the scope.
+
+These checks are defense in depth. They do not replace the boundary:
+
+- **Names:** an argument or schema property named like an owner, another person
+  or group (for example user, household, member or tenant) or a caller identity
+  is rejected, at any nesting level. A list of
+  names can never be complete.
+- **Closed schema:** at registration, every object in the input schema must set
+  `additionalProperties: false`, and every value must have a type.
+  `CallerOwnedTool.Create` builds such a schema.
+- **Matching arguments:** a call is rejected if it carries an argument that the
+  schema does not declare, text where an object or array is declared, or text
+  that is itself a JSON object or array.
+- **Confirm:** a token can be redeemed only by the caller it was issued to, and
+  only if no entity is bound to it.
+
+Each `CallerOwned` tool needs its own tests that a caller who holds a grant on
+another person's records, and an administrator, still get only their own records.
+
+Rejections return `AI_ENTITY_SCOPE_VIOLATION`. Logs record only a fixed
+reason code (for example `caller_owned_forbidden_argument`), never argument
+names or values. Evidence: `tests/Api.Tests/Services/Ai/Safety/CallerOwnedScopeTests.cs`;
+`tests/Architecture.Tests/AiSafetyArchitectureTests.cs::Production_code_registers_no_CallerOwned_AI_tool`.
+
 ---
 
 ## 3. NIST AI RMF + GenAI Profile — control matrix

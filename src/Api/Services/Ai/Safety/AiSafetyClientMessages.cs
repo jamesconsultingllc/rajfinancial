@@ -40,4 +40,11 @@ internal static class AiSafetyClientMessages
     /// <summary>For <c>AiSafetyErrorCodes.EntityScopeViolation</c>.</summary>
     public const string EntityScopeViolation =
         "You do not have access to the data this action needs.";
+
+    /// <summary>
+    /// For <c>AiSafetyErrorCodes.EntityScopeViolation</c> when a claimed token of a caller-owned
+    /// action no longer matches the verified caller.
+    /// </summary>
+    public const string CallerOwnedTokenMismatch =
+        "This confirmation token could not be matched to the verified caller.";
 }

@@ -66,6 +66,7 @@ internal static partial class AiServiceCollectionExtensions
         services.AddSingleton<IValidateOptions<AiTelemetryRedactorOptions>, AiTelemetryRedactorOptionsValidator>();
         services.AddSingleton<IAiTelemetryRedactor, DefaultAiTelemetryRedactor>();
         services.AddSingleton<IAiToolRegistry, AiToolRegistry>();
+        services.AddHostedService<AiToolRegistryStartup>();
 
         // B2 v5 (AB#649) — single source of truth for AI request context. Singleton
         // backed by AsyncLocal; populated once per HTTP request by

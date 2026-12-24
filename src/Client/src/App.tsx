@@ -162,7 +162,7 @@ const routes: RouteObject[] = [
 
       // Protected client routes
       { path: "/dashboard", element: client(<Dashboard />) },
-      { path: "/portfolio", element: client(<Dashboard />) },
+      { path: "/portfolio", element: <Navigate to="/dashboard" replace /> },
       { path: "/assets", element: client(<Assets />) },
       { path: "/assets/new", element: client(<AssetEditor key="new" />) },
       { path: "/assets/:id/edit", element: client(<AssetEditor key="edit" />) },
