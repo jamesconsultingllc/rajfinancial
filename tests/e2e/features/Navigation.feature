@@ -9,6 +9,7 @@ Scenario: Unauthenticated user sees limited navigation
     Given I am not logged in
     When I view the navigation menu
     Then I should see the "Home" link
+    And I should not see the "My Money" section
     And I should not see the "My Account" section
     And I should not see the "Advisor Tools" section
     And I should not see the "Administration" section
@@ -18,8 +19,10 @@ Scenario: Client user sees client navigation
     Given I am logged in as a "Client"
     When I view the navigation menu
     Then I should see the "Home" link
-    And I should see the "My Account" section
-    And I should see the "My Portfolio" link
+    And I should see the "My Money" section
+    And I should see the "Assets" link
+    And I should see the "Planning" section
+    And I should see the "Beneficiaries" link
     And I should not see the "Advisor Tools" section
     And I should not see the "Administration" section
 
@@ -32,6 +35,12 @@ Scenario: Administrator sees admin navigation only
     And I should see the "Dashboard" link in admin section
     And I should see the "User Management" link
     And I should see the "My Account" section
+
+@authenticated @client @requires-auth
+Scenario: Old portfolio link opens the dashboard
+    Given I am logged in as a "Client"
+    When I navigate to "/portfolio"
+    Then I should be on the "/dashboard" page
 
 @accessibility
 Scenario: Navigation is keyboard accessible
