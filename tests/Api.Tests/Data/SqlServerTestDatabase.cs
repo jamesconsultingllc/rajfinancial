@@ -1,5 +1,7 @@
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -63,6 +65,21 @@ public sealed class SqlServerTestDatabase : IAsyncLifetime
 
         await using var db = NewContext();
         await db.Database.EnsureDeletedAsync();
+    }
+
+    /// <summary>Moves the schema up or down to <paramref name="migration"/>, or up to the latest one.</summary>
+    public async Task MigrateToAsync(string? migration)
+    {
+        await using var db = NewContext();
+        await db.GetService<IMigrator>().MigrateAsync(migration);
+    }
+
+    /// <summary>Opens a connection for SQL that the model of the current code does not cover.</summary>
+    public async Task<SqlConnection> OpenConnectionAsync()
+    {
+        var connection = new SqlConnection(connectionString);
+        await connection.OpenAsync();
+        return connection;
     }
 
     /// <param name="beforeSave">Runs between the read and the save of the returned context.</param>
