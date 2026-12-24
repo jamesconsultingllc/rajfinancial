@@ -25,6 +25,7 @@ vi.mock("@/generated/memorypack/UserProfileResponse", () => ({
 }));
 
 import { useUpdateProfile } from "../use-update-profile";
+import { UpdateProfileRequest } from "@/generated/memorypack/UpdateProfileRequest";
 import { apiClient } from "@/services/api-client";
 import { AUTH_PROFILE_QUERY_KEY } from "../use-auth-profile";
 
@@ -85,6 +86,31 @@ describe("useUpdateProfile", () => {
     await act(() => result.current.mutateAsync(mockInput));
 
     expect(setQueryData).toHaveBeenCalledWith(AUTH_PROFILE_QUERY_KEY, mockResponse);
+  });
+
+  it("sends null for every field the caller leaves out", async () => {
+    mockApiClient.mockResolvedValueOnce(mockResponse);
+    const { result } = renderHook(() => useUpdateProfile(), {
+      wrapper: createWrapper(queryClient),
+    });
+
+    await act(() => result.current.mutateAsync({ currency: "EUR" }));
+
+    expect(UpdateProfileRequest.serialize).toHaveBeenCalledWith(
+      expect.objectContaining({ displayName: null, locale: null, timezone: null, currency: "EUR" }),
+    );
+  });
+
+  it("keeps a failure with its caller, whatever the client's default", async () => {
+    queryClient = new QueryClient({ defaultOptions: { mutations: { throwOnError: true } } });
+    mockApiClient.mockRejectedValueOnce(new Error("Network error"));
+    const { result } = renderHook(() => useUpdateProfile(), {
+      wrapper: createWrapper(queryClient),
+    });
+
+    act(() => result.current.mutate({ currency: "EUR" }));
+
+    await waitFor(() => expect(result.current.isError).toBe(true));
   });
 
   it("calls apiClient with PUT /profile/me and MemoryPack body", async () => {

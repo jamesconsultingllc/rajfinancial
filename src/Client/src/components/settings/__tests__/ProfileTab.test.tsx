@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { axe, toHaveNoViolations } from "jest-axe";
 import { ProfileTab } from "@/components/settings/ProfileTab";
-import { shouldThrowQueryError } from "@/lib/query-errors";
+import { shouldThrowApiError, shouldThrowQueryError } from "@/lib/query-errors";
 import { AUTH_PROFILE_QUERY_KEY } from "@/hooks/use-auth-profile";
 import { apiClient } from "@/services/api-client";
 import { useAuth } from "@/auth/useAuth";
@@ -27,9 +27,20 @@ interface SavedProfile {
   currency: string;
 }
 
-/** Stands in for the API: GET returns what the last PUT saved. */
+/** A request carries only the fields the user edited; the others are null. */
+type Sent = { [Field in keyof SavedProfile]: string | null };
+
+/** Stands in for the API: GET returns what the PUTs so far have saved. */
 let saved: SavedProfile;
-let puts: SavedProfile[];
+let puts: Sent[];
+
+const sent = (fields: Partial<Sent>): Sent => ({
+  displayName: null,
+  locale: null,
+  timezone: null,
+  currency: null,
+  ...fields,
+});
 
 function response() {
   return {
@@ -42,13 +53,14 @@ function response() {
 async function fakeApi(_endpoint: string, options?: { method?: string; body?: unknown }) {
   if (options?.method === "PUT") {
     const request = UpdateProfileRequest.deserialize((options.body as Uint8Array).slice().buffer)!;
+    const { displayName, locale, timezone, currency } = request;
     saved = {
-      displayName: request.displayName!,
-      locale: request.locale!,
-      timezone: request.timezone!,
-      currency: request.currency!,
+      displayName: displayName ?? saved.displayName,
+      locale: locale ?? saved.locale,
+      timezone: timezone ?? saved.timezone,
+      currency: currency ?? saved.currency,
     };
-    puts.push(saved);
+    puts.push({ displayName, locale, timezone, currency });
   }
   return response();
 }
@@ -69,10 +81,11 @@ function signedIn(overrides: Partial<ReturnType<typeof useAuth>> = {}) {
 
 /** Renders the tab with a fresh cache, as a page reload would. */
 function renderTab() {
-  // The app's own rule for which errors leave the screen for the global boundary.
+  // The app's own rules for which errors leave the screen for the global boundary.
   const queryClient = new QueryClient({
     defaultOptions: {
       queries: { retry: false, refetchOnMount: false, throwOnError: shouldThrowQueryError },
+      mutations: { throwOnError: shouldThrowApiError },
     },
   });
   const view = render(
@@ -245,12 +258,60 @@ describe("ProfileTab", () => {
       expect(await nameField()).toHaveValue("Sam Renamed");
       expect(picker("Currency")).toHaveTextContent("EUR");
       expect(picker("Timezone")).toHaveTextContent("Europe/Paris");
-      expect(puts[1]).toEqual({
-        displayName: "Sam Renamed",
-        locale: "en-US",
-        timezone: "Europe/Paris",
-        currency: "EUR",
-      });
+      expect(puts).toEqual([
+        sent({ timezone: "Europe/Paris", currency: "EUR" }),
+        sent({ displayName: "Sam Renamed" }),
+      ]);
+    });
+
+    it("leaves alone what changed elsewhere while the form was open", async () => {
+      const user = userEvent.setup();
+      renderTab();
+      await nameField();
+      saved = { ...saved, displayName: "Renamed Elsewhere", currency: "GBP" };
+
+      await choose(user, "Timezone", "Asia/Tokyo");
+      await user.click(saveButton());
+
+      await waitFor(async () => expect(await nameField()).toHaveValue("Renamed Elsewhere"));
+      expect(picker("Currency")).toHaveTextContent("GBP");
+      expect(puts).toEqual([sent({ timezone: "Asia/Tokyo" })]);
+    });
+
+    it("does not send a field that was typed back to its saved value", async () => {
+      const user = userEvent.setup();
+      renderTab();
+      await user.type(await nameField(), "x{Backspace}");
+      await choose(user, "Currency", "GBP");
+
+      await user.click(saveButton());
+
+      await waitFor(() => expect(puts).toEqual([sent({ currency: "GBP" })]));
+    });
+
+    it("keeps what is typed during a save and does not send the saved field again", async () => {
+      const user = userEvent.setup();
+      renderTab();
+      await nameField();
+      await choose(user, "Currency", "GBP");
+      let finish: () => void = () => {};
+      const held = new Promise<void>((resolve) => (finish = resolve));
+      mockApiClient.mockImplementationOnce((async (endpoint: string, options?: { method?: string; body?: unknown }) => {
+        await held;
+        return fakeApi(endpoint, options);
+      }) as typeof apiClient);
+
+      await user.click(saveButton());
+      await rename(user, "Typed Meanwhile");
+      finish();
+      await waitFor(() => expect(puts).toHaveLength(1));
+      await waitFor(() => expect(saveButton()).toHaveTextContent("Save Changes"));
+      expect(await nameField()).toHaveValue("Typed Meanwhile");
+      await user.click(saveButton());
+
+      await waitFor(() =>
+        expect(puts[1]).toEqual(sent({ displayName: "Typed Meanwhile" })),
+      );
     });
 
     it("announces progress, keeps focus and sends one request", async () => {
@@ -278,6 +339,35 @@ describe("ProfileTab", () => {
 
       await waitFor(() => expect(picker("Currency")).toHaveTextContent("GBP"));
       expect(await nameField()).toHaveValue("Half typed");
+    });
+
+    it.each([
+      ["there is no connection", offline(), "We couldn't save your changes"],
+      ["the server fails", new ApiError("SERVER_ERROR", "Request failed", 500), "We couldn't save your changes"],
+      ["the sign-in is not accepted", new ApiError("AUTH_REQUIRED", "Unauthorized", 401), "your sign-in was not accepted"],
+      ["permission is refused", new ApiError("FORBIDDEN", "Forbidden", 403), "don't have permission"],
+    ])("keeps the edits, says so and saves on a second try when %s", async (_case, error, message) => {
+      const user = userEvent.setup();
+      const { container } = renderTab();
+      await rename(user, "Unsaved Name");
+      await choose(user, "Currency", "GBP");
+      mockApiClient.mockRejectedValueOnce(error);
+
+      await user.click(saveButton());
+
+      expect(await screen.findByRole("alert")).toHaveTextContent(message);
+      expect(await nameField()).toHaveValue("Unsaved Name");
+      expect(picker("Currency")).toHaveTextContent("GBP");
+      expect(saveButton()).toHaveFocus();
+      expect(saveButton()).not.toHaveAttribute("aria-disabled", "true");
+      expect(await axe(container)).toHaveNoViolations();
+
+      await user.click(saveButton());
+
+      await waitFor(() =>
+        expect(puts).toEqual([sent({ displayName: "Unsaved Name", currency: "GBP" })]),
+      );
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     });
 
     it("keeps the loaded form when a later fetch fails", async () => {

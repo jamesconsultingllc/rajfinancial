@@ -14,6 +14,7 @@ import { toast } from "sonner";
 import { useAuth } from "@/auth/useAuth";
 import { useAuthProfile } from "@/hooks/use-auth-profile";
 import { useUpdateProfile, type UpdateProfileInput } from "@/hooks/use-update-profile";
+import { ApiError } from "@/types/api";
 
 const LOCALES = [
   { value: "en-US", label: "English (US)" },
@@ -37,7 +38,7 @@ function ProfileLoading() {
     <div className="space-y-6" aria-busy="true">
       <Card className="bg-card border-border/50">
         <CardContent className="p-6">
-          <div className="flex items-center gap-6">
+          <div className="flex flex-wrap items-center gap-6">
             <Skeleton className="w-20 h-20 rounded-full" />
             <div className="space-y-2">
               <Skeleton className="h-6 w-40" />
@@ -94,35 +95,57 @@ function ProfileLoadFailed({ isRetrying, onRetry }: Readonly<{ isRetrying: boole
   );
 }
 
+type Field = keyof UpdateProfileInput;
+
+/** Drops the edits a save has stored, keeping anything typed since it was sent. */
+function unsavedEdits(edits: UpdateProfileInput, stored: UpdateProfileInput): UpdateProfileInput {
+  return Object.fromEntries(
+    Object.entries(edits).filter(([field, value]) => stored[field as Field] !== value),
+  );
+}
+
+function saveErrorKey(error: Error) {
+  const status = error instanceof ApiError ? error.status : undefined;
+  if (status === 401) return "profile.saveUnauthorized";
+  if (status === 403) return "profile.saveForbidden";
+  return "profile.saveError";
+}
+
 interface ProfileFormProps {
   profile: NonNullable<ReturnType<typeof useAuthProfile>["profile"]>;
   nameInput: Ref<HTMLInputElement>;
   isSaving: boolean;
-  onSave: (values: UpdateProfileInput, onSaved: () => void) => void;
+  saveError: Error | null;
+  onSave: (changes: UpdateProfileInput, onSaved: () => void) => void;
 }
 
 /** Rendered only once the saved values have loaded, so there are no defaults to save. */
-function ProfileForm({ profile, nameInput, isSaving, onSave }: Readonly<ProfileFormProps>) {
+function ProfileForm({ profile, nameInput, isSaving, saveError, onSave }: Readonly<ProfileFormProps>) {
   const { t } = useTranslation("settings");
   const { user } = useAuth();
 
-  // Only the fields the user has changed; every other field shows the saved value.
-  const [edits, setEdits] = useState<Partial<UpdateProfileInput>>({});
-  const values: UpdateProfileInput = {
+  // Only the fields the user has changed: these are all that a save sends, so it cannot
+  // write back a value that has changed since the form loaded. Others show the saved value.
+  const [edits, setEdits] = useState<UpdateProfileInput>({});
+  const saved: Required<UpdateProfileInput> = {
     displayName: profile.displayName,
     locale: profile.locale,
     timezone: profile.timezone,
     currency: profile.currency,
-    ...edits,
   };
-  const edit = (field: keyof UpdateProfileInput) => (value: string) =>
-    setEdits((current) => ({ ...current, [field]: value }));
+  const values = { ...saved, ...edits };
+  const edit = (field: Field) => (value: string) =>
+    setEdits((current) => {
+      const next = { ...current, [field]: value };
+      // Put back to the saved value: nothing to send, unless a save is about to replace it.
+      if (!isSaving && value === saved[field]) delete next[field];
+      return next;
+    });
 
   const handleSave = () => {
     if (isSaving) return;
     const submitted = edits;
-    // Keep anything the user typed while the save was in flight.
-    onSave(values, () => setEdits((current) => (current === submitted ? {} : current)));
+    onSave(submitted, () => setEdits((current) => unsavedEdits(current, submitted)));
   };
 
   const displayName = profile.displayName || user?.name || "User";
@@ -141,7 +164,7 @@ function ProfileForm({ profile, nameInput, isSaving, onSave }: Readonly<ProfileF
     <div className="space-y-6">
       <Card className="bg-card border-border/50">
         <CardContent className="p-6">
-          <div className="flex items-center gap-6">
+          <div className="flex flex-wrap items-center gap-6">
             <div className="relative">
               <Avatar className="w-20 h-20">
                 <AvatarImage />
@@ -156,11 +179,11 @@ function ProfileForm({ profile, nameInput, isSaving, onSave }: Readonly<ProfileF
                 <Camera className="w-4 h-4" aria-hidden="true" />
               </button>
             </div>
-            <div>
+            <div className="min-w-0 [overflow-wrap:anywhere]">
               <h2 className="text-lg font-semibold text-foreground">{displayName}</h2>
               <div className="flex items-center gap-1.5 text-sm text-muted-foreground">
-                <Lock className="w-3.5 h-3.5" />
-                <span>{email}</span>
+                <Lock className="w-3.5 h-3.5 shrink-0" />
+                <span className="min-w-0">{email}</span>
               </div>
               {memberSince && (
                 <div className="flex items-center gap-1 mt-1 text-xs text-muted-foreground">
@@ -223,6 +246,13 @@ function ProfileForm({ profile, nameInput, isSaving, onSave }: Readonly<ProfileF
           </div>
 
           <Separator />
+          {/* Gone while saving, so that a second failure is announced again. */}
+          {saveError && (
+            <Alert className="border-destructive">
+              <CircleAlert className="h-4 w-4" aria-hidden="true" />
+              <AlertDescription>{t(saveErrorKey(saveError))}</AlertDescription>
+            </Alert>
+          )}
           <div className="flex justify-end">
             <Button variant="gold" onClick={handleSave} aria-disabled={isSaving} className="aria-disabled:cursor-progress">
               {isSaving ? t("profile.saving") : t("profile.saveChanges")}
@@ -237,7 +267,7 @@ function ProfileForm({ profile, nameInput, isSaving, onSave }: Readonly<ProfileF
 export function ProfileTab() {
   const { t } = useTranslation("settings");
   const { profile, loadFailed, isFetching, refetch } = useAuthProfile();
-  const { mutate: updateProfile, isPending } = useUpdateProfile();
+  const { mutate: updateProfile, isPending, error: saveError } = useUpdateProfile();
 
   // Update an existing live region rather than inserting one already populated.
   const [mounted, setMounted] = useState(false);
@@ -258,13 +288,12 @@ export function ProfileTab() {
     refetch();
   };
 
-  const save = (values: UpdateProfileInput, onSaved: () => void) =>
-    updateProfile(values, {
+  const save = (changes: UpdateProfileInput, onSaved: () => void) =>
+    updateProfile(changes, {
       onSuccess: () => {
         onSaved();
         toast.success(t("profile.saved"));
       },
-      onError: () => toast.error(t("profile.saveError")),
     });
 
   let status = "";
@@ -273,7 +302,15 @@ export function ProfileTab() {
 
   let content;
   if (profile) {
-    content = <ProfileForm profile={profile} nameInput={nameInput} isSaving={isPending} onSave={save} />;
+    content = (
+      <ProfileForm
+        profile={profile}
+        nameInput={nameInput}
+        isSaving={isPending}
+        saveError={saveError}
+        onSave={save}
+      />
+    );
   } else if (loadFailed) {
     content = <ProfileLoadFailed isRetrying={isFetching} onRetry={retry} />;
   } else {
