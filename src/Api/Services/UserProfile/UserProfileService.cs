@@ -207,7 +207,8 @@ public partial class UserProfileService(
                 || !string.Equals(profile.DisplayName, request.DisplayName, StringComparison.Ordinal);
 
             profile.DisplayName = request.DisplayName;
-            profile.PreferencesJson = UserPreferencesJson.Write(request, displayNameSetByUser);
+            profile.PreferencesJson = UserPreferencesJson.Merge(
+                profile.PreferencesJson, request, displayNameSetByUser);
             profile.UpdatedAt = DateTimeOffset.UtcNow;
 
             await dbContext.SaveChangesAsync(cancellationToken);

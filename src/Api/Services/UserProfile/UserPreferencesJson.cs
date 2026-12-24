@@ -13,6 +13,26 @@ public static class UserPreferencesJson
     private const string TIMEZONE_PROPERTY = "timezone";
     private const string CURRENCY_PROPERTY = "currency";
     private const string DISPLAY_NAME_SET_BY_USER_PROPERTY = "displayNameSetByUser";
+    private const string DEFAULT_LOCALE = "en-US";
+    private const string DEFAULT_TIMEZONE = "America/New_York";
+    private const string DEFAULT_CURRENCY = "USD";
+
+    // A repeated property would otherwise throw on first access rather than on parse.
+    private static readonly JsonDocumentOptions ParseOptions = new() { AllowDuplicateProperties = false };
+
+    /// <summary>
+    /// Returns the saved locale, time zone and currency, with the defaults
+    /// ("en-US", "America/New_York", "USD") for anything missing or unreadable.
+    /// </summary>
+    public static (string Locale, string Timezone, string Currency) Read(string? preferencesJson)
+    {
+        var preferences = ParseObject(preferencesJson);
+
+        return (
+            ReadString(preferences, LOCALE_PROPERTY, DEFAULT_LOCALE),
+            ReadString(preferences, TIMEZONE_PROPERTY, DEFAULT_TIMEZONE),
+            ReadString(preferences, CURRENCY_PROPERTY, DEFAULT_CURRENCY));
+    }
 
     /// <summary>
     /// Returns <c>true</c> once the user has changed their display name, after which
@@ -24,20 +44,23 @@ public static class UserPreferencesJson
         && setByUser;
 
     /// <summary>
-    /// Builds the JSON to store after the user saves their profile.
+    /// Applies the user's saved profile to the stored JSON, keeping every
+    /// preference the request does not carry.
     /// </summary>
-    public static string Write(UpdateProfileRequest request, bool displayNameSetByUser)
+    public static string Merge(
+        string? preferencesJson, UpdateProfileRequest request, bool displayNameSetByUser)
     {
-        var preferences = new JsonObject
-        {
-            [LOCALE_PROPERTY] = request.Locale,
-            [TIMEZONE_PROPERTY] = request.Timezone,
-            [CURRENCY_PROPERTY] = request.Currency,
-            [DISPLAY_NAME_SET_BY_USER_PROPERTY] = displayNameSetByUser
-        };
+        var preferences = ParseObject(preferencesJson);
+        preferences[LOCALE_PROPERTY] = request.Locale;
+        preferences[TIMEZONE_PROPERTY] = request.Timezone;
+        preferences[CURRENCY_PROPERTY] = request.Currency;
+        preferences[DISPLAY_NAME_SET_BY_USER_PROPERTY] = displayNameSetByUser;
 
         return preferences.ToJsonString();
     }
+
+    private static string ReadString(JsonObject preferences, string property, string fallback) =>
+        preferences[property] is JsonValue value && value.TryGetValue(out string? text) ? text : fallback;
 
     private static JsonObject ParseObject(string? preferencesJson)
     {
@@ -48,7 +71,7 @@ public static class UserPreferencesJson
 
         try
         {
-            return JsonNode.Parse(preferencesJson) as JsonObject ?? [];
+            return JsonNode.Parse(preferencesJson, documentOptions: ParseOptions) as JsonObject ?? [];
         }
         catch (JsonException)
         {

@@ -75,6 +75,18 @@ describe("useUpdateProfile", () => {
     queryClient.clear();
   });
 
+  it("caches the saved profile, so the form never falls back to older values", async () => {
+    mockApiClient.mockResolvedValueOnce(mockResponse);
+    const setQueryData = vi.spyOn(queryClient, "setQueryData");
+    const { result } = renderHook(() => useUpdateProfile(), {
+      wrapper: createWrapper(queryClient),
+    });
+
+    await act(() => result.current.mutateAsync(mockInput));
+
+    expect(setQueryData).toHaveBeenCalledWith(AUTH_PROFILE_QUERY_KEY, mockResponse);
+  });
+
   it("calls apiClient with PUT /profile/me and MemoryPack body", async () => {
     mockApiClient.mockResolvedValueOnce(mockResponse);
 

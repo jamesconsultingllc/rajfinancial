@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef, type Ref } from "react";
 import { useTranslation } from "react-i18next";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -8,11 +8,12 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Camera, Lock, Calendar } from "lucide-react";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Camera, Lock, Calendar, CircleAlert } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/auth/useAuth";
 import { useAuthProfile } from "@/hooks/use-auth-profile";
-import { useUpdateProfile } from "@/hooks/use-update-profile";
+import { useUpdateProfile, type UpdateProfileInput } from "@/hooks/use-update-profile";
 
 const LOCALES = [
   { value: "en-US", label: "English (US)" },
@@ -29,75 +30,112 @@ const TIMEZONES = [
 
 const CURRENCIES = ["USD", "EUR", "GBP", "MXN", "BRL", "CAD"];
 
-export function ProfileTab() {
+function ProfileLoading() {
+  const { t } = useTranslation("settings");
+
+  return (
+    <div className="space-y-6" aria-busy="true">
+      <Card className="bg-card border-border/50">
+        <CardContent className="p-6">
+          <div className="flex items-center gap-6">
+            <Skeleton className="w-20 h-20 rounded-full" />
+            <div className="space-y-2">
+              <Skeleton className="h-6 w-40" />
+              <Skeleton className="h-4 w-48" />
+            </div>
+          </div>
+        </CardContent>
+      </Card>
+      <Card className="bg-card border-border/50">
+        <CardHeader>
+          <Skeleton className="h-6 w-32" />
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <Skeleton className="h-10 w-full" />
+          <Skeleton className="h-10 w-full" />
+          <div className="flex justify-end">
+            <Button variant="gold" disabled>
+              {t("profile.saveChanges")}
+            </Button>
+          </div>
+        </CardContent>
+      </Card>
+    </div>
+  );
+}
+
+function ProfileLoadFailed({ isRetrying, onRetry }: Readonly<{ isRetrying: boolean; onRetry: () => void }>) {
+  const { t } = useTranslation("settings");
+
+  return (
+    <Card className="bg-card border-border/50">
+      <CardContent className="p-6 space-y-4">
+        {/* Removed while retrying, so that a second failure is announced again.
+            Not the destructive variant: its red text is below 4.5:1 on the dark card. */}
+        {!isRetrying && (
+          <Alert className="border-destructive">
+            <CircleAlert className="h-4 w-4" aria-hidden="true" />
+            <AlertDescription>{t("profile.loadError")}</AlertDescription>
+          </Alert>
+        )}
+        {/* aria-disabled, not disabled: the button keeps keyboard focus while retrying. */}
+        <Button
+          variant="outline"
+          aria-disabled={isRetrying}
+          className="aria-disabled:cursor-progress"
+          onClick={() => {
+            if (!isRetrying) onRetry();
+          }}
+        >
+          {isRetrying ? t("profile.retrying") : t("profile.retry")}
+        </Button>
+      </CardContent>
+    </Card>
+  );
+}
+
+interface ProfileFormProps {
+  profile: NonNullable<ReturnType<typeof useAuthProfile>["profile"]>;
+  nameInput: Ref<HTMLInputElement>;
+  isSaving: boolean;
+  onSave: (values: UpdateProfileInput, onSaved: () => void) => void;
+}
+
+/** Rendered only once the saved values have loaded, so there are no defaults to save. */
+function ProfileForm({ profile, nameInput, isSaving, onSave }: Readonly<ProfileFormProps>) {
   const { t } = useTranslation("settings");
   const { user } = useAuth();
-  const { profile: apiProfile, isLoading } = useAuthProfile();
-  const { mutate: updateProfile, isPending } = useUpdateProfile();
 
-  // Controlled form state
-  const [editDisplayName, setEditDisplayName] = useState("");
-  const [locale, setLocale] = useState("en-US");
-  const [timezone, setTimezone] = useState("America/New_York");
-  const [currency, setCurrency] = useState("USD");
-
-  // Sync form state when API profile loads
-  useEffect(() => {
-    if (apiProfile) {
-      setEditDisplayName(apiProfile.displayName ?? "");
-      // TODO: Read preferences from API when PreferencesJson is exposed in the response
-    }
-  }, [apiProfile]);
+  // Only the fields the user has changed; every other field shows the saved value.
+  const [edits, setEdits] = useState<Partial<UpdateProfileInput>>({});
+  const values: UpdateProfileInput = {
+    displayName: profile.displayName,
+    locale: profile.locale,
+    timezone: profile.timezone,
+    currency: profile.currency,
+    ...edits,
+  };
+  const edit = (field: keyof UpdateProfileInput) => (value: string) =>
+    setEdits((current) => ({ ...current, [field]: value }));
 
   const handleSave = () => {
-    updateProfile(
-      { displayName: editDisplayName, locale, timezone, currency },
-      {
-        onSuccess: () => toast.success(t("profile.saved")),
-        onError: () => toast.error(t("profile.saveError", { defaultValue: "Failed to save profile" })),
-      },
-    );
+    if (isSaving) return;
+    const submitted = edits;
+    // Keep anything the user typed while the save was in flight.
+    onSave(values, () => setEdits((current) => (current === submitted ? {} : current)));
   };
 
-  // Use API profile data when available, fall back to useAuth
-  const displayName = apiProfile?.displayName ?? user?.name ?? "User";
+  const displayName = profile.displayName || user?.name || "User";
   const email = user?.email ?? "";
   const initials = user?.initials ?? displayName.split(" ").map(n => n[0]).join("").slice(0, 2);
 
   // Format member since date from profile createdAt
-  const memberSince = apiProfile?.createdAt
-    ? new Date(apiProfile.createdAt.value).toLocaleDateString("en-US", {
+  const memberSince = profile.createdAt
+    ? new Date(profile.createdAt.value).toLocaleDateString("en-US", {
         month: "long",
         year: "numeric",
       })
     : null;
-
-  if (isLoading) {
-    return (
-      <div className="space-y-6">
-        <Card className="bg-card border-border/50">
-          <CardContent className="p-6">
-            <div className="flex items-center gap-6">
-              <Skeleton className="w-20 h-20 rounded-full" />
-              <div className="space-y-2">
-                <Skeleton className="h-6 w-40" />
-                <Skeleton className="h-4 w-48" />
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-        <Card className="bg-card border-border/50">
-          <CardHeader>
-            <Skeleton className="h-6 w-32" />
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <Skeleton className="h-10 w-full" />
-            <Skeleton className="h-10 w-full" />
-          </CardContent>
-        </Card>
-      </div>
-    );
-  }
 
   return (
     <div className="space-y-6">
@@ -142,7 +180,7 @@ export function ProfileTab() {
         <CardContent className="space-y-4">
           <div className="space-y-2">
             <Label htmlFor="displayName">{t("profile.displayName")}</Label>
-            <Input id="displayName" value={editDisplayName} onChange={e => setEditDisplayName(e.target.value)} maxLength={200} />
+            <Input ref={nameInput} id="displayName" value={values.displayName} onChange={e => edit("displayName")(e.target.value)} maxLength={200} />
           </div>
 
           <Separator />
@@ -150,9 +188,9 @@ export function ProfileTab() {
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div className="space-y-2">
-              <Label>{t("profile.locale")}</Label>
-              <Select value={locale} onValueChange={setLocale}>
-                <SelectTrigger><SelectValue /></SelectTrigger>
+              <Label htmlFor="profile-locale">{t("profile.locale")}</Label>
+              <Select value={values.locale} onValueChange={edit("locale")}>
+                <SelectTrigger id="profile-locale"><SelectValue /></SelectTrigger>
                 <SelectContent>
                   {LOCALES.map(l => (
                     <SelectItem key={l.value} value={l.value}>{l.label}</SelectItem>
@@ -161,9 +199,9 @@ export function ProfileTab() {
               </Select>
             </div>
             <div className="space-y-2">
-              <Label>{t("profile.timezone")}</Label>
-              <Select value={timezone} onValueChange={setTimezone}>
-                <SelectTrigger><SelectValue /></SelectTrigger>
+              <Label htmlFor="profile-timezone">{t("profile.timezone")}</Label>
+              <Select value={values.timezone} onValueChange={edit("timezone")}>
+                <SelectTrigger id="profile-timezone"><SelectValue /></SelectTrigger>
                 <SelectContent>
                   {TIMEZONES.map(tz => (
                     <SelectItem key={tz} value={tz}>{tz.replace(/_/g, " ")}</SelectItem>
@@ -172,9 +210,9 @@ export function ProfileTab() {
               </Select>
             </div>
             <div className="space-y-2">
-              <Label>{t("profile.currency")}</Label>
-              <Select value={currency} onValueChange={setCurrency}>
-                <SelectTrigger><SelectValue /></SelectTrigger>
+              <Label htmlFor="profile-currency">{t("profile.currency")}</Label>
+              <Select value={values.currency} onValueChange={edit("currency")}>
+                <SelectTrigger id="profile-currency"><SelectValue /></SelectTrigger>
                 <SelectContent>
                   {CURRENCIES.map(c => (
                     <SelectItem key={c} value={c}>{c}</SelectItem>
@@ -186,12 +224,66 @@ export function ProfileTab() {
 
           <Separator />
           <div className="flex justify-end">
-            <Button variant="gold" onClick={handleSave} disabled={isPending}>
-              {isPending ? t("profile.saving", { defaultValue: "Saving..." }) : t("profile.saveChanges")}
+            <Button variant="gold" onClick={handleSave} aria-disabled={isSaving} className="aria-disabled:cursor-progress">
+              {isSaving ? t("profile.saving") : t("profile.saveChanges")}
             </Button>
           </div>
         </CardContent>
       </Card>
+    </div>
+  );
+}
+
+export function ProfileTab() {
+  const { t } = useTranslation("settings");
+  const { profile, loadFailed, isFetching, refetch } = useAuthProfile();
+  const { mutate: updateProfile, isPending } = useUpdateProfile();
+
+  // Update an existing live region rather than inserting one already populated.
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => setMounted(true), []);
+
+  // The retry button goes away once the profile arrives, so hand its focus to the form.
+  const nameInput = useRef<HTMLInputElement>(null);
+  const retried = useRef(false);
+  useEffect(() => {
+    if (profile && retried.current) {
+      retried.current = false;
+      if (document.activeElement === document.body) nameInput.current?.focus();
+    }
+  }, [profile]);
+
+  const retry = () => {
+    retried.current = true;
+    refetch();
+  };
+
+  const save = (values: UpdateProfileInput, onSaved: () => void) =>
+    updateProfile(values, {
+      onSuccess: () => {
+        onSaved();
+        toast.success(t("profile.saved"));
+      },
+      onError: () => toast.error(t("profile.saveError")),
+    });
+
+  let status = "";
+  if (!profile && (!loadFailed || isFetching)) status = t("profile.loading");
+  else if (isPending) status = t("profile.saving");
+
+  let content;
+  if (profile) {
+    content = <ProfileForm profile={profile} nameInput={nameInput} isSaving={isPending} onSave={save} />;
+  } else if (loadFailed) {
+    content = <ProfileLoadFailed isRetrying={isFetching} onRetry={retry} />;
+  } else {
+    content = <ProfileLoading />;
+  }
+
+  return (
+    <div>
+      <p role="status" aria-live="polite" className="sr-only">{mounted ? status : ""}</p>
+      {content}
     </div>
   );
 }

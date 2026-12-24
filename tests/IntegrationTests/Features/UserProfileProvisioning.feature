@@ -100,6 +100,14 @@ Feature: UserProfile JIT Provisioning
         And the UserProfile display name should be "My Own Name"
 
     @devOnly
+    Scenario: Saved preferences are returned by the next authenticated request
+        Given a UserProfile exists for a user with display name "Preference Name"
+        When the user saves the currency "EUR" and time zone "Europe/Paris"
+        And I send an authenticated request to "/api/auth/me" with updated name "Preference Name"
+        Then the HTTP response status should be 200
+        And the response should have currency "EUR" and time zone "Europe/Paris"
+
+    @devOnly
     Scenario: A token without a name keeps the stored display name
         Given a UserProfile exists for a user with display name "Kept Name"
         When I send an authenticated request to "/api/profile/me" with updated name ""

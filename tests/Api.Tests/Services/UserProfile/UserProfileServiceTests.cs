@@ -1,3 +1,4 @@
+using System.Text.Json;
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -537,6 +538,47 @@ public sealed class UserProfileServiceTests : IDisposable
         profile.Email.Should().Be("new@rajfinancial.com");
         profile.Role.Should().Be(UserRole.Administrator);
         profile.DisplayName.Should().Be("My Own Name");
+    }
+
+    // =========================================================================
+    // Preferences the settings form does not send
+    // =========================================================================
+
+    [Fact]
+    public async Task UpdateProfile_KeepsPreferencesItDoesNotEdit()
+    {
+        // Arrange
+        var stored = await SignInAsync("Token Name");
+        stored.PreferencesJson =
+            """{"theme":"dark","notifications":{"digest":false},"currency":"GBP"}""";
+        await dbContext.SaveChangesAsync();
+
+        // Act
+        var result = await CreateService().UpdateProfileAsync(UserId, SaveRequest("Token Name"));
+
+        // Assert
+        var preferences = JsonDocument.Parse(result!.PreferencesJson!).RootElement;
+        preferences.GetProperty("theme").GetString().Should().Be("dark");
+        preferences.GetProperty("notifications").GetProperty("digest").GetBoolean().Should().BeFalse();
+        preferences.GetProperty("currency").GetString().Should().Be("USD");
+    }
+
+    [Theory]
+    [InlineData("not json")]
+    [InlineData("[1]")]
+    public async Task UpdateProfile_WithUnreadablePreferences_ReplacesThem(string preferencesJson)
+    {
+        // Arrange
+        var stored = await SignInAsync("Token Name");
+        stored.PreferencesJson = preferencesJson;
+        await dbContext.SaveChangesAsync();
+
+        // Act
+        var result = await CreateService().UpdateProfileAsync(UserId, SaveRequest("Token Name"));
+
+        // Assert
+        var preferences = JsonDocument.Parse(result!.PreferencesJson!).RootElement;
+        preferences.GetProperty("currency").GetString().Should().Be("USD");
     }
 
     // =========================================================================

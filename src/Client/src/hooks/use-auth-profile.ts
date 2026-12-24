@@ -28,6 +28,10 @@ export interface UseAuthProfileResult {
   isLoading: boolean;
   /** Whether the fetch failed */
   isError: boolean;
+  /** Whether a fetch has failed and no profile has arrived yet, including while retrying */
+  loadFailed: boolean;
+  /** Whether a request is in flight, the first load or a later one */
+  isFetching: boolean;
   /** The error if the fetch failed */
   error: Error | null;
   /** Function to manually refetch the profile */
@@ -60,19 +64,25 @@ export function useAuthProfile(): UseAuthProfileResult {
     data: profile,
     isLoading,
     isError,
+    isFetching,
     error,
+    errorUpdatedAt,
     refetch,
   } = useQuery({
     queryKey: AUTH_PROFILE_QUERY_KEY,
     queryFn: fetchAuthProfile,
     // Only enable when auth is fully settled
     enabled: isAuthenticated && !isAuthLoading,
+    // Callers show their own error and retry when the API is unreachable.
+    meta: { keepsNetworkErrors: true },
   });
 
   return {
     profile,
     isLoading: isLoading && isAuthenticated,
     isError,
+    loadFailed: !profile && (isError || errorUpdatedAt > 0),
+    isFetching,
     error: error as Error | null,
     refetch,
   };

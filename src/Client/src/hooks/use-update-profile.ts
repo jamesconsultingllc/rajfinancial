@@ -35,7 +35,7 @@ async function updateProfile(input: UpdateProfileInput): Promise<UserProfileResp
  * Custom hook to update the authenticated user's profile via PUT /api/profile/me.
  *
  * @description Uses TanStack Query mutation with MemoryPack binary serialization.
- * On success, invalidates the auth profile cache so the UI reflects the update.
+ * On success, caches the saved profile and refetches it so the UI reflects the update.
  *
  * @returns Mutation trigger, loading/error/success states
  *
@@ -53,7 +53,9 @@ export function useUpdateProfile() {
 
   return useMutation({
     mutationFn: updateProfile,
-    onSuccess: () => {
+    onSuccess: (profile) => {
+      // Cache what was saved first, so a failed refetch cannot bring back older values.
+      queryClient.setQueryData(AUTH_PROFILE_QUERY_KEY, profile);
       queryClient.invalidateQueries({ queryKey: AUTH_PROFILE_QUERY_KEY });
     },
   });

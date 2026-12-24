@@ -1,0 +1,295 @@
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent, { type UserEvent } from "@testing-library/user-event";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { axe, toHaveNoViolations } from "jest-axe";
+import { ProfileTab } from "@/components/settings/ProfileTab";
+import { shouldThrowQueryError } from "@/lib/query-errors";
+import { AUTH_PROFILE_QUERY_KEY } from "@/hooks/use-auth-profile";
+import { apiClient } from "@/services/api-client";
+import { useAuth } from "@/auth/useAuth";
+import { UpdateProfileRequest } from "@/generated/memorypack/UpdateProfileRequest";
+import { ApiError } from "@/types/api";
+
+expect.extend(toHaveNoViolations);
+
+vi.mock("@/services/api-client", () => ({ apiClient: vi.fn() }));
+vi.mock("@/auth/useAuth", () => ({ useAuth: vi.fn() }));
+vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+
+const mockApiClient = vi.mocked(apiClient);
+const mockUseAuth = vi.mocked(useAuth);
+
+interface SavedProfile {
+  displayName: string;
+  locale: string;
+  timezone: string;
+  currency: string;
+}
+
+/** Stands in for the API: GET returns what the last PUT saved. */
+let saved: SavedProfile;
+let puts: SavedProfile[];
+
+function response() {
+  return {
+    userId: "550e8400-e29b-41d4-a716-446655440000",
+    ...saved,
+    createdAt: { value: "2026-01-15T12:00:00Z" },
+  };
+}
+
+async function fakeApi(_endpoint: string, options?: { method?: string; body?: unknown }) {
+  if (options?.method === "PUT") {
+    const request = UpdateProfileRequest.deserialize((options.body as Uint8Array).slice().buffer)!;
+    saved = {
+      displayName: request.displayName!,
+      locale: request.locale!,
+      timezone: request.timezone!,
+      currency: request.currency!,
+    };
+    puts.push(saved);
+  }
+  return response();
+}
+
+function signedIn(overrides: Partial<ReturnType<typeof useAuth>> = {}) {
+  mockUseAuth.mockReturnValue({
+    isAuthenticated: true,
+    isLoading: false,
+    user: { name: "Token Name", email: "sam@example.com", initials: "SE", roles: ["Client"] },
+    login: vi.fn(),
+    logout: vi.fn(),
+    hasRole: vi.fn(),
+    isAdmin: false,
+    isClient: true,
+    ...overrides,
+  });
+}
+
+/** Renders the tab with a fresh cache, as a page reload would. */
+function renderTab() {
+  // The app's own rule for which errors leave the screen for the global boundary.
+  const queryClient = new QueryClient({
+    defaultOptions: {
+      queries: { retry: false, refetchOnMount: false, throwOnError: shouldThrowQueryError },
+    },
+  });
+  const view = render(
+    <QueryClientProvider client={queryClient}>
+      <ProfileTab />
+    </QueryClientProvider>,
+  );
+  return { ...view, queryClient };
+}
+
+const nameField = () => screen.findByRole("textbox", { name: "Display Name" });
+const picker = (name: string) => screen.getByRole("combobox", { name });
+const saveButton = () => screen.getByRole("button", { name: /^(Save Changes|Saving)/ });
+const offline = () => new ApiError("NETWORK_ERROR", "Unable to reach the server.", 0);
+
+async function choose(user: UserEvent, field: string, option: string) {
+  await user.click(picker(field));
+  await user.click(await screen.findByRole("option", { name: option }));
+}
+
+async function rename(user: UserEvent, name: string) {
+  await user.clear(await nameField());
+  await user.type(await nameField(), name);
+}
+
+describe("ProfileTab", () => {
+  beforeAll(() => {
+    // jsdom lacks what the Radix select needs to open.
+    Element.prototype.hasPointerCapture = () => false;
+    Element.prototype.releasePointerCapture = () => {};
+    Element.prototype.scrollIntoView = () => {};
+  });
+
+  beforeEach(() => {
+    vi.stubGlobal("ResizeObserver", class {
+      observe = vi.fn();
+      unobserve = vi.fn();
+      disconnect = vi.fn();
+    });
+    saved = {
+      displayName: "Sam Example",
+      locale: "es-MX",
+      timezone: "Europe/Paris",
+      currency: "EUR",
+    };
+    puts = [];
+    mockApiClient.mockReset();
+    mockApiClient.mockImplementation(fakeApi as typeof apiClient);
+    signedIn();
+  });
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  describe("loading", () => {
+    it("announces that it is busy, keeps Save disabled and shows no default values", async () => {
+      mockApiClient.mockImplementation(() => new Promise(() => {}));
+
+      const { container } = renderTab();
+
+      await waitFor(() =>
+        expect(screen.getByRole("status")).toHaveTextContent("Loading your profile"),
+      );
+      expect(container.querySelector("[aria-busy='true']")).not.toBeNull();
+      expect(saveButton()).toBeDisabled();
+      expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+      expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
+      expect(await axe(container)).toHaveNoViolations();
+    });
+
+    it("keeps Save disabled while sign-in is still settling", () => {
+      signedIn({ isLoading: true });
+
+      renderTab();
+
+      expect(saveButton()).toBeDisabled();
+      expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
+      expect(mockApiClient).not.toHaveBeenCalled();
+    });
+
+    it("fills every field from the saved values", async () => {
+      const { container } = renderTab();
+
+      expect(await nameField()).toHaveValue("Sam Example");
+      expect(picker("Locale")).toHaveTextContent("Español (MX)");
+      expect(picker("Timezone")).toHaveTextContent("Europe/Paris");
+      expect(picker("Currency")).toHaveTextContent("EUR");
+      expect(saveButton()).toBeEnabled();
+      expect(screen.getByRole("status")).toBeEmptyDOMElement();
+      expect(await axe(container)).toHaveNoViolations();
+    });
+  });
+
+  describe("when loading fails", () => {
+    it.each([
+      ["the server cannot be reached", offline()],
+      ["the server fails", new ApiError("SERVER_ERROR", "Request failed", 500)],
+    ])("shows an error with a retry and saves nothing when %s", async (_case, error) => {
+      mockApiClient.mockRejectedValue(error);
+
+      const { container } = renderTab();
+
+      expect(await screen.findByRole("alert")).toHaveTextContent("We couldn't load your profile");
+      expect(screen.getByRole("button", { name: "Try again" })).toBeEnabled();
+      expect(screen.queryByRole("button", { name: /Save/ })).not.toBeInTheDocument();
+      expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
+      expect(puts).toHaveLength(0);
+      expect(await axe(container)).toHaveNoViolations();
+    });
+
+    it("loads the saved values on retry and moves focus to the first field", async () => {
+      const user = userEvent.setup();
+      mockApiClient.mockRejectedValueOnce(offline());
+      renderTab();
+
+      await user.click(await screen.findByRole("button", { name: "Try again" }));
+
+      expect(await nameField()).toHaveValue("Sam Example");
+      await waitFor(async () => expect(await nameField()).toHaveFocus());
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    });
+
+    it("keeps focus on the retry button and announces progress and a second failure", async () => {
+      const user = userEvent.setup();
+      let failAgain: () => void = () => {};
+      mockApiClient.mockRejectedValueOnce(offline()).mockImplementationOnce(
+        () => new Promise((_resolve, reject) => (failAgain = () => reject(offline()))),
+      );
+      renderTab();
+      const retry = await screen.findByRole("button", { name: "Try again" });
+
+      await user.click(retry);
+
+      await waitFor(() =>
+        expect(screen.getByRole("status")).toHaveTextContent("Loading your profile"),
+      );
+      expect(retry).toHaveFocus();
+      expect(retry).toHaveAttribute("aria-disabled", "true");
+      await user.click(retry);
+      expect(mockApiClient).toHaveBeenCalledTimes(2);
+
+      failAgain();
+
+      expect(await screen.findByRole("alert")).toHaveTextContent("We couldn't load your profile");
+      expect(retry).toHaveFocus();
+      expect(retry).not.toHaveAttribute("aria-disabled", "true");
+    });
+  });
+
+  describe("saving", () => {
+    it("keeps EUR and Europe/Paris through reloads when only the name changes", async () => {
+      const user = userEvent.setup();
+      saved = { displayName: "Sam Example", locale: "en-US", timezone: "America/New_York", currency: "USD" };
+
+      const first = renderTab();
+      await nameField();
+      await choose(user, "Currency", "EUR");
+      await choose(user, "Timezone", "Europe/Paris");
+      await user.click(saveButton());
+      await waitFor(() => expect(puts).toHaveLength(1));
+      first.unmount();
+
+      const second = renderTab();
+      await rename(user, "Sam Renamed");
+      expect(picker("Currency")).toHaveTextContent("EUR");
+      await user.click(saveButton());
+      await waitFor(() => expect(puts).toHaveLength(2));
+      second.unmount();
+
+      renderTab();
+      expect(await nameField()).toHaveValue("Sam Renamed");
+      expect(picker("Currency")).toHaveTextContent("EUR");
+      expect(picker("Timezone")).toHaveTextContent("Europe/Paris");
+      expect(puts[1]).toEqual({
+        displayName: "Sam Renamed",
+        locale: "en-US",
+        timezone: "Europe/Paris",
+        currency: "EUR",
+      });
+    });
+
+    it("announces progress, keeps focus and sends one request", async () => {
+      const user = userEvent.setup();
+      renderTab();
+      await nameField();
+      mockApiClient.mockImplementation(() => new Promise(() => {}));
+
+      await user.click(saveButton());
+
+      await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Saving"));
+      expect(saveButton()).toHaveFocus();
+      expect(saveButton()).toHaveAttribute("aria-disabled", "true");
+      await user.click(saveButton());
+      expect(mockApiClient).toHaveBeenCalledTimes(2); // one load, one save
+    });
+
+    it("keeps unsaved edits when the profile is fetched again", async () => {
+      const user = userEvent.setup();
+      const { queryClient } = renderTab();
+      await rename(user, "Half typed");
+
+      saved = { ...saved, currency: "GBP" };
+      await queryClient.refetchQueries({ queryKey: AUTH_PROFILE_QUERY_KEY });
+
+      await waitFor(() => expect(picker("Currency")).toHaveTextContent("GBP"));
+      expect(await nameField()).toHaveValue("Half typed");
+    });
+
+    it("keeps the loaded form when a later fetch fails", async () => {
+      const { queryClient } = renderTab();
+      await nameField();
+      mockApiClient.mockRejectedValue(offline());
+
+      await queryClient.refetchQueries({ queryKey: AUTH_PROFILE_QUERY_KEY });
+
+      expect(await nameField()).toHaveValue("Sam Example");
+      expect(picker("Currency")).toHaveTextContent("EUR");
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    });
+  });
+});

@@ -381,7 +381,14 @@ public class UserProfileProvisioningSteps
     }
 
     [When("the user saves the display name {string}")]
-    public async Task WhenTheUserSavesTheDisplayName(string displayName)
+    public Task WhenTheUserSavesTheDisplayName(string displayName) =>
+        SaveProfileAsync(displayName, "America/New_York", "USD");
+
+    [When("the user saves the currency {string} and time zone {string}")]
+    public Task WhenTheUserSavesTheCurrencyAndTimeZone(string currency, string timezone) =>
+        SaveProfileAsync(testUserName, timezone, currency);
+
+    private async Task SaveProfileAsync(string displayName, string timezone, string currency)
     {
         var token = new TestClaimsBuilder()
             .WithUserId(testUserId)
@@ -396,8 +403,8 @@ public class UserProfileProvisioningSteps
         {
             displayName,
             locale = "en-US",
-            timezone = "America/New_York",
-            currency = "USD"
+            timezone,
+            currency
         });
 
         var saveResponse = await client.SendAsync(request);
@@ -506,6 +513,13 @@ public class UserProfileProvisioningSteps
         var profile = await GetProfileFromDatabaseAsync(Guid.Parse(testUserId));
         profile.Should().NotBeNull("UserProfile should exist in the database");
         profile.Value.Email.Should().Be(expectedEmail, "the email should be synced from updated JWT claims");
+    }
+
+    [Then("the response should have currency {string} and time zone {string}")]
+    public void ThenTheResponseShouldHaveCurrencyAndTimeZone(string currency, string timezone)
+    {
+        responseJson.GetProperty("currency").GetString().Should().Be(currency);
+        responseJson.GetProperty("timezone").GetString().Should().Be(timezone);
     }
 
     [Then("the UserProfile display name should be {string}")]

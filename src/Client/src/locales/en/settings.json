@@ -30,6 +30,12 @@
     "memberSince": "Member since {{date}}",
     "saveChanges": "Save Changes",
     "saved": "Profile updated successfully",
+    "saving": "Saving...",
+    "saveError": "Failed to save profile",
+    "loading": "Loading your profile...",
+    "loadError": "We couldn't load your profile. Your saved settings have not been changed.",
+    "retry": "Try again",
+    "retrying": "Retrying...",
     "uploadAvatar": "Upload avatar"
   },
 
