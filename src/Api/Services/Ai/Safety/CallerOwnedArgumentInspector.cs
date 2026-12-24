@@ -1,5 +1,4 @@
 using System.Collections;
-using System.Collections.Frozen;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -8,17 +7,22 @@ namespace RajFinancial.Api.Services.Ai.Safety;
 
 /// <summary>
 /// Pure inspector backing <see cref="EntityScopeRequirement.CallerOwned"/>:
-/// does a tool call (or a tool's input schema) carry an argument that names a
-/// target other than the signed-in caller?
+/// does a tool call carry an argument whose name suggests a target other than the
+/// signed-in caller?
 /// </summary>
 /// <remarks>
 /// <para>
-/// A caller-owned tool derives its target from the authenticated caller only,
-/// so any argument named like an entity id, household id, owner or user is
-/// rejected. Names are compared after Unicode compatibility normalization
-/// (NFKC), case folding and removal of every non-letter, non-digit character, so
-/// <c>entity_id</c>, <c>EntityId</c>, <c>ENTITY-ID</c> and <c>entity.id</c> all
-/// match. The check applies at every nesting level of the argument values.
+/// Defense in depth. The boundary is that a caller-owned tool takes its owner
+/// from <see cref="VerifiedCaller"/> only; a name list can never be complete.
+/// The list is deliberately broad: it also refuses harmless names such as
+/// <c>username_hint</c> or <c>owners_count</c>. Rename such a parameter.
+/// </para>
+/// <para>
+/// A name is split into words after Unicode compatibility normalization (NFKC),
+/// at case changes, separators and digits. It is refused when a word contains
+/// owner, user, entity or household, or when the name holds an identity term
+/// such as object id, client id or subject. The check applies at every nesting
+/// level of the argument values.
 /// </para>
 /// <para>
 /// Fail closed: a value shape the inspector does not recognise, a name it cannot
@@ -35,22 +39,18 @@ internal static class CallerOwnedArgumentInspector
     /// <summary>Most values or schema nodes visited before the call is rejected.</summary>
     internal const int MaxNodes = 4096;
 
-    private const string SchemaPropertiesKeyword = "properties";
+    // Matched inside a word, which also covers plurals and joined lower-case
+    // forms such as "owneruserid". Not matched across words, so "status_error" passes.
+    private static readonly string[] OwnerStems = ["owner", "user", "entity", "entities", "household"];
 
-    private static readonly FrozenSet<string> ForbiddenNormalizedNames = new[]
-    {
-        "entityid",
-        "householdid",
-        "owner",
-        "ownerid",
-        "user",
-        "userid",
-    }.ToFrozenSet(StringComparer.Ordinal);
+    // Matched anywhere in the joined name, so "objectId" and "object_id" both match.
+    private static readonly string[] IdentityTerms = ["objectid", "clientid", "subject"];
+
+    private static readonly string[] ObjectIdAbbreviations = ["oid", "oids"];
 
     /// <summary>
-    /// Returns <c>true</c> when <paramref name="name"/> names an entity id,
-    /// household id, owner or user under any casing or separator, or cannot be
-    /// normalized (fail closed).
+    /// Returns <c>true</c> when <paramref name="name"/> suggests an owner, user,
+    /// entity, household or caller identity, or cannot be normalized (fail closed).
     /// </summary>
     internal static bool IsForbiddenName(string? name)
     {
@@ -69,13 +69,58 @@ internal static class CallerOwnedArgumentInspector
             return true;
         }
 
-        var sb = new StringBuilder(normalized.Length);
-        foreach (var c in normalized.Where(char.IsLetterOrDigit))
+        var words = SplitWords(normalized);
+        var joined = string.Concat(normalized.Where(char.IsLetterOrDigit)).ToLowerInvariant();
+
+        // The start and end of the joined name catch unusual casing such as "OwNeR".
+        return words.Exists(w => ObjectIdAbbreviations.Contains(w) || OwnerStems.Any(s => w.Contains(s, StringComparison.Ordinal)))
+            || OwnerStems.Any(s => joined.StartsWith(s, StringComparison.Ordinal) || joined.EndsWith(s, StringComparison.Ordinal))
+            || ObjectIdAbbreviations.Contains(joined)
+            || IdentityTerms.Any(t => joined.Contains(t, StringComparison.Ordinal));
+    }
+
+    private static List<string> SplitWords(string name)
+    {
+        var words = new List<string>();
+        var word = new StringBuilder();
+        for (var i = 0; i < name.Length; i++)
         {
-            sb.Append(char.ToLowerInvariant(c));
+            if (word.Length > 0 && StartsNewWord(name, i))
+            {
+                words.Add(word.ToString());
+                word.Clear();
+            }
+
+            if (char.IsLetter(name[i]))
+            {
+                word.Append(char.ToLowerInvariant(name[i]));
+            }
         }
 
-        return ForbiddenNormalizedNames.Contains(sb.ToString());
+        if (word.Length > 0)
+        {
+            words.Add(word.ToString());
+        }
+
+        return words;
+    }
+
+    // Called only inside a word, so the previous character is a letter.
+    private static bool StartsNewWord(string name, int index)
+    {
+        if (!char.IsLetter(name[index]))
+        {
+            return true;
+        }
+
+        if (!char.IsUpper(name[index]))
+        {
+            return false;
+        }
+
+        // "ownerUser" splits before U; "XMLUser" splits before the U that starts a word.
+        return !char.IsUpper(name[index - 1])
+            || (index + 1 < name.Length && char.IsLower(name[index + 1]));
     }
 
     /// <summary>
@@ -93,19 +138,6 @@ internal static class CallerOwnedArgumentInspector
 
         var budget = MaxNodes;
         return InspectStringKeyedPairs(arguments, depth: 0, ref budget);
-    }
-
-    /// <summary>
-    /// Inspects a tool input JSON schema for any declared property whose name
-    /// is forbidden on a caller-owned tool, at any nesting level. Returns
-    /// <c>null</c> when clean, otherwise
-    /// <see cref="AiSafetyTelemetry.ErrorTypeCallerOwnedSchemaOwnerArgument"/> or
-    /// <see cref="AiSafetyTelemetry.ErrorTypeCallerOwnedSchemaUncheckable"/>.
-    /// </summary>
-    internal static string? InspectSchema(JsonElement schema)
-    {
-        var budget = MaxNodes;
-        return InspectSchemaNode(schema, depth: 0, ref budget);
     }
 
     private static string? InspectStringKeyedPairs(
@@ -155,7 +187,7 @@ internal static class CallerOwnedArgumentInspector
         };
     }
 
-    private static bool IsScalar(object value) =>
+    internal static bool IsScalar(object value) =>
         value is string or decimal or Guid or DateTime or DateTimeOffset or TimeSpan or DateOnly or TimeOnly or Enum
         || value.GetType().IsPrimitive;
 
@@ -252,54 +284,4 @@ internal static class CallerOwnedArgumentInspector
     private static bool IsScalarJsonKind(JsonValueKind kind) =>
         kind is JsonValueKind.String or JsonValueKind.Number or JsonValueKind.True
             or JsonValueKind.False or JsonValueKind.Null;
-
-    private static string? InspectSchemaNode(JsonElement node, int depth, ref int budget)
-    {
-        if (--budget < 0 || depth > MaxDepth)
-        {
-            return AiSafetyTelemetry.ErrorTypeCallerOwnedSchemaUncheckable;
-        }
-
-        return node.ValueKind switch
-        {
-            JsonValueKind.Object => InspectSchemaObject(node, depth, ref budget),
-            JsonValueKind.Array => InspectSchemaArray(node, depth, ref budget),
-            _ => null,
-        };
-    }
-
-    private static string? InspectSchemaObject(JsonElement node, int depth, ref int budget)
-    {
-        foreach (var keyword in node.EnumerateObject())
-        {
-            if (string.Equals(keyword.Name, SchemaPropertiesKeyword, StringComparison.Ordinal)
-                && keyword.Value.ValueKind == JsonValueKind.Object
-                && keyword.Value.EnumerateObject().Any(p => IsForbiddenName(p.Name)))
-            {
-                return AiSafetyTelemetry.ErrorTypeCallerOwnedSchemaOwnerArgument;
-            }
-
-            var reason = InspectSchemaNode(keyword.Value, depth + 1, ref budget);
-            if (reason is not null)
-            {
-                return reason;
-            }
-        }
-
-        return null;
-    }
-
-    private static string? InspectSchemaArray(JsonElement node, int depth, ref int budget)
-    {
-        foreach (var item in node.EnumerateArray())
-        {
-            var reason = InspectSchemaNode(item, depth + 1, ref budget);
-            if (reason is not null)
-            {
-                return reason;
-            }
-        }
-
-        return null;
-    }
 }

@@ -24,7 +24,7 @@ namespace RajFinancial.Api.Tests.Services.Ai.Safety;
 /// production registers no caller-owned tool.
 /// </summary>
 [Collection(AiTestCollections.ToolTelemetry)]
-public class CallerOwnedScopeTests
+public partial class CallerOwnedScopeTests
 {
     private const string ToolName = "synthetic.caller_owned";
     private const string PreviewName = "synthetic.caller_owned.preview";
@@ -43,17 +43,18 @@ public class CallerOwnedScopeTests
     }
 
     private static AIFunction MakeEcho(CallCounter counter, string name = ToolName) =>
-        AIFunctionFactory.Create(
+        CallerOwnedTool.Create(
             (string input) =>
             {
                 counter.Calls++;
                 return $"echo:{input}";
             },
-            name: name);
+            name);
 
-    private static SafetyAIFunction WrapRead(CallCounter counter)
+    private static SafetyAIFunction WrapRead(CallCounter counter) => Wrap(MakeEcho(counter));
+
+    private static SafetyAIFunction Wrap(AIFunction inner)
     {
-        var inner = MakeEcho(counter);
         var descriptor = new AiToolDescriptor(Scope, inner.Name, _ => inner, AiToolKind.Read, EntityScopeRequirement.CallerOwned);
         return new SafetyAIFunction(inner, descriptor, NullLogger<SafetyAIFunction>.Instance);
     }
@@ -200,6 +201,11 @@ public class CallerOwnedScopeTests
         "not-a-guid",
         "00000000-0000-0000-0000-000000000000",
         "8a7f1d0e-2c3b-4f5a-9e8d-1b2c3d4e5f6",
+        "8a7f1d0e2c3b4f5a9e8d1b2c3d4e5f60",
+        "{8a7f1d0e-2c3b-4f5a-9e8d-1b2c3d4e5f60}",
+        "(8a7f1d0e-2c3b-4f5a-9e8d-1b2c3d4e5f60)",
+        "{0x8a7f1d0e,0x2c3b,0x4f5a,{0x9e,0x8d,0x1b,0x2c,0x3d,0x4e,0x5f,0x60}}",
+        " 8a7f1d0e-2c3b-4f5a-9e8d-1b2c3d4e5f60 ",
     };
 
     [Theory]
@@ -210,7 +216,9 @@ public class CallerOwnedScopeTests
         var fn = WrapRead(counter);
 
         var ex = await ShouldRejectScope(() =>
-            fn.InvokeAsync(Args(Services(Principal(objectId), "any-hash"))).AsTask());
+            fn.InvokeAsync(Args(Services(
+                Principal(objectId),
+                string.IsNullOrWhiteSpace(objectId) ? "any-hash" : HashOf(objectId)))).AsTask());
 
         ex.Message.Should().Contain(AiSafetyTelemetry.ErrorTypeCallerObjectIdInvalid);
         counter.Calls.Should().Be(0);
@@ -268,6 +276,11 @@ public class CallerOwnedScopeTests
     [InlineData("User.Id")]
     [InlineData(" user ")]
     [InlineData("ｕｓｅｒ")]
+    [InlineData("ownerUserId")]
+    [InlineData("OwnerUserID")]
+    [InlineData("owneruserid")]
+    [InlineData("objectId")]
+    [InlineData("username_hint")]
     public async Task Top_level_owner_argument_is_rejected(string argumentName)
     {
         var counter = new CallCounter();
@@ -343,18 +356,32 @@ public class CallerOwnedScopeTests
     public async Task Benign_nested_arguments_are_allowed()
     {
         var counter = new CallCounter();
-        var fn = WrapRead(counter);
+        var inner = CallerOwnedTool.Create(
+            (string input, BenignQuery filter, int[] pages) =>
+            {
+                counter.Calls++;
+                return $"echo:{input}:{filter.Tags.Length}:{filter.Range?.Max}:{pages.Length}";
+            },
+            ToolName);
+        var fn = Wrap(inner);
         using var doc = JsonDocument.Parse("""{"category":"cash","tags":["a","b"],"range":{"min":1,"max":2.5,"open":true}}""");
-        var nested = new Dictionary<string, object?> { ["page"] = 1, ["sort"] = "date", ["ids"] = new[] { 1, 2 } };
+        var asDictionary = new Dictionary<string, object?>
+        {
+            ["category"] = "cash",
+            ["tags"] = new List<object?> { "a", "b" },
+            ["range"] = new Dictionary<string, object?> { ["min"] = 1, ["max"] = 2.5m, ["open"] = true },
+        };
+        object[] shapes = [doc.RootElement.Clone(), JsonNode.Parse(doc.RootElement.GetRawText())!, asDictionary];
 
-        var result = await fn.InvokeAsync(Args(
-            Services(Principal(), HashOf(CallerA)),
-            ("filter", doc.RootElement.Clone()),
-            ("options", nested),
-            ("node", new JsonObject { ["username_hint"] = "x", ["owners_count"] = 2 })));
+        foreach (var shape in shapes)
+        {
+            var result = await fn.InvokeAsync(Args(
+                Services(Principal(), HashOf(CallerA)), ("filter", shape), ("pages", new[] { 1, 2 })));
 
-        result?.ToString().Should().Be("echo:hi");
-        counter.Calls.Should().Be(1);
+            result?.ToString().Should().Be("echo:hi:2:2.5:2");
+        }
+
+        counter.Calls.Should().Be(shapes.Length);
     }
 
     [Fact]
@@ -407,12 +434,43 @@ public class CallerOwnedScopeTests
     [InlineData("OwNeR", true)]
     [InlineData("USER_ID", true)]
     [InlineData("input", false)]
-    [InlineData("entity", false)]
-    [InlineData("household", false)]
-    [InlineData("username", false)]
-    [InlineData("owners", false)]
+    [InlineData("entity", true)]
+    [InlineData("entities", true)]
+    [InlineData("household", true)]
+    [InlineData("Households", true)]
+    [InlineData("username", true)]
+    [InlineData("username_hint", true)]
+    [InlineData("owners", true)]
+    [InlineData("owners_count", true)]
+    [InlineData("ownerUserId", true)]
+    [InlineData("OwnerUserID", true)]
+    [InlineData("OWNERUSERID", true)]
+    [InlineData("owneruserid", true)]
+    [InlineData("owner1id", true)]
+    [InlineData("filterownerid", true)]
+    [InlineData("newUser2", true)]
+    [InlineData("targetEntity", true)]
+    [InlineData("oid", true)]
+    [InlineData("callerOid", true)]
+    [InlineData("objectId", true)]
+    [InlineData("objectid", true)]
+    [InlineData("caller_object_ids", true)]
+    [InlineData("subject", true)]
+    [InlineData("subjectId", true)]
+    [InlineData("clientId", true)]
+    [InlineData("clientid", true)]
+    [InlineData("ｏｗｎｅｒUserId", true)]
+    [InlineData("asset_ref", false)]
+    [InlineData("reference", false)]
+    [InlineData("status_error", false)]
+    [InlineData("down_error", false)]
+    [InlineData("void", false)]
+    [InlineData("android", false)]
+    [InlineData("include_disposed", false)]
+    [InlineData("confirmation_token", false)]
+    [InlineData("payload_hash", false)]
     [InlineData("amount", false)]
-    public void IsForbiddenName_matches_under_any_casing_and_separator(string name, bool expected)
+    public void IsForbiddenName_matches_words_and_joined_forms(string name, bool expected)
     {
         CallerOwnedArgumentInspector.IsForbiddenName(name).Should().Be(expected);
     }
@@ -443,9 +501,11 @@ public class CallerOwnedScopeTests
         return ConfirmPayloadHashRecomputer.ComputeCanonicalHash(baseline);
     }
 
-    private static AiConfirmFunction BuildConfirm(IConfirmationTokenStore store, CallCounter counter)
+    private static AiConfirmFunction BuildConfirm(IConfirmationTokenStore store, CallCounter counter) =>
+        BuildConfirm(store, MakeEcho(counter, ConfirmName));
+
+    private static AiConfirmFunction BuildConfirm(IConfirmationTokenStore store, AIFunction inner)
     {
-        var inner = MakeEcho(counter, ConfirmName);
         var descriptor = new AiToolDescriptor(Scope, ConfirmName, _ => inner, AiToolKind.Confirm, EntityScopeRequirement.CallerOwned);
         return new AiConfirmFunction(inner, descriptor, PreviewName, store, NullLogger<AiConfirmFunction>.Instance);
     }
@@ -603,6 +663,10 @@ public class CallerOwnedScopeTests
 
     public sealed record BenignFilter(string Category, int Page);
 
+    public sealed record BenignRange(int Min, decimal Max, bool Open);
+
+    public sealed record BenignQuery(string Category, string[] Tags, BenignRange? Range = null);
+
     private static AiToolRegistry BuildRegistry(params AiToolDescriptor[] descriptors) =>
         new(descriptors,
             new ServiceCollection().BuildServiceProvider(),
@@ -622,7 +686,7 @@ public class CallerOwnedScopeTests
     [Fact]
     public void Registry_accepts_caller_owned_tool_with_clean_schema()
     {
-        var fn = AIFunctionFactory.Create((BenignFilter filter, string input) => "ok", name: ToolName);
+        var fn = CallerOwnedTool.Create((BenignFilter filter, string input) => "ok", ToolName);
 
         var registry = BuildRegistry(CallerOwnedRead(fn));
 
@@ -638,11 +702,13 @@ public class CallerOwnedScopeTests
     [InlineData("entityId")]
     [InlineData("householdId")]
     [InlineData("owner")]
+    [InlineData("ownerUserId")]
+    [InlineData("owneruserid")]
     public void Registry_rejects_caller_owned_tool_whose_schema_declares_owner_argument(string parameterName)
     {
         using var schemaDoc = JsonDocument.Parse(
             """{"type":"object","properties":{"input":{"type":"string"},""" + JsonSerializer.Serialize(parameterName)
-            + """:{"type":"string"}}}""");
+            + """:{"type":"string"}},"additionalProperties":false}""");
         var fn = new SchemaOnlyFunction(ToolName, schemaDoc.RootElement.Clone());
 
         FluentActions.Invoking(() => BuildRegistry(CallerOwnedRead(fn)))
@@ -653,7 +719,7 @@ public class CallerOwnedScopeTests
     [Fact]
     public void Registry_rejects_caller_owned_tool_whose_nested_schema_declares_owner_argument()
     {
-        var fn = AIFunctionFactory.Create((OwnerFilter filter) => "ok", name: ToolName);
+        var fn = CallerOwnedTool.Create((OwnerFilter filter) => "ok", ToolName);
 
         FluentActions.Invoking(() => BuildRegistry(CallerOwnedRead(fn)))
             .Should().Throw<InvalidOperationException>()
@@ -663,8 +729,9 @@ public class CallerOwnedScopeTests
     [Fact]
     public void Registry_rejects_caller_owned_tool_whose_schema_is_too_deep_to_inspect()
     {
-        var deep = string.Concat(Enumerable.Repeat("""{"items":""", CallerOwnedArgumentInspector.MaxDepth + 2))
-            + "{}" + new string('}', CallerOwnedArgumentInspector.MaxDepth + 2);
+        var deep = string.Concat(Enumerable.Repeat("""{"type":"array","items":""", CallerOwnedArgumentInspector.MaxDepth + 2))
+            + """{"type":"string"}""" + new string('}', CallerOwnedArgumentInspector.MaxDepth + 2);
+        deep = """{"type":"object","properties":{"deep":""" + deep + """},"additionalProperties":false}""";
         using var schemaDoc = JsonDocument.Parse(deep, new JsonDocumentOptions { MaxDepth = 256 });
         var fn = new SchemaOnlyFunction(ToolName, schemaDoc.RootElement.Clone());
 
@@ -685,8 +752,8 @@ public class CallerOwnedScopeTests
     [Fact]
     public void Registry_accepts_caller_owned_preview_confirm_pair()
     {
-        var preview = AIFunctionFactory.Create((string input) => "preview", name: PreviewName);
-        var confirm = AIFunctionFactory.Create((string input) => "done", name: ConfirmName);
+        var preview = CallerOwnedTool.Create((string input) => "preview", PreviewName);
+        var confirm = CallerOwnedTool.Create((string input) => "done", ConfirmName);
 
         var registry = BuildRegistry(
             new AiToolDescriptor(Scope, PreviewName, _ => preview, AiToolKind.WritePreview, EntityScopeRequirement.CallerOwned,

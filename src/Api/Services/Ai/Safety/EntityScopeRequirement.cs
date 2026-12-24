@@ -45,10 +45,10 @@ internal enum EntityScopeRequirement
     /// <summary>
     /// The tool only ever acts on records owned by the signed-in caller. The
     /// caller must be authenticated with exactly one valid object id that
-    /// matches the request's caller hash. The tool may not accept an entity id,
-    /// household id, owner or user argument (under any casing or nesting); the
-    /// target is always derived from the authenticated caller, never from the
-    /// model. Anything that cannot be checked is rejected.
+    /// matches the request's caller hash. The tool takes the owner from
+    /// <see cref="VerifiedCaller"/> only, never from the model. Build it with
+    /// <see cref="CallerOwnedTool"/>. As defense in depth, arguments that are named
+    /// like an owner, are not declared, or cannot be checked are rejected.
     /// </summary>
     CallerOwned = 4,
 }

@@ -149,10 +149,12 @@ internal sealed partial class SafetyAIFunction : AIFunction
     {
         // Identity first: the caller must be authenticated with exactly one
         // valid object id that matches the request's caller hash. Then no
-        // argument, at any nesting level, may name another target. Each check
+        // argument, at any nesting level, may name another target or differ
+        // from the declared schema. On success the verified caller is published
+        // on the arguments for the tool to use as the owner. Each check
         // returns a fixed reason code; argument names and values are never
         // logged.
-        var reason = EntityClaimMatcher.CallerOwnedInvocationViolation(principal, callerSubjectHash, arguments);
+        var reason = EntityClaimMatcher.CallerOwnedInvocationViolation(principal, callerSubjectHash, arguments, JsonSchema);
         if (reason is not null)
         {
             RejectScope(callerSubjectHash, reason);
