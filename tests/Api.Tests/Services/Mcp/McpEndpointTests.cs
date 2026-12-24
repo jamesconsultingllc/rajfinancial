@@ -237,6 +237,23 @@ public class McpEndpointTests
         keys.Refreshed.Should().BeTrue();
     }
 
+    [Fact]
+    public async Task A_document_of_another_issuer_is_asked_for_again()
+    {
+        var current = McpTestHost.Discovery("https://other.example.test/v2.0");
+        var keys = new Mock<IConfigurationManager<OpenIdConnectConfiguration>>();
+        keys.Setup(k => k.GetConfigurationAsync(It.IsAny<CancellationToken>())).ReturnsAsync(() => current);
+        keys.Setup(k => k.RequestRefresh()).Callback(() => current = McpTestHost.Discovery(McpTestHost.Issuer));
+        await using var host = await McpTestHost.StartAsync(replace: services =>
+            services.AddKeyedSingleton(McpServiceCollectionExtensions.SigningKeysKey, keys.Object));
+
+        var first = await host.PostAsync(McpTestHost.Token());
+        var second = await host.PostAsync(McpTestHost.Token());
+
+        first.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        second.StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
     // ------------------------------------------------------------------
     // Where the request comes from, and its shape
     // ------------------------------------------------------------------

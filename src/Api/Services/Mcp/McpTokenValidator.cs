@@ -80,7 +80,7 @@ internal sealed class McpTokenValidator(
     private async Task<ClaimsPrincipal?> VerifyAsync(string token, CancellationToken cancellationToken)
     {
         var configuration = await signingKeys.GetConfigurationAsync(cancellationToken);
-        if (!IsOfTheIssuer(configuration))
+        if (!VerifyIssuer(configuration))
         {
             return null;
         }
@@ -94,7 +94,7 @@ internal sealed class McpTokenValidator(
             // The issuer may have rotated its keys since they were cached.
             signingKeys.RequestRefresh();
             configuration = await signingKeys.GetConfigurationAsync(cancellationToken);
-            return IsOfTheIssuer(configuration) ? Validate(token, configuration) : null;
+            return VerifyIssuer(configuration) ? Validate(token, configuration) : null;
         }
     }
 
@@ -134,9 +134,18 @@ internal sealed class McpTokenValidator(
             : Refuse(McpTokenOutcome.InsufficientScope, McpRefusalReason.MissingScope, callerHash, namedClient);
     }
 
-    // The keys must come from the configured issuer's own document, or nothing is verified.
-    private bool IsOfTheIssuer(OpenIdConnectConfiguration configuration) =>
-        string.Equals(configuration.Issuer, options.Issuer, StringComparison.Ordinal);
+    // The keys must come from the configured issuer's own document, or nothing is verified. Another
+    // one is asked for again, so a corrected document is picked up; the manager limits how often.
+    private bool VerifyIssuer(OpenIdConnectConfiguration configuration)
+    {
+        if (string.Equals(configuration.Issuer, options.Issuer, StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        signingKeys.RequestRefresh();
+        return false;
+    }
 
     private ClaimsPrincipal Validate(string token, OpenIdConnectConfiguration configuration) =>
         handler.ValidateToken(
