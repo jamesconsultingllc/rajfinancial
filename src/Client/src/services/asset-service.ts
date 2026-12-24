@@ -74,8 +74,16 @@ export async function restoreAsset(id: string, options: AssetWriteOptions): Prom
 
 // --- TanStack Query hooks ---
 
-/** Also reads again what no page is showing: nothing is read just because a page opens. */
-const refreshAssets = (qc: QueryClient) => qc.invalidateQueries({ queryKey: ["assets"], refetchType: "all" });
+/**
+ * Also reads again what no page is showing: nothing is read just because a page opens. A change
+ * is finished once the server has answered it, so nothing waits for these readings.
+ */
+function refreshAssets(qc: QueryClient) {
+  void qc.invalidateQueries({ queryKey: ["assets"], refetchType: "all" });
+}
+
+/** Stops readings of the lists, which would otherwise put back what is about to be changed. */
+const cancelListReads = (qc: QueryClient) => qc.cancelQueries({ queryKey: LIST_KEY });
 
 /**
  * Some refusals show that the list and totals are behind. Any other failure but a refusal
@@ -100,11 +108,10 @@ function dropIfUnsure(qc: QueryClient, error: unknown) {
 }
 
 /**
- * Puts the asset the server answered with, and its new version, on its page and in the cached
- * lists, so that they are right even if nothing can be read again.
+ * Puts the asset the server answered with, and its new version, in the cached lists it belongs
+ * to and takes it out of the others, so that they are right even if nothing can be read again.
  */
-function keepSaved(qc: QueryClient, saved: AssetDetailDto) {
-  qc.setQueryData<AssetDetailDto>(["assets", saved.id], (cached) => cached && saved);
+function keepInLists(qc: QueryClient, saved: AssetDto) {
   for (const { queryKey } of qc.getQueryCache().findAll({ queryKey: LIST_KEY })) {
     const { type, disposed = "false" } = queryKey[2] as { type?: string; disposed?: string };
     const belongs = (disposed === "all" || disposed === String(saved.isDisposed)) && (!type || type === saved.type);
@@ -126,6 +133,12 @@ function keepSaved(qc: QueryClient, saved: AssetDetailDto) {
   }
 }
 
+/** `keepInLists`, and the asset's own page too. */
+function keepSaved(qc: QueryClient, saved: AssetDetailDto) {
+  qc.setQueryData<AssetDetailDto>(["assets", saved.id], (cached) => cached && saved);
+  keepInLists(qc, saved);
+}
+
 const SUMMARY_KEY = ["assets", "summary"];
 const LIST_KEY = ["assets", "list"];
 
@@ -135,6 +148,8 @@ export function useAssets(params?: { type?: string; disposed?: "true" | "all" })
     queryFn: ({ pageParam }) => getAssets({ ...params, cursor: pageParam }),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (page) => page.nextCursor,
+    // A list marked out of date, whose reading failed, is read on the next visit.
+    refetchOnMount: (query) => query.state.isInvalidated,
     // With assets on screen, a failed request is shown beside them.
     throwOnError: (error, query) => query.state.data === undefined && shouldThrowApiError(error),
   });
@@ -184,16 +199,11 @@ export function useUpdateAsset() {
       updateAsset(id, data, { version }),
     throwOnError: false,
     gcTime: 0,
-    onSuccess: (saved) => {
+    onSuccess: async (saved) => {
+      await cancelListReads(qc);
       // The next change needs the new version, even if the list cannot be read again.
-      qc.setQueriesData<InfiniteData<AssetPage>>({ queryKey: LIST_KEY }, (cached) => cached && {
-        ...cached,
-        pages: cached.pages.map((page) => ({
-          ...page,
-          items: page.items.map((item: AssetDto) => item.id === saved?.id ? saved : item),
-        })),
-      });
-      return refreshAssets(qc);
+      if (saved?.type) keepInLists(qc, saved);
+      refreshAssets(qc);
     },
     onError: (error) => refreshIfBehind(qc, error),
   });
@@ -211,10 +221,20 @@ export function useDeleteAsset() {
       }
     },
     throwOnError: false,
-    onSuccess: (_result, { id }) => {
+    onSuccess: async (_result, { id }) => {
+      await cancelListReads(qc);
       // Otherwise going Forward to its page would show it again from the cache.
       qc.removeQueries({ queryKey: ["assets", id], exact: true });
-      return refreshAssets(qc);
+      qc.setQueriesData<InfiniteData<AssetPage>>({ queryKey: LIST_KEY }, (cached) => cached && {
+        ...cached,
+        pages: cached.pages.map((page) => ({ ...page, items: page.items.filter((item: AssetDto) => item.id !== id) })),
+      });
+      // With nothing left to list, the old totals cannot say whether anything was sold.
+      const lists = qc.getQueriesData<InfiniteData<AssetPage>>({ queryKey: LIST_KEY });
+      if (lists.every(([, cached]) => !cached?.pages.some((page) => page.items.length))) {
+        void qc.resetQueries({ queryKey: SUMMARY_KEY });
+      }
+      refreshAssets(qc);
     },
     onError: (error) => refreshIfBehind(qc, error),
   });
@@ -226,9 +246,10 @@ export function useDisposeAsset() {
     mutationFn: ({ id, data, version }: { id: string; data: DisposeAssetRequest; version: string }) =>
       disposeAsset(id, data, { version }),
     throwOnError: false,
-    onSuccess: (saved) => {
+    onSuccess: async (saved) => {
+      await cancelListReads(qc);
       keepSaved(qc, saved);
-      return refreshAssets(qc);
+      refreshAssets(qc);
     },
     onError: (error) => refreshIfBehind(qc, error),
   });
@@ -239,9 +260,10 @@ export function useRestoreAsset() {
   return useMutation({
     mutationFn: ({ id, version }: { id: string; version: string }) => restoreAsset(id, { version }),
     throwOnError: false,
-    onSuccess: (saved) => {
+    onSuccess: async (saved) => {
+      await cancelListReads(qc);
       keepSaved(qc, saved);
-      return refreshAssets(qc);
+      refreshAssets(qc);
     },
     onError: (error) => refreshIfBehind(qc, error),
   });

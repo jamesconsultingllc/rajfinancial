@@ -107,7 +107,9 @@ export const createAssetFormSchema = (original?: AssetDetailDto) => fields.super
   if (values.type === "Investment") {
     const stored = original?.type === "Investment" && original.metadata?.type === "Investment"
       ? original.metadata.holdings?.[0]?.holdingType ?? "" : "";
-    if (["ticker", "shares", "costBasis"].some(detail) || detail("investmentType") !== stored) {
+    const type = detail("investmentType");
+    // A stored holding with only a type may stay so, and an emptied holding is removed.
+    if (["ticker", "shares", "costBasis"].some(detail) || (type && type !== stored)) {
       together(["investmentType", "ticker", "shares"]);
     }
   }

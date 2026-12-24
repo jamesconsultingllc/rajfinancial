@@ -1,0 +1,112 @@
+/** What the cached lists hold after a change, when reading them again is slow or fails. */
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { act, renderHook, waitFor } from "@testing-library/react";
+import { type InfiniteData, QueryClientProvider } from "@tanstack/react-query";
+import { createQueryClient } from "@/lib/query-client";
+import type { AssetPage } from "@/types/assets";
+import { useAssets, useCreateAsset, useDeleteAsset, useUpdateAsset } from "../asset-service";
+
+vi.mock("@/auth/AuthProvider", () => ({
+  msalInstance: { getActiveAccount: () => ({}), acquireTokenSilent: async () => ({ accessToken: "test-token" }) },
+}));
+
+afterEach(() => vi.unstubAllGlobals());
+
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+const vehicle = { id: "a", version: "1", type: "Vehicle", name: "Car", isDisposed: false };
+const other = { ...vehicle, id: "b", name: "Van" };
+
+/** Lists answer with `items` until `readsFail` or `readsHang` is set; writes answer with `written`. */
+function server() {
+  const state = { items: [vehicle, other], written: vehicle as object, readsFail: false, readsHang: false, reads: 0 };
+  vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
+    if (init?.method === "DELETE") return new Response(null, { status: 204 });
+    if (init?.method && init.method !== "GET") return json(state.written);
+    state.reads += 1;
+    if (state.readsHang) return new Promise<Response>(() => {});
+    if (state.readsFail) return json({ code: "SERVER_ERROR", message: "x" }, 500);
+    return json({ items: state.items });
+  }));
+  return state;
+}
+
+function setup() {
+  const client = createQueryClient({ retry: false });
+  const wrapper = ({ children }: { children: React.ReactNode }) =>
+    <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+  const ids = (type?: string) => client.getQueryData<InfiniteData<AssetPage>>(["assets", "list", type ? { type } : {}])
+    ?.pages.flatMap((page) => page.items.map((item) => item.id));
+  const visit = async (type?: string) => {
+    const view = renderHook(() => useAssets(type ? { type } : {}), { wrapper });
+    await waitFor(() => expect(view.result.current.data).toBeDefined());
+    return view;
+  };
+  return { client, wrapper, ids, visit };
+}
+
+const writes = [
+  ["a create", useCreateAsset, {}],
+  ["an update", useUpdateAsset, { id: "a", data: {}, version: "1" }],
+  ["a delete", useDeleteAsset, { id: "a", version: "1" }],
+] as const;
+
+describe("asset writes", () => {
+  it.each(writes)("finishes %s without waiting for the lists to be read again", async (_name, useWrite, input) => {
+    const state = server();
+    const { wrapper, visit } = setup();
+    await visit();
+    state.readsHang = true;
+    const { result } = renderHook(() => useWrite(), { wrapper });
+
+    let done = false;
+    act(() => { (result.current.mutateAsync as (value: unknown) => Promise<unknown>)(input).then(() => { done = true; }); });
+
+    await waitFor(() => expect(done).toBe(true));
+  });
+
+  it("reads a list again on the next visit when its reading after a change failed", async () => {
+    const state = server();
+    const { wrapper, visit } = setup();
+    (await visit()).unmount();
+    state.readsFail = true;
+    const { result } = renderHook(() => useCreateAsset(), { wrapper });
+    await act(() => result.current.mutateAsync({} as never));
+    await waitFor(() => expect(state.reads).toBe(2));
+
+    state.readsFail = false;
+    state.items = [vehicle, other, { ...vehicle, id: "c" }];
+    const again = await visit();
+
+    await waitFor(() => expect(again.result.current.data?.pages[0].items).toHaveLength(3));
+  });
+
+  it("moves an asset whose type changed out of the old type's list", async () => {
+    const state = server();
+    const { wrapper, ids, visit } = setup();
+    await visit();
+    await visit("Vehicle");
+    state.readsFail = true;
+    state.written = { ...vehicle, type: "Other" };
+    const { result } = renderHook(() => useUpdateAsset(), { wrapper });
+
+    await act(() => result.current.mutateAsync({ id: "a", data: {} as never, version: "1" }));
+
+    expect(ids("Vehicle")).toEqual(["b"]);
+    expect(ids()).toEqual(["a", "b"]);
+  });
+
+  it("takes a deleted asset out of the cached lists even if they cannot be read again", async () => {
+    const state = server();
+    const { wrapper, ids, visit } = setup();
+    await visit();
+    (await visit("Vehicle")).unmount();
+    state.readsFail = true;
+    const { result } = renderHook(() => useDeleteAsset(), { wrapper });
+
+    await act(() => result.current.mutateAsync({ id: "a", version: "1" }));
+
+    expect(ids()).toEqual(["b"]);
+    expect(ids("Vehicle")).toEqual(["b"]);
+  });
+});

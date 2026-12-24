@@ -84,7 +84,17 @@ export function AssetForm({ asset: latest, initialType, initialFocus, headerActi
   const [attempt, setAttempt] = useState(0);
   const summary = useRef<HTMLDivElement>(null);
   const [purchaseOpen, setPurchaseOpen] = useState<boolean>();
+  const [unsure, setUnsure] = useState(false);
   const { blocker, allowNext } = useUnsavedChanges(isDirty);
+
+  // A save can finish after the person has gone, or while they are being asked about going.
+  const here = useRef(true);
+  const leaving = useRef(blocker);
+  leaving.current = blocker;
+  useEffect(() => {
+    here.current = true;
+    return () => { here.current = false; };
+  }, []);
 
   // Runs after the heading has taken focus.
   useEffect(() => {
@@ -108,7 +118,9 @@ export function AssetForm({ asset: latest, initialType, initialFocus, headerActi
       return await run();
     } catch (error) {
       // An expired token gets one quiet renewal; a redirect would lose what was typed.
-      if (error instanceof ApiError && error.status === 401 && (await trySilentSignIn())) return run();
+      // Not once they have left: they were told their changes would be lost.
+      if (error instanceof ApiError && error.status === 401 && here.current && (await trySilentSignIn())
+        && here.current) return run();
       throw error;
     }
   }
@@ -119,11 +131,18 @@ export function AssetForm({ asset: latest, initialType, initialFocus, headerActi
     setSaving(true);
     setFailure(undefined);
     setStale(false);
+    setUnsure(false);
     try {
       const saved = await save(toRequest(valid, asset));
       const focusAssetId = saved.id;
-      allowNext();
-      navigate(listPath(search), { state: { focusAssetId } });
+      // Where they asked to go, if they did; nowhere, if they are already gone.
+      if (here.current) {
+        if (leaving.current.state === "blocked") leaving.current.proceed();
+        else {
+          allowNext();
+          navigate(listPath(search), { state: { focusAssetId } });
+        }
+      }
       toast.success(t(asset ? "toast.updated" : "toast.added"), asset ? undefined : {
         action: BENEFICIARIES_AVAILABLE ? {
           label: t("editor.assignBeneficiaries"),
@@ -131,6 +150,11 @@ export function AssetForm({ asset: latest, initialType, initialFocus, headerActi
         } : undefined,
       });
     } catch (error) {
+      if (!here.current) {
+        const failed = isAssetStale(error) ? "errors.save.staleLeft" : describeSaveError(error, valid, !asset).failure;
+        toast.error(message(failed ?? "errors.save.server"));
+        return;
+      }
       if (isAssetStale(error)) {
         setStale(true);
         setFailure("errors.save.stale");
@@ -145,6 +169,7 @@ export function AssetForm({ asset: latest, initialType, initialFocus, headerActi
         else hidden.push(message(text));
       }
       setFailure(hidden.length ? `errors.save.invalid|${hidden.join(" ")}` : problem.failure);
+      setUnsure(!!problem.unsure);
       setAttempt((count) => count + 1);
     } finally {
       inFlight.current = false;
@@ -263,7 +288,7 @@ export function AssetForm({ asset: latest, initialType, initialFocus, headerActi
             ref={summary}
             title={invalid.length > 0
               ? t("errors.summaryTitle", { count: invalid.length })
-              : t(stale ? "errors.staleTitle" : "errors.saveTitle")}
+              : t(stale ? "errors.staleTitle" : unsure ? "errors.unsureTitle" : "errors.saveTitle")}
             message={failure && message(failure)}
             fields={invalid}
             action={stale && (

@@ -30,7 +30,9 @@
     "count": "Number of Assets",
     "topCategory": "Top Category",
     "needsAttention": "Needs Attention",
-    "loadFailed": "Your totals could not be loaded."
+    "loadFailed": "Your totals could not be loaded.",
+    "stale": "These totals may be out of date. They could not be refreshed.",
+    "label": "Totals"
   },
   "actions": {
     "edit": "Edit",
@@ -330,6 +332,7 @@
     "Other": "Other"
   },
   "editor": {
+    "noChoice": "Not specified",
     "breadcrumbLabel": "Breadcrumb",
     "breadcrumb": "Assets",
     "chooseTitle": "Add an asset",
@@ -550,7 +553,9 @@
       "invalid": "The asset was not saved. {{detail}}",
       "stale": "It changed after you opened it, possibly through an earlier save of yours. Your entries are still here; loading the latest version replaces them.",
       "reloadFailed": "The latest version could not be loaded. Try again.",
-      "offlineAdding": "The connection was lost, and the asset may have been saved. Check your assets before adding it again."
+      "offlineAdding": "The connection was lost, and the asset may have been saved. Check your assets before adding it again.",
+      "unsureAdding": "The server did not confirm the save, so the asset may have been saved. Check your assets before adding it again.",
+      "staleLeft": "The asset was not saved. It changed after you opened it."
     },
     "server": "{{detail}}",
     "sensitive": {
@@ -558,6 +563,7 @@
       "masked": "Enter the full number, without dots or asterisks."
     },
     "staleTitle": "This asset has changed",
+    "unsureTitle": "The asset may have been saved",
     "loadLatest": "Load latest version"
   },
   "sensitive": {

@@ -286,7 +286,7 @@ public sealed class ClientAssetFixtureTests
 
     private static void AssertMatchesFixture(string name, JsonNode actual)
     {
-        var path = Path.Combine(RepositoryRoot(), FIXTURE_FOLDER, name);
+        var path = Path.Join(RepositoryRoot(), FIXTURE_FOLDER, name);
         if (Environment.GetEnvironmentVariable(UPDATE_VARIABLE) == "1")
         {
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
@@ -301,7 +301,7 @@ public sealed class ClientAssetFixtureTests
     private static string RepositoryRoot()
     {
         var folder = new DirectoryInfo(AppContext.BaseDirectory);
-        while (folder is not null && !Directory.Exists(Path.Combine(folder.FullName, "src", "Client")))
+        while (folder is not null && !Directory.Exists(Path.Join(folder.FullName, "src", "Client")))
             folder = folder.Parent;
 
         return folder?.FullName ?? throw new InvalidOperationException("The repository root was not found.");

@@ -355,10 +355,20 @@ export default function Assets() {
   const navigate = useNavigate();
   const heading = useRef<HTMLHeadingElement>(null);
   const returned = location.state as ReturnState | null;
+  // The list is being read again and nothing cached holds the asset just saved: what is
+  // cached says nothing about what there is now.
+  const arriving = !!returned?.focusAssetId && list.isFetching && filteredAssets.length === 0;
   useEffect(() => {
     if (!returned?.focusAssetId || !data) return;
     const link = document.querySelector<HTMLElement>(`[data-asset-id="${CSS.escape(returned.focusAssetId)}"]`);
-    (link ?? heading.current)?.focus();
+    // Focus that the person has since moved elsewhere stays there.
+    const untouched = [null, document.body, heading.current].includes(document.activeElement as HTMLElement);
+    // The list is still being read, and the asset may be in it.
+    if (!link && list.isFetching) {
+      if (untouched) heading.current?.focus();
+      return;
+    }
+    if (untouched) (link ?? heading.current)?.focus();
     const assignId = BENEFICIARIES_AVAILABLE ? returned.assignAssetId : undefined;
     if (assignId) {
       const loaded = uniqueAssets(data.pages).find((asset) => asset.id === assignId);
@@ -367,7 +377,7 @@ export default function Assets() {
       else getAsset(assignId).then(setBeneficiaryAsset, () => {});
     }
     navigate({ pathname: location.pathname, search: location.search }, { replace: true, state: null });
-  }, [returned, data, navigate, location.pathname, location.search]);
+  }, [returned, data, list.isFetching, navigate, location.pathname, location.search]);
 
   const actions: AssetActions = {
     onDelete: ask(setAssetToDelete),
@@ -377,7 +387,7 @@ export default function Assets() {
   };
   function filterResult() {
     if (!filtered) return "";
-    if (isLoading) return t("list.loading");
+    if (isLoading || arriving) return t("list.loading");
     if (isError && !data) return "";
     const type = t(`filters.${activeFilter}`);
     let filter = view === "active" ? type : `${t(`views.${view}`)}, ${type}`;
@@ -442,7 +452,7 @@ export default function Assets() {
 
         <TypeFilter value={activeFilter} onChange={chooseFilter} />
 
-        {isLoading ? (
+        {isLoading || arriving ? (
           <LoadingState />
         ) : isError && !assets ? (
           <LoadFailed onRetry={() => refetch()} />

@@ -21,7 +21,8 @@ vi.mock("@/components/dashboard/DashboardLayout", () => ({
   DashboardLayout: ({ children }: { children: React.ReactNode }) => <main>{children}</main>,
 }));
 const toastSuccess = vi.hoisted(() => vi.fn());
-vi.mock("sonner", () => ({ toast: { success: toastSuccess, error: vi.fn() } }));
+const toastError = vi.hoisted(() => vi.fn());
+vi.mock("sonner", () => ({ toast: { success: toastSuccess, error: toastError } }));
 vi.mock("@/services/asset-service", async (original) => {
   const actual = await original<typeof import("@/services/asset-service")>();
   const { useMutation, useQuery } = await import("@tanstack/react-query");
@@ -86,6 +87,7 @@ beforeEach(() => {
   vi.mocked(deleteAsset).mockReset().mockResolvedValue(undefined);
   vi.mocked(getAsset).mockReset().mockResolvedValue(savings);
   toastSuccess.mockReset();
+  toastError.mockReset();
   silentSignIn.mockReset();
   window.HTMLElement.prototype.scrollIntoView = vi.fn();
   window.HTMLElement.prototype.hasPointerCapture = vi.fn().mockReturnValue(false);
@@ -190,7 +192,6 @@ describe("the add form", () => {
   it.each([
     [new ApiError("NETWORK", "x", 0), "The connection was lost, and the asset may have been saved. Check your assets before adding it again."],
     [new ApiError("AUTH_FORBIDDEN", "x", 403), "The asset was not saved. You don't have permission to change it."],
-    [new ApiError("SERVER", "x", 500), "The asset was not saved. Try again in a few minutes."],
   ])("keeps the values when saving fails with %s", async (error, message) => {
     vi.mocked(createAsset).mockRejectedValue(error);
     renderAt("/assets/new?type=Other");
@@ -243,6 +244,84 @@ describe("the add form", () => {
     await user.click(submit());
     expect(await screen.findByText("The asset was not saved. Sign in again, then save.")).toBeInTheDocument();
     expect(createAsset).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    new ApiError("RATE_LIMIT_STORE_UNAVAILABLE", "x", 503), new ApiError("SERVER", "x", 500), new Error("unreadable"),
+    new ApiError("NETWORK", "x", 0),
+  ])("does not say the asset was not added when the outcome is unknown: %s", async error => {
+    vi.mocked(createAsset).mockRejectedValue(error);
+    renderAt("/assets/new?type=Other");
+    const user = userEvent.setup();
+    await fillRequired(user);
+    await user.click(submit());
+    const summary = await screen.findByRole("group", { name: "The asset may have been saved" });
+    expect(summary).toHaveTextContent("Check your assets before adding it again.");
+    expect(summary).not.toHaveTextContent("not saved");
+  });
+
+  it.each([
+    ["has left", true],
+    ["is still asking to leave", false],
+  ])("goes where the person chose when a save ends and they %s", async (_case, leave) => {
+    let finish: (saved: unknown) => void = () => {};
+    vi.mocked(createAsset).mockReturnValue(new Promise(resolve => { finish = resolve as never; }));
+    const { router } = renderAt("/assets/new?type=Other");
+    const user = userEvent.setup();
+    await fillRequired(user);
+    await user.click(submit());
+    await act(() => router.navigate("/elsewhere"));
+    if (leave) await user.click(await screen.findByRole("button", { name: "Leave without saving" }));
+
+    await act(async () => finish({ id: "new-1" }));
+
+    expect(await screen.findByRole("heading", { name: "Elsewhere" })).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe("/elsewhere");
+    expect(toastSuccess).toHaveBeenCalledWith("Asset added", expect.anything());
+  });
+
+  it("says so when a save fails after the person has left", async () => {
+    let fail: (error: unknown) => void = () => {};
+    vi.mocked(createAsset).mockReturnValue(new Promise((_, reject) => { fail = reject; }));
+    const { router } = renderAt("/assets/new?type=Other");
+    const user = userEvent.setup();
+    await fillRequired(user);
+    await user.click(submit());
+    await act(() => router.navigate("/elsewhere"));
+    await user.click(await screen.findByRole("button", { name: "Leave without saving" }));
+
+    await act(async () => fail(new ApiError("SERVER", "x", 503)));
+
+    expect(toastError).toHaveBeenCalledWith(expect.stringContaining("may have been saved"));
+    expect(router.state.location.pathname).toBe("/elsewhere");
+  });
+
+  it("can clear an optional choice, so that only the account is saved", async () => {
+    renderAt("/assets/new?type=Investment");
+    const user = userEvent.setup();
+    await fillRequired(user);
+    const choose = async (field: RegExp, option: string) => {
+      await user.click(screen.getByRole("combobox", { name: field }));
+      await user.click(screen.getByRole("option", { name: option }));
+    };
+    await choose(/^Account type/, "Individual");
+    await choose(/^Investment type/, "Stocks");
+    await choose(/^Investment type/, "Not specified");
+    expect(screen.getByRole("combobox", { name: /^Investment type/ })).toHaveTextContent("Select");
+
+    await user.click(submit());
+
+    expect(await screen.findByRole("heading", { name: "Assets list" })).toBeInTheDocument();
+    expect(vi.mocked(createAsset).mock.calls[0][0].metadata).not.toHaveProperty("holdings");
+  });
+
+  it("offers no empty choice for a required list", async () => {
+    renderAt("/assets/new?type=Investment");
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("combobox", { name: /^Account type/ }));
+    await user.click(screen.getByRole("option", { name: "Individual" }));
+    await user.click(screen.getByRole("combobox", { name: /^Account type/ }));
+    expect(screen.queryByRole("option", { name: "Not specified" })).not.toBeInTheDocument();
   });
 
   it("ignores a second press while saving", async () => {

@@ -18,6 +18,9 @@ import type { AssetFormValues } from "./asset-form-schema";
 import { fieldId, FormLockContext, useMessage } from "./field-utils";
 import { MENU_ITEM, CONTROL, FOCUS } from "./styles";
 
+/** The list item that empties an optional choice; a list item cannot have an empty value. */
+const NO_CHOICE = "__none";
+
 export interface AssetFieldProps {
   /** Path of the value in the form, e.g. `details.Vehicle.make`. */
   path: string;
@@ -96,6 +99,7 @@ export function AssetField({
           // Radix reports "" while it syncs its hidden native select; that is not a choice.
           onValueChange={(next) => {
             if (!next || locked) return;
+            if (next === NO_CHOICE) return field.onChange("");
             field.onChange(next);
             onSelected?.(next);
           }}
@@ -116,6 +120,9 @@ export function AssetField({
             <SelectValue placeholder={t("editor.selectPlaceholder")} />
           </SelectTrigger>
           <SelectContent>
+            {!required && path.startsWith("details.") && value && (
+              <SelectItem value={NO_CHOICE} className={MENU_ITEM}>{t("editor.noChoice")}</SelectItem>
+            )}
             {options?.map((option) => (
               <SelectItem key={option.value} value={option.value} className={MENU_ITEM}>{option.label}</SelectItem>
             ))}

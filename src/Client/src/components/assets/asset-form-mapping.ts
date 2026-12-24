@@ -312,14 +312,21 @@ export interface SaveProblem {
   fields: { path: string; message: string }[];
   /** A message about the whole save, when an error has no field. */
   failure?: string;
+  /** A new asset may have been added although no confirmation arrived. */
+  unsure?: boolean;
 }
 
 /** Messages are translation keys, optionally followed by `|` and a value for the text. */
 export function describeSaveError(error: unknown, values: AssetFormValues, adding = false): SaveProblem {
   const whole = (failure: string): SaveProblem => ({ fields: [], failure });
+  // With no answer, or a server's failure, a new asset may have been added all the same,
+  // and adding it again would make a second one.
+  if (adding && !(error instanceof ApiError && error.status > 0 && error.status < 500)) {
+    const offline = error instanceof ApiError && error.status === 0;
+    return { ...whole(offline ? "errors.save.offlineAdding" : "errors.save.unsureAdding"), unsure: true };
+  }
   if (!(error instanceof ApiError)) return whole("errors.save.server");
-  // The request may have arrived even though its answer did not.
-  if (error.status === 0) return whole(adding ? "errors.save.offlineAdding" : "errors.save.offline");
+  if (error.status === 0) return whole("errors.save.offline");
   if (error.status === 401) return whole("errors.save.signedOut");
   if (error.status === 403) return whole("errors.save.forbidden");
   if (error.status === 404) return whole("errors.save.notFound");

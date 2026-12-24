@@ -3,7 +3,7 @@
  * portfolio summary, the type filter and deleting.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { axe, toHaveNoViolations } from "jest-axe";
 import { QueryClientProvider } from "@tanstack/react-query";
@@ -82,8 +82,7 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-function open(entry: string | { pathname: string; state: unknown } = "/assets") {
-  const client = createQueryClient({ retry: false });
+function open(entry: string | { pathname: string; state: unknown } = "/assets", client = createQueryClient({ retry: false })) {
   return render(
     <HelmetProvider>
       <QueryClientProvider client={client}>
@@ -209,6 +208,68 @@ describe("totals", () => {
   });
 });
 
+describe("totals that could not be refreshed", () => {
+  it("stay on screen with a warning and a way to try again", async () => {
+    const client = createQueryClient({ retry: false });
+    const { container } = open("/assets", client);
+    const user = userEvent.setup();
+    await screen.findByText("Total Assets Value");
+    summaryResponse = () => json({ code: "SERVER_ERROR", message: "x" }, 500);
+
+    await act(() => client.invalidateQueries({ queryKey: ["assets", "summary"] }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("These totals may be out of date");
+    expect(screen.getByText("Total Assets Value")).toBeInTheDocument();
+    expect(await axe(container)).toHaveNoViolations();
+    summaryResponse = () => json(list.summary);
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+    expect(screen.getByRole("group", { name: "Totals" })).toHaveFocus();
+  }, 20000);
+});
+
+describe("arriving while the list is being read again", () => {
+  /** A client whose list was read when the server held `before`, and is now being read again. */
+  async function rereading(before: ReturnType<typeof item>[]) {
+    const client = createQueryClient({ retry: false });
+    const now = stored;
+    stored = before;
+    const first = open("/assets", client);
+    await waitFor(() => expect(listRequests()).toHaveLength(1));
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+    first.unmount();
+    stored = now;
+    let answer: () => void = () => {};
+    const held = new Promise<void>((resolve) => { answer = resolve; });
+    const normal = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementationOnce(async (url, init) => { await held; return normal(url, init); });
+    void client.invalidateQueries({ queryKey: ["assets", "list"], refetchType: "all" });
+    return { client, answer };
+  }
+
+  it("focuses the saved asset once it arrives", async () => {
+    stored = [item(1), item(2)];
+    const { client, answer } = await rereading([item(1)]);
+    open({ pathname: "/assets", state: { focusAssetId: "id-2" } }, client);
+    await screen.findByRole("link", { name: "Asset 1" });
+
+    await act(async () => answer());
+
+    await waitFor(() => expect(screen.getByRole("link", { name: "Asset 2" })).toHaveFocus());
+  });
+
+  it("shows loading, not an empty portfolio, when nothing is cached to show", async () => {
+    stored = [item(1)];
+    const { client, answer } = await rereading([]);
+    open({ pathname: "/assets", state: { focusAssetId: "id-1" } }, client);
+
+    expect(screen.queryByText("No assets yet")).not.toBeInTheDocument();
+    expect(screen.queryByText("No active assets")).not.toBeInTheDocument();
+    await act(async () => answer());
+    expect(await screen.findByRole("link", { name: "Asset 1" })).toBeInTheDocument();
+  });
+});
+
 describe("type filter", () => {
   it("offers every asset type and announces the chosen one", async () => {
     open();
@@ -272,6 +333,28 @@ describe("deleting from the list", () => {
     await user.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Delete" }));
 
     await waitFor(() => expect(screen.getByRole("heading", { level: 1, name: "Assets" })).toHaveFocus());
+  });
+
+  it("does not call the portfolio merely inactive while the totals are read after the last one goes", async () => {
+    stored = [item(1)];
+    open();
+    const user = userEvent.setup();
+    await screen.findByRole("link", { name: "Asset 1" });
+    let answer: () => void = () => {};
+    const held = new Promise<void>((resolve) => { answer = resolve; });
+    const normal = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (url, init) => {
+      if (String(url).includes("summary")) await held;
+      return normal(url, init);
+    });
+    summaryResponse = () => json({ ...list.summary, totalAssets: 0, disposedAssets: 0 });
+
+    await remove(user);
+    await waitFor(() => expect(screen.queryByRole("link", { name: "Asset 1" })).not.toBeInTheDocument());
+
+    expect(screen.queryByText("No active assets")).not.toBeInTheDocument();
+    await act(async () => answer());
+    expect(await screen.findByText("No assets yet")).toBeInTheDocument();
   });
 
   it("counts an asset that is already gone as deleted", async () => {
