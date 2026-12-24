@@ -1,18 +1,167 @@
 // ============================================================================
 // Add and edit asset pages (AB#1299)
 // ============================================================================
-// Moves through the app by its own links, so that the signed-in session and the
-// sample data survive from step to step.
+// Moves through the app by its own links, so that the signed-in session survives
+// from step to step. Scenarios add the assets they need, under names of their own,
+// and the hook below deletes them.
 // ============================================================================
 
-import { Given, When, Then } from "@cucumber/cucumber";
+import { After, Given, When, Then } from "@cucumber/cucumber";
 import { expect } from "@playwright/test";
 import { config } from "../support/config";
+import { openApp } from "../support/helpers/app-navigation";
 import { CustomWorld } from "../support/world";
 import { withSafeFailure } from "../support/helpers/safe-diagnostics";
 import assets from "../../../src/Client/src/locales/en/assets.json";
 
 const exactly = (name: string) => ({ name, exact: true });
+
+/** The names of the assets this scenario added, or is about to. */
+const mine = (world: CustomWorld) => (world.state.assets ??= []) as string[];
+
+function newName(world: CustomWorld): string {
+  const name = `E2E ${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  mine(world).push(name);
+  return name;
+}
+
+const myAsset = (world: CustomWorld) => {
+  const [name] = mine(world);
+  if (!name) throw new Error("This scenario has not added an asset.");
+  return name;
+};
+
+const assetLink = (world: CustomWorld, name: string) => world.page.getByRole("link", exactly(name));
+const loadMore = (world: CustomWorld) => world.page.getByRole("button", exactly(assets.list.loadMore));
+
+async function addAsset(world: CustomWorld, type: "Other" | "BankAccount") {
+  await withSafeFailure("Adding an asset", async () => {
+    const name = newName(world);
+    await world.page.getByRole("link", exactly(assets.page.addAsset)).click();
+    await world.page.getByRole("link", exactly(assets.types[type])).click();
+    await world.page.getByRole("textbox", { name: /^Name/ }).fill(name);
+    await world.page.getByRole("textbox", { name: /^Current value/ }).fill("50");
+    if (type === "BankAccount") {
+      await world.page.getByRole("combobox", { name: /Account type/ }).click();
+      await world.page.getByRole("option").first().click();
+    }
+    await world.page.getByRole("button", exactly(assets.editor.add)).click();
+    await expect(assetLink(world, name)).toBeFocused();
+  });
+}
+
+async function deleteFromPage(world: CustomWorld, name: string) {
+  const label = assets.actions.moreActionsFor.replace("{{name}}", name);
+  await world.page.getByRole("button", exactly(label)).click();
+  await world.page.getByRole("menuitem", exactly(assets.actions.delete)).click();
+  await world.page.getByRole("alertdialog").getByRole("button", exactly(assets.actions.delete)).click();
+  await expect(world.page.getByRole("heading", { level: 1, ...exactly(assets.page.heading) })).toBeVisible();
+}
+
+/** Finds the asset in the list, loading further pages if need be. */
+async function isListed(world: CustomWorld, name: string): Promise<boolean> {
+  const link = assetLink(world, name);
+  const more = loadMore(world);
+  await expect(world.page.getByRole("link", exactly(assets.page.addAsset))).toBeVisible();
+  await expect(world.page.getByRole("radio", { name: assets.filters.All })).toBeVisible();
+  await world.page.waitForLoadState("networkidle");
+  while (!(await link.isVisible()) && (await more.isVisible())) {
+    await more.click();
+    await world.page.waitForLoadState("networkidle");
+  }
+  return link.isVisible();
+}
+
+// Runs whether or not the scenario passed. A name that never became an asset is not listed.
+After({ tags: "@assets", timeout: 120_000 }, async function (this: CustomWorld) {
+  const names = mine(this);
+  if (!names.length) return;
+  await withSafeFailure("Deleting the scenario's assets", async () => {
+    this.page.on("dialog", dialog => void dialog.accept());
+    await this.page.unrouteAll({ behavior: "ignoreErrors" });
+    for (const name of names) {
+      await openApp(this.page);
+      await this.page.getByRole("link", exactly("Assets")).first().click();
+      if (!(await isListed(this, name))) continue;
+      await assetLink(this, name).click();
+      await deleteFromPage(this, name);
+    }
+  });
+});
+
+Given("I have added a bank account of my own", async function (this: CustomWorld) {
+  await addAsset(this, "BankAccount");
+});
+
+Given(/^I have added (?:an|another) asset of my own$/, async function (this: CustomWorld) {
+  await addAsset(this, "Other");
+});
+
+When("I delete the asset from its page", async function (this: CustomWorld) {
+  await withSafeFailure("Deleting the asset", () => deleteFromPage(this, myAsset(this)));
+});
+
+Then("the Assets page no longer lists my asset", async function (this: CustomWorld) {
+  expect(await isListed(this, myAsset(this))).toBe(false);
+});
+
+// The real list, asked for one asset at a time, so that two assets make two pages.
+When("the list is read one asset at a time", async function (this: CustomWorld) {
+  await withSafeFailure("Shortening the pages", async () => {
+    await this.page.route(url => url.pathname.endsWith("/api/assets"), route => {
+      const url = new URL(route.request().url());
+      url.searchParams.set("limit", "1");
+      return route.fallback({ url: url.href });
+    });
+    // A filter not looked at before is read from the server.
+    await this.page.getByRole("radio", { name: assets.filters.Other }).check({ force: true });
+    await expect(loadMore(this)).toBeVisible();
+  });
+});
+
+When("I choose to load more", async function (this: CustomWorld) {
+  await withSafeFailure("Loading more", async () => {
+    this.set("listed", await this.page.locator("[data-asset-id]").count());
+    await loadMore(this).click();
+  });
+});
+
+Then("one more asset is listed", async function (this: CustomWorld) {
+  await expect(this.page.locator("[data-asset-id]")).toHaveCount(this.get<number>("listed") + 1);
+});
+
+When("I show only {string}", async function (this: CustomWorld, type: string) {
+  await withSafeFailure("Filtering the list", async () => {
+    const filter = type === "Other" ? assets.filters.Other : assets.filters.RealEstate;
+    await this.page.getByRole("radio", { name: filter }).check({ force: true });
+  });
+});
+
+Then("my asset is listed", async function (this: CustomWorld) {
+  expect(await isListed(this, myAsset(this))).toBe(true);
+});
+
+Then("my asset is not listed", async function (this: CustomWorld) {
+  await expect(assetLink(this, myAsset(this))).toHaveCount(0);
+});
+
+// The server refuses the save because it is sent with a version it no longer has.
+When("my copy of the asset is out of date when I save", async function (this: CustomWorld) {
+  await withSafeFailure("Sending an old version", () =>
+    this.page.route(url => /\/api\/assets\/[^/]+$/.test(url.pathname), route =>
+      route.request().method() === "PUT"
+        ? route.fallback({ headers: { ...route.request().headers(), "if-match": '"0000000000000000"' } })
+        : route.fallback()));
+});
+
+Then("I am told that the asset has changed", async function (this: CustomWorld) {
+  await expect(this.page.getByText(assets.errors.staleTitle)).toBeVisible();
+});
+
+When("I load the latest version", async function (this: CustomWorld) {
+  await withSafeFailure("Loading the latest version", () =>
+    this.page.getByRole("button", exactly(assets.errors.loadLatest)).click());
+});
 
 Given("I am on the Assets page", async function (this: CustomWorld) {
   await withSafeFailure("Opening the Assets page", async () => {
@@ -52,20 +201,22 @@ When("I choose the type {string} with the keyboard", async function (this: Custo
 
 When("I fill in the property's required details", async function (this: CustomWorld) {
   await withSafeFailure("Filling in the property", async () => {
+    const name = newName(this);
     const box = (name: RegExp) => this.page.getByRole("textbox", { name });
-    await box(/^Name/).fill("Harbor test duplex");
+    await box(/^Name/).fill(name);
     await box(/^Current value/).fill("412500");
     await this.page.getByRole("combobox", { name: /Property type/ }).click();
     await this.page.getByRole("option", exactly(assets.options.PropertyType.MultiFamily)).click();
-    await box(/^Address/).fill("100 Sample Street");
+    await box(/^Address(?! line)/).fill("100 Sample Street");
     await box(/^City/).fill("Springfield");
     await box(/^State/).fill("IL");
     await box(/^ZIP code/).fill("62701");
   });
 });
 
-When("I open the asset {string}", async function (this: CustomWorld, name: string) {
+When("I open my asset", async function (this: CustomWorld) {
   await withSafeFailure("Opening an asset", async () => {
+    const name = myAsset(this);
     await this.page.getByRole("link", exactly(name)).click();
     await expect(this.page.getByRole("textbox", { name: /^Name/ })).toHaveValue(name);
   });
@@ -83,11 +234,12 @@ When("I save the asset", async function (this: CustomWorld) {
   });
 });
 
-Then("the Assets page shows {string} with focus on it", async function (this: CustomWorld, name: string) {
-  await expect(this.page.getByRole("link", exactly(name))).toBeFocused();
+Then("the Assets page shows my asset with focus on it", async function (this: CustomWorld) {
+  await expect(assetLink(this, myAsset(this))).toBeFocused();
 });
 
-Then("the card for {string} shows {string}", async function (this: CustomWorld, name: string, amount: string) {
+Then("the card for my asset shows {string}", async function (this: CustomWorld, amount: string) {
+  const name = myAsset(this);
   // The nearest block around the asset's link that shows a price is its card.
   const card = this.page.getByRole("link", exactly(name))
     .locator("xpath=ancestor::div[contains(concat(' ', @class, ' '), ' relative ')][1]");

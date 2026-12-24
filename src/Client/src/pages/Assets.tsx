@@ -28,7 +28,9 @@ import {
   type AssetDto, type AssetType, ASSET_TYPE_LABELS, ASSET_TYPE_ICONS, formatCurrency,
 } from "@/types/assets";
 import { DeleteAssetDialog } from "@/components/assets/DeleteAssetDialog";
-import { LINK, OUTLINE_BUTTON, PRIMARY_BUTTON, RING, DARK_TEXT } from "@/components/assets/styles";
+import { MENU_ITEM, FOCUS, LINK, OUTLINE_BUTTON, PRIMARY_BUTTON, RING, DARK_TEXT } from "@/components/assets/styles";
+import { BENEFICIARIES_AVAILABLE } from "@/components/assets/features";
+import { uniqueAssets } from "@/components/assets/assets-summary";
 import { BeneficiaryAssignmentDialog } from "@/components/assets/BeneficiaryAssignmentDialog";
 
 function AssetIcon({ type }: { type: AssetType }) {
@@ -39,9 +41,6 @@ function AssetIcon({ type }: { type: AssetType }) {
     </div>
   );
 }
-
-/** The shared highlight is gold; white text on it is too faint in light mode. */
-const MENU_ITEM = "focus:text-foreground dark:focus:text-accent-foreground";
 
 const editPath = (asset: AssetDto) => `/assets/${asset.id}/edit`;
 
@@ -70,7 +69,8 @@ function ActionsMenu({ asset, onDelete, onManageBeneficiaries }: {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button ref={trigger} variant="ghost" size="icon" className="h-8 w-8" aria-label={t("actions.moreActions")}>
+        <Button ref={trigger} variant="ghost" size="icon" className={cn("h-8 w-8 hover:text-foreground", FOCUS)}
+          aria-label={t("actions.moreActionsFor", { name: asset.name })}>
           <MoreHorizontal className="w-4 h-4" />
         </Button>
       </DropdownMenuTrigger>
@@ -85,9 +85,11 @@ function ActionsMenu({ asset, onDelete, onManageBeneficiaries }: {
             <DollarSign className="w-4 h-4 mr-2" aria-hidden="true" /> {t("actions.updateValue")}
           </Link>
         </DropdownMenuItem>
-        <DropdownMenuItem className={MENU_ITEM} onClick={() => onManageBeneficiaries(asset)}>
-          <Users className="w-4 h-4 mr-2" /> {t("actions.manageBeneficiaries")}
-        </DropdownMenuItem>
+        {BENEFICIARIES_AVAILABLE && (
+          <DropdownMenuItem className={MENU_ITEM} onClick={() => onManageBeneficiaries(asset)}>
+            <Users className="w-4 h-4 mr-2" aria-hidden="true" /> {t("actions.manageBeneficiaries")}
+          </DropdownMenuItem>
+        )}
         <DropdownMenuSeparator />
         <DropdownMenuItem
           className={cn("text-destructive dark:text-red-400", MENU_ITEM)}
@@ -104,7 +106,7 @@ function BeneficiaryStatus({ has }: { has: boolean }) {
   const { t } = useTranslation("assets");
   if (has) {
     return (
-      <span className="inline-flex items-center gap-1 text-sm text-[hsl(var(--success))]">
+      <span className="inline-flex items-center gap-1 text-sm text-green-800 dark:text-[hsl(var(--success))]">
         <CheckCircle2 className="w-4 h-4" /> {t("beneficiaryStatus.assigned")}
       </span>
     );
@@ -226,7 +228,7 @@ function NoMatches({ onShowAll }: { onShowAll: () => void }) {
     <div className="flex flex-col items-center justify-center py-16 text-center">
       <h2 className="text-lg font-semibold text-foreground mb-1">{t("empty.filteredTitle")}</h2>
       <p className="text-sm text-foreground mb-6 max-w-sm">{t("empty.filteredDescription")}</p>
-      <Button type="button" variant="outline" onClick={onShowAll}>{t("empty.showAll")}</Button>
+      <Button type="button" variant="outline" className={OUTLINE_BUTTON} onClick={onShowAll}>{t("empty.showAll")}</Button>
     </div>
   );
 }
@@ -248,7 +250,7 @@ function EmptyState() {
       <div className="w-16 h-16 rounded-2xl bg-primary/10 flex items-center justify-center mb-4">
         <Package className="w-8 h-8 text-primary" />
       </div>
-      <h3 className="text-lg font-semibold text-foreground mb-1">{t("empty.title")}</h3>
+      <h2 className="text-lg font-semibold text-foreground mb-1">{t("empty.title")}</h2>
       <p className="text-sm text-foreground mb-6 max-w-sm">
         {t("empty.description")}
       </p>
@@ -284,16 +286,19 @@ export default function Assets() {
   const queryParams = activeFilter === "All" ? undefined : { type: activeFilter };
   const list = useAssets(queryParams);
   const { data, isLoading, isError, refetch } = list;
-  const assets = data?.pages.flatMap((page) => page.items);
+  const assets = data && uniqueAssets(data.pages);
   const filteredAssets = assets ?? [];
   const { added, loadMore } = useLoadMore(list, filteredAssets, activeFilter);
+  // What a filter found is said only once one has been chosen, not when the page opens.
+  const [filtered, setFiltered] = useState(false);
+  const chooseFilter = (filter: AssetFilter) => { setFiltered(true); setActiveFilter(filter); };
   const everything = activeFilter === "All" && !!data && !list.hasNextPage;
 
   // With no further page the button is gone, so focus goes to the first asset that arrived.
   useEffect(() => {
-    if (added?.last && added.firstId) {
-      document.querySelector<HTMLElement>(`[data-asset-id="${CSS.escape(added.firstId)}"]`)?.focus();
-    }
+    if (!added?.last) return;
+    if (added.firstId) document.querySelector<HTMLElement>(`[data-asset-id="${CSS.escape(added.firstId)}"]`)?.focus();
+    else heading.current?.focus();
   }, [added]);
 
   // Returning from the add or edit page: focus the saved asset, and open the
@@ -306,15 +311,29 @@ export default function Assets() {
     if (!returned?.focusAssetId || !data) return;
     const link = document.querySelector<HTMLElement>(`[data-asset-id="${CSS.escape(returned.focusAssetId)}"]`);
     (link ?? heading.current)?.focus();
-    const assignId = returned.assignAssetId;
+    const assignId = BENEFICIARIES_AVAILABLE ? returned.assignAssetId : undefined;
     if (assignId) {
-      const loaded = data.pages.flatMap((page) => page.items).find((asset) => asset.id === assignId);
+      const loaded = uniqueAssets(data.pages).find((asset) => asset.id === assignId);
       // A new asset may be on a page that is not loaded.
       if (loaded) setBeneficiaryAsset(loaded);
       else getAsset(assignId).then(setBeneficiaryAsset, () => {});
     }
     navigate(location.pathname, { replace: true, state: null });
   }, [returned, data, navigate, location.pathname]);
+
+  function filterResult() {
+    if (!filtered) return "";
+    if (isLoading) return t("list.loading");
+    if (isError && !data) return "";
+    const filter = t(`filters.${activeFilter}`);
+    return filteredAssets.length
+      ? t("list.shown", { filter, count: filteredAssets.length })
+      : t("list.none", { filter });
+  }
+  const announcement = added && (added.count > 0 || added.last)
+    ? [added.count > 0 ? t("list.added", { count: added.count }) : "", added.last ? t("list.allShown") : ""]
+        .filter(Boolean).join(" ")
+    : filterResult();
 
   return (
     <DashboardLayout>
@@ -323,7 +342,7 @@ export default function Assets() {
       </Helmet>
 
       <div className={cn("space-y-6", DARK_TEXT)}>
-        <SummaryCards allAssets={everything ? assets : undefined} />
+        <SummaryCards allAssets={BENEFICIARIES_AVAILABLE && everything ? assets : undefined} />
 
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <h1 ref={heading} tabIndex={-1} className={cn("rounded-sm text-2xl font-bold text-foreground", RING)}>{t("page.heading")}</h1>
@@ -364,14 +383,14 @@ export default function Assets() {
           </div>
         </div>
 
-        <TypeFilter value={activeFilter} onChange={setActiveFilter} />
+        <TypeFilter value={activeFilter} onChange={chooseFilter} />
 
         {isLoading ? (
           <LoadingState />
         ) : isError && !assets ? (
           <LoadFailed onRetry={() => refetch()} />
         ) : filteredAssets.length === 0 ? (
-          activeFilter === "All" ? <EmptyState /> : <NoMatches onShowAll={() => setActiveFilter("All")} />
+          activeFilter === "All" ? <EmptyState /> : <NoMatches onShowAll={() => chooseFilter("All")} />
         ) : (
           viewMode === "table" ? (
             <AssetTable assets={filteredAssets} onDelete={askToDelete} onManageBeneficiaries={setBeneficiaryAsset} />
@@ -385,9 +404,7 @@ export default function Assets() {
         )}
         {/* Always present, so what is put into it is announced. */}
         <p role="status" data-testid="list-status" className="sr-only">
-          {added && added.count > 0
-            ? `${t("list.added", { count: added.count })}${added.last ? ` ${t("list.allShown")}` : ""}`
-            : ""}
+          {announcement}
         </p>
       </div>
 

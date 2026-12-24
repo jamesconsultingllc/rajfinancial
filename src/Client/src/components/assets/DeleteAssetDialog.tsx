@@ -42,7 +42,7 @@ export function DeleteAssetDialog({ asset, onClose, onDeleted, onLoadLatest, ret
     // Without a reader of its own, the list behind reads the assets again.
     const loaded = onLoadLatest
       ? await onLoadLatest()
-      : await queryClient.invalidateQueries({ queryKey: ["assets"] }).then(() => true);
+      : await queryClient.refetchQueries({ queryKey: ["assets"] }, { throwOnError: true }).then(() => true, () => false);
     setLoading(false);
     if (loaded) close();
     else setLoadFailed(true);

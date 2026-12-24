@@ -2,12 +2,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { HelmetProvider } from "react-helmet-async";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { useAssets, useDeleteAsset } from "@/services/asset-service";
-import { shouldThrowApiError } from "@/lib/should-throw-api-error";
+import { createQueryClient } from "@/lib/query-client";
 import { DeleteAssetDialog } from "@/components/assets/DeleteAssetDialog";
 import AssetEditor from "../AssetEditor";
 
@@ -42,7 +42,7 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-const newClient = () => new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 60_000 } } });
+const newClient = () => createQueryClient({ retry: false });
 
 function ListStandIn() {
   const query = useAssets();
@@ -83,7 +83,7 @@ describe("deleting an asset", () => {
       </HelmetProvider>,
     );
     const user = userEvent.setup();
-    await user.click(await screen.findByRole("button", { name: "More actions" }));
+    await user.click(await screen.findByRole("button", { name: /^More actions for / }));
     await user.click(screen.getByRole("menuitem", { name: "Delete" }));
     await user.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Delete" }));
     expect(await screen.findByRole("heading", { name: "Assets list" })).toBeInTheDocument();
@@ -95,12 +95,7 @@ describe("deleting an asset", () => {
 
 /** The app sends 401, 403 and network failures to an error boundary by default; a delete must not. */
 describe("a delete that fails", () => {
-  const appClient = () => new QueryClient({
-    defaultOptions: {
-      queries: { retry: false, throwOnError: shouldThrowApiError },
-      mutations: { throwOnError: shouldThrowApiError },
-    },
-  });
+  const appClient = () => createQueryClient({ retry: false });
 
   it.each([
     ["an expired session", () => Promise.resolve(json({ code: "AUTH_REQUIRED", message: "x" }, 401))],

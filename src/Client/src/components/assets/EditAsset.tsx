@@ -18,7 +18,8 @@ import { AssetForm } from "./AssetForm";
 import { BeneficiaryAssignmentDialog } from "./BeneficiaryAssignmentDialog";
 import { DeleteAssetDialog } from "./DeleteAssetDialog";
 import { isAssetNotFound } from "./asset-form-mapping";
-import { FOCUS, OUTLINE_BUTTON } from "./styles";
+import { BENEFICIARIES_AVAILABLE } from "./features";
+import { FOCUS, MENU_ITEM, OUTLINE_BUTTON } from "./styles";
 
 export function EditAsset({ id, initialFocus }: { id: string; initialFocus?: string }) {
   const { data: asset, error, refetch } = useAsset(id);
@@ -123,13 +124,14 @@ function LoadedAsset({ asset, initialFocus, refetch }: {
           return (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button ref={menuButton} type="button" variant="ghost" size="icon" aria-label={t("actions.moreActions")} className={FOCUS}>
+                <Button ref={menuButton} type="button" variant="ghost" size="icon" className={cn("hover:text-foreground", FOCUS)}
+                  aria-label={t("actions.moreActionsFor", { name: opened.asset.name })}>
                   <MoreHorizontal aria-hidden="true" />
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
-                <DropdownMenuItem onSelect={() => setConfirmingDelete(true)}>
-                  <Trash2 className="mr-2 h-4 w-4 text-destructive" aria-hidden="true" /> {t("actions.delete")}
+                <DropdownMenuItem className={cn("text-destructive dark:text-red-400", MENU_ITEM)} onSelect={() => setConfirmingDelete(true)}>
+                  <Trash2 className="mr-2 h-4 w-4" aria-hidden="true" /> {t("actions.delete")}
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
@@ -141,11 +143,13 @@ function LoadedAsset({ asset, initialFocus, refetch }: {
               <p className="font-medium">
                 {t(asset.hasBeneficiaries ? "editor.beneficiariesAssigned" : "editor.beneficiariesNone")}
               </p>
-              <p className="mt-1">{t("editor.beneficiariesNote")}</p>
+              {BENEFICIARIES_AVAILABLE && <p className="mt-1">{t("editor.beneficiariesNote")}</p>}
             </div>
-            <Button ref={manageButton} type="button" variant="outline" className={OUTLINE_BUTTON} onClick={() => setManaging(true)}>
-              {t("editor.manageBeneficiaries")}
-            </Button>
+            {BENEFICIARIES_AVAILABLE && (
+              <Button ref={manageButton} type="button" variant="outline" className={OUTLINE_BUTTON} onClick={() => setManaging(true)}>
+                {t("editor.manageBeneficiaries")}
+              </Button>
+            )}
           </div>
         }
       />

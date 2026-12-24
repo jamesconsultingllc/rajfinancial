@@ -1,11 +1,19 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import { HelmetProvider } from "react-helmet-async";
 import { ThemeProvider } from "@/hooks/use-theme";
+import { createQueryClient } from "@/lib/query-client";
 import { TooltipProvider } from "@/components/ui/tooltip";
+
+// Kept and tested for when assignments are stored (AB#1309, AB#1310).
+vi.mock("@/components/assets/features", () => ({ BENEFICIARIES_AVAILABLE: true }));
+// The layout asks a server about the user; these tests have none.
+vi.mock("@/components/dashboard/DashboardLayout", () => ({
+  DashboardLayout: ({ children }: { children: React.ReactNode }) => <main>{children}</main>,
+}));
 
 // Mock the auth hook
 vi.mock("@/auth/useAuth", () => ({
@@ -93,9 +101,7 @@ beforeEach(() => {
 });
 
 function createTestWrapper(entry: string | { pathname: string; state: unknown } = "/assets") {
-  const queryClient = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  });
+  const queryClient = createQueryClient({ retry: false });
 
   return function TestWrapper({ children }: { children: React.ReactNode }) {
     return (
@@ -158,7 +164,7 @@ describe("Assets Page — editing", () => {
 
   it("opens Edit and Update Value on the edit page from the menu", async () => {
     render(<Assets />, { wrapper: createTestWrapper() });
-    await userEvent.setup().click(screen.getAllByRole("button", { name: "More actions" })[0]);
+    await userEvent.setup().click(screen.getAllByRole("button", { name: /^More actions for / })[0]);
     expect(screen.getByRole("menuitem", { name: "Edit" })).toHaveAttribute("href", "/assets/1/edit");
     expect(screen.getByRole("menuitem", { name: "Update Value" })).toHaveAttribute("href", "/assets/1/edit");
   });

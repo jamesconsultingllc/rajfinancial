@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { useLocation, useParams, useSearchParams } from "react-router-dom";
 import { DashboardLayout } from "@/components/dashboard/DashboardLayout";
 import { AssetForm } from "@/components/assets/AssetForm";
+import { BENEFICIARIES_AVAILABLE } from "@/components/assets/features";
 import { AssetPageHeader } from "@/components/assets/AssetPageHeader";
 import { AssetTypeLinks } from "@/components/assets/AssetTypeLinks";
 import { EditAsset } from "@/components/assets/EditAsset";
@@ -45,7 +46,9 @@ function NewAsset({ type }: { type: Parameters<typeof AssetForm>[0]["initialType
   return (
     <AssetForm
       initialType={type}
-      beneficiaries={<p className="text-sm leading-6 text-foreground">{t("editor.beneficiariesLater")}</p>}
+      beneficiaries={BENEFICIARIES_AVAILABLE
+        ? <p className="text-sm leading-6 text-foreground">{t("editor.beneficiariesLater")}</p>
+        : undefined}
     />
   );
 }
