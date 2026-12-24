@@ -31,6 +31,7 @@ internal static class ExceptionClassification
         UnauthorizedException or
         ConflictException or
         BusinessRuleException or
+        PreconditionException or
         RateLimitedException or
         DbUpdateConcurrencyException;
 
@@ -53,7 +54,8 @@ internal static class ExceptionClassification
         BusinessRuleException brex => brex.ErrorCode,
         ConflictException cex => cex.ErrorCode,
         NotFoundException nfe => nfe.ErrorCode,
-        ValidationException => MiddlewareErrorCodes.ValidationFailed,
+        PreconditionException pex => pex.ErrorCode,
+        ValidationException vex => vex.ErrorCode,
         UnauthorizedException => MiddlewareErrorCodes.AuthRequired,
         ForbiddenException => MiddlewareErrorCodes.AuthForbidden,
         DbUpdateConcurrencyException => MiddlewareErrorCodes.DbConcurrencyConflict,

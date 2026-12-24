@@ -160,4 +160,10 @@ public class Asset
     ///     Null if never updated after initial creation.
     /// </summary>
     public DateTimeOffset? UpdatedAt { get; set; }
+
+    /// <summary>
+    ///     Version of the row. The database sets it on every insert and update; a save fails when the
+    ///     row has changed since it was read.
+    /// </summary>
+    public byte[] RowVersion { get; set; } = [];
 }

@@ -21,6 +21,7 @@ public class ExceptionClassificationTests
         new UnauthorizedException("u"),
         new ConflictException("CONFLICT", "c"),
         new BusinessRuleException("RULE", "b"),
+        new PreconditionException("VERSION", "p"),
         new DbUpdateConcurrencyException(),
     };
 

@@ -10,7 +10,11 @@ internal static class AssetTypeSamples
 {
     private static readonly DateTime SampleDate = new(2025, 3, 14, 0, 0, 0, DateTimeKind.Utc);
 
-    public static IReadOnlyDictionary<AssetType, IAssetMetadata> All { get; } = new Dictionary<AssetType, IAssetMetadata>
+    /// <summary>Samples that all tests share, also at the same time. Never change them.</summary>
+    public static IReadOnlyDictionary<AssetType, IAssetMetadata> All { get; } = Create();
+
+    /// <summary>Builds samples of its own for a test that changes them.</summary>
+    public static IReadOnlyDictionary<AssetType, IAssetMetadata> Create() => new Dictionary<AssetType, IAssetMetadata>
     {
         [AssetType.Vehicle] = new VehicleMetadata
         {

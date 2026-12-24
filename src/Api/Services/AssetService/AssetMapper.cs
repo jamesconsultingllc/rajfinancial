@@ -31,7 +31,8 @@ internal static class AssetMapper
         IsDisposed = asset.IsDisposed,
         CreatedAt = asset.CreatedAt,
         UpdatedAt = asset.UpdatedAt,
-        MetadataJson = asset.MetadataJson
+        MetadataJson = asset.MetadataJson,
+        RowVersion = asset.RowVersion
     };
 
     private static readonly Func<Asset, AssetSummaryRow> ToSummaryRow = SummaryProjection.Compile();
@@ -65,6 +66,7 @@ internal static class AssetMapper
         CreatedAt = asset.CreatedAt.UtcDateTime,
         UpdatedAt = asset.UpdatedAt?.UtcDateTime,
         Metadata = AssetMetadataJson.Deserialize(asset.MetadataJson),
+        Version = AssetVersion.Format(asset.RowVersion),
     };
 
     /// <summary>
@@ -119,6 +121,7 @@ internal static class AssetMapper
             CreatedAt = asset.CreatedAt.UtcDateTime,
             UpdatedAt = asset.UpdatedAt?.UtcDateTime,
             Metadata = AssetMetadataJson.Deserialize(asset.MetadataJson),
+            Version = AssetVersion.Format(asset.RowVersion),
         };
     }
 }

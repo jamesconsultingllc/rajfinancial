@@ -57,7 +57,8 @@ internal static class DatabaseRegistration
         services.AddDbContext<ApplicationDbContext>((sp, options) =>
         {
             options.UseInMemoryDatabase(IN_MEMORY_DATABASE_NAME);
-            options.AddInterceptors(sp.GetRequiredService<BusinessEventsInterceptor>());
+            options.AddInterceptors(
+                sp.GetRequiredService<BusinessEventsInterceptor>(), new InMemoryRowVersionInterceptor());
             ApplyDevelopmentOptions(options, environment);
         });
     }

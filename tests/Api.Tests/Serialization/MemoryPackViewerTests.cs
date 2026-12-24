@@ -138,6 +138,22 @@ public sealed class MemoryPackViewerTripwireTests
 public sealed class SerializedRouteScannerTests
 {
     [Fact]
+    public void FindSerializedRoutes_leaves_out_route_constraints()
+    {
+        const string source = """
+            public class Endpoints
+            {
+                public void Get([HttpTrigger(AuthorizationLevel.Anonymous, "get", Route = "assets/{id:regex(^(?!summary$).*$)}/{name}")] object request) =>
+                    context.CreateSerializedResponseAsync(request);
+            }
+            """;
+
+        var result = SerializedRouteScanner.FindSerializedRoutes(source, "snippet.cs");
+
+        result.Should().ContainSingle().Which.Should().Be(("GET", "assets/{id}/{name}"));
+    }
+
+    [Fact]
     public void FindSerializedRoutes_handles_multiline_attribute_and_verbatim_route()
     {
         const string source = """
@@ -670,6 +686,7 @@ public sealed class MemoryPackViewerFixtureTests
             IsDepreciable = true,
             IsDisposed = false,
             HasBeneficiaries = false,
+            Version = "00000000000007d1",
             CreatedAt = fixedTime,
             UpdatedAt = null,
             Metadata = vehicle
@@ -707,6 +724,7 @@ public sealed class MemoryPackViewerFixtureTests
             MarketValue = 12345.67,
             LastValuationDate = fixedTime,
             HasBeneficiaries = true,
+            Version = "00000000000007d1",
             Beneficiaries =
             [
                 new BeneficiaryAssignmentDto
@@ -920,11 +938,21 @@ public sealed class MemoryPackViewerFixtureTests
 
         var cases = new List<FixtureCase>
         {
-            FixtureCase.ForArray("get-assets-list", "GET", "/api/assets", [asset]),
-            FixtureCase.ForArray("get-assets-empty", "GET", "/api/assets", Array.Empty<AssetDto>()),
+            FixtureCase.ForSingle("get-assets-list", "GET", "/api/assets", new AssetPageDto { Items = [asset], NextCursor = "synthetic-cursor" }),
+            FixtureCase.ForSingle("get-assets-empty", "GET", "/api/assets", new AssetPageDto { Items = [] }),
+            FixtureCase.ForSingle("get-assets-summary", "GET", "/api/assets/summary", new PortfolioSummaryDto
+            {
+                TotalValue = 1000.55, TotalAssets = 3, DisposedAssets = 2,
+                ByType = [new AssetTypeSummaryDto { Type = AssetType.Vehicle, Count = 3, TotalValue = 1000.55 }]
+            }),
             FixtureCase.ForSingle("get-assets-id", "GET", "/api/assets/11111111-1111-1111-1111-111111111111", assetDetail),
             FixtureCase.ForSingle("post-assets", "POST", "/api/assets", asset),
             FixtureCase.ForSingle("put-assets-id", "PUT", "/api/assets/11111111-1111-1111-1111-111111111111", asset),
+            FixtureCase.ForSingle("post-assets-id-dispose", "POST", "/api/assets/11111111-1111-1111-1111-111111111111/dispose", assetDetail),
+            FixtureCase.ForSingle("post-assets-id-restore", "POST", "/api/assets/11111111-1111-1111-1111-111111111111/restore", assetDetail with
+            {
+                IsDisposed = false, DisposalDate = null, DisposalPrice = null, DisposalNotes = null
+            }),
             FixtureCase.ForArray("get-entity-roles-list", "GET", "/api/entities/22222222-2222-2222-2222-222222222222/roles", [role]),
             FixtureCase.ForArray("get-entity-roles-empty", "GET", "/api/entities/22222222-2222-2222-2222-222222222222/roles", Array.Empty<EntityRoleDto>()),
             FixtureCase.ForSingle("post-entity-role", "POST", "/api/entities/22222222-2222-2222-2222-222222222222/roles", role),
