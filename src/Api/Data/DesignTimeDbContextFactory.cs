@@ -2,6 +2,8 @@ using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Design;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Hosting;
+using RajFinancial.Api.Configuration;
 
 namespace RajFinancial.Api.Data;
 
@@ -18,10 +20,7 @@ public class DesignTimeDbContextFactory : IDesignTimeDbContextFactory<Applicatio
     /// <inheritdoc/>
     public ApplicationDbContext CreateDbContext(string[] args)
     {
-        // Determine environment (default to Development for design-time)
-        var environment = Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT")
-            ?? Environment.GetEnvironmentVariable("AZURE_FUNCTIONS_ENVIRONMENT")
-            ?? "Development";
+        var environment = ResolveEnvironmentName(Environment.GetEnvironmentVariable);
 
         // Build configuration from multiple sources (order matters - later sources override earlier)
         var configuration = new ConfigurationBuilder()
@@ -64,6 +63,21 @@ public class DesignTimeDbContextFactory : IDesignTimeDbContextFactory<Applicatio
         });
 
         return new ApplicationDbContext(optionsBuilder.Options);
+    }
+
+    /// <summary>
+    /// Names the environment whose settings file design-time tooling loads. Unset or blank means
+    /// Production, as it does for the host.
+    /// </summary>
+    internal static string ResolveEnvironmentName(Func<string, string?> getVariable)
+    {
+        string?[] candidates =
+        [
+            getVariable("ASPNETCORE_ENVIRONMENT"),
+            getVariable(ConfigurationKeys.AzureFunctionsEnvironment),
+        ];
+
+        return candidates.FirstOrDefault(name => !string.IsNullOrWhiteSpace(name)) ?? Environments.Production;
     }
 
     /// <summary>
