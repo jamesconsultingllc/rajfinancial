@@ -28,7 +28,8 @@ namespace RajFinancial.Api.Services.Ai.Tools;
 ///   <item>For <see cref="EntityScopeRequirement.CallerOwned"/> tools, rejects (after the
 ///   factory runs, since the schema lives on the built <see cref="AIFunction"/>) any input
 ///   schema that is not closed, names an owner at any nesting level, or cannot be
-///   inspected. <see cref="CallerOwnedTool"/> builds closed schemas.</item>
+///   inspected, and any method without a <see cref="VerifiedCaller"/> parameter.
+///   <see cref="CallerOwnedTool"/> builds closed schemas.</item>
 ///   <item>Invokes each descriptor's <c>Factory</c> exactly once with the root
 ///   <see cref="IServiceProvider"/>. A factory returning <c>null</c> is a fatal
 ///   configuration bug and throws.</item>
@@ -426,11 +427,16 @@ internal sealed partial class AiToolRegistry : IAiToolRegistry
     /// user, entity or household (any casing, any nesting). A schema the inspector
     /// cannot fully walk is also rejected. Runtime enforcement in <see cref="SafetyAIFunction"/> /
     /// <see cref="AiConfirmFunction"/> still applies; this check surfaces the
-    /// mistake at startup instead of on the first call.
+    /// mistake at startup instead of on the first call. The method behind the tool
+    /// must also take a <see cref="VerifiedCaller"/>: a tool that ignores the caller
+    /// cannot limit itself to the caller's records.
     /// </summary>
     private void ValidateCallerOwnedSchema(AiToolDescriptor descriptor, AIFunction raw)
     {
-        var reason = CallerOwnedSchemaInspector.Inspect(raw.JsonSchema);
+        var reason = CallerOwnedSchemaInspector.Inspect(raw.JsonSchema)
+            ?? (raw.UnderlyingMethod?.GetParameters().Any(p => p.ParameterType == typeof(VerifiedCaller)) == true
+                ? null
+                : AiSafetyTelemetry.ErrorTypeCallerOwnedCallerParameterMissing);
         if (reason is null)
         {
             return;
@@ -442,7 +448,8 @@ internal sealed partial class AiToolRegistry : IAiToolRegistry
             descriptor.Scope,
             descriptor.Name,
             $"AI tool '{descriptor.Name}' has EntityScope={nameof(EntityScopeRequirement.CallerOwned)} but its input " +
-            "schema names an owner, user, entity or household, is not closed, or could not be inspected " +
+            "schema names an owner or another person, is not closed, or could not be inspected, or its method " +
+            $"takes no {nameof(VerifiedCaller)} " +
             $"({reason}). Build the tool with {nameof(CallerOwnedTool)}.{nameof(CallerOwnedTool.Create)}, use typed " +
             $"parameters, and take the owner from {nameof(VerifiedCaller)} only.");
     }

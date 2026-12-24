@@ -20,7 +20,8 @@ namespace RajFinancial.Api.Services.Ai.Safety;
 /// <para>
 /// A name is split into words after Unicode compatibility normalization (NFKC),
 /// at case changes, separators and digits. It is refused when a word contains
-/// owner, user, entity or household, or when the name holds an identity term
+/// a term for a person or group (owner, user, entity, household, holder, member,
+/// grantee, customer, tenant, principal), or when the name holds an identity term
 /// such as object id, client id or subject. The check applies at every nesting
 /// level of the argument values.
 /// </para>
@@ -41,7 +42,11 @@ internal static class CallerOwnedArgumentInspector
 
     // Matched inside a word, which also covers plurals and joined lower-case
     // forms such as "owneruserid". Not matched across words, so "status_error" passes.
-    private static readonly string[] OwnerStems = ["owner", "user", "entity", "entities", "household"];
+    private static readonly string[] OwnerStems = 
+    [
+        "owner", "user", "entity", "entities", "household", "holder", "member",
+        "grantee", "customer", "tenant", "principal",
+    ];
 
     // Matched anywhere in the joined name, so "objectId" and "object_id" both match.
     private static readonly string[] IdentityTerms = ["objectid", "clientid", "subject"];
@@ -49,8 +54,8 @@ internal static class CallerOwnedArgumentInspector
     private static readonly string[] ObjectIdAbbreviations = ["oid", "oids"];
 
     /// <summary>
-    /// Returns <c>true</c> when <paramref name="name"/> suggests an owner, user,
-    /// entity, household or caller identity, or cannot be normalized (fail closed).
+    /// Returns <c>true</c> when <paramref name="name"/> suggests an owner, another
+    /// person or group, or a caller identity, or cannot be normalized (fail closed).
     /// </summary>
     internal static bool IsForbiddenName(string? name)
     {
@@ -69,7 +74,9 @@ internal static class CallerOwnedArgumentInspector
             return true;
         }
 
-        var words = SplitWords(normalized);
+        // Capitals followed by lower case are ambiguous ("XMLUser", "USERid"), so read both ways.
+        var words = SplitWords(normalized, StartsNewWord);
+        words.AddRange(SplitWords(normalized, StartsNewWordAfterCapitals));
         var joined = string.Concat(normalized.Where(char.IsLetterOrDigit)).ToLowerInvariant();
 
         // The start and end of the joined name catch unusual casing such as "OwNeR".
@@ -79,13 +86,13 @@ internal static class CallerOwnedArgumentInspector
             || IdentityTerms.Any(t => joined.Contains(t, StringComparison.Ordinal));
     }
 
-    private static List<string> SplitWords(string name)
+    private static List<string> SplitWords(string name, Func<string, int, bool> startsNewWord)
     {
         var words = new List<string>();
         var word = new StringBuilder();
         for (var i = 0; i < name.Length; i++)
         {
-            if (word.Length > 0 && StartsNewWord(name, i))
+            if (word.Length > 0 && startsNewWord(name, i))
             {
                 words.Add(word.ToString());
                 word.Clear();
@@ -121,6 +128,19 @@ internal static class CallerOwnedArgumentInspector
         // "ownerUser" splits before U; "XMLUser" splits before the U that starts a word.
         return !char.IsUpper(name[index - 1])
             || (index + 1 < name.Length && char.IsLower(name[index + 1]));
+    }
+
+    // "filterOWNERid" splits before O and before i. A single capital stays with its word.
+    private static bool StartsNewWordAfterCapitals(string name, int index)
+    {
+        if (!char.IsLetter(name[index]))
+        {
+            return true;
+        }
+
+        return char.IsUpper(name[index])
+            ? !char.IsUpper(name[index - 1])
+            : index > 1 && char.IsUpper(name[index - 1]) && char.IsUpper(name[index - 2]);
     }
 
     /// <summary>

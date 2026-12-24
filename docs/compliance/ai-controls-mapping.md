@@ -69,12 +69,14 @@ startup: a preview tool and its confirm tool must declare the same value.
 For `CallerOwned`, the boundary is where the owner comes from. After the check,
 the caller's object id is published as a `VerifiedCaller`, and a tool takes the
 owner from that value only. It never reads claims, and it never takes an owner
-from the model. A grant or an administrator role does not widen the scope.
+from the model. The registry refuses a tool that does not take a
+`VerifiedCaller`. A grant or an administrator role does not widen the scope.
 
 These checks are defense in depth. They do not replace the boundary:
 
-- **Names:** an argument or schema property named like an owner, user, entity,
-  household or caller identity is rejected, at any nesting level. A list of
+- **Names:** an argument or schema property named like an owner, another person
+  or group (for example user, household, member or tenant) or a caller identity
+  is rejected, at any nesting level. A list of
   names can never be complete.
 - **Closed schema:** at registration, every object in the input schema must set
   `additionalProperties: false`, and every value must have a type.

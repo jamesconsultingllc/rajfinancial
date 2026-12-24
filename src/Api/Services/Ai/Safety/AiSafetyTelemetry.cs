@@ -167,6 +167,7 @@ internal static class AiSafetyTelemetry
     internal const string ErrorTypeCallerOwnedSchemaOwnerArgument = "caller_owned_schema_owner_argument";
     internal const string ErrorTypeCallerOwnedSchemaUncheckable = "caller_owned_schema_uncheckable";
     internal const string ErrorTypeCallerOwnedSchemaOpen = "caller_owned_schema_open";
+    internal const string ErrorTypeCallerOwnedCallerParameterMissing = "caller_owned_caller_parameter_missing";
 
     // Closed set of error.type / reason values emitted when a
     // EntityScopeRequirement.CallerOwned tool is rejected at invocation or

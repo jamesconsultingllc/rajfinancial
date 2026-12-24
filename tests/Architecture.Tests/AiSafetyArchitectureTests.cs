@@ -593,26 +593,56 @@ public class AiSafetyArchitectureTests
     }
 
     [Fact]
-    public void Only_the_verifier_creates_a_VerifiedCaller_and_only_the_scope_check_publishes_it()
+    public void Only_the_scope_check_verifies_and_publishes_the_caller()
     {
-        // A tool that built its own VerifiedCaller could name any owner.
-        var rules = new (Regex Pattern, string AllowedFile)[]
-        {
-            (new Regex(@"\bnew\s+VerifiedCaller\s*\(", RegexOptions.CultureInvariant), "Services/Ai/Safety/CallerObjectIdVerifier.cs"),
-            (new Regex(@"\.\s*PublishTo\s*\(", RegexOptions.CultureInvariant), "Services/Ai/Safety/EntityClaimMatcher.cs"),
-        };
+        // The compiler already limits creation to VerifiedCaller.Verify (private
+        // constructor). A tool must not verify a principal of its own choosing.
+        var pattern = new Regex(@"\bVerifiedCaller\s*\.\s*Verify\s*\(|\.\s*PublishTo\s*\(", RegexOptions.CultureInvariant);
+
+        ApiSourceFiles().Where(f => pattern.IsMatch(f.Text)).Select(f => f.Rel)
+            .Should().BeEquivalentTo("Services/Ai/Safety/EntityClaimMatcher.cs");
+    }
+
+    private static readonly Regex CallerOwnedToolCreateRegex = new(
+        @"\bCallerOwnedTool\s*\.\s*Create\s*\(", RegexOptions.CultureInvariant);
+
+    private static readonly Regex OwnIdentityReadRegex = new(
+        @"\b(?:ClaimsPrincipal|IAiRequestContextAccessor|FindFirst\w*|FindAll|JwtClaimNames)\b", RegexOptions.CultureInvariant);
+
+    private static bool BuildsCallerOwnedToolAndReadsIdentity(string source) =>
+        CallerOwnedToolCreateRegex.IsMatch(source) && OwnIdentityReadRegex.IsMatch(source);
+
+    [Fact]
+    public void Files_that_build_caller_owned_tools_do_not_read_the_identity_themselves()
+    {
+        // The owner comes from the VerifiedCaller parameter only. This is a text
+        // scan of the file that calls CallerOwnedTool.Create: it does not follow
+        // calls into services in other files.
+        ApiSourceFiles().Where(f => BuildsCallerOwnedToolAndReadsIdentity(f.Text)).Select(f => f.Rel)
+            .Should().BeEmpty("a caller-owned tool takes the owner from its VerifiedCaller parameter only");
+    }
+
+    [Theory]
+    [InlineData("CallerOwnedTool.Create((VerifiedCaller c) => c.ObjectId, name);", false)]
+    [InlineData("CallerOwnedTool.Create((ClaimsPrincipal p) => 1, name);", true)]
+    [InlineData("CallerOwnedTool.Create(M, name); services.GetRequiredService<IAiRequestContextAccessor>();", true)]
+    [InlineData("CallerOwnedTool.Create(M, name); p.FindFirstValue(x);", true)]
+    [InlineData("CallerOwnedTool.Create(M, name); p.FindFirst(x);", true)]
+    [InlineData("CallerOwnedTool.Create(M, name); p.FindAll(x);", true)]
+    [InlineData("CallerOwnedTool.Create(M, name); var t = JwtClaimNames.Oid;", true)]
+    [InlineData("var t = JwtClaimNames.Oid;", false)]
+    public void Identity_read_scan_matches_only_files_that_build_caller_owned_tools(string source, bool expected)
+    {
+        BuildsCallerOwnedToolAndReadsIdentity(source).Should().Be(expected);
+    }
+
+    private static IEnumerable<(string Rel, string Text)> ApiSourceFiles()
+    {
         var apiSrcRoot = LocateApiSrcRoot();
-
-        foreach (var (pattern, allowedFile) in rules)
-        {
-            var files = Directory.EnumerateFiles(apiSrcRoot, "*.cs", SearchOption.AllDirectories)
-                .Select(f => (Path: f, Rel: Path.GetRelativePath(apiSrcRoot, f).Replace('\\', '/')))
-                .Where(f => !f.Rel.StartsWith("obj/", StringComparison.Ordinal) && !f.Rel.StartsWith("bin/", StringComparison.Ordinal))
-                .Where(f => pattern.IsMatch(StripCommentsForScan(File.ReadAllText(f.Path))))
-                .Select(f => f.Rel);
-
-            files.Should().BeEquivalentTo([allowedFile], "pattern {0} is allowed in one file only", pattern);
-        }
+        return Directory.EnumerateFiles(apiSrcRoot, "*.cs", SearchOption.AllDirectories)
+            .Select(f => (Path: f, Rel: Path.GetRelativePath(apiSrcRoot, f).Replace('\\', '/')))
+            .Where(f => !f.Rel.StartsWith("obj/", StringComparison.Ordinal) && !f.Rel.StartsWith("bin/", StringComparison.Ordinal))
+            .Select(f => (f.Rel, StripCommentsForScan(File.ReadAllText(f.Path))));
     }
 
     [Fact]
