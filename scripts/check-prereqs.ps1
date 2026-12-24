@@ -151,7 +151,7 @@ Write-Host ""
 Test-Tool "Docker"                        docker  "24.0"
 Test-DockerCompose "2.20"
 Test-Tool ".NET SDK"                      dotnet  "10.0"
-Test-Tool "Node.js"                       node    "22.0"
+Test-Tool "Node.js"                       node    "22.13"
 Test-Tool "PowerShell 7+"                 pwsh    "7.4"
 
 Write-Host ""
