@@ -128,7 +128,7 @@ public sealed class AssetMemoryPackValidationPipelineTests : IDisposable
 
     // Request deserialization does not depend on the hosting environment, so the factory keeps its defaults.
     private static readonly SerializationFactory Serialization = new(
-        new ConfigurationBuilder().Build(), NullLogger<SerializationFactory>.Instance);
+        new ConfigurationBuilder().Build(), TestHost.Named("Production"), NullLogger<SerializationFactory>.Instance);
 
     private readonly Mock<IAssetService> assetService = new();
     private readonly List<RecordedValidation> validations = [];
