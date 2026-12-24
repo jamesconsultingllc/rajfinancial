@@ -1,3 +1,4 @@
+using RajFinancial.Api.Services.Versioning;
 using System.Linq.Expressions;
 using RajFinancial.Api.Services.AssetService.Sensitive;
 using RajFinancial.Api.Middleware.Exception;
@@ -67,7 +68,7 @@ internal static class AssetMapper
         CreatedAt = asset.CreatedAt.UtcDateTime,
         UpdatedAt = asset.UpdatedAt?.UtcDateTime,
         Metadata = AssetMetadataJson.Deserialize(asset.MetadataJson),
-        Version = AssetVersion.Format(asset.RowVersion),
+        Version = RecordVersion.Format(asset.RowVersion),
     };
 
     /// <summary>
@@ -122,7 +123,7 @@ internal static class AssetMapper
             CreatedAt = asset.CreatedAt.UtcDateTime,
             UpdatedAt = asset.UpdatedAt?.UtcDateTime,
             Metadata = AssetMetadataJson.Deserialize(asset.MetadataJson),
-            Version = AssetVersion.Format(asset.RowVersion),
+            Version = RecordVersion.Format(asset.RowVersion),
         };
     }
 

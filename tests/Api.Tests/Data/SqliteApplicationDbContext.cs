@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using RajFinancial.Api.Data;
+using RajFinancial.Shared.Entities;
 using RajFinancial.Shared.Entities.Assets;
 
 namespace RajFinancial.Api.Tests.Data;
@@ -15,11 +16,12 @@ internal class SqliteApplicationDbContext(DbContextOptions<ApplicationDbContext>
 
     public override Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
     {
-        foreach (var entry in ChangeTracker.Entries<Asset>().Where(e => e.State is EntityState.Added or EntityState.Modified))
+        foreach (var entry in ChangeTracker.Entries().Where(e => e.Entity is Asset or Entity
+                     && e.State is EntityState.Added or EntityState.Modified))
         {
             var version = new byte[ROW_VERSION_BYTES];
             Random.Shared.NextBytes(version);
-            entry.Property(a => a.RowVersion).CurrentValue = version;
+            entry.Property(nameof(Asset.RowVersion)).CurrentValue = version;
         }
 
         return base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
@@ -32,5 +34,6 @@ internal class SqliteApplicationDbContext(DbContextOptions<ApplicationDbContext>
             property.SetColumnType(null);
 
         modelBuilder.Entity<Asset>().Property(a => a.RowVersion).ValueGeneratedNever().IsConcurrencyToken();
+        modelBuilder.Entity<Entity>().Property(e => e.RowVersion).ValueGeneratedNever().IsConcurrencyToken();
     }
 }

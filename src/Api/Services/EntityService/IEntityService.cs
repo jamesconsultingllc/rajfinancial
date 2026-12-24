@@ -42,10 +42,10 @@ public interface IEntityService
     Task<EntityDto> CreateEntityAsync(Guid userId, CreateEntityRequest request);
 
     /// <summary>Updates an existing entity. Type is immutable; Personal name cannot be changed.</summary>
-    Task<EntityDto> UpdateEntityAsync(Guid requestingUserId, Guid entityId, UpdateEntityRequest request);
+    Task<EntityDto> UpdateEntityAsync(Guid requestingUserId, Guid entityId, UpdateEntityRequest request, string expectedVersion);
 
     /// <summary>Deletes an entity. Personal entities cannot be deleted.</summary>
-    Task DeleteEntityAsync(Guid requestingUserId, Guid entityId);
+    Task DeleteEntityAsync(Guid requestingUserId, Guid entityId, string expectedVersion);
 
     /// <summary>Creates the user's Personal entity if it does not already exist.</summary>
     Task<EntityDto> EnsurePersonalEntityAsync(Guid userId);

@@ -122,7 +122,10 @@ public sealed class EntityRequiredTypesSteps(FunctionsHostFixture fixture, TestA
     {
         if (businessId is null) return;
 
-        using var response = await client.DeleteAsync(BusinessPath);
+        var current = await client.GetFromJsonAsync<JsonElement>(BusinessPath);
+        using var request = new HttpRequestMessage(HttpMethod.Delete, BusinessPath);
+        request.Headers.TryAddWithoutValidation("If-Match", $"\"{current.GetProperty("version").GetString()}\"").Should().BeTrue();
+        using var response = await client.SendAsync(request);
         response.EnsureSuccessStatusCode();
     }
 

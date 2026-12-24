@@ -1,3 +1,4 @@
+using RajFinancial.Api.Services.Versioning;
 using System.Collections.Concurrent;
 using System.Collections.Specialized;
 using System.Diagnostics;
@@ -168,7 +169,7 @@ public sealed class AssetTextPrivacyTests : IDisposable
             var asset = await db.Assets.SingleAsync(a => a.Id == id);
             asset.MetadataJson = $$"""{"type":"{{MARKER}}"}""";
             await db.SaveChangesAsync();
-            version = AssetVersion.Format(asset.RowVersion);
+            version = RecordVersion.Format(asset.RowVersion);
         }
 
         await SendAsync(HttpStatusCode.OK, OwnerId, (f, _, r, c) => f.GetAssetById(r, c, route));

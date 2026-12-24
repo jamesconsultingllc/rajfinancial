@@ -23,6 +23,7 @@ public class EntityConfiguration : IEntityTypeConfiguration<Entity>
         builder.HasIndex(e => e.UserId);
         builder.HasIndex(e => new { e.UserId, e.Type });
 
+        builder.Property(e => e.RowVersion).IsRowVersion();
         builder.Property(e => e.Name).IsRequired().HasMaxLength(200);
         builder.Property(e => e.Slug).IsRequired().HasMaxLength(200);
         builder.Property(e => e.Type).HasConversion<string>().HasMaxLength(20);

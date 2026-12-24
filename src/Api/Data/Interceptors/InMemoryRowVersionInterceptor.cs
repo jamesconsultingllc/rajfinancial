@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using RajFinancial.Shared.Entities;
 using RajFinancial.Shared.Entities.Assets;
 
 namespace RajFinancial.Api.Data.Interceptors;
@@ -17,11 +18,12 @@ internal sealed class InMemoryRowVersionInterceptor : SaveChangesInterceptor
         InterceptionResult<int> result,
         CancellationToken cancellationToken = default)
     {
-        var changed = eventData.Context?.ChangeTracker.Entries<Asset>()
-            .Where(entry => entry.State is EntityState.Added or EntityState.Modified) ?? [];
+        var changed = eventData.Context?.ChangeTracker.Entries()
+            .Where(entry => entry.Entity is Asset or Entity
+                            && entry.State is EntityState.Added or EntityState.Modified) ?? [];
         foreach (var entry in changed)
         {
-            var rowVersion = entry.Property(asset => asset.RowVersion);
+            var rowVersion = entry.Property(nameof(Asset.RowVersion));
             rowVersion.CurrentValue = Guid.NewGuid().ToByteArray()[..ROW_VERSION_BYTES];
             rowVersion.IsModified = entry.State == EntityState.Modified;
         }

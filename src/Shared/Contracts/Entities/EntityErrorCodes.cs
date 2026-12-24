@@ -83,4 +83,13 @@ public static class EntityErrorCodes
     public const string RoleOwnershipNotAllowed = "ENTITY_ROLE_OWNERSHIP_NOT_ALLOWED";
     public const string RoleBeneficialInterestNotAllowed =
         "ENTITY_ROLE_BENEFICIAL_INTEREST_NOT_ALLOWED";
+
+    /// <summary>428 - a change was sent without the <c>If-Match</c> header.</summary>
+    public const string VersionRequired = "ENTITY_VERSION_REQUIRED";
+
+    /// <summary>400 - the <c>If-Match</c> header does not hold one version.</summary>
+    public const string VersionInvalid = "ENTITY_VERSION_INVALID";
+
+    /// <summary>412 - the entity changed after the version in <c>If-Match</c> was read.</summary>
+    public const string VersionStale = "ENTITY_VERSION_STALE";
 }

@@ -249,7 +249,8 @@ public partial class EntityService(
     public async Task<EntityDto> UpdateEntityAsync(
         Guid requestingUserId,
         Guid entityId,
-        UpdateEntityRequest request)
+        UpdateEntityRequest request,
+        string expectedVersion)
     {
         using var activity = EntityTelemetry.StartActivity(EntityTelemetry.ActivityUpdateEntityService);
         activity?.SetTag(EntityTelemetry.EntityIdTag, entityId.ToString());
@@ -265,6 +266,8 @@ public partial class EntityService(
             // requests throw NotFound (anti-enumeration); pre-auth tagging
             // would leak cross-tenant entity details into telemetry.
             activity?.SetTag(EntityTelemetry.EntityTypeTag, entity.Type.ToString());
+
+            EntityVersionRule.RequireCurrent(entity, expectedVersion);
 
             if (entity.Type == EntityType.Personal && !string.Equals(entity.Name, request.Name, StringComparison.Ordinal))
                 throw new BusinessRuleException(
@@ -303,7 +306,7 @@ public partial class EntityService(
 
             sensitiveValues.Apply(entity, request.Sensitive);
 
-            await db.SaveChangesAsync();
+            await SaveChangeAsync(entityId);
 
             LogEntityUpdated(entity.Id, requestingUserId);
 
@@ -316,7 +319,7 @@ public partial class EntityService(
         }
     }
 
-    public async Task DeleteEntityAsync(Guid requestingUserId, Guid entityId)
+    public async Task DeleteEntityAsync(Guid requestingUserId, Guid entityId, string expectedVersion)
     {
         using var activity = EntityTelemetry.StartActivity(EntityTelemetry.ActivityDeleteEntityService);
         activity?.SetTag(EntityTelemetry.EntityIdTag, entityId.ToString());
@@ -332,6 +335,8 @@ public partial class EntityService(
             // requests throw NotFound (anti-enumeration); pre-auth tagging
             // would leak cross-tenant entity details into telemetry.
             activity?.SetTag(EntityTelemetry.EntityTypeTag, entity.Type.ToString());
+
+            EntityVersionRule.RequireCurrent(entity, expectedVersion);
 
             if (entity.Type == EntityType.Personal)
                 throw new BusinessRuleException(
@@ -349,7 +354,7 @@ public partial class EntityService(
                 db.EntityRoles.RemoveRange(roles);
 
             db.Entities.Remove(entity);
-            await db.SaveChangesAsync();
+            await SaveChangeAsync(entityId);
 
             LogEntityDeleted(entityId, requestingUserId);
         }
