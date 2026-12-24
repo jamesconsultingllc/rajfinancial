@@ -461,7 +461,7 @@ public sealed partial class EntityEinSqlTests : IAsyncLifetime
     {
         await using var connection = await database.OpenConnectionAsync();
         await using var command = connection.CreateCommand();
-        command.CommandText = await File.ReadAllTextAsync(Path.Combine(FindRepositoryRoot(), LATE_EINS_SCRIPT));
+        command.CommandText = await File.ReadAllTextAsync(Path.Join(FindRepositoryRoot(), LATE_EINS_SCRIPT));
         await using var reader = await command.ExecuteReaderAsync();
         (await reader.ReadAsync()).Should().BeTrue();
         var (found, toReview) = (reader.GetInt32(0), reader.GetInt32(1));
@@ -521,7 +521,7 @@ public sealed partial class EntityEinSqlTests : IAsyncLifetime
     /// <summary>The SQL block of the feature document whose first line is the comment <c>-- name</c>.</summary>
     private static string DocumentedSql(string name)
     {
-        var document = File.ReadAllText(Path.Combine(FindRepositoryRoot(), DOCUMENT));
+        var document = File.ReadAllText(Path.Join(FindRepositoryRoot(), DOCUMENT));
         return document.Split("```").Single(block => block.StartsWith("sql", StringComparison.Ordinal)
             && block.Split('\n')[1].Contains(name, StringComparison.Ordinal))["sql".Length..];
     }
@@ -532,7 +532,7 @@ public sealed partial class EntityEinSqlTests : IAsyncLifetime
     private static string FindRepositoryRoot()
     {
         var directory = new DirectoryInfo(AppContext.BaseDirectory);
-        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, LATE_EINS_SCRIPT)))
+        while (directory is not null && !File.Exists(Path.Join(directory.FullName, LATE_EINS_SCRIPT)))
             directory = directory.Parent;
 
         return directory?.FullName ?? throw new InvalidOperationException($"{LATE_EINS_SCRIPT} was not found.");

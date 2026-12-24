@@ -698,13 +698,13 @@ public sealed class AssetAiToolsTests : IDisposable
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
             base.OnModelCreating(modelBuilder);
-            foreach (var property in modelBuilder.Model.GetEntityTypes().SelectMany(entity => entity.GetDeclaredProperties()))
+            // SQLite cannot compare DateTimeOffset, which the grant query does.
+            var dates = modelBuilder.Model.GetEntityTypes()
+                .SelectMany(entity => entity.GetDeclaredProperties())
+                .Where(property => property.ClrType == typeof(DateTimeOffset) || property.ClrType == typeof(DateTimeOffset?));
+            foreach (var property in dates)
             {
-                // SQLite cannot compare DateTimeOffset, which the grant query does.
-                if (property.ClrType == typeof(DateTimeOffset) || property.ClrType == typeof(DateTimeOffset?))
-                {
-                    property.SetValueConverter(new DateTimeOffsetToBinaryConverter());
-                }
+                property.SetValueConverter(new DateTimeOffsetToBinaryConverter());
             }
         }
     }

@@ -44,7 +44,7 @@ public class AssetAiToolsArchitectureTests
             "private static void Add(IServiceCollection services, string name, Delegate method, string description) =>",
             "services.AddAiTool(",
         ];
-        var code = File.ReadAllLines(Path.Combine(ToolsRoot(), "AssetAiToolsRegistration.cs"))
+        var code = File.ReadAllLines(Path.Join(ToolsRoot(), "AssetAiToolsRegistration.cs"))
             .Select(line => line.Trim())
             .Where(line => !line.StartsWith("//", StringComparison.Ordinal))
             .ToList();
@@ -74,7 +74,7 @@ public class AssetAiToolsArchitectureTests
     {
         for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
         {
-            var candidate = Path.Combine(directory.FullName, "src", "Api", "Services", "Ai", "Tools", "Assets");
+            var candidate = Path.Join(directory.FullName, "src", "Api", "Services", "Ai", "Tools", "Assets");
             if (Directory.Exists(candidate))
             {
                 return candidate;

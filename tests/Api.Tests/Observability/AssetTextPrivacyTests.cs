@@ -283,7 +283,8 @@ public sealed class AssetTextPrivacyTests : IDisposable
         if (version is not null)
             headers.TryAddWithoutValidation("If-Match", $"\"{version}\"");
         request.SetupGet(r => r.Headers).Returns(headers);
-        request.SetupGet(r => r.Body).Returns(new MemoryStream(body ?? []));
+        await using var content = new MemoryStream(body ?? []);
+        request.SetupGet(r => r.Body).Returns(content);
 
         var exceptions = new ExceptionMiddleware(loggers.CreateLogger<ExceptionMiddleware>(), serialization);
         var negotiation = new ContentNegotiationMiddleware(loggers.CreateLogger<ContentNegotiationMiddleware>(), serialization);
