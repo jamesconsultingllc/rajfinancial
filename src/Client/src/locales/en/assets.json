@@ -588,6 +588,7 @@
     "loadMore": "Load more",
     "loadingMore": "Loading more...",
     "moreFailed": "More assets could not be loaded.",
+    "perPage": "Assets per page",
     "stale": "This list may be out of date. It could not be refreshed.",
     "added_one": "{{count}} more asset loaded.",
     "added_other": "{{count}} more assets loaded.",

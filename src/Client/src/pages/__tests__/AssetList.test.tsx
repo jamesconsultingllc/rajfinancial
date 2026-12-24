@@ -140,7 +140,8 @@ describe("pages of the list", () => {
     await screen.findByRole("link", { name: "Asset 5" });
     expect(names()).toEqual(["Asset 1", "Asset 2", "Asset 3", "Asset 4", "Asset 5"]);
     expect(listRequests()).toEqual([
-      "/api/assets?cursor=4", "/api/assets", "/api/assets?cursor=2", "/api/assets?cursor=4",
+      "/api/assets?limit=12&cursor=4", "/api/assets?limit=12", "/api/assets?limit=12&cursor=2",
+      "/api/assets?limit=12&cursor=4",
     ]);
   });
 
@@ -167,7 +168,7 @@ describe("pages of the list", () => {
   it("never asks for disposed assets with the refused parameter", async () => {
     open();
     await screen.findByRole("link", { name: "Asset 2" });
-    expect(listRequests()).toEqual(["/api/assets"]);
+    expect(listRequests()).toEqual(["/api/assets?limit=12"]);
   });
 });
 
@@ -312,7 +313,7 @@ describe("a list that could not be read again", () => {
     await user.click(again());
 
     await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
-    expect(listRequests()).toContain("/api/assets");
+    expect(listRequests()).toContain("/api/assets?limit=12");
     expect(fetchMock.mock.calls.some(([url]) => String(url).includes("summary"))).toBe(true);
     expect(screen.getByRole("group", { name: "Totals" })).toHaveFocus();
   });

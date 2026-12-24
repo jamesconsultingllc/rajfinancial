@@ -1,6 +1,6 @@
-/** Choosing categories, against a server that pages them. */
+/** Choosing categories and how many assets a page holds, against a server that pages them. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { axe, toHaveNoViolations } from "jest-axe";
 import { QueryClientProvider } from "@tanstack/react-query";
@@ -25,6 +25,7 @@ vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 const [sample] = list.page.items;
 const item = (n: number, type = "Vehicle") =>
   ({ ...sample, type, id: `id-${n}`, name: `Asset ${String(n).padStart(2, "0")}`, version: `v${n}` });
+const many = (count: number) => Array.from({ length: count }, (_, i) => item(i + 1));
 
 let stored: ReturnType<typeof item>[] = [];
 /** Holds back list answers for which it returns a promise. */
@@ -39,7 +40,7 @@ const fetchMock = vi.fn(async (input: string, init?: RequestInit) => {
   if (init?.signal?.aborted) throw new DOMException("aborted", "AbortError");
   const types = url.searchParams.get("type")?.split(",");
   const matching = stored.filter((asset) => !types || types.includes(asset.type));
-  const size = 50;
+  const size = Number(url.searchParams.get("limit"));
   const start = Number(url.searchParams.get("cursor") ?? 0);
   return json({
     items: matching.slice(start, start + size),
@@ -50,7 +51,7 @@ const listRequests = () => fetchMock.mock.calls.map(([url]) => String(url)).filt
 
 beforeEach(() => {
   localStorage.clear();
-  stored = [];
+  stored = many(30);
   hold = () => undefined;
   fetchMock.mockClear();
   vi.stubGlobal("fetch", fetchMock);
@@ -70,6 +71,8 @@ function open(entry: string | { pathname: string; state: unknown } = "/assets", 
 const shown = () => screen.queryAllByRole("link", { name: /^Asset \d/ }).length;
 const status = () => screen.getByTestId("list-status");
 const loaded = () => screen.findByRole("link", { name: "Asset 01" });
+const sizes = () => screen.getByRole("combobox", { name: "Assets per page" });
+const noSizes = () => expect(screen.queryByRole("combobox", { name: "Assets per page" })).not.toBeInTheDocument();
 const checked = (name: string) => screen.getByRole("menuitemcheckbox", { name }).getAttribute("aria-checked");
 
 describe("categories", () => {
@@ -99,7 +102,7 @@ describe("categories", () => {
     expect(screen.getByRole("menu")).toBeInTheDocument();
     expect([checked("All categories"), checked("Vehicles"), checked("Investments")]).toEqual(["false", "true", "true"]);
     await waitFor(() => expect(shown()).toBe(2));
-    expect(listRequests().at(-1)).toBe("/api/assets?type=Vehicle%2CInvestment");
+    expect(listRequests().at(-1)).toBe("/api/assets?type=Vehicle%2CInvestment&limit=12");
     await waitFor(() => expect(status()).toHaveTextContent("Vehicles, Investments: 2 assets shown."));
 
     await user.keyboard("{Escape}");
@@ -157,5 +160,176 @@ describe("categories", () => {
     await user.click(screen.getByRole("button", { name: "Show all assets" }));
     await loaded();
     expect(categoriesButton()).toHaveAccessibleName("Categories All categories");
+  });
+});
+
+describe("assets per page", () => {
+  it("reads 12, and the next 12 on request", async () => {
+    open();
+    await loaded();
+    expect(shown()).toBe(12);
+    expect(listRequests()).toEqual(["/api/assets?limit=12"]);
+
+    await userEvent.setup().click(screen.getByRole("button", { name: "Load more" }));
+
+    await waitFor(() => expect(shown()).toBe(24));
+    expect(listRequests().at(-1)).toBe("/api/assets?limit=12&cursor=12");
+  });
+
+  it("is not asked about when 12 or fewer match", async () => {
+    stored = many(12);
+    open();
+    await loaded();
+    noSizes();
+  });
+
+  it("stays after everything is loaded, to go back to a smaller size", async () => {
+    stored = many(13);
+    open();
+    await loaded();
+    const user = userEvent.setup();
+    await user.selectOptions(sizes(), "24");
+
+    await waitFor(() => expect(shown()).toBe(13));
+    expect(screen.queryByRole("button", { name: "Load more" })).not.toBeInTheDocument();
+    expect(sizes()).toHaveValue("24");
+    await user.selectOptions(sizes(), "12");
+    await waitFor(() => expect(shown()).toBe(12));
+  });
+
+  it("reads again from the start, keeps focus and says the result once", async () => {
+    const { container } = open();
+    await loaded();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Load more" }));
+    await waitFor(() => expect(shown()).toBe(24));
+    fetchMock.mockClear();
+    const said: string[] = [];
+    const watch = new MutationObserver(() => {
+      const text = status().textContent ?? "";
+      if (text && text !== said.at(-1)) said.push(text);
+    });
+    watch.observe(status(), { childList: true, characterData: true, subtree: true });
+
+    await user.selectOptions(sizes(), "48");
+
+    await waitFor(() => expect(shown()).toBe(30));
+    watch.disconnect();
+    expect(listRequests()).toEqual(["/api/assets?limit=48"]);
+    expect(sizes()).toHaveFocus();
+    expect(said).toEqual(["All: 30 assets shown."]);
+    expect(await axe(container)).toHaveNoViolations();
+  }, 20000);
+
+  it("does not let an older, slower read take the place of the size chosen since", async () => {
+    let release: () => void = () => {};
+    const slow = new Promise<void>((resolve) => { release = resolve; });
+    open();
+    await loaded();
+    const user = userEvent.setup();
+    hold = (url) => (url.searchParams.get("limit") === "24" ? slow : undefined);
+    await user.selectOptions(sizes(), "24");
+    expect(sizes()).toHaveFocus();
+
+    await user.selectOptions(sizes(), "48");
+    await waitFor(() => expect(shown()).toBe(30));
+    await act(async () => release());
+
+    expect(shown()).toBe(30);
+    expect(sizes()).toHaveValue("48");
+  });
+
+  it("keeps the choice and its focus when the list cannot be read at the new size", async () => {
+    open();
+    await loaded();
+    const user = userEvent.setup();
+    const answer = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (url, init) =>
+      url.includes("limit=24") ? json({ code: "SERVER_ERROR" }, 500) : answer(url, init));
+
+    await user.selectOptions(sizes(), "24");
+
+    await waitFor(() => expect(shown()).toBe(0), { timeout: 4000 });
+    expect(sizes()).toHaveFocus();
+    expect(sizes()).toHaveValue("24");
+    await user.selectOptions(sizes(), "12");
+    await loaded();
+    expect(sizes()).toHaveFocus();
+    fetchMock.mockImplementation(answer);
+  });
+
+  it("offers no further page while the new size is being read", async () => {
+    open();
+    await loaded();
+    hold = (url) => (url.searchParams.get("limit") === "24" ? new Promise(() => {}) : undefined);
+
+    await userEvent.setup().selectOptions(sizes(), "24");
+
+    expect(shown()).toBe(12);
+    expect(screen.queryByRole("button", { name: "Load more" })).not.toBeInTheDocument();
+  });
+
+  it("is remembered, and only 12, 24 or 48 are believed", async () => {
+    const first = open();
+    await loaded();
+    await userEvent.setup().selectOptions(sizes(), "24");
+    await waitFor(() => expect(shown()).toBe(24));
+    first.unmount();
+    const second = open();
+    await loaded();
+    expect(sizes()).toHaveValue("24");
+    second.unmount();
+
+    for (const bad of ["50", "200", "12x", " 24", ""]) {
+      localStorage.setItem("assets-page-size", bad);
+      fetchMock.mockClear();
+      const view = open();
+      await loaded();
+      expect(listRequests()).toEqual(["/api/assets?limit=12"]);
+      view.unmount();
+    }
+  });
+
+  it("works when the browser refuses to store anything", async () => {
+    vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => { throw new DOMException("blocked", "SecurityError"); });
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new DOMException("blocked", "SecurityError"); });
+    open();
+    await loaded();
+
+    await userEvent.setup().selectOptions(sizes(), "24");
+
+    await waitFor(() => expect(shown()).toBe(24));
+  });
+
+  it("goes with the filter: the same categories at the new size", async () => {
+    open();
+    await loaded();
+    const user = userEvent.setup();
+    await toggleCategories(user, "Vehicles");
+    await waitFor(() => expect(listRequests().at(-1)).toBe("/api/assets?type=Vehicle&limit=12"));
+    await loaded();
+
+    await user.selectOptions(sizes(), "24");
+
+    await waitFor(() => expect(listRequests().at(-1)).toBe("/api/assets?type=Vehicle&limit=24"));
+  });
+
+  it("focuses an asset beyond the first page when its page is still held", async () => {
+    const client = createQueryClient({ retry: false });
+    const first = open("/assets", client);
+    await loaded();
+    await userEvent.setup().click(screen.getByRole("button", { name: "Load more" }));
+    await screen.findByRole("link", { name: "Asset 20" });
+    first.unmount();
+
+    open({ pathname: "/assets", state: { focusAssetId: "id-20" } }, client);
+
+    await waitFor(() => expect(screen.getByRole("link", { name: "Asset 20" })).toHaveFocus());
+  });
+
+  it("focuses the heading when the asset is beyond what has been read", async () => {
+    open({ pathname: "/assets", state: { focusAssetId: "id-20" } });
+    await loaded();
+    await waitFor(() => expect(screen.getByRole("heading", { level: 1, name: "Assets" })).toHaveFocus());
   });
 });

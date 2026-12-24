@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
 import { Helmet } from "react-helmet-async";
 import { DashboardLayout } from "@/components/dashboard/DashboardLayout";
 import { Card, CardContent } from "@/components/ui/card";
@@ -26,6 +27,9 @@ import { DisposedBadge } from "@/components/assets/DisposedBadge";
 import { type AssetView, ViewSelect } from "@/components/assets/ViewSelect";
 import { SummaryCards } from "@/components/assets/SummaryCards";
 import { CategoryFilter } from "@/components/assets/CategoryFilter";
+import { PAGE_SIZES, readPageSize, savePageSize } from "@/components/assets/page-size";
+import { PageSizeSelect } from "@/components/assets/PageSizeSelect";
+import { readPreference, savePreference } from "@/components/assets/preference";
 import { LoadMore } from "@/components/assets/LoadMore";
 import { useLoadMore } from "@/components/assets/use-load-more";
 import {
@@ -295,8 +299,11 @@ export default function Assets() {
   const { t } = useTranslation("assets");
   // In the order the list offers them; none means all of them.
   const [categories, setCategories] = useState<AssetType[]>([]);
+  const [pageSize, setPageSize] = useState(readPageSize);
+  // Whether the size was changed under the filter now shown.
+  const [resized, setResized] = useState(false);
   const [viewMode, setViewMode] = useState<"card" | "table">(() => {
-    const stored = localStorage.getItem("assets-view-mode");
+    const stored = readPreference("assets-view-mode");
     return stored === "card" || stored === "table" ? stored : "card";
   });
   const [assetToDelete, setAssetToDelete] = useState<AssetDto | null>(null);
@@ -311,7 +318,7 @@ export default function Assets() {
   const [beneficiaryAsset, setBeneficiaryAsset] = useState<AssetDto | null>(null);
 
   useEffect(() => {
-    localStorage.setItem("assets-view-mode", viewMode);
+    savePreference("assets-view-mode", viewMode);
   }, [viewMode]);
 
   // The view is in the address, so that it is kept when an asset's page is left again.
@@ -327,21 +334,31 @@ export default function Assets() {
   const queryParams = {
     ...(categories.length ? { type: categories.join(",") } : {}),
     ...(view === "active" ? {} : { disposed: view === "disposed" ? "true" as const : "all" as const }),
+    limit: pageSize,
   };
   const list = useAssets(queryParams);
-  const { data, isLoading, isError, refetch } = list;
+  const queryClient = useQueryClient();
+  const { data, isLoading, isError, isPlaceholderData, refetch } = list;
   const assets = data && uniqueAssets(data.pages);
   const filteredAssets = assets ?? [];
-  const { added, loadMore } = useLoadMore(list, filteredAssets, `${categories.join(",")} ${view}`);
+  const { added, loadMore } = useLoadMore(list, filteredAssets, `${categories.join(",")} ${view} ${pageSize}`);
   // What a filter found is said only once one has been chosen, not when the page opens.
   const [filtered, setFiltered] = useState(false);
-  const chooseCategories = (next: AssetType[]) => { setFiltered(true); setCategories(next); };
+  const chooseCategories = (next: AssetType[]) => { setFiltered(true); setResized(false); setCategories(next); };
+  const choosePageSize = (size: number) => {
+    setFiltered(true);
+    setResized(true);
+    savePageSize(size);
+    // The list is read from the start, not shown as it was last read at this size.
+    queryClient.removeQueries({ queryKey: ["assets", "list", { ...queryParams, limit: size }], exact: true });
+    setPageSize(size);
+  };
   const chooseView = (next: AssetView) => {
     setFiltered(true);
     setViewChosen(true);
     setSearchParams(next === "active" ? {} : { view: next }, { replace: true });
   };
-  const everything = categories.length === 0 && view === "active" && !!data && !list.hasNextPage;
+  const everything = categories.length === 0 && view === "active" && !!data && !isPlaceholderData && !list.hasNextPage;
 
   // With no further page the button is gone, so focus goes to the first asset that arrived.
   useEffect(() => {
@@ -387,7 +404,8 @@ export default function Assets() {
     onManageBeneficiaries: setBeneficiaryAsset,
   };
   function filterResult() {
-    if (!filtered) return "";
+    // What is shown while the size changes is the old page: the result is said once, when it is read.
+    if (!filtered || isPlaceholderData) return "";
     if (isLoading || arriving) return t("list.loading");
     if (isError && !data) return "";
     const type = categories.length === 0 ? t("filters.All")
@@ -484,10 +502,16 @@ export default function Assets() {
           )
         )}
 
-        {/* Not while the list is out of date: a further page would not read the others again. */}
-        {!isLoading && !list.isRefetchError && filteredAssets.length > 0 && list.hasNextPage && (
-          <LoadMore loading={list.isFetchingNextPage} failed={list.isFetchNextPageError && !list.isFetching}
-            onLoad={loadMore} />
+        {!isLoading && !arriving && (isPlaceholderData || filteredAssets.length > PAGE_SIZES[0] || list.hasNextPage
+          || (resized && isError && !data)) && (
+          <div className="flex flex-wrap items-center justify-center gap-4">
+            {/* Not while the list is out of date: a further page would not read the others again. */}
+            {!list.isRefetchError && !isPlaceholderData && filteredAssets.length > 0 && list.hasNextPage && (
+              <LoadMore loading={list.isFetchingNextPage} failed={list.isFetchNextPageError && !list.isFetching}
+                onLoad={loadMore} />
+            )}
+            <PageSizeSelect value={pageSize} onChange={choosePageSize} />
+          </div>
         )}
         {/* Always present, so what is put into it is announced. */}
         <p role="status" data-testid="list-status" className="sr-only">

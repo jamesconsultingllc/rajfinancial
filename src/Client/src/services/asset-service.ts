@@ -29,12 +29,14 @@ function write<T>(endpoint: string, method: string, data?: unknown, options?: As
 export async function getAssets(params?: {
   type?: string;
   disposed?: "false" | "true" | "all";
+  limit?: number;
   cursor?: string;
 }, signal?: AbortSignal): Promise<AssetPage> {
   // The API refuses parameters that are empty or unknown, so only set ones are sent.
   const query = new URLSearchParams();
   if (params?.type) query.set("type", params.type);
   if (params?.disposed) query.set("disposed", params.disposed);
+  if (params?.limit) query.set("limit", String(params.limit));
   if (params?.cursor) query.set("cursor", params.cursor);
   const suffix = query.toString();
   return apiClient<AssetPage>(suffix ? `/assets?${suffix}` : "/assets", { json: true, signal });
@@ -151,11 +153,16 @@ const SUMMARY_KEY = ["assets", "summary"];
 const LIST_KEY = ["assets", "list"];
 
 /** `type` is one type or several, separated by commas in the order of the categories. */
-export function useAssets(params?: { type?: string; disposed?: "true" | "all" }) {
+export function useAssets(params?: { type?: string; disposed?: "true" | "all"; limit?: number }) {
   return useInfiniteQuery({
     queryKey: [...LIST_KEY, params ?? {}],
     // A read that is no longer wanted is stopped.
     queryFn: ({ pageParam, signal }) => getAssets({ ...params, cursor: pageParam }, signal),
+    // While only the page size changes, what is on screen stays, and with it the control used.
+    placeholderData: (previous, previousQuery) => {
+      const was = previousQuery?.queryKey[2] as typeof params;
+      return was && was.type === params?.type && was.disposed === params?.disposed ? previous : undefined;
+    },
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (page) => page.nextCursor,
     // A list marked out of date, whose reading failed, is read on the next visit.
