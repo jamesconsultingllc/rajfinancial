@@ -71,6 +71,17 @@ internal static class AssetMapper
         Version = RecordVersion.Format(asset.RowVersion),
     };
 
+    /// <summary>Maps a summary to its DTO, whose amounts are <see cref="double"/>.</summary>
+    public static PortfolioSummaryDto ToDto(this AssetSummary summary) => new()
+    {
+        TotalValue = summary.TotalValue.FromMoney(),
+        TotalAssets = summary.TotalAssets,
+        DisposedAssets = summary.DisposedAssets,
+        ByType = summary.ByType
+            .Select(t => new AssetTypeSummaryDto { Type = t.Type, Count = t.Count, TotalValue = t.TotalValue.FromMoney() })
+            .ToArray()
+    };
+
     /// <summary>
     ///     Maps an <see cref="Asset"/> to its detailed <see cref="AssetDetailDto"/>,
     ///     including computed depreciation fields for <see cref="DepreciableAsset"/>.

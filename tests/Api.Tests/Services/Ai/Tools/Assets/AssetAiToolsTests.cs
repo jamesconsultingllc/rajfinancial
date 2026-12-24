@@ -376,6 +376,8 @@ public sealed class AssetAiToolsTests : IDisposable
     [Theory]
     [InlineData("assetType", "Spaceship")]
     [InlineData("assetType", "99")]
+    [InlineData("assetType", "")]
+    [InlineData("assetType", " ")]
     [InlineData("assetType", "Vehicle,RealEstate")]
     [InlineData("page", "two")]
     public async Task A_value_that_is_not_understood_fails_instead_of_being_ignored(string argument, string value)
@@ -385,7 +387,11 @@ public sealed class AssetAiToolsTests : IDisposable
 
         var call = () => InvokeAsync(services, Owner, LIST, (argument, value));
 
-        (await call.Should().ThrowAsync<Exception>()).Which.Message.Should().NotContain(value);
+        var message = (await call.Should().ThrowAsync<Exception>()).Which.Message;
+        if (!string.IsNullOrWhiteSpace(value))
+        {
+            message.Should().NotContain(value);
+        }
     }
 
     [Fact]
@@ -483,6 +489,40 @@ public sealed class AssetAiToolsTests : IDisposable
         var (sql, token) = commands.Executed.Should().ContainSingle().Subject;
         sql.Should().Contain("GROUP BY").And.NotContainAny(COLUMNS_NO_TOOL_READS);
         token.Should().Be(cancellation.Token);
+    }
+
+    // More digits than a double holds.
+    [Fact]
+    public async Task The_summary_keeps_every_cent_of_a_large_value()
+    {
+        Seed(Owner, value: 1234567890123456.78m);
+        using var services = BuildServices("true");
+
+        var summary = await InvokeAsync(services, Owner, SUMMARY);
+
+        summary.GetProperty("totalValue").GetDecimal().Should().Be(1234567890123456.78m);
+        summary.GetProperty("types")[0].GetProperty("value").GetDecimal().Should().Be(1234567890123456.78m);
+    }
+
+    [Theory]
+    [InlineData(0, 1)]
+    [InlineData(25, 2)]
+    [InlineData(3, int.MaxValue)]
+    public async Task A_page_after_the_last_asset_is_empty_without_a_second_query(int assets, int page)
+    {
+        for (var i = 1; i <= assets; i++)
+        {
+            Seed(Owner, value: i);
+        }
+
+        using var services = BuildServices("true");
+        commands.Executed.Clear();
+
+        var list = await InvokeAsync(services, Owner, LIST, ("page", page));
+
+        list.GetProperty("total").GetInt32().Should().Be(assets);
+        list.GetProperty("assets").GetArrayLength().Should().Be(0);
+        commands.Executed.Should().ContainSingle().Which.Sql.Should().Contain("COUNT(*)");
     }
 
     [Fact]

@@ -27,7 +27,9 @@ public sealed class AssetValueReaderTests
         var reader = new AssetValueReader(db, authorization.Object);
 
         var read = () => reader.GetOwnPageAsync(userId, null, 0, 25, CancellationToken.None);
+        var summary = () => reader.GetOwnSummaryAsync(userId, CancellationToken.None);
 
         await read.Should().ThrowAsync<NotFoundException>();
+        await summary.Should().ThrowAsync<NotFoundException>();
     }
 }

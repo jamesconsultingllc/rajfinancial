@@ -19,4 +19,9 @@ internal interface IAssetValueReader
     /// <param name="cancellationToken">Cancels the queries.</param>
     Task<AssetValuePage> GetOwnPageAsync(
         Guid userId, AssetType? type, int skip, int take, CancellationToken cancellationToken);
+
+    /// <summary>Counts and adds up the user's assets in exact amounts.</summary>
+    /// <param name="userId">The Entra Object ID of the authenticated user (owner).</param>
+    /// <param name="cancellationToken">Cancels the query.</param>
+    Task<AssetSummary> GetOwnSummaryAsync(Guid userId, CancellationToken cancellationToken);
 }

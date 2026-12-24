@@ -56,7 +56,7 @@ internal static class AssetQueries
     /// <summary>
     ///     Counts and adds up the assets in the database, one row per type and disposal state.
     /// </summary>
-    public static async Task<PortfolioSummaryDto> GetSummaryAsync(
+    public static async Task<AssetSummary> GetSummaryAsync(
         this ApplicationDbContext db, Guid ownerUserId, CancellationToken cancellationToken)
     {
         var groups = await db.Assets
@@ -67,15 +67,11 @@ internal static class AssetQueries
             .ToListAsync(cancellationToken);
 
         var active = groups.Where(g => !g.IsDisposed).OrderBy(g => g.Type).ToList();
-        return new PortfolioSummaryDto
-        {
-            TotalValue = active.Sum(g => g.Total).FromMoney(),
-            TotalAssets = active.Sum(g => g.Count),
-            DisposedAssets = groups.Where(g => g.IsDisposed).Sum(g => g.Count),
-            ByType = active
-                .Select(g => new AssetTypeSummaryDto { Type = g.Type, Count = g.Count, TotalValue = g.Total.FromMoney() })
-                .ToArray()
-        };
+        return new AssetSummary(
+            active.Sum(g => g.Total),
+            active.Sum(g => g.Count),
+            groups.Where(g => g.IsDisposed).Sum(g => g.Count),
+            active.Select(g => new AssetTypeSummary(g.Type, g.Count, g.Total)).ToList());
     }
 
     // A cursor whose asset was changed or deleted no longer marks a known position, so it is refused
