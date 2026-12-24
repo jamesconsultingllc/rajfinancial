@@ -8,10 +8,12 @@ using Moq;
 using RajFinancial.Api.Data;
 using RajFinancial.Api.Middleware;
 using RajFinancial.Api.Middleware.Exception;
+using RajFinancial.Api.Observability;
 using RajFinancial.Api.Services.AssetService;
 using RajFinancial.Api.Services.AssetService.Sensitive;
 using RajFinancial.Api.Services.Authorization;
 using RajFinancial.Api.Tests.Data;
+using RajFinancial.Api.Tests.Observability;
 using RajFinancial.Shared.Contracts.Assets;
 using RajFinancial.Shared.Entities.Access;
 using RajFinancial.Shared.Entities.Assets;
@@ -193,13 +195,17 @@ public sealed class AssetDisposalServiceTests : IDisposable
     public async Task Logs_and_telemetry_do_not_carry_the_details_of_the_disposal()
     {
         List<Activity> activities = [];
+        var scope = new TelemetryTestScope();
         using var listener = new ActivityListener
         {
-            ShouldListenTo = source => source == AssetsTelemetry.ActivitySource,
-            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllData,
+            // By name: this also runs while AssetsTelemetry creates its source, when the field is still null.
+            ShouldListenTo = source => source.Name == ObservabilityDomains.Assets,
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) =>
+                scope.IsCurrent ? ActivitySamplingResult.AllData : ActivitySamplingResult.None,
             ActivityStopped = activity =>
             {
-                lock (activities) activities.Add(activity);
+                if (scope.IsCurrent)
+                    activities.Add(activity);
             }
         };
         ActivitySource.AddActivityListener(listener);
@@ -210,16 +216,13 @@ public sealed class AssetDisposalServiceTests : IDisposable
         await again.Should().ThrowAsync<ConflictException>();
         await RunAsync(s => s.RestoreAsync(OwnerId, created.Id, disposed.Version));
 
-        List<string> texts;
-        lock (activities)
-        {
-            var own = activities.Where(a => created.Id.Equals(a.GetTagItem(AssetsTelemetry.TagAssetId))).ToList();
-            own.Select(a => a.OperationName).Should().Contain(
-                [AssetsTelemetry.ActivityDisposeService, AssetsTelemetry.ActivityRestoreService]);
-            texts = own.SelectMany(a => a.TagObjects.Select(t => $"{t.Value}").Append($"{a.StatusDescription}")
-                .Concat(a.Events.SelectMany(e => e.Tags.Select(t => $"{t.Value}")))).ToList();
-        }
-
+        activities.Select(a => a.OperationName).Should().Equal(
+            AssetsTelemetry.ActivityCreateService,
+            AssetsTelemetry.ActivityDisposeService,
+            AssetsTelemetry.ActivityDisposeService,
+            AssetsTelemetry.ActivityRestoreService);
+        var texts = activities.SelectMany(a => a.TagObjects.Select(t => $"{t.Value}").Append($"{a.StatusDescription}")
+            .Concat(a.Events.SelectMany(e => e.Tags.Select(t => $"{t.Value}")))).ToList();
         texts.AddRange(logger.Invocations.Where(i => i.Method.Name == nameof(ILogger.Log)).Select(i => $"{i.Arguments[2]}"));
         texts.Should().Contain(text => text.Contains("disposed by user"));
         texts.Should().NotContain(text => text.Contains(NOTES) || text.Contains("7654") || text.Contains("Sample"));
