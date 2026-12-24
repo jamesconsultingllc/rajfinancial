@@ -1,3 +1,4 @@
+using RajFinancial.Api.Services.Versioning;
 using System.Text.Json;
 using FluentAssertions;
 using MemoryPack;
@@ -137,7 +138,7 @@ public sealed class AssetServiceTypeDetailTests : IDisposable
 
         foreach (var method in new[] { DepreciationMethod.StraightLine, DepreciationMethod.None })
         {
-            var version = AssetVersion.Format((await FindAsync(created.Id)).RowVersion);
+            var version = RecordVersion.Format((await FindAsync(created.Id)).RowVersion);
             await RunAsync(s => s.UpdateAssetAsync(OwnerId, created.Id, new UpdateAssetRequest
             {
                 Name = "Sample", Type = AssetType.Vehicle, CurrentValue = 1, DepreciationMethod = method
@@ -229,9 +230,13 @@ public sealed class AssetServiceTypeDetailTests : IDisposable
         row.ProtectedValueSuffixes.Should().BeNull();
     }
 
-    [Fact]
-    public async Task Replacing_the_account_number_empties_the_earlier_column()
+    [Theory]
+    [InlineData(SensitiveFieldOperation.Clear)]
+    [InlineData(SensitiveFieldOperation.Replace)]
+    public async Task Replacing_or_clearing_the_account_number_empties_the_earlier_column(SensitiveFieldOperation operation)
     {
+        // A replacement sends the stored number again, which also has to empty the column.
+        var change = operation == SensitiveFieldOperation.Clear ? Clear() : Replace(ACCOUNT_NUMBER);
         var created = await RunAsync(s => s.CreateAssetAsync(OwnerId, NewRequest(AssetType.BankAccount)));
         await using (var db = NewContext())
         {
@@ -242,7 +247,7 @@ public sealed class AssetServiceTypeDetailTests : IDisposable
         await UpdateAsync(created.Id, AssetType.BankAccount);
         (await FindAsync(created.Id)).LegacyAccountNumber.Should().Be(ACCOUNT_NUMBER);
 
-        await UpdateAsync(created.Id, AssetType.BankAccount, new AssetSensitiveChanges { AccountNumber = Clear() });
+        await UpdateAsync(created.Id, AssetType.BankAccount, new AssetSensitiveChanges { AccountNumber = change });
         (await FindAsync(created.Id)).LegacyAccountNumber.Should().BeNull();
     }
 
@@ -280,7 +285,7 @@ public sealed class AssetServiceTypeDetailTests : IDisposable
         {
             Name = "Sample", Type = type, CurrentValue = 1, Sensitive = sensitive,
             Metadata = metadataOf is { } key ? AssetTypeSamples.All[key] : null
-        }, AssetVersion.Format((await FindAsync(id)).RowVersion)));
+        }, RecordVersion.Format((await FindAsync(id)).RowVersion)));
 
     private async Task<T> RunAsync<T>(Func<AssetServiceImpl, Task<T>> action, ISensitiveValueProtector? protector = null)
     {

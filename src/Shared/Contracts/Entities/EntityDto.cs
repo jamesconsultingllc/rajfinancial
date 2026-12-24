@@ -57,4 +57,14 @@ public sealed partial record EntityDto
     /// <summary>Trust-specific metadata summary. Null for non-Trust entities.</summary>
     [MemoryPackOrder(9)]
     public TrustEntityMetadata? Trust { get; init; }
+
+    /// <summary>The protected values, masked.</summary>
+    [MemoryPackOrder(10)]
+    public EntitySensitiveDto Sensitive { get; init; } = new();
+
+    /// <summary>
+    /// The version of the entity. Send it in <c>If-Match</c> with a change; treat it as opaque.
+    /// </summary>
+    [MemoryPackOrder(11)]
+    public required string Version { get; init; }
 }

@@ -37,4 +37,10 @@ internal sealed partial class ChatClientFactory
         Level = LogLevel.Information,
         Message = "Tool-calling middleware enabled on AI chat client for provider {ProviderId} ({ToolCount} tools)")]
     private partial void LogToolCallingEnabled(AiProviderId providerId, int toolCount);
+
+    [LoggerMessage(
+        EventId = 8012,
+        Level = LogLevel.Warning,
+        Message = "Tool calls above the limit of calls per round were not run")]
+    private partial void LogToolCallRefused();
 }

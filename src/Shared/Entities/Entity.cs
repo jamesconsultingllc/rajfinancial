@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using MemoryPack;
 using RajFinancial.Shared.Contracts.Entities.Business;
 using RajFinancial.Shared.Contracts.Entities.Trust;
@@ -61,6 +62,11 @@ public partial class Entity
     [MemoryPackOrder(9)]
     public DateTimeOffset? UpdatedAt { get; set; }
 
+    /// <summary>The row version that changes are checked against. SQL Server sets it on every write.</summary>
+    [MemoryPackIgnore]
+    [System.Text.Json.Serialization.JsonIgnore]
+    public byte[] RowVersion { get; set; } = [];
+
     // ── Type-specific metadata (JSON columns via ToJson()) ──
 
     /// <summary>Business-specific metadata. Null for non-Business entities.</summary>
@@ -70,6 +76,18 @@ public partial class Entity
     /// <summary>Trust-specific metadata. Null for non-Trust entities.</summary>
     [MemoryPackOrder(11)]
     public TrustEntityMetadata? Trust { get; set; }
+
+    /// <summary>
+    ///     Protected values as <c>ISensitiveValueProtector</c> returns them. Never part of a response.
+    /// </summary>
+    [MemoryPackIgnore]
+    [JsonIgnore]
+    public string? ProtectedValues { get; set; }
+
+    /// <summary>The visible end of each protected value, from which responses build the mask.</summary>
+    [MemoryPackIgnore]
+    [JsonIgnore]
+    public string? ProtectedValueSuffixes { get; set; }
 
     // ── Navigation properties (ignored by MemoryPack) ──
 

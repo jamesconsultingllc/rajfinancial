@@ -91,7 +91,7 @@ public class TelemetryAIFunctionTests
         using var activities = new CapturingActivityListener();
         using var meters = new CapturingMeterListener();
 
-        var inner = AIFunctionFactory.Create((int x) => x + 1, name: "diag.add");
+        var inner = AIFunctionFactory.Create((int x) => x + 1, name: "diag_add");
         var subject = new TelemetryAIFunction(inner, Redactor(), AiToolScopes.Diagnostics);
 
         var args = new AIFunctionArguments { ["x"] = 41 };
@@ -101,7 +101,7 @@ public class TelemetryAIFunctionTests
 
         var act = activities.Activities.Single();
         act.OperationName.Should().Be("Ai.ToolCall");
-        act.GetTagItem("tool.name").Should().Be("diag.add");
+        act.GetTagItem("tool.name").Should().Be("diag_add");
         act.GetTagItem("tool.scope").Should().Be(AiToolScopes.Diagnostics);
         act.GetTagItem("tool.outcome").Should().Be("success");
 
@@ -117,7 +117,7 @@ public class TelemetryAIFunctionTests
         using var activities = new CapturingActivityListener();
         using var meters = new CapturingMeterListener();
 
-        var inner = AIFunctionFactory.Create(new Func<int, int>(x => throw new InvalidOperationException("boom")), name: "diag.fail");
+        var inner = AIFunctionFactory.Create(new Func<int, int>(x => throw new InvalidOperationException("boom")), name: "diag_fail");
         var subject = new TelemetryAIFunction(inner, Redactor(), AiToolScopes.Diagnostics);
 
         var args = new AIFunctionArguments { ["x"] = 1 };
@@ -159,7 +159,7 @@ public class TelemetryAIFunctionTests
                 await Task.Delay(Timeout.Infinite, ct);
                 return 0;
             }),
-            name: "diag.wait");
+            name: "diag_wait");
         var subject = new TelemetryAIFunction(inner, Redactor(), AiToolScopes.Diagnostics);
 
         using var cts = new CancellationTokenSource();
@@ -178,7 +178,7 @@ public class TelemetryAIFunctionTests
     {
         using var activities = new CapturingActivityListener();
 
-        var inner = AIFunctionFactory.Create((string merchantName, int pageNumber) => "ok", name: "txn.find");
+        var inner = AIFunctionFactory.Create((string merchantName, int pageNumber) => "ok", name: "txn_find");
         var subject = new TelemetryAIFunction(inner, Redactor(), AiToolScopes.Diagnostics);
 
         var args = new AIFunctionArguments
@@ -217,7 +217,7 @@ public class TelemetryAIFunctionTests
     [Fact]
     public void Forwards_metadata_to_inner_unchanged()
     {
-        var inner = AIFunctionFactory.Create((int x) => x, name: "diag.identity", description: "d");
+        var inner = AIFunctionFactory.Create((int x) => x, name: "diag_identity", description: "d");
         var subject = new TelemetryAIFunction(inner, Redactor(), AiToolScopes.Diagnostics);
 
         subject.Name.Should().Be(inner.Name);

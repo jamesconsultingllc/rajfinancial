@@ -57,6 +57,8 @@ internal sealed partial class RedactedException : Exception
             NotFoundException notFound => notFound.ErrorCode,
             ConflictException conflict => conflict.ErrorCode,
             BusinessRuleException rule => rule.ErrorCode,
+            ValidationException validation => validation.LogCode ?? validation.ErrorCode,
+            PreconditionException precondition => precondition.ErrorCode,
             RequestFailedException request => $"{request.Status}_{request.ErrorCode}",
             HttpRequestException { StatusCode: { } status } => $"HTTP_{(int)status}",
             System.ClientModel.ClientResultException result => $"HTTP_{result.Status}",

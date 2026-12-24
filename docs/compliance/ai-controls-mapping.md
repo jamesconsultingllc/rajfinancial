@@ -56,7 +56,9 @@ Every registered AI tool declares an `EntityScopeRequirement`
 (`src/Api/Services/Ai/Safety/EntityScopeRequirement.cs`). `SafetyAIFunction`
 checks it on every invocation, and `AiConfirmFunction` checks it again when a
 confirmation token is redeemed. `AiToolRegistry` validates the declarations at
-startup: a preview tool and its confirm tool must declare the same value.
+startup: a preview tool and its confirm tool must declare the same value. It also refuses a tool name that the
+provider would not accept (anything but 1 to 64 letters, digits, underscores or
+dashes).
 
 | Value | Requirement |
 |-------|-------------|
@@ -64,7 +66,7 @@ startup: a preview tool and its confirm tool must declare the same value.
 | `None` | No entity check. Allowed only on `Diagnostic` tools. |
 | `RequiresEntityClaim` | The `entity_id` argument must match an `entity_id` claim on the caller. |
 | `RequiresHouseholdClaim` | The caller must hold a non-empty `household_id` claim. |
-| `CallerOwned` | The tool acts only on the signed-in caller's own records. The caller must be authenticated and have exactly one valid object id (`oid`) that matches the request's caller hash. See below. No production tool uses this value; an architecture test checks this. |
+| `CallerOwned` | The tool acts only on the signed-in caller's own records. The caller must be authenticated and have exactly one valid object id (`oid`) that matches the request's caller hash. See below. Only the read-only asset tools (§2.2) use this value; tests list them. |
 
 For `CallerOwned`, the boundary is where the owner comes from. After the check,
 the caller's object id is published as a `VerifiedCaller`, and a tool takes the
@@ -90,10 +92,34 @@ These checks are defense in depth. They do not replace the boundary:
 Each `CallerOwned` tool needs its own tests that a caller who holds a grant on
 another person's records, and an administrator, still get only their own records.
 
-Rejections return `AI_ENTITY_SCOPE_VIOLATION`. Logs record only a fixed
-reason code (for example `caller_owned_forbidden_argument`), never argument
-names or values. Evidence: `tests/Api.Tests/Services/Ai/Safety/CallerOwnedScopeTests.cs`;
-`tests/Architecture.Tests/AiSafetyArchitectureTests.cs::Production_code_registers_no_CallerOwned_AI_tool`.
+Rejections return `AI_ENTITY_SCOPE_VIOLATION` with a fixed message that does
+not say why. The reason is one of a fixed set of codes (for example
+`caller_owned_forbidden_argument`), never an argument name or value. It is kept
+internal: it is in the log, in the `error.type` tag of the safety counters and
+in the exception's `ReasonCode`, and not in the response, the answer to the
+model or a span. Evidence: `tests/Api.Tests/Services/Ai/Safety/CallerOwnedScopeTests.cs`;
+`tests/Architecture.Tests/AiSafetyArchitectureTests.cs::Production_code_names_CallerOwned_only_in_reviewed_files`
+and `tests/Architecture.Tests/AssetAiToolsArchitectureTests.cs`.
+
+### 2.2 Read-only asset tools (off by default)
+
+`assets_list` and `assets_summary` are registered only when
+`Ai:Tools:Assets:Enabled` is `true`; it is off by default, and no asset tool is
+registered without it. The Ask endpoint does not offer tools to the model.
+
+| Control | Implementation |
+|---------|----------------|
+| Own records only | `CallerOwned`; the owner is the caller's `oid` from the request context. Grants and the administrator role widen nothing. No tool takes a record ID. |
+| Data minimization (LLM02) | Allow-listed projection: opaque reference, type, value, dates, counts. No names, descriptions, addresses, notes, institutions, identifiers (masked or not) or custom fields. A unit test pins every returned property. |
+| Bounded results (LLM10) | 25 assets per page; fixed-size items with no free text. |
+| Bounded work (LLM10) | The database orders (by value, then reference, never by name), pages and adds up; a list reads one page of the columns it returns, and no name, text, metadata or protected column. |
+| Bounded tool rounds (LLM10) | At most 5 rounds of tool calls for one chat request; then the model is offered no tools and has to answer. Of the calls in one answer of the model at most 3 run; each further one is answered without running it. This applies to every tool, in `ChatClientFactory`. |
+| Unambiguous tool names | A tool name is unique across all scopes, ignoring case; the registry rejects a second use. |
+| No excessive agency (LLM06) | Read only; no write tool. |
+
+Evidence: `src/Api/Services/Ai/Tools/Assets/`;
+`src/Api/Services/AssetService/AssetValueReader.cs`;
+`tests/Api.Tests/Services/Ai/Tools/Assets/AssetAiToolsTests.cs`.
 
 ---
 

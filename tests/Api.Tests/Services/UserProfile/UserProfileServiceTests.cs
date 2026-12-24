@@ -397,6 +397,29 @@ public sealed class UserProfileServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task DisplayNameChanges_LogTheUserIdAndNoName()
+    {
+        loggerMock.Setup(l => l.IsEnabled(It.IsAny<LogLevel>())).Returns(true);
+        var service = CreateService();
+        await service.EnsureProfileExistsAsync(UserId, "user@rajfinancial.com", "qzmk-first", ["Client"]);
+
+        await service.EnsureProfileExistsAsync(UserId, "user@rajfinancial.com", "qzmk-synced", ["Client"]);
+        await service.UpdateProfileAsync(UserId, new UpdateProfileRequest
+        {
+            DisplayName = "qzmk-typed",
+            Locale = "es-MX",
+            Timezone = "America/Chicago",
+            Currency = "EUR"
+        });
+
+        var logged = loggerMock.Invocations.Where(i => i.Method.Name == nameof(ILogger.Log))
+            .Select(i => i.Arguments[2]!.ToString()).ToList();
+        logged.Should().NotContain(line => line!.Contains("qzmk"));
+        logged.Should().Contain($"Syncing display name for {UserId}")
+            .And.Contain($"Updated profile for user {UserId}");
+    }
+
+    [Fact]
     public async Task EnsureProfileExists_ReturningUser_SyncsChangedRole()
     {
         // Arrange

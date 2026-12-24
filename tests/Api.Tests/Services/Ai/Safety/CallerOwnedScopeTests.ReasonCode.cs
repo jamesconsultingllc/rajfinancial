@@ -1,11 +1,15 @@
 using System.Diagnostics;
+using System.Diagnostics.Metrics;
 using FluentAssertions;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
 using Moq;
+using RajFinancial.Api.Configuration;
 using RajFinancial.Api.Middleware.Exception;
 using RajFinancial.Api.Observability;
 using RajFinancial.Api.Services.Ai.Safety;
+using RajFinancial.Api.Services.Ai.Safety.ConfirmTokens;
+using RajFinancial.Api.Tests.Observability;
 using RajFinancial.Api.Tests.Services.Ai.Fakes;
 using static RajFinancial.Api.Tests.Middleware.ExceptionMiddlewareTestHost;
 using HttpResponseData = Microsoft.Azure.Functions.Worker.Http.HttpResponseData;
@@ -66,6 +70,116 @@ public partial class CallerOwnedScopeTests
             .Append($"{span.DisplayName} {span.StatusDescription}")).ToList();
         spans.Should().Contain(span => span.DisplayName == "request" && span.Events.Any());
         recorded.Should().NotContain(text => text.Contains(reason));
+    }
+
+    [Fact]
+    public async Task A_refused_tool_call_counts_and_logs_its_reason()
+    {
+        var logger = new ReasonLogger<SafetyAIFunction>();
+        using var counted = new RefusalCounts();
+        var tool = Wrap(MakeEcho(new CallCounter()), logger);
+
+        var ex = await ShouldRejectScope(() =>
+            tool.InvokeAsync(Args(Services(Principal(), HashOf(CallerA)), ("ownerId", CallerB))).AsTask());
+
+        ShouldHaveReported(AiSafetyTelemetry.ErrorTypeCallerOwnedForbiddenArgument, ex, counted, logger.Reasons);
+    }
+
+    [Fact]
+    public async Task A_confirm_refused_before_the_claim_counts_and_logs_its_reason()
+    {
+        var logger = new ReasonLogger<AiConfirmFunction>();
+        using var counted = new RefusalCounts();
+        var store = new Mock<IConfirmationTokenStore>(MockBehavior.Strict);
+        var confirm = BuildConfirm(store.Object, MakeEcho(new CallCounter(), ConfirmName), logger);
+
+        var ex = await ShouldRejectScope(() => confirm.InvokeAsync(
+            ConfirmArgs(Services(Principal(authenticated: false), HashOf(CallerA)), "tok")).AsTask());
+
+        ShouldHaveReported(AiSafetyTelemetry.ErrorTypeCallerNotAuthenticated, ex, counted, logger.Reasons);
+    }
+
+    [Fact]
+    public async Task A_confirm_refused_after_the_claim_counts_and_logs_its_reason()
+    {
+        var logger = new ReasonLogger<AiConfirmFunction>();
+        using var counted = new RefusalCounts();
+        var store = new Mock<IConfirmationTokenStore>();
+        store.Setup(s => s.ClaimAsync("tok", HashOf(CallerA), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(ConfirmTokenClaimResult.Granted(Entry(HashOf(CallerA), entityId: "ent-42")));
+        var confirm = BuildConfirm(store.Object, MakeEcho(new CallCounter(), ConfirmName), logger);
+
+        var ex = await ShouldRejectScope(() => confirm.InvokeAsync(
+            ConfirmArgs(Services(Principal(), HashOf(CallerA)), "tok")).AsTask());
+
+        ShouldHaveReported(AiSafetyTelemetry.ErrorTypeCallerOwnedEntityBound, ex, counted, logger.Reasons);
+    }
+
+    private static void ShouldHaveReported(
+        string reason, AiSafetyInvariantViolationException thrown, RefusalCounts counted, IEnumerable<string?> logged)
+    {
+        thrown.ReasonCode.Should().Be(reason);
+        logged.Should().Equal(reason);
+        counted.ErrorTypes.Should().BeEquivalentTo(new[]
+        {
+            ("ai.safety.entity_scope_blocked.count", reason),
+            ("ai.safety.bypass_attempt.count", reason),
+        });
+    }
+
+    /// <summary>The <c>error.type</c> tag of every AI safety count that this test caused.</summary>
+    private sealed class RefusalCounts : IDisposable
+    {
+        private readonly TelemetryTestScope scope = new();
+        private readonly MeterListener listener = new();
+        private readonly System.Collections.Concurrent.ConcurrentQueue<(string Counter, string? ErrorType)> counts = new();
+
+        public RefusalCounts()
+        {
+            listener.InstrumentPublished = (instrument, self) =>
+            {
+                if (instrument.Meter.Name == ObservabilityDomains.Ai
+                    && instrument.Name.StartsWith("ai.safety.", StringComparison.Ordinal))
+                {
+                    self.EnableMeasurementEvents(instrument);
+                }
+            };
+            listener.SetMeasurementEventCallback<long>((instrument, _, tags, _) =>
+            {
+                if (!scope.IsCurrent) return;
+                string? errorType = null;
+                foreach (var tag in tags)
+                {
+                    if (tag.Key == AiSafetyTelemetry.TagErrorType) errorType = tag.Value as string;
+                }
+
+                counts.Enqueue((instrument.Name, errorType));
+            });
+            listener.Start();
+        }
+
+        public IEnumerable<(string Counter, string? ErrorType)> ErrorTypes => counts;
+
+        public void Dispose() => listener.Dispose();
+    }
+
+    /// <summary>Keeps the <c>Reason</c> value of every log entry that has one.</summary>
+    private sealed class ReasonLogger<T> : ILogger<T>
+    {
+        private readonly List<string?> reasons = [];
+
+        public IEnumerable<string?> Reasons => reasons;
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+            if (state is IReadOnlyList<KeyValuePair<string, object?>> values)
+                reasons.AddRange(values.Where(value => value.Key == "Reason").Select(value => value.Value as string));
+        }
     }
 
     [Theory]

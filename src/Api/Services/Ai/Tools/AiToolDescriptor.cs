@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Microsoft.Extensions.AI;
 using RajFinancial.Api.Services.Ai.Safety;
 
@@ -10,7 +11,10 @@ namespace RajFinancial.Api.Services.Ai.Tools;
 /// instances in an immutable snapshot.
 /// </summary>
 /// <param name="Scope">Domain scope (use a <see cref="AiToolScopes"/> constant). Non-empty.</param>
-/// <param name="Name">Globally unique tool name. Non-empty. Lowercased dotted form recommended (e.g., <c>assets.summary</c>).</param>
+/// <param name="Name">
+/// Globally unique tool name: 1 to 64 letters, digits, underscores or dashes, which is what the provider
+/// accepts; the registry refuses anything else. Lowercase with underscores recommended (e.g., <c>assets_summary</c>).
+/// </param>
 /// <param name="Factory">
 /// Factory invoked once at registry construction with the <i>root</i>
 /// <see cref="IServiceProvider"/>. The factory must NOT capture request-scoped services
@@ -35,11 +39,21 @@ namespace RajFinancial.Api.Services.Ai.Tools;
 /// REQUIRED on <see cref="AiToolKind.WritePreview"/>; the canonical structured payload
 /// type returned in the preview. Must be <c>null</c> on all other kinds.
 /// </param>
-internal sealed record AiToolDescriptor(
+internal sealed partial record AiToolDescriptor(
     string Scope,
     string Name,
     Func<IServiceProvider, AIFunction> Factory,
     AiToolKind Kind,
     EntityScopeRequirement EntityScope,
     string? ConfirmToolName = null,
-    Type? PreviewPayloadType = null);
+    Type? PreviewPayloadType = null)
+{
+    // The provider's rule for a function name. \z, not $, which also matches before a final newline.
+    private const string NAME_PATTERN = @"^[a-zA-Z0-9_-]{1,64}\z";
+
+    /// <summary>Whether the provider accepts <see cref="Name"/>. The registry refuses a tool otherwise.</summary>
+    public bool HasValidName => NameRule().IsMatch(Name);
+
+    [GeneratedRegex(NAME_PATTERN, RegexOptions.CultureInvariant)]
+    private static partial Regex NameRule();
+}

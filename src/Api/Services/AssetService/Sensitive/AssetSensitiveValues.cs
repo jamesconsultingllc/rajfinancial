@@ -61,6 +61,6 @@ public sealed class AssetSensitiveValues(ISensitiveValueProtector protector)
             _ => throw new InvalidOperationException("A change to a protected value reached the service without validation.")
         };
 
-    private static string NormalizeEin(string value) =>
+    internal static string NormalizeEin(string value) =>
         value.Length == EIN_DIGITS ? value.Insert(EIN_PREFIX_LENGTH, "-") : value;
 }

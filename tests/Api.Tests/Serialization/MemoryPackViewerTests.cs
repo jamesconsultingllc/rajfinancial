@@ -948,6 +948,29 @@ public sealed class MemoryPackViewerFixtureTests
             FixtureCase.ForSingle("get-assets-id", "GET", "/api/assets/11111111-1111-1111-1111-111111111111", assetDetail),
             FixtureCase.ForSingle("post-assets", "POST", "/api/assets", asset),
             FixtureCase.ForSingle("put-assets-id", "PUT", "/api/assets/11111111-1111-1111-1111-111111111111", asset),
+            FixtureCase.ForSingle("get-assets-id-depreciation", "GET", "/api/assets/11111111-1111-1111-1111-111111111111/depreciation", new DepreciationScheduleDto
+            {
+                AssetId = Guid.Parse("11111111-1111-1111-1111-111111111111"),
+                Method = DepreciationMethod.StraightLine,
+                CostBasis = 1200,
+                SalvageValue = 0,
+                UsefulLifeMonths = 12,
+                InServiceDate = new DateTime(2025, 1, 15, 0, 0, 0, DateTimeKind.Utc),
+                AccumulatedDepreciation = 1200,
+                BookValue = 0,
+                Years =
+                [
+                    new DepreciationYearDto
+                    {
+                        Year = 2025,
+                        Months = 12,
+                        OpeningBookValue = 1200,
+                        Depreciation = 1200,
+                        AccumulatedDepreciation = 1200,
+                        ClosingBookValue = 0
+                    }
+                ]
+            }),
             FixtureCase.ForSingle("post-assets-id-dispose", "POST", "/api/assets/11111111-1111-1111-1111-111111111111/dispose", assetDetail),
             FixtureCase.ForSingle("post-assets-id-restore", "POST", "/api/assets/11111111-1111-1111-1111-111111111111/restore", assetDetail with
             {

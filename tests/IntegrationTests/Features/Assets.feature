@@ -148,6 +148,8 @@ Feature: Asset CRUD Operations
             | Query                               | Names                          |
             | ?limit=1                            | Alpha, Same, Same, Zulu        |
             | ?limit=2&sort=-name                 | Zulu, Same, Same, Alpha        |
+            | ?limit=1&sort=value                 | Same, Zulu, Same, Alpha        |
+            | ?limit=3&sort=-value                | Alpha, Same, Zulu, Same        |
             | ?limit=2&disposed=all               | Alpha, Gone, Same, Same, Zulu  |
             | ?limit=2&disposed=true              | Gone                           |
             | ?limit=2&disposed=false&type=Vehicle | Alpha, Same, Zulu             |
@@ -165,6 +167,16 @@ Feature: Asset CRUD Operations
         And there should be no next page
         When I send a GET request to "/api/assets?limit=1"
         And I change the last asset and request the next page of "/api/assets?limit=1"
+        Then the response status should be 400
+        And the error code should be "ASSET_CURSOR_INVALID"
+
+    @localJwtOnly
+    Scenario: A cursor cannot be used with another sort
+        Given I am authenticated as a new user
+        And I have created an asset "Bravo" of type "Vehicle" worth 1
+        And I have created an asset "Alpha" of type "Vehicle" worth 2
+        When I send a GET request to "/api/assets?limit=1&sort=value"
+        And I request the next page of "/api/assets?limit=1&sort=-value"
         Then the response status should be 400
         And the error code should be "ASSET_CURSOR_INVALID"
 
@@ -727,3 +739,47 @@ Feature: Asset CRUD Operations
             | A read-only grantee | other@rajfinancial.com | Client        | a read-only grant | 404   | 404    |
             | A full grantee      | other@rajfinancial.com | Client        | a full grant      | 412   | 200    |
             | An administrator    | admin@rajfinancial.com | Administrator | the role's access | 412   | 200    |
+
+    # =========================================================================
+    # Depreciation schedule
+    # =========================================================================
+
+    Scenario: The depreciation schedule has a row for each year and ends at the salvage value
+        Given I am authenticated as user "owner@rajfinancial.com" with role "Client"
+        And I have created a "StraightLine" vehicle bought for 2600 on "2020-03-10" with a salvage value of 200 over 24 months
+        When I request the depreciation schedule of the asset
+        Then the response status should be 200
+        And the depreciation schedule should be:
+            | year | months | depreciation | closing book value |
+            | 2020 | 10     | 1000         | 1600               |
+            | 2021 | 12     | 1200         | 400                |
+            | 2022 | 2      | 200          | 200                |
+
+    Scenario: An asset that does not depreciate has no schedule
+        Given I am authenticated as user "owner@rajfinancial.com" with role "Client"
+        And I have created an asset "Sample" of type "BankAccount" worth 1000
+        When I request the depreciation schedule of the asset
+        Then the response status should be 422
+        And the error code should be "ASSET_NOT_DEPRECIABLE"
+
+    Scenario: A MACRS schedule is not available
+        Given I am authenticated as user "owner@rajfinancial.com" with role "Client"
+        And I have created a "Macrs" vehicle bought for 2600 on "2020-03-10" with a salvage value of 0 over 60 months
+        When I request the depreciation schedule of the asset
+        Then the response status should be 422
+        And the error code should be "ASSET_DEPRECIATION_METHOD_UNSUPPORTED"
+
+    @security @A01
+    Scenario: Unauthenticated request for a depreciation schedule returns 401
+        Given I am not authenticated
+        When I send a GET request to "/api/assets/00000000-0000-0000-0000-000000000001/depreciation"
+        Then the response status should be 401
+        And the error code should be "AUTH_REQUIRED"
+
+    @security @A01 @localJwtOnly
+    Scenario: Another user's depreciation schedule is not found
+        Given user "owner@rajfinancial.com" has an asset with a known ID
+        And I am authenticated as user "stranger@rajfinancial.com" with role "Client"
+        When I request the depreciation schedule of the asset
+        Then the response status should be 404
+        And the error code should be "ASSET_NOT_FOUND"

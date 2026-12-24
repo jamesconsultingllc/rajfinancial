@@ -15,7 +15,6 @@ using RajFinancial.Api.Observability;
 using RajFinancial.Api.Services.AssetService.Sensitive;
 using RajFinancial.Api.Services.Authorization;
 using RajFinancial.Shared.Contracts.Assets;
-using RajFinancial.Shared.Contracts.Assets.Metadata;
 using RajFinancial.Shared.Entities.Access;
 using RajFinancial.Shared.Entities.Assets;
 
@@ -61,7 +60,8 @@ public partial class AssetService(
         }
     }
 
-    public async Task<PortfolioSummaryDto> GetSummaryAsync(Guid requestingUserId, Guid ownerUserId)
+    public async Task<PortfolioSummaryDto> GetSummaryAsync(
+        Guid requestingUserId, Guid ownerUserId, CancellationToken cancellationToken = default)
     {
         using var activity = AssetsTelemetry.ActivitySource.StartActivity(AssetsTelemetry.ActivityGetSummaryService);
 
@@ -70,7 +70,7 @@ public partial class AssetService(
             await AuthorizeReadAsync(requestingUserId, ownerUserId, assetId: null);
             activity?.SetTag(AssetsTelemetry.TagOwnerUserId, ownerUserId);
 
-            return await db.GetSummaryAsync(ownerUserId);
+            return (await db.GetSummaryAsync(ownerUserId, cancellationToken)).ToDto();
         }
         catch (Exception ex)
         {
@@ -100,8 +100,37 @@ public partial class AssetService(
             activity?.SetTag(AssetsTelemetry.TagOwnerUserId, asset.UserId);
 
             var detail = asset.ToDetailDto();
-            LogIfUnreadable(asset.Id, asset.MetadataJson, detail.Metadata);
+            LogIfUnreadable(asset.Id, asset.MetadataJson, detail.Metadata is not null);
             return detail;
+        }
+        catch (Exception ex)
+        {
+            activity?.RecordExceptionOutcome(ex);
+            throw;
+        }
+    }
+
+    public async Task<DepreciationScheduleDto?> GetDepreciationScheduleAsync(Guid requestingUserId, Guid assetId)
+    {
+        using var activity = AssetsTelemetry.ActivitySource.StartActivity(AssetsTelemetry.ActivityGetDepreciationService);
+        activity?.SetTag(AssetsTelemetry.TagAssetId, assetId);
+
+        try
+        {
+            var asset = await db.Assets
+                .AsNoTracking()
+                .FirstOrDefaultAsync(a => a.Id == assetId);
+
+            if (asset is null)
+                return null;
+
+            // Before anything is said about the asset, also that it does not depreciate.
+            await AuthorizeReadAsync(requestingUserId, asset.UserId, asset.Id);
+
+            activity?.SetTag(AssetsTelemetry.TagAssetType, asset.Type.ToString());
+            activity?.SetTag(AssetsTelemetry.TagOwnerUserId, asset.UserId);
+
+            return asset.ToDepreciationScheduleDto();
         }
         catch (Exception ex)
         {
@@ -269,14 +298,14 @@ public partial class AssetService(
 
     private AssetDto LogIfUnreadable(AssetDto asset, string? metadataJson)
     {
-        LogIfUnreadable(asset.Id, metadataJson, asset.Metadata);
+        LogIfUnreadable(asset.Id, metadataJson, asset.Metadata is not null);
         return asset;
     }
 
     /// <summary>Logs the ID of an asset whose stored metadata could not be read, and nothing of the metadata.</summary>
-    private void LogIfUnreadable(Guid assetId, string? metadataJson, IAssetMetadata? metadata)
+    private void LogIfUnreadable(Guid assetId, string? metadataJson, bool wasRead)
     {
-        if (metadataJson is not null && metadata is null)
+        if (metadataJson is not null && !wasRead)
             LogAssetMetadataUnreadable(assetId);
     }
 

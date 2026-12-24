@@ -15,7 +15,7 @@ internal static class AssetTypeDetailRules
     private const string UNKNOWN_FIELD = "The sensitive block accepts only accountNumber, routingNumber, ein and vin";
     private const string UNKNOWN_MEMBER = "A protected value accepts only op and value";
 
-    private static readonly HashSet<string> ResponseMembers = new(StringComparer.OrdinalIgnoreCase)
+    internal static readonly HashSet<string> ResponseMembers = new(StringComparer.OrdinalIgnoreCase)
     {
         nameof(SensitiveValueDto.HasValue),
         nameof(SensitiveValueDto.Masked)

@@ -8,7 +8,7 @@ namespace RajFinancial.Api.Tests.Services.AssetService;
 public class AssetCursorTests
 {
     private static readonly AssetCursor Cursor =
-        new(Descending: true, Guid.Parse("11111111-2222-3333-4444-555555555555"), "00000000000007d1");
+        new(AssetSortBy.CurrentValue, Descending: true, Guid.Parse("11111111-2222-3333-4444-555555555555"), "00000000000007d1");
 
     [Fact]
     public void A_cursor_can_be_read_back()
@@ -35,7 +35,7 @@ public class AssetCursorTests
             new string('*', 35),
             new string('é', 35),
             Encoded(bytes, 0, 2),
-            Encoded(bytes, 1, 2),
+            Encoded(bytes, 1, 6),
             // The last character holds two unused bits, so another character can stand for the same bytes.
             Cursor.Encode()[..^1] + (char)(Cursor.Encode()[^1] + 1)
         };
