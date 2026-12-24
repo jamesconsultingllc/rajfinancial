@@ -314,6 +314,7 @@ Requests change a value with an explicit operation:
 - The earlier `Assets.AccountNumber` column keeps the values it had when `ProtectedValues` was added. The API does not read it, and replacing or clearing an account number empties it. It must be dropped before encryption is considered complete.
 - An account number written by an earlier API version after the migration is only in the earlier column. `scripts/sql/copy-late-asset-account-numbers.sql` copies it to the new columns. Run it in each environment after the new version is live and no instance of the earlier version is running, and before the values are encrypted. It can be repeated and prints `RowsFound`.
 - **The earlier column may be dropped only when a run of that script finds 0 rows.** An account number that was removed with the earlier version after the migration can't be recognized this way; it stays in `ProtectedValues` until it is cleared.
+- Reverting the `AddAssetTypeDetailsAndProtectedValues` migration writes an account number back only where `Assets.AccountNumber` is empty, so a number saved by an earlier API version after the migration stays. A number cleared with such a version after the migration comes back and must be cleared again.
 - Planned: application-level or column-level encryption with keys in Azure Key Vault.
 
 ### UI Pattern (planned with the reveal endpoint)
@@ -386,6 +387,17 @@ public enum AssetDocumentType
 | `POST` | `/api/assets` | Create asset (includes metadata by type) |
 | `PUT` | `/api/assets/{id}` | Update asset + metadata |
 | `DELETE` | `/api/assets/{id}` | Delete asset (cascades to AssetContactLink + Documents) |
+
+#### Breaking Changes
+
+A client written for the earlier API must change these requests:
+
+| Request | Before | Now |
+|---------|--------|-----|
+| `PUT` and `DELETE /api/assets/{id}` | No version | `If-Match` is required, otherwise `428`; see [Versions](#versions) |
+| `POST /api/assets`, `PUT /api/assets/{id}` | `accountNumber` at the top level | Refused with `400`; send it in `sensitive`, see [Sensitive Field Handling](#sensitive-field-handling) |
+| Every asset response | `accountNumber` in full | `sensitive.accountNumber`, masked |
+| MemoryPack bodies | | The members changed, so use the regenerated types |
 
 #### Versions
 
