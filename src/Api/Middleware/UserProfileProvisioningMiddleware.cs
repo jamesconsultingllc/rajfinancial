@@ -19,7 +19,7 @@ namespace RajFinancial.Api.Middleware;
 /// <b>JIT (Just-In-Time) Provisioning:</b> On the first authenticated request a
 /// new <c>UserProfile</c> row is inserted. On subsequent requests the mutable
 /// claim data (email, display name, role) is synced and <c>LastLoginAt</c> is
-/// stamped.
+/// stamped. A display name the user has edited is left alone.
 /// </para>
 /// <para>
 /// This middleware must execute <b>after</b> <see cref="AuthenticationMiddleware"/>

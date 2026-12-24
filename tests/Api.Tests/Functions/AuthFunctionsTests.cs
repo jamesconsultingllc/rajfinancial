@@ -1,12 +1,16 @@
 using System.Net;
+using System.Text.Json;
 using FluentAssertions;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Azure.Functions.Worker.Http;
 using Microsoft.Extensions.Logging;
 using Moq;
+using RajFinancial.Api.Data;
 using RajFinancial.Api.Middleware;
 using RajFinancial.Api.Functions;
 using RajFinancial.Api.Services.UserProfile;
 using RajFinancial.Api.Tests.Middleware;
+using RajFinancial.Shared.Contracts.Auth;
 using RajFinancial.Shared.Entities.Users;
 
 namespace RajFinancial.Api.Tests.Functions;
@@ -724,6 +728,58 @@ public class AuthFunctionsTests
                 It.IsAny<Guid?>(),
                 It.IsAny<CancellationToken>()),
             Times.Never);
+    }
+
+    // =========================================================================
+    // GET /api/auth/me after PUT /api/profile/me (real service, in-memory data)
+    // =========================================================================
+
+    private static ApplicationDbContext CreateDatabase(string name) => new(
+        new DbContextOptionsBuilder<ApplicationDbContext>().UseInMemoryDatabase(name).Options);
+
+    /// <summary>Calls <c>/api/auth/me</c> the way a later request would, with a fresh data context.</summary>
+    private async Task<JsonElement> GetMeFromDatabaseAsync(string database, string tokenName)
+    {
+        await using var db = CreateDatabase(database);
+        var functions = new AuthFunctions(
+            loggerMock.Object, new UserProfileService(db, Mock.Of<ILogger<UserProfileService>>()));
+        var (request, context) = CreateAuthenticatedRequest(TestUserId, displayName: tokenName);
+
+        var response = await functions.GetMe(request, context);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        return JsonDocument.Parse(await ReadResponseBody(response)).RootElement;
+    }
+
+    private static async Task SaveProfileAsync(string database, UpdateProfileRequest update)
+    {
+        await using var db = CreateDatabase(database);
+        var service = new UserProfileService(db, Mock.Of<ILogger<UserProfileService>>());
+
+        (await service.UpdateProfileAsync(TestUserId, update)).Should().NotBeNull();
+    }
+
+    [Theory]
+    [InlineData("Token Name")]
+    [InlineData("")]
+    public async Task GetMe_AfterTheUserSavedADisplayName_ReturnsTheSavedName(string tokenName)
+    {
+        // Arrange
+        var database = Guid.NewGuid().ToString();
+        await GetMeFromDatabaseAsync(database, "Token Name");
+        await SaveProfileAsync(database, new UpdateProfileRequest
+        {
+            DisplayName = "My Own Name",
+            Locale = "en-US",
+            Timezone = "America/New_York",
+            Currency = "USD"
+        });
+
+        // Act
+        var me = await GetMeFromDatabaseAsync(database, tokenName);
+
+        // Assert
+        me.GetProperty("displayName").GetString().Should().Be("My Own Name");
     }
 
     // =========================================================================

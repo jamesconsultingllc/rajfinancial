@@ -19,6 +19,8 @@ namespace RajFinancial.Api.Services.UserProfile;
 /// by <c>UserProfileProvisioningMiddleware</c> on every authenticated request.
 /// On first login it creates the local record; on subsequent requests it syncs
 /// mutable claim data (email, display name, roles) and stamps <c>LastLoginAt</c>.
+/// The display name claim stops applying once the user changes their display name,
+/// and a blank claim never replaces a stored name.
 /// </para>
 /// </remarks>
 public interface IUserProfileService

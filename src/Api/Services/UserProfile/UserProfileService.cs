@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using RajFinancial.Api.Data;
@@ -19,6 +18,11 @@ namespace RajFinancial.Api.Services.UserProfile;
 /// <see cref="UserProfile"/> is created with the user's Entra Object ID
 /// as the primary key. On subsequent requests, mutable claims (email, display name,
 /// role) are synced and <c>LastLoginAt</c> is stamped.
+/// </para>
+/// <para>
+/// <b>Display Name Ownership:</b> The token's name claim supplies the display name
+/// until the user changes it; from then on the user's edit wins. A missing or blank
+/// claim never replaces a stored name.
 /// </para>
 /// <para>
 /// <b>Role Priority:</b> When multiple role claims are present, the highest-priority
@@ -135,11 +139,12 @@ public partial class UserProfileService(
             changed = true;
         }
 
-        var resolvedDisplayName = displayName ?? string.Empty;
-        if (!string.Equals(profile.DisplayName, resolvedDisplayName, StringComparison.Ordinal))
+        if (!string.IsNullOrWhiteSpace(displayName)
+            && !string.Equals(profile.DisplayName, displayName, StringComparison.Ordinal)
+            && !UserPreferencesJson.IsDisplayNameSetByUser(profile.PreferencesJson))
         {
-            LogSyncingDisplayName(userId, profile.DisplayName, resolvedDisplayName);
-            profile.DisplayName = resolvedDisplayName;
+            LogSyncingDisplayName(userId, profile.DisplayName, displayName);
+            profile.DisplayName = displayName;
             changed = true;
         }
 
@@ -196,13 +201,13 @@ public partial class UserProfileService(
                 return null;
             }
 
+            // Saving other settings with the name unchanged does not count as editing it.
+            var displayNameSetByUser =
+                UserPreferencesJson.IsDisplayNameSetByUser(profile.PreferencesJson)
+                || !string.Equals(profile.DisplayName, request.DisplayName, StringComparison.Ordinal);
+
             profile.DisplayName = request.DisplayName;
-            profile.PreferencesJson = JsonSerializer.Serialize(new
-            {
-                locale = request.Locale,
-                timezone = request.Timezone,
-                currency = request.Currency
-            });
+            profile.PreferencesJson = UserPreferencesJson.Write(request, displayNameSetByUser);
             profile.UpdatedAt = DateTimeOffset.UtcNow;
 
             await dbContext.SaveChangesAsync(cancellationToken);

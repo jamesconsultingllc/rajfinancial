@@ -432,6 +432,114 @@ public sealed class UserProfileServiceTests : IDisposable
     }
 
     // =========================================================================
+    // Display name ownership: the user's own edit wins over the token claim
+    // =========================================================================
+
+    private static UpdateProfileRequest SaveRequest(string displayName) => new()
+    {
+        DisplayName = displayName,
+        Locale = "en-US",
+        Timezone = "America/New_York",
+        Currency = "USD"
+    };
+
+    private Task<Shared.Entities.Users.UserProfile> SignInAsync(string? tokenName) =>
+        CreateService().EnsureProfileExistsAsync(UserId, "user@rajfinancial.com", tokenName, ["Client"]);
+
+    [Theory]
+    [InlineData("Token Name")]
+    [InlineData("Renamed In Entra")]
+    [InlineData("")]
+    [InlineData(null)]
+    public async Task EnsureProfileExists_AfterUserChangedDisplayName_KeepsTheUsersName(string? tokenName)
+    {
+        // Arrange
+        await SignInAsync("Token Name");
+        await CreateService().UpdateProfileAsync(UserId, SaveRequest("My Own Name"));
+
+        // Act
+        var profile = await SignInAsync(tokenName);
+
+        // Assert
+        profile.DisplayName.Should().Be("My Own Name");
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData(null)]
+    public async Task EnsureProfileExists_WithoutNameClaim_KeepsTheStoredName(string? tokenName)
+    {
+        // Arrange
+        await SignInAsync("Token Name");
+
+        // Act
+        var profile = await SignInAsync(tokenName);
+
+        // Assert
+        profile.DisplayName.Should().Be("Token Name");
+    }
+
+    [Fact]
+    public async Task EnsureProfileExists_ProvisionedWithoutName_TakesTheClaimWhenItAppears()
+    {
+        // Arrange
+        await SignInAsync(null);
+
+        // Act
+        var profile = await SignInAsync("Token Name");
+
+        // Assert
+        profile.DisplayName.Should().Be("Token Name");
+    }
+
+    [Fact]
+    public async Task EnsureProfileExists_AfterSaveThatKeptTheName_StillSyncsTheClaimName()
+    {
+        // Arrange: the user saved preferences but did not edit the name
+        await SignInAsync("Token Name");
+        await CreateService().UpdateProfileAsync(UserId, SaveRequest("Token Name"));
+
+        // Act
+        var profile = await SignInAsync("Renamed In Entra");
+
+        // Assert
+        profile.DisplayName.Should().Be("Renamed In Entra");
+    }
+
+    [Fact]
+    public async Task EnsureProfileExists_AfterNameEditThenAnotherSave_KeepsTheUsersName()
+    {
+        // Arrange
+        await SignInAsync("Token Name");
+        await CreateService().UpdateProfileAsync(UserId, SaveRequest("My Own Name"));
+        await CreateService().UpdateProfileAsync(UserId, SaveRequest("My Own Name"));
+
+        // Act
+        var profile = await SignInAsync("Token Name");
+
+        // Assert
+        profile.DisplayName.Should().Be("My Own Name");
+    }
+
+    [Fact]
+    public async Task EnsureProfileExists_AfterUserChangedDisplayName_StillSyncsEmailAndRole()
+    {
+        // Arrange
+        await SignInAsync("Token Name");
+        await CreateService().UpdateProfileAsync(UserId, SaveRequest("My Own Name"));
+
+        // Act
+        var profile = await CreateService().EnsureProfileExistsAsync(
+            UserId, "new@rajfinancial.com", "Token Name", ["Administrator"]);
+
+        // Assert
+        profile.Email.Should().Be("new@rajfinancial.com");
+        profile.Role.Should().Be(UserRole.Administrator);
+        profile.DisplayName.Should().Be("My Own Name");
+    }
+
+    // =========================================================================
     // GetByIdAsync
     // =========================================================================
 

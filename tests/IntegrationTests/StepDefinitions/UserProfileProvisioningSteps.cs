@@ -1,4 +1,5 @@
 using System.Net.Http.Headers;
+using System.Net.Http.Json;
 using System.Text.Json;
 using FluentAssertions;
 using Microsoft.Data.SqlClient;
@@ -377,6 +378,32 @@ public class UserProfileProvisioningSteps
         {
             responseJson = JsonDocument.Parse(responseBody).RootElement;
         }
+    }
+
+    [When("the user saves the display name {string}")]
+    public async Task WhenTheUserSavesTheDisplayName(string displayName)
+    {
+        var token = new TestClaimsBuilder()
+            .WithUserId(testUserId)
+            .WithEmail(testUserEmail)
+            .WithName(testUserName)
+            .WithRole(testUserRole)
+            .BuildJwtToken();
+
+        using var request = new HttpRequestMessage(HttpMethod.Put, "/api/profile/me");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        request.Content = JsonContent.Create(new
+        {
+            displayName,
+            locale = "en-US",
+            timezone = "America/New_York",
+            currency = "USD"
+        });
+
+        var saveResponse = await client.SendAsync(request);
+        var body = await saveResponse.Content.ReadAsStringAsync();
+        saveResponse.IsSuccessStatusCode.Should().BeTrue(
+            $"saving the profile should succeed. Status: {saveResponse.StatusCode}, Body: {body}");
     }
 
     // =========================================================================
