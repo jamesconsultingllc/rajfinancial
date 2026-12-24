@@ -36,6 +36,15 @@ public class McpInvariantsTests
             .And.NotContain("Headers.Authorization");
     }
 
+    [Fact]
+    public void The_MCP_routes_leave_the_pipeline_after_exception_handling_and_before_sign_in()
+    {
+        File.ReadAllText(Path.Combine(ApiRoot(), "Program.cs")).Should().MatchRegex(
+            @"(?m)^builder\.UseMiddleware<ExceptionMiddleware>\(\);\s+(?:^//.*\s+)*" +
+            @"^builder\.UseMiddleware<McpMiddleware>\(\);\s+" +
+            @"^builder\.UseMiddleware<AuthenticationMiddleware>\(\);");
+    }
+
     private static bool NamesTheHeader(string line) =>
         line.Contains("Headers.Authorization", StringComparison.Ordinal)
         || line.Contains("HeaderNames.Authorization", StringComparison.Ordinal)

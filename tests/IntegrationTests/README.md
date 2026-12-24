@@ -55,6 +55,33 @@ not the role named in the scenario. A 403 is not a successful attachment-gate ch
 Keep the malformed UTF-8 text-only scenario local until the strict parser is confirmed
 deployed. An older parser could forward that synthetic question to a live model.
 
+## MCP endpoint scenarios
+
+`Features/McpEndpoint.feature` covers both states of the endpoint, which is off unless the host
+runs with `Mcp:Enabled=true`. The tests read the same setting, so `Mcp__Enabled` in the test
+terminal must match the host. Scenarios for the other state are reported as skipped, which is not a
+pass for them. CI runs against Dev, where the endpoint is off, so the switched-on scenarios run only
+locally (`@localJwtOnly`).
+
+To run them, set these in the launcher terminal (the values are placeholders; no token is issued or
+checked), with `Mcp__ResourceUrl` and `Mcp__AllowedHosts__0` on the port the launcher uses:
+
+```powershell
+$env:Mcp__Enabled = 'true'
+$env:Mcp__ResourceUrl = 'https://localhost:7071/api/mcp'
+$env:Mcp__AllowedHosts__0 = '127.0.0.1:7071'
+$env:Mcp__AuthorizationServer = 'https://issuer.invalid/oauth'
+$env:Mcp__Issuer = 'https://issuer.invalid/v2.0'
+$env:Mcp__MetadataAddress = 'https://issuer.invalid/v2.0/.well-known/openid-configuration'
+$env:Mcp__Audience = 'mcp-local-audience'
+$env:Mcp__AllowedClientIds__0 = 'mcp-local-client'
+$env:Ai__Tools__Assets__Enabled = 'true'
+$env:EntraExternalId__TenantId = '11111111-1111-1111-1111-111111111111'
+```
+
+Then set `$env:Mcp__Enabled = 'true'` in the test terminal and run
+`dotnet test tests/IntegrationTests --filter "Category=mcp"`.
+
 ## Living Documentation report (Expressium LivingDoc)
 
 The project uses the [Expressium.LivingDoc.ReqnrollPlugin](https://www.nuget.org/packages/Expressium.LivingDoc.ReqnrollPlugin/) formatter, configured in `reqnroll.json`. After every test run the plugin writes:
