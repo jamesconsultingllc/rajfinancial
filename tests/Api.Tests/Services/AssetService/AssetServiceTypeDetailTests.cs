@@ -230,9 +230,13 @@ public sealed class AssetServiceTypeDetailTests : IDisposable
         row.ProtectedValueSuffixes.Should().BeNull();
     }
 
-    [Fact]
-    public async Task Replacing_the_account_number_empties_the_earlier_column()
+    [Theory]
+    [InlineData(SensitiveFieldOperation.Clear)]
+    [InlineData(SensitiveFieldOperation.Replace)]
+    public async Task Replacing_or_clearing_the_account_number_empties_the_earlier_column(SensitiveFieldOperation operation)
     {
+        // A replacement sends the stored number again, which also has to empty the column.
+        var change = operation == SensitiveFieldOperation.Clear ? Clear() : Replace(ACCOUNT_NUMBER);
         var created = await RunAsync(s => s.CreateAssetAsync(OwnerId, NewRequest(AssetType.BankAccount)));
         await using (var db = NewContext())
         {
@@ -243,7 +247,7 @@ public sealed class AssetServiceTypeDetailTests : IDisposable
         await UpdateAsync(created.Id, AssetType.BankAccount);
         (await FindAsync(created.Id)).LegacyAccountNumber.Should().Be(ACCOUNT_NUMBER);
 
-        await UpdateAsync(created.Id, AssetType.BankAccount, new AssetSensitiveChanges { AccountNumber = Clear() });
+        await UpdateAsync(created.Id, AssetType.BankAccount, new AssetSensitiveChanges { AccountNumber = change });
         (await FindAsync(created.Id)).LegacyAccountNumber.Should().BeNull();
     }
 

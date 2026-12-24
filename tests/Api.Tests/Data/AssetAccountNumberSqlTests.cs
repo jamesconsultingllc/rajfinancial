@@ -2,7 +2,10 @@ using System.Data;
 using System.Text;
 using FluentAssertions;
 using Microsoft.Data.SqlClient;
+using Microsoft.EntityFrameworkCore;
 using RajFinancial.Api.Services.AssetService.Sensitive;
+using RajFinancial.Shared.Contracts.Assets;
+using RajFinancial.Shared.Entities.Assets;
 using UserProfileEntity = RajFinancial.Shared.Entities.Users.UserProfile;
 
 namespace RajFinancial.Api.Tests.Data;
@@ -56,6 +59,33 @@ public sealed class AssetAccountNumberSqlTests(SqlServerTestDatabase database) :
     ];
 
     private static readonly string[] BlankNumbers = [string.Empty, "   ", "\t", "\u00A0", " \t\r\n\u00A0\u3000"];
+
+    [SqlServerFact]
+    public async Task Clearing_a_number_is_refused_when_the_script_copies_it_first()
+    {
+        await AddOwnerAsync();
+        var id = Guid.NewGuid();
+        await using (var db = database.NewContext())
+        {
+            db.Assets.Add(new Asset
+            {
+                Id = id, UserId = ownerId, Name = "Sample", Type = AssetType.BankAccount, CurrentValue = 1,
+                CreatedAt = DateTimeOffset.UtcNow, LegacyAccountNumber = "TEST-NEW-0011"
+            });
+            await db.SaveChangesAsync();
+        }
+
+        var clear = async () =>
+        {
+            await using var db = database.NewContext(beforeSave: () => RunScriptAsync(LATE_NUMBERS_SCRIPT));
+            var asset = await db.Assets.SingleAsync(a => a.Id == id);
+            new AssetSensitiveValues(new UnencryptedSensitiveValueProtector()).Apply(
+                asset, new AssetSensitiveChanges { AccountNumber = new SensitiveFieldChange { Op = SensitiveFieldOperation.Clear } });
+            await db.SaveChangesAsync();
+        };
+
+        await clear.Should().ThrowAsync<DbUpdateConcurrencyException>();
+    }
 
     [SqlServerFact]
     public async Task Up_shows_no_more_of_a_padded_number_than_the_application()
