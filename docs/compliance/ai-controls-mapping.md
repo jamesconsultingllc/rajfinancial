@@ -69,8 +69,8 @@ startup: a preview tool and its confirm tool must declare the same value.
 Rejections return `AI_ENTITY_SCOPE_VIOLATION`. Logs record only a fixed
 reason code (for example `caller_owned_forbidden_argument`), never argument
 names or values. Evidence: `tests/Api.Tests/Services/Ai/Safety/CallerOwnedScopeTests.cs`;
-`tests/Architecture.Tests/AiSafetyArchitectureTests.cs::The_CallerOwned_AI_tools_are_exactly_the_reviewed_asset_tools`
-and `::Production_code_names_CallerOwned_only_in_reviewed_files`.
+`tests/Architecture.Tests/AiSafetyArchitectureTests.cs::Production_code_names_CallerOwned_only_in_reviewed_files`
+and `tests/Architecture.Tests/AssetAiToolsArchitectureTests.cs`.
 
 ### 2.2 Read-only asset tools (off by default)
 

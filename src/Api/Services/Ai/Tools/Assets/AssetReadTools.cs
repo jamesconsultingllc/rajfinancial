@@ -1,15 +1,14 @@
 using System.Globalization;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
-using RajFinancial.Api.Services.Ai.Safety;
 using RajFinancial.Api.Services.AssetService;
 using RajFinancial.Shared.Entities.Assets;
 
 namespace RajFinancial.Api.Services.Ai.Tools.Assets;
 
 /// <summary>
-/// Read-only tools over the signed-in caller's own assets. No tool takes an owner: it always
-/// comes from the request context, and the asset service is only ever asked for the caller's
+/// Read-only tools over the signed-in caller's own assets. No tool takes an owner: it comes
+/// only from <see cref="IAssetToolCaller"/>, and the asset service is only ever asked for the caller's
 /// records as the caller, so a grant or an administrator role widens nothing here.
 /// </summary>
 internal static class AssetReadTools
@@ -89,13 +88,8 @@ internal static class AssetReadTools
     private static IAssetService Service(AIFunctionArguments arguments) =>
         arguments.Services!.GetRequiredService<IAssetService>();
 
-    private static Guid Caller(AIFunctionArguments arguments)
-    {
-        var context = AiSafetyArgumentReader.ResolveRequestContext(arguments, "assets", AiToolScopes.Assets);
-        return CallerObjectIdVerifier.TryGetCallerId(context.Principal, context.CallerSubjectHash, out var caller)
-            ? caller
-            : throw new InvalidOperationException("The asset tools need a signed-in caller.");
-    }
+    private static Guid Caller(AIFunctionArguments arguments) =>
+        arguments.Services!.GetRequiredService<IAssetToolCaller>().GetCallerId(arguments);
 
     /// <summary>A type by its name; anything else is an error, so a bad filter never widens a list.</summary>
     private static AssetType? ParseType(string? name)

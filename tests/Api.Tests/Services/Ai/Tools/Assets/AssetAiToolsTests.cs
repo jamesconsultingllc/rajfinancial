@@ -4,6 +4,7 @@ using System.Text.Json;
 using FluentAssertions;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -17,19 +18,22 @@ using RajFinancial.Api.Services.Ai;
 using RajFinancial.Api.Services.Ai.Safety;
 using RajFinancial.Api.Services.Ai.Tools;
 using RajFinancial.Api.Services.Ai.Tools.Assets;
+using RajFinancial.Api.Services.AssetService;
 using RajFinancial.Api.Services.Auth;
 using RajFinancial.Api.Services.Authorization;
 using RajFinancial.Shared.Contracts.Ai;
 using RajFinancial.Shared.Entities.Access;
 using RajFinancial.Shared.Entities.Assets;
+using RajFinancial.Shared.Entities.Users;
 using UserProfileEntity = RajFinancial.Shared.Entities.Users.UserProfile;
 
 namespace RajFinancial.Api.Tests.Services.Ai.Tools.Assets;
 
 /// <summary>
-///     The read-only asset tools through the production wiring: registry, safety wrapper and asset
-///     service on a relational database. The authorization service grants everything, so only the
-///     tools' own scoping keeps another user's records out. All data is synthetic.
+///     The read-only asset tools through the production wiring: registry, safety wrapper, asset
+///     service and authorization service on a relational database. The grantee holds a real grant
+///     on the owner's assets and the administrator has the role, so both could read them through the
+///     API; only the tools' own scoping keeps them out. All data is synthetic.
 /// </summary>
 [Collection(AiTestCollections.ToolTelemetry)]
 public sealed class AssetAiToolsTests : IDisposable
@@ -45,15 +49,12 @@ public sealed class AssetAiToolsTests : IDisposable
     private static readonly Guid Administrator = Guid.Parse("aaaa0000-0000-0000-0000-000000000024");
 
     private readonly SqliteConnection connection = new("DataSource=:memory:");
-    private readonly Mock<IAuthorizationService> authorization = new();
+    private readonly List<(Guid Requester, Guid Owner)> accessChecks = [];
     private readonly CapturedLogs logs = new();
 
     public AssetAiToolsTests()
     {
         connection.Open();
-        authorization
-            .Setup(a => a.CheckAccessAsync(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<AccessType>()))
-            .ReturnsAsync(AccessDecision.Grant(AccessDecisionReason.Administrator, AccessType.Full));
 
         using var db = NewContext();
         db.Database.EnsureCreated();
@@ -61,9 +62,17 @@ public sealed class AssetAiToolsTests : IDisposable
         {
             db.Set<UserProfileEntity>().Add(new UserProfileEntity
             {
-                Id = id, Email = $"user{index}@example.test", DisplayName = $"Test User {index}"
+                Id = id, Email = $"user{index}@example.test", DisplayName = $"Test User {index}",
+                Role = id == Administrator ? UserRole.Administrator : UserRole.Client
             });
         }
+
+        db.DataAccessGrants.Add(new DataAccessGrant
+        {
+            Id = Guid.NewGuid(), GrantorUserId = Owner, GranteeUserId = Grantee, GranteeEmail = "user2@example.test",
+            AccessType = AccessType.Full, Categories = [DataCategories.Assets], Status = GrantStatus.Active,
+            CreatedAt = DateTimeOffset.UtcNow,
+        });
 
         db.SaveChanges();
     }
@@ -88,7 +97,9 @@ public sealed class AssetAiToolsTests : IDisposable
 
         services.GetServices<AiToolDescriptor>().Should().BeEmpty();
         services.GetRequiredService<IAiToolRegistry>().IsEmpty.Should().BeTrue();
-        services.CreateScope().ServiceProvider.GetService<IAssetTotalsProvider>().Should().BeNull();
+        using var scope = services.CreateScope();
+        scope.ServiceProvider.GetService<IAssetTotalsProvider>().Should().BeNull();
+        scope.ServiceProvider.GetService<IAssetToolCaller>().Should().BeNull();
     }
 
     [Fact]
@@ -143,8 +154,72 @@ public sealed class AssetAiToolsTests : IDisposable
             theirs.GetRawText().Should().Be(missing.GetRawText(), "another user's asset looks like a missing one");
         }
 
-        authorization.Invocations.Should().OnlyContain(call =>
-            (Guid)call.Arguments[0] == caller && (Guid)call.Arguments[1] == caller);
+        accessChecks.Should().NotBeEmpty().And.OnlyContain(check => check.Requester == caller && check.Owner == caller);
+    }
+
+    public static TheoryData<string, Guid> ToolsForPeopleWithAccess
+    {
+        get
+        {
+            var data = new TheoryData<string, Guid>();
+            foreach (var tool in new[] { LIST, GET, SUMMARY })
+            {
+                data.Add(tool, Grantee);
+                data.Add(tool, Administrator);
+            }
+
+            return data;
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(ToolsForPeopleWithAccess))]
+    public async Task A_grant_or_the_administrator_role_adds_nothing(string tool, Guid caller)
+    {
+        var theirs = Seed(Owner, value: 1000);
+        var mine = Seed(caller, value: 10);
+        using var services = BuildServices("true");
+
+        // The access is real: the asset service itself lets this caller read the owner's asset.
+        using (var scope = services.CreateScope())
+        {
+            var readable = await scope.ServiceProvider.GetRequiredService<IAssetService>().GetAssetByIdAsync(caller, theirs);
+            readable.Should().NotBeNull();
+        }
+
+        accessChecks.Clear();
+        var result = await InvokeAsync(services, caller, tool,
+            tool == GET ? [("reference", theirs.ToString())] : []);
+
+        if (tool == LIST)
+        {
+            References(result).Should().Equal(mine.ToString());
+        }
+        else if (tool == SUMMARY)
+        {
+            result.GetProperty("totalValue").GetDecimal().Should().Be(10);
+        }
+        else
+        {
+            result.GetProperty("found").GetBoolean().Should().BeFalse();
+        }
+
+        accessChecks.Should().OnlyContain(check => check.Requester == caller && check.Owner == caller);
+    }
+
+    [Fact]
+    public async Task The_owner_comes_only_from_the_caller_interface()
+    {
+        Seed(Owner, value: 5);
+        var substituted = Seed(Other, value: 7);
+        var caller = new Mock<IAssetToolCaller>();
+        caller.Setup(c => c.GetCallerId(It.IsAny<AIFunctionArguments>())).Returns(Other);
+        using var services = BuildServices("true", replace: s => s.AddSingleton(caller.Object));
+
+        References(await InvokeAsync(services, Owner, LIST)).Should().Equal(substituted.ToString());
+        (await InvokeAsync(services, Owner, SUMMARY)).GetProperty("totalValue").GetDecimal().Should().Be(7);
+        (await InvokeAsync(services, Owner, GET, ("reference", substituted.ToString())))
+            .GetProperty("found").GetBoolean().Should().BeTrue();
     }
 
     // ------------------------------------------------------------------
@@ -276,7 +351,8 @@ public sealed class AssetAiToolsTests : IDisposable
         }
     }
 
-    // The safety layer rejects the names above. A name it does not know is simply not a parameter.
+    // The safety layer refuses identity names; one it does not know is simply not a parameter. Either
+    // way it cannot change the owner.
     [Theory]
     [InlineData("ownerUserId")]
     [InlineData("Owner-User-Id")]
@@ -288,13 +364,13 @@ public sealed class AssetAiToolsTests : IDisposable
         var theirs = Seed(Other, value: 7);
         using var services = BuildServices("true");
 
-        var list = await InvokeAsync(services, Owner, LIST, (argument, Other.ToString()));
-        var get = await InvokeAsync(services, Owner, GET, (argument, Other.ToString()), ("reference", theirs.ToString()));
-        var summary = await InvokeAsync(services, Owner, SUMMARY, (argument, Other.ToString()));
-
-        References(list).Should().Equal(mine.ToString());
-        get.GetProperty("found").GetBoolean().Should().BeFalse();
-        summary.GetProperty("totalValue").GetDecimal().Should().Be(5);
+        await RefusedOrAsync(async () => References(
+            await InvokeAsync(services, Owner, LIST, (argument, Other.ToString()))).Should().Equal(mine.ToString()));
+        await RefusedOrAsync(async () => (await InvokeAsync(
+                services, Owner, GET, (argument, Other.ToString()), ("reference", theirs.ToString())))
+            .GetProperty("found").GetBoolean().Should().BeFalse());
+        await RefusedOrAsync(async () => (await InvokeAsync(services, Owner, SUMMARY, (argument, Other.ToString())))
+            .GetProperty("totalValue").GetDecimal().Should().Be(5));
     }
 
     [Theory]
@@ -358,6 +434,36 @@ public sealed class AssetAiToolsTests : IDisposable
     }
 
     [Fact]
+    public void Every_tool_has_a_closed_typed_schema_without_identity_names()
+    {
+        string[] identityWords = ["owner", "user", "entity", "household", "oid", "objectid", "subject", "clientid"];
+        using var services = BuildServices("true");
+
+        foreach (var tool in services.GetRequiredService<IAiToolRegistry>().GetByScope(AiToolScopes.Assets))
+        {
+            var schema = tool.JsonSchema;
+            schema.GetProperty("type").GetString().Should().Be("object", tool.Name);
+            schema.GetProperty("additionalProperties").ValueKind.Should().Be(JsonValueKind.False, tool.Name);
+            if (!schema.TryGetProperty("properties", out var properties))
+            {
+                continue;
+            }
+
+            foreach (var parameter in properties.EnumerateObject())
+            {
+                // Scalars only: an object, array or untyped value could carry anything.
+                var type = parameter.Value.GetProperty("type");
+                var types = type.ValueKind == JsonValueKind.Array
+                    ? type.EnumerateArray().Select(t => t.GetString()).ToArray()
+                    : [type.GetString()];
+                types.Should().BeSubsetOf(["string", "integer", "null"], $"{tool.Name}.{parameter.Name}");
+                identityWords.Should().NotContain(
+                    word => parameter.Name.Contains(word, StringComparison.OrdinalIgnoreCase), tool.Name);
+            }
+        }
+    }
+
+    [Fact]
     public async Task Disposed_assets_are_left_out_of_the_list_and_totals()
     {
         Seed(Owner, value: 5);
@@ -373,6 +479,18 @@ public sealed class AssetAiToolsTests : IDisposable
     // ------------------------------------------------------------------
     // Fixtures
     // ------------------------------------------------------------------
+
+    private static async Task RefusedOrAsync(Func<Task> call)
+    {
+        try
+        {
+            await call();
+        }
+        catch (AiSafetyInvariantViolationException refused)
+        {
+            refused.ErrorCode.Should().Be(AiSafetyErrorCodes.EntityScopeViolation);
+        }
+    }
 
     private static IEnumerable<string> References(JsonElement list) =>
         list.GetProperty("assets").EnumerateArray().Select(a => a.GetProperty("reference").GetString()!);
@@ -424,7 +542,8 @@ public sealed class AssetAiToolsTests : IDisposable
         return (JsonElement)result!;
     }
 
-    private ServiceProvider BuildServices(string? enabled, Dictionary<string, string?>? more = null)
+    private ServiceProvider BuildServices(
+        string? enabled, Dictionary<string, string?>? more = null, Action<IServiceCollection>? replace = null)
     {
         var settings = new Dictionary<string, string?>(more ?? [])
         {
@@ -446,7 +565,12 @@ public sealed class AssetAiToolsTests : IDisposable
         services.AddSingleton<IHostEnvironment>(new DevelopmentHostEnvironment());
         services.AddApplicationServices(configuration);
         services.AddScoped<ApplicationDbContext>(_ => NewContext());
-        services.AddScoped(_ => authorization.Object);
+        services.AddScoped<IAuthorizationService>(provider => new RecordingAuthorization(
+            new AuthorizationService(
+                provider.GetRequiredService<ApplicationDbContext>(),
+                provider.GetRequiredService<ILogger<AuthorizationService>>()),
+            accessChecks));
+        replace?.Invoke(services);
         return services.BuildServiceProvider();
     }
 
@@ -460,7 +584,25 @@ public sealed class AssetAiToolsTests : IDisposable
         {
             base.OnModelCreating(modelBuilder);
             foreach (var property in modelBuilder.Model.GetEntityTypes().SelectMany(entity => entity.GetDeclaredProperties()))
+            {
                 property.SetColumnType(null);
+                // SQLite cannot compare DateTimeOffset, which the grant query does.
+                if (property.ClrType == typeof(DateTimeOffset) || property.ClrType == typeof(DateTimeOffset?))
+                {
+                    property.SetValueConverter(new DateTimeOffsetToBinaryConverter());
+                }
+            }
+        }
+    }
+
+    private sealed class RecordingAuthorization(IAuthorizationService inner, List<(Guid, Guid)> checks)
+        : IAuthorizationService
+    {
+        public Task<AccessDecision> CheckAccessAsync(
+            Guid requestingUserId, Guid resourceOwnerId, string category, AccessType requiredLevel)
+        {
+            checks.Add((requestingUserId, resourceOwnerId));
+            return inner.CheckAccessAsync(requestingUserId, resourceOwnerId, category, requiredLevel);
         }
     }
 
