@@ -109,6 +109,7 @@ registered without it. The Ask endpoint does not offer tools to the model.
 | Own records only | `CallerOwned`; the owner is the caller's `oid` from the request context. Grants and the administrator role widen nothing. No tool takes a record ID. |
 | Data minimization (LLM02) | Allow-listed projection: opaque reference, type, value, dates, counts. No names, descriptions, addresses, notes, institutions, identifiers (masked or not) or custom fields. A unit test pins every returned property. |
 | Bounded results (LLM10) | 25 assets per page; fixed-size items with no free text. |
+| Bounded work (LLM10) | The database orders (by value, then reference, never by name), pages and adds up; a list reads one page of the columns it returns, and no name, text, metadata or protected column. |
 | No excessive agency (LLM06) | Read only; no write tool. |
 
 Evidence: `src/Api/Services/Ai/Tools/Assets/`;

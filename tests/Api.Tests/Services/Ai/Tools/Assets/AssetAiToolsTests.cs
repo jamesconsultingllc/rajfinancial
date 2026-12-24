@@ -213,7 +213,10 @@ public sealed class AssetAiToolsTests : IDisposable
         {
             ["AssetAiList"] = ["Int32 Total", "Int32 Page", "Int32 PageCount", "IReadOnlyList`1 Assets"],
             ["AssetAiListItem"] =
-                ["String Reference", "String Type", "Decimal Value", "String PurchaseDate", "String UpdatedDate"],
+            [
+                "String Reference", "String Type", "Decimal Value", "String PurchaseDate",
+                "String LastValuationDate", "String CreatedDate", "String UpdatedDate"
+            ],
             ["AssetAiSummary"] = ["Int32 Count", "Decimal TotalValue", "IReadOnlyList`1 Types"],
             ["AssetAiTypeTotal"] = ["String Type", "Int32 Count", "Decimal Value"],
         };
@@ -248,9 +251,11 @@ public sealed class AssetAiToolsTests : IDisposable
         results.Should().OnlyContain(r => !r.GetRawText().Contains("Sentinel"));
         var item = list.GetProperty("assets")[0];
         item.EnumerateObject().Select(p => p.Name).Should().BeEquivalentTo(
-            "reference", "type", "value", "purchaseDate", "updatedDate");
+            "reference", "type", "value", "purchaseDate", "lastValuationDate", "createdDate", "updatedDate");
         item.GetProperty("value").GetDecimal().Should().Be(987654.32m);
         item.GetProperty("purchaseDate").GetString().Should().Be("2024-03-05");
+        item.GetProperty("lastValuationDate").GetString().Should().Be("2025-04-06");
+        item.GetProperty("createdDate").GetString().Should().MatchRegex(@"^\d{4}-\d{2}-\d{2}$");
 
         var emitted = logs.Messages.Concat(spans.SelectMany(span => span.TagObjects
             .Concat(span.Events.SelectMany(e => e.Tags))
@@ -279,7 +284,7 @@ public sealed class AssetAiToolsTests : IDisposable
         first.GetProperty("total").GetInt32().Should().Be(60);
         first.GetProperty("pageCount").GetInt32().Should().Be(3);
         first.GetProperty("assets").GetArrayLength().Should().Be(25);
-        first.GetRawText().Length.Should().BeLessThan(6000);
+        first.GetRawText().Length.Should().BeLessThan(8000);
         first.GetProperty("assets")[0].GetProperty("value").GetDecimal().Should().Be(60, "largest value first");
         third.GetProperty("assets").GetArrayLength().Should().Be(10);
         foreach (var page in new[] { 4, int.MaxValue })
@@ -434,6 +439,42 @@ public sealed class AssetAiToolsTests : IDisposable
         var (sql, token) = commands.Executed.Should().ContainSingle().Subject;
         sql.Should().Contain("GROUP BY").And.NotContainAny(COLUMNS_NO_TOOL_READS);
         token.Should().Be(cancellation.Token);
+    }
+
+    [Fact]
+    public async Task The_list_reads_one_page_of_only_what_it_returns_under_the_callers_token()
+    {
+        for (var i = 1; i <= 30; i++)
+        {
+            Seed(Owner, value: i);
+        }
+
+        using var services = BuildServices("true");
+        using var cancellation = new CancellationTokenSource();
+        commands.Executed.Clear();
+
+        var second = await InvokeAsync(services, cancellation.Token, Owner, LIST, ("page", 2));
+
+        second.GetProperty("total").GetInt32().Should().Be(30);
+        second.GetProperty("assets").GetArrayLength().Should().Be(5);
+        commands.Executed.Should().HaveCount(2).And.OnlyContain(command => command.Token == cancellation.Token);
+        commands.Executed.Should().OnlyContain(command => !COLUMNS_NO_TOOL_READS.Any(command.Sql.Contains));
+        commands.Executed[0].Sql.Should().Contain("COUNT(*)");
+        commands.Executed[1].Sql.Should()
+            .Contain("ORDER BY \"a\".\"CurrentValue\"").And.Contain("LIMIT").And.Contain("OFFSET");
+    }
+
+    [Fact]
+    public async Task Assets_of_the_same_value_are_listed_by_reference_not_by_name()
+    {
+        var references = new[] { "Zulu", "Mike", "Alpha", "Yankee", "Bravo" }
+            .Select(name => Seed(Owner, value: 5, sensitiveText: name).ToString())
+            .ToList();
+        using var services = BuildServices("true");
+
+        var list = await InvokeAsync(services, Owner, LIST);
+
+        References(list).Should().Equal(references.Order(StringComparer.OrdinalIgnoreCase));
     }
 
     // ------------------------------------------------------------------

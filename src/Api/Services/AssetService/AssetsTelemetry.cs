@@ -45,6 +45,7 @@ internal static class AssetsTelemetry
     internal const string ActivityGetListService = "Assets.GetList.Service";
     internal const string ActivityGetSummaryService = "Assets.GetSummary.Service";
     internal const string ActivityGetByIdService = "Assets.GetById.Service";
+    internal const string ActivityGetValuePageService = "Assets.GetValuePage.Service";
     internal const string ActivityCreateService = "Assets.Create.Service";
     internal const string ActivityUpdateService = "Assets.Update.Service";
     internal const string ActivityDeleteService = "Assets.Delete.Service";

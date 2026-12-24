@@ -8,7 +8,7 @@ namespace RajFinancial.Api.Services.Ai.Tools.Assets;
 
 /// <summary>
 /// Read-only tools over the signed-in caller's own assets. No tool takes an owner: it comes
-/// only from <see cref="VerifiedCaller"/>, and the asset service is only ever asked for the caller's
+/// only from <see cref="VerifiedCaller"/>, and the asset services are only ever asked for the caller's
 /// records as the caller, so a grant or an administrator role widens nothing here.
 /// </summary>
 internal static class AssetReadTools
@@ -16,26 +16,24 @@ internal static class AssetReadTools
     internal const int PageSize = 25;
 
     internal static async Task<AssetAiList> ListAsync(
-        VerifiedCaller caller, IServiceProvider services, string? assetType = null, int? page = null)
+        VerifiedCaller caller, IServiceProvider services, string? assetType = null, int? page = null,
+        CancellationToken cancellationToken = default)
     {
-        var owner = caller.ObjectId;
         var type = ParseType(assetType);
-
-        var own = await Service(services).AllOwnAssetsAsync(owner, type);
-
         var number = Math.Max(page ?? 1, 1);
-        var pageCount = (own.Count + PageSize - 1) / PageSize;
-        // Ordered by value so that the order says nothing about names.
-        var items = own
-            .OrderByDescending(a => a.CurrentValue)
-            .ThenBy(a => a.Id)
-            .Skip((int)Math.Min((long)(number - 1) * PageSize, own.Count))
-            .Take(PageSize)
+        var skip = (int)Math.Min((long)(number - 1) * PageSize, int.MaxValue);
+
+        var own = await services.GetRequiredService<IAssetValueReader>()
+            .GetOwnPageAsync(caller.ObjectId, type, skip, PageSize, cancellationToken);
+
+        var pageCount = (own.Total + PageSize - 1) / PageSize;
+        var items = own.Assets
             .Select(a => new AssetAiListItem(
-                a.Id.ToString(), a.Type.ToString(), Money(a.CurrentValue), Date(a.PurchaseDate), Date(a.UpdatedAt)))
+                a.Id.ToString(), a.Type.ToString(), a.CurrentValue, Date(a.PurchaseDate), Date(a.LastValuationDate),
+                Date(a.CreatedAt)!, Date(a.UpdatedAt)))
             .ToList();
 
-        return new AssetAiList(own.Count, number, pageCount, items);
+        return new AssetAiList(own.Total, number, pageCount, items);
     }
 
     internal static async Task<AssetAiSummary> SummaryAsync(
@@ -52,9 +50,10 @@ internal static class AssetReadTools
                 .ToList());
     }
 
-    internal static decimal Money(double value) => Math.Round((decimal)value, 2);
+    private static decimal Money(double value) => Math.Round((decimal)value, 2);
 
-    private static string? Date(DateTime? value) => value?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+    private static string? Date(DateTimeOffset? value) =>
+        value?.UtcDateTime.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
     private static IAssetService Service(IServiceProvider services) => services.GetRequiredService<IAssetService>();
 

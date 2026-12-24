@@ -15,6 +15,7 @@ internal static class AssetServicesRegistration
         services.AddSingleton<AssetSensitiveValues>();
         services.AddScoped<IAssetService, AssetService>();
         services.AddScoped<IAssetDisposalService, AssetDisposalService>();
+        services.AddScoped<IAssetValueReader, AssetValueReader>();
         return services;
     }
 }

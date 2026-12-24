@@ -8,7 +8,13 @@ namespace RajFinancial.Api.Services.Ai.Tools.Assets;
 internal sealed record AssetAiList(int Total, int Page, int PageCount, IReadOnlyList<AssetAiListItem> Assets);
 
 internal sealed record AssetAiListItem(
-    string Reference, string Type, decimal Value, string? PurchaseDate, string? UpdatedDate);
+    string Reference,
+    string Type,
+    decimal Value,
+    string? PurchaseDate,
+    string? LastValuationDate,
+    string CreatedDate,
+    string? UpdatedDate);
 
 internal sealed record AssetAiSummary(int Count, decimal TotalValue, IReadOnlyList<AssetAiTypeTotal> Types);
 
