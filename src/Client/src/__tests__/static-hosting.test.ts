@@ -11,15 +11,15 @@ const fallback: { rewrite: string; exclude: string[] } = JSON.parse(
 function matches(pattern: string, address: string) {
   const source = pattern
     .replace(/[.+?^$()|[\]\\]/g, "\\$&")
-    .replace(/\{([^}]*)\}/g, (_, choices: string) => `(${choices.replaceAll(",", "|")})`)
-    .replaceAll("*", ".*");
+    .replace(/\{([^}]*)\}/g, (_, choices: string) => `(${choices.replace(/,/g, "|")})`)
+    .replace(/\*/g, ".*");
   return new RegExp(`^${source}$`, "i").test(address);
 }
 
 const isExcluded = (address: string) => fallback.exclude.some((pattern) => matches(pattern, address));
 
 const pages = [...read("src/App.tsx").matchAll(/<Route\s+path="(\/[^"]*)"/g)].map((match) =>
-  match[1].replace(/:\w+/g, "example").replaceAll("*", "example"),
+  match[1].replace(/:\w+/g, "example").replace(/\*/g, "example"),
 );
 
 const settingsPages = [...read("src/pages/Settings.tsx").matchAll(/\bid: "([a-z-]+)"/g)].map(
