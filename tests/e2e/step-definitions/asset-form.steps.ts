@@ -87,6 +87,17 @@ Then("the Assets page shows {string} with focus on it", async function (this: Cu
   await expect(this.page.getByRole("link", exactly(name))).toBeFocused();
 });
 
+Then("the card for {string} shows {string}", async function (this: CustomWorld, name: string, amount: string) {
+  // The nearest block around the asset's link that shows a price is its card.
+  const card = this.page.getByRole("link", exactly(name))
+    .locator("xpath=ancestor::div[contains(concat(' ', @class, ' '), ' relative ')][1]");
+  await expect(card).toContainText(amount);
+});
+
+Then("the current value field holds {string}", async function (this: CustomWorld, value: string) {
+  await expect(this.page.getByRole("textbox", { name: /^Current value/ })).toHaveValue(value);
+});
+
 Then("an error summary with focus lists the fields to fix", async function (this: CustomWorld) {
   const summary = this.page.getByRole("group", { name: /^Fix \d+ fields? to save this asset$/ });
   await expect(summary).toBeFocused();
