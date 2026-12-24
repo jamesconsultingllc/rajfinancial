@@ -197,14 +197,7 @@ const App = () => (
                     </ProtectedRoute>
                   }
                 />
-                <Route
-                  path="/portfolio"
-                  element={
-                    <ProtectedRoute policy="RequireClient">
-                      <Dashboard />
-                    </ProtectedRoute>
-                  }
-                />
+                <Route path="/portfolio" element={<Navigate to="/dashboard" replace />} />
                 <Route
                   path="/assets"
                   element={
