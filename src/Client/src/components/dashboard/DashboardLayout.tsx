@@ -187,7 +187,7 @@ export function DashboardLayout({ children, fill }: {
             <div key={section.dataTestId} data-testid={section.dataTestId}>
               {section.title && (
                 <p className={cn(
-                  "text-xs font-semibold uppercase tracking-wider text-sidebar-foreground/50 mb-2",
+                  "text-xs font-semibold uppercase tracking-wider text-sidebar-foreground/80 mb-2",
                   sidebarCollapsed ? "text-center" : "px-3"
                 )}>
                   {!sidebarCollapsed && section.title}
@@ -206,7 +206,7 @@ export function DashboardLayout({ children, fill }: {
                       className={cn(
                         "flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors",
                         isActive
-                          ? "bg-primary/10 text-primary"
+                          ? "bg-primary/10 text-foreground dark:text-primary"
                           : "text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
                         sidebarCollapsed && "justify-center px-2"
                       )}
@@ -229,7 +229,7 @@ export function DashboardLayout({ children, fill }: {
             className={cn(
               "flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors",
               location.pathname.startsWith("/settings")
-                ? "bg-primary/10 text-primary"
+                ? "bg-primary/10 text-foreground dark:text-primary"
                 : "text-sidebar-foreground hover:bg-sidebar-accent",
               sidebarCollapsed && "justify-center px-2"
             )}
@@ -240,11 +240,11 @@ export function DashboardLayout({ children, fill }: {
           <button
             onClick={() => logout()}
             className={cn(
-              "flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium text-destructive hover:bg-sidebar-accent transition-colors w-full",
+              "flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium text-foreground hover:bg-sidebar-accent transition-colors w-full",
               sidebarCollapsed && "justify-center px-2"
             )}
           >
-            <LogOut className="w-5 h-5 shrink-0" aria-hidden="true" />
+            <LogOut className="w-5 h-5 shrink-0 text-destructive" aria-hidden="true" />
             {!sidebarCollapsed && <span>Log out</span>}
           </button>
         </div>
