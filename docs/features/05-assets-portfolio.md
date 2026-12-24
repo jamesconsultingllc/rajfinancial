@@ -623,19 +623,25 @@ with RS256 and not expired, for a signed-in user, with the `Assets.Read` scope, 
 client on the allow-list. App-only tokens are refused. Data-access grants and roles widen
 nothing. The API's unsigned development validator does not apply here.
 
+The token must also be of the directory that owns the user IDs: exactly one `tid`, equal to
+`EntraExternalId:TenantId`. The signing keys are used only if the discovery document names
+`Mcp:Issuer`, character for character, as its issuer.
+
 ### Status codes
 
 | Status | When |
 |--------|------|
-| 401 | No token, or one that is not a signed-in user's valid token for this endpoint. `WWW-Authenticate` names the resource metadata. |
+| 200 | An answer, including a tool's own error and a JSON-RPC error such as an unknown method or tool |
+| 202 | A notification |
+| 400 | Not a single JSON object; a message that cannot be read, such as an unknown charset or a repeated member (empty body); or one the protocol layer refuses, such as a session ID or nesting over 64 levels |
+| 401 | No token, or one that is not a signed-in user's valid token for this endpoint, another directory's included. `WWW-Authenticate` names the resource metadata. |
 | 403 | Missing scope (`error="insufficient_scope"`), unknown client, or an `Origin` or host that is not allowed |
 | 404 | The endpoint is off |
 | 405 | `GET` or `DELETE` on `/api/mcp` |
 | 413 | Body over the limit (64 KiB by default) |
 | 415 | Not `application/json` |
-| 400 | Not a single JSON object, or refused by the protocol layer |
 | 429 | Over the rate limit (30 a minute and 300 an hour per user and client by default), with `Retry-After` |
-| 503 | The rate-limit store or the signing keys are unavailable; nothing runs |
+| 503 | The rate-limit store or the signing keys are unavailable, or the discovery document names another issuer; nothing runs |
 | 504 | The call passed the time limit (30 seconds by default, 40 at most) |
 
 ### Settings
@@ -647,6 +653,7 @@ nothing. The API's unsigned development validator does not apply here.
 | `Mcp:AuthorizationServer` | Issuer URL that clients sign in with |
 | `Mcp:Issuer` | Expected `iss` of a token |
 | `Mcp:MetadataAddress` | https discovery document holding the signing keys |
+| `EntraExternalId:TenantId` | The API's own setting. A token's `tid` must equal it. |
 | `Mcp:Audience` | Expected `aud`; must differ from the API's audiences |
 | `Mcp:AllowedClientIds:n` | Client applications that may call (`azp`) |
 | `Mcp:AllowedOrigins:n` | Browser origins that may call; empty refuses every `Origin` |
@@ -654,6 +661,29 @@ nothing. The API's unsigned development validator does not apply here.
 | `Mcp:RequestsPerMinute`, `Mcp:RequestsPerHour`, `Mcp:TimeoutSeconds`, `Mcp:MaxRequestBodyBytes` | Optional limits |
 
 Turning it on with a required setting missing or unusable stops the host at startup.
+
+### What is recorded
+
+Each tool call writes its tool, outcome, duration, caller hash, client ID and protocol date
+at Information. `appsettings.Production.json` keeps the API's logs at Warning, so that line
+is not kept in production unless the level of this category is lowered.
+
+Each refusal writes one Warning with a fixed reason:
+`host_not_allowed`, `origin_not_allowed`, `method_not_allowed`, `no_token`,
+`invalid_token`, `token_expired`, `signing_keys_unavailable`, `issuer_mismatch`,
+`not_a_user`, `wrong_tenant`, `unknown_client`, `missing_scope`, `rate_limited`,
+`rate_limit_unavailable`, `unsupported_media_type`, `body_too_large`, `not_one_message`,
+`unreadable_message`, `protocol_refused`, `protocol_error`, `unknown_tool` or `timed_out`.
+
+The caller hash and client ID are written only after the token's signature was verified,
+and the client ID only if it is a listed one or a GUID. Nothing else from a request is
+written: not the token, a tool name or an exception's message, only the exception's type.
+The rate-limit counters count these calls under the `McpToolCalling` policy, with the
+subscription tier `unknown`.
+
+### Before it is turned on
+
+- The MCP C# SDK must be at 2.5.x. The endpoint is built and tested on 2.4.1.
 
 ### Website, for when it is turned on
 
