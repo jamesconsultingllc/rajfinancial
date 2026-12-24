@@ -1,5 +1,7 @@
 using System.Globalization;
 using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Mime;
 using System.Net.Sockets;
 using System.Text.Json;
 using Microsoft.Extensions.Configuration;
@@ -53,7 +55,13 @@ public class FunctionsHostFixture
             address = new UriBuilder(address) { Host = IPAddress.Loopback.ToString() }.Uri;
         }
 
-        Client = new HttpClient(handler ?? CreateHandler()) { BaseAddress = address };
+        var sharedHandler = handler ?? CreateHandler();
+        Client = new HttpClient(sharedHandler) { BaseAddress = address };
+        JsonClient = new HttpClient(sharedHandler, disposeHandler: false)
+        {
+            BaseAddress = address,
+            DefaultRequestHeaders = { Accept = { new MediaTypeWithQualityHeaderValue(MediaTypeNames.Application.Json) } },
+        };
     }
 
     private HttpClientHandler CreateHandler()
@@ -73,9 +81,15 @@ public class FunctionsHostFixture
     }
 
     /// <summary>
-    /// Pre-configured HttpClient pointing at the Functions host.
+    /// Pre-configured HttpClient pointing at the Functions host. Sends no <c>Accept</c> header, so a
+    /// deployed host answers in MemoryPack. Use <see cref="JsonClient"/> to read responses as JSON.
     /// </summary>
     public HttpClient Client { get; }
+
+    /// <summary>
+    /// Same host as <see cref="Client"/>, but asks for JSON on every request.
+    /// </summary>
+    public HttpClient JsonClient { get; }
 
     /// <summary>
     /// Application configuration (appsettings.json + environment).
