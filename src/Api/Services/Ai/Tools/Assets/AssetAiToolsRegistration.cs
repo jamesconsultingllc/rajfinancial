@@ -12,11 +12,16 @@ internal static class AssetAiToolsRegistration
 {
     internal const string EnabledKey = "Ai:Tools:Assets:Enabled";
 
+    /// <summary>Anything but a plain "true" leaves the tools off, including a section in its place.</summary>
+    internal static bool IsEnabled(IConfiguration configuration)
+    {
+        var setting = configuration.GetSection(EnabledKey);
+        return !setting.GetChildren().Any() && bool.TryParse(setting.Value, out var enabled) && enabled;
+    }
+
     internal static IServiceCollection AddAssetAiTools(this IServiceCollection services, IConfiguration configuration)
     {
-        // Anything but a plain "true" leaves the tools off, including a section in its place.
-        var setting = configuration.GetSection(EnabledKey);
-        if (setting.GetChildren().Any() || !bool.TryParse(setting.Value, out var enabled) || !enabled)
+        if (!IsEnabled(configuration))
         {
             return services;
         }

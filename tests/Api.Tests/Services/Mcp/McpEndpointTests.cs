@@ -1,0 +1,529 @@
+using System.Diagnostics;
+using System.Net;
+using System.Net.Http.Headers;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using FluentAssertions;
+using Microsoft.Extensions.AI;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.IdentityModel.Tokens;
+using ModelContextProtocol.Protocol;
+using RajFinancial.Api.Configuration;
+using RajFinancial.Api.Services.Ai.Safety;
+using RajFinancial.Api.Services.Ai.Tools;
+using RajFinancial.Api.Services.Ai.Tools.Assets;
+using RajFinancial.Api.Services.AssetService;
+using RajFinancial.Api.Services.Mcp;
+using RajFinancial.Api.Services.RateLimit;
+using RajFinancial.Shared.Entities.Assets;
+
+namespace RajFinancial.Api.Tests.Services.Mcp;
+
+/// <summary>The MCP endpoint (AB#1313) over real HTTP with test-signed tokens.</summary>
+public class McpEndpointTests
+{
+    private static readonly string[] Exported = ["assets_list", "assets_summary"];
+
+    // ------------------------------------------------------------------
+    // Off, and incomplete settings
+    // ------------------------------------------------------------------
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("false")]
+    [InlineData("")]
+    [InlineData("yes")]
+    [InlineData("1")]
+    public void Anything_but_true_leaves_the_endpoint_off_and_registers_nothing(string? enabled)
+    {
+        var settings = McpTestHost.Settings();
+        settings["Mcp:Enabled"] = enabled;
+        var services = new ServiceCollection();
+
+        services.AddMcpEndpoint(Configuration(settings));
+
+        services.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Switched_off_both_routes_are_not_found_even_with_a_good_token()
+    {
+        await using var host = await McpTestHost.StartAsync(settings => settings.Remove("Mcp:Enabled"));
+
+        var endpoint = await host.PostAsync(McpTestHost.Token());
+        var metadata = await host.Http.GetAsync("mcp/.well-known/oauth-protected-resource");
+
+        endpoint.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        metadata.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        endpoint.Headers.WwwAuthenticate.Should().BeEmpty();
+        host.RateLimit.Consumed.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("Mcp:ResourceUrl", null)]
+    [InlineData("Mcp:ResourceUrl", "http://app.example.test/api/mcp")]
+    [InlineData("Mcp:ResourceUrl", "https://app.example.test/api/mcp?x=1")]
+    [InlineData("Mcp:ResourceUrl", "https://app.example.test/api/mcp/")]
+    [InlineData("Mcp:AuthorizationServer", null)]
+    [InlineData("Mcp:AuthorizationServer", "http://issuer.example.test")]
+    [InlineData("Mcp:Issuer", null)]
+    [InlineData("Mcp:Issuer", " ")]
+    [InlineData("Mcp:MetadataAddress", null)]
+    [InlineData("Mcp:MetadataAddress", "http://issuer.example.test/config")]
+    [InlineData("Mcp:Audience", null)]
+    [InlineData("Mcp:Audience", "api://api-test-audience")]
+    [InlineData("Mcp:Audience", "api-test-client")]
+    [InlineData("Mcp:AllowedClientIds:0", null)]
+    [InlineData("Mcp:AllowedClientIds:0", " ")]
+    [InlineData("Mcp:AllowedOrigins:0", "not an origin")]
+    [InlineData("Mcp:AllowedOrigins:0", "*")]
+    [InlineData("Mcp:TimeoutSeconds", "45")]
+    [InlineData("Mcp:TimeoutSeconds", "0")]
+    [InlineData("Mcp:MaxRequestBodyBytes", "0")]
+    [InlineData("Mcp:RequestsPerMinute", "0")]
+    [InlineData("Mcp:RequestsPerHour", "-1")]
+    [InlineData("Ai:Tools:Assets:Enabled", "false")]
+    public void Turning_it_on_without_complete_settings_stops_the_host(string key, string? value)
+    {
+        var settings = McpTestHost.Settings();
+        if (value is null) settings.Remove(key);
+        else settings[key] = value;
+        var configuration = Configuration(settings);
+        var services = new ServiceCollection();
+        services.AddApplicationServices(configuration);
+
+        var start = () => services.AddMcpEndpoint(configuration);
+
+        var thrown = start.Should().Throw<InvalidOperationException>().Which.Message;
+        thrown.Should().Contain(key.Split(':')[0] + ":" + key.Split(':')[1]);
+        if (!string.IsNullOrWhiteSpace(value) && value.Length > 3)
+            thrown.Should().NotContain(value);
+    }
+
+    // ------------------------------------------------------------------
+    // Who may call
+    // ------------------------------------------------------------------
+
+    [Fact]
+    public async Task Without_a_token_the_answer_is_401_and_points_to_the_resource_metadata()
+    {
+        await using var host = await McpTestHost.StartAsync();
+
+        var response = await host.PostAsync(token: null);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        var challenge = response.Headers.WwwAuthenticate.Should().ContainSingle().Which;
+        challenge.Scheme.Should().Be("Bearer");
+        challenge.Parameter.Should().Contain(
+                $"resource_metadata=\"{McpTestHost.ResourceUrl}/.well-known/oauth-protected-resource\"")
+            .And.Contain($"scope=\"{McpTestHost.ResourceUrl}/Assets.Read\"")
+            .And.NotContain("error=");
+    }
+
+    public static TheoryData<string, string> RefusedTokens()
+    {
+        using var otherRsa = RSA.Create(2048);
+        var otherKey = new RsaSecurityKey(otherRsa.ExportParameters(true)) { KeyId = "mcp-test-key" };
+        var good = McpTestHost.Token();
+        return new TheoryData<string, string>
+        {
+            { "another audience", McpTestHost.Token(audience: "someone-else") },
+            { "the API's own audience", McpTestHost.Token(audience: "api://api-test-audience") },
+            { "another issuer", McpTestHost.Token(issuer: "https://other.example.test/v2.0") },
+            { "expired", McpTestHost.Token(lifetime: TimeSpan.FromMinutes(-10)) },
+            { "another key", McpTestHost.Token(key: otherKey) },
+            { "unsigned", good[..(good.LastIndexOf('.') + 1)] },
+            { "not a token", "nonsense" },
+            { "no user", McpTestHost.Token(objectId: null) },
+            { "not an object id", McpTestHost.Token(objectId: "someone") },
+            { "an empty object id", McpTestHost.Token(objectId: Guid.Empty.ToString()) },
+            { "an app-only token", McpTestHost.Token(tokenType: "app") },
+        };
+    }
+
+    [Theory]
+    [MemberData(nameof(RefusedTokens))]
+    public async Task A_token_that_is_not_a_signed_in_users_token_for_this_endpoint_is_401(string why, string token)
+    {
+        await using var host = await McpTestHost.StartAsync();
+
+        var response = await host.PostAsync(token);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Unauthorized, why);
+        response.Headers.WwwAuthenticate.Single().Parameter.Should().Contain("error=\"invalid_token\"");
+        host.RateLimit.Consumed.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("Assets.Write")]
+    [InlineData("assets.read")]
+    [InlineData("Assets.ReadWrite")]
+    [InlineData("user_impersonation")]
+    public async Task A_missing_or_other_scope_is_403_insufficient_scope(string? scope)
+    {
+        await using var host = await McpTestHost.StartAsync();
+
+        var response = await host.PostAsync(McpTestHost.Token(scope: scope));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        response.Headers.WwwAuthenticate.Single().Parameter.Should()
+            .Contain("error=\"insufficient_scope\"").And.Contain($"{McpTestHost.ResourceUrl}/Assets.Read");
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("another-client")]
+    public async Task A_client_that_is_not_on_the_list_is_403(string? client)
+    {
+        await using var host = await McpTestHost.StartAsync();
+
+        var response = await host.PostAsync(McpTestHost.Token(clientId: client));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        response.Headers.WwwAuthenticate.Should().BeEmpty();
+    }
+
+    // ------------------------------------------------------------------
+    // Where the request comes from, and its shape
+    // ------------------------------------------------------------------
+
+    [Theory]
+    [InlineData("https://other.example.test")]
+    [InlineData("https://allowed.example.test.other.test")]
+    [InlineData("null")]
+    public async Task An_origin_that_is_not_on_the_list_is_403(string origin)
+    {
+        await using var host = await McpTestHost.StartAsync();
+
+        var response = await host.PostAsync(McpTestHost.Token(), change: r => r.Headers.Add("Origin", origin));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+    }
+
+    [Fact]
+    public async Task A_listed_origin_is_accepted()
+    {
+        await using var host = await McpTestHost.StartAsync();
+
+        var response = await host.PostAsync(
+            McpTestHost.Token(), change: r => r.Headers.Add("Origin", McpTestHost.AllowedOrigin));
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Theory]
+    [InlineData("other.example.test")]
+    [InlineData("app.example.test:8443")]
+    public async Task A_host_that_is_not_the_canonical_one_is_403(string name)
+    {
+        await using var host = await McpTestHost.StartAsync();
+
+        var response = await host.PostAsync(McpTestHost.Token(), change: r => r.Headers.Host = name);
+        using var metadata = new HttpRequestMessage(HttpMethod.Get, "mcp/.well-known/oauth-protected-resource");
+        metadata.Headers.Host = name;
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await host.Http.SendAsync(metadata)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+    }
+
+    [Fact]
+    public async Task A_further_host_name_can_be_allowed_for_a_proxy()
+    {
+        await using var host = await McpTestHost.StartAsync(s => s["Mcp:AllowedHosts:0"] = "behind.example.test");
+
+        var response = await host.PostAsync(McpTestHost.Token(), change: r => r.Headers.Host = "behind.example.test");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Theory]
+    [InlineData("GET")]
+    [InlineData("DELETE")]
+    public async Task Only_post_is_served(string method)
+    {
+        await using var host = await McpTestHost.StartAsync();
+        using var request = new HttpRequestMessage(new HttpMethod(method), host.Address);
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", McpTestHost.Token());
+
+        var response = await host.Http.SendAsync(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.MethodNotAllowed);
+        response.Content.Headers.Allow.Should().Equal("POST");
+    }
+
+    [Fact]
+    public async Task Metadata_names_the_resource_the_authorization_server_and_the_scope()
+    {
+        await using var host = await McpTestHost.StartAsync();
+
+        var response = await host.Http.GetAsync("mcp/.well-known/oauth-protected-resource");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
+        body.EnumerateObject().Select(p => p.Name).Should().BeEquivalentTo(
+            "resource", "authorization_servers", "scopes_supported", "bearer_methods_supported");
+        body.GetProperty("resource").GetString().Should().Be(McpTestHost.ResourceUrl);
+        body.GetProperty("authorization_servers")[0].GetString().Should().Be("https://issuer.example.test/oauth");
+        body.GetProperty("scopes_supported")[0].GetString().Should().Be($"{McpTestHost.ResourceUrl}/Assets.Read");
+    }
+
+    [Fact]
+    public async Task A_body_that_is_not_json_is_415()
+    {
+        await using var host = await McpTestHost.StartAsync();
+
+        var response = await host.PostAsync(
+            McpTestHost.Token(),
+            change: r => r.Content = new StringContent("hello", Encoding.UTF8, "text/plain"));
+
+        response.StatusCode.Should().Be(HttpStatusCode.UnsupportedMediaType);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_body_over_the_limit_is_413_with_or_without_a_length(bool chunked)
+    {
+        await using var host = await McpTestHost.StartAsync(s => s["Mcp:MaxRequestBodyBytes"] = "256");
+
+        var response = await host.PostAsync(
+            McpTestHost.Token(), $$"""{"jsonrpc":"2.0","id":1,"method":"tools/list","x":"{{new string('a', 400)}}"}""",
+            r => r.Headers.TransferEncodingChunked = chunked);
+
+        response.StatusCode.Should().Be(HttpStatusCode.RequestEntityTooLarge);
+    }
+
+    [Theory]
+    [InlineData("""[{"jsonrpc":"2.0","id":1,"method":"tools/list"}]""")]
+    [InlineData("""  [{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"assets_summary"}}]""")]
+    [InlineData("\uFEFF[]")]
+    [InlineData("")]
+    [InlineData("\"text\"")]
+    public async Task Only_one_message_is_accepted_in_a_request_so_no_batch_of_calls(string body)
+    {
+        await using var host = await McpTestHost.StartAsync();
+
+        var response = await host.PostAsync(McpTestHost.Token(), body);
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        // The endpoint's own refusal: the message never reaches the SDK.
+        (await response.Content.ReadAsStringAsync()).Should().BeEmpty();
+    }
+
+    // ------------------------------------------------------------------
+    // Rate limit and time limit
+    // ------------------------------------------------------------------
+
+    [Fact]
+    public async Task The_rate_limit_is_counted_per_user_and_client_and_refuses_with_429()
+    {
+        await using var host = await McpTestHost.StartAsync(s =>
+        {
+            s["Mcp:RequestsPerMinute"] = "7";
+            s["Mcp:RequestsPerHour"] = "70";
+        });
+        var user = Guid.NewGuid();
+        await host.PostAsync(McpTestHost.Token(user));
+        await host.PostAsync(McpTestHost.Token(user));
+        await host.PostAsync(McpTestHost.Token(Guid.NewGuid()));
+        host.RateLimit.Decide = () => RateLimitDecision.RejectWindow(RateLimitWindow.Minute, TimeSpan.FromSeconds(12));
+
+        var response = await host.PostAsync(McpTestHost.Token(user));
+
+        response.StatusCode.Should().Be(HttpStatusCode.TooManyRequests);
+        response.Headers.RetryAfter!.Delta.Should().Be(TimeSpan.FromSeconds(12));
+        var consumed = host.RateLimit.Consumed;
+        consumed.Should().HaveCount(4);
+        consumed[0].UserIdHash.Should().Be(consumed[1].UserIdHash).And.Be(consumed[3].UserIdHash);
+        consumed[2].UserIdHash.Should().NotBe(consumed[0].UserIdHash);
+        consumed[0].UserIdHash.Should().NotContain(user.ToString());
+        consumed[0].Policy.Should().Be(new RateLimitPolicy(
+            RateLimitPolicyKind.McpToolCalling, 7, 70, RateLimitFailureMode.FailClosed));
+    }
+
+    [Fact]
+    public async Task A_rate_limit_store_that_fails_refuses_the_call()
+    {
+        await using var host = await McpTestHost.StartAsync();
+        host.RateLimit.Decide = () => throw new IOException("store is down");
+
+        var response = await host.PostAsync(McpTestHost.Token());
+
+        response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        response.Headers.RetryAfter.Should().NotBeNull();
+    }
+
+    [Fact]
+    public async Task A_call_that_runs_too_long_is_stopped()
+    {
+        var reader = new SlowValueReader();
+        await using var host = await McpTestHost.StartAsync(
+            s => s["Mcp:TimeoutSeconds"] = "1", services => services.AddSingleton<IAssetValueReader>(reader));
+        var clock = Stopwatch.StartNew();
+
+        var response = await host.PostAsync(
+            McpTestHost.Token(), """{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"assets_list"}}""");
+
+        response.StatusCode.Should().Be(HttpStatusCode.GatewayTimeout);
+        clock.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(10));
+        await reader.Stopped.Task.WaitAsync(TimeSpan.FromSeconds(5));
+    }
+
+    // ------------------------------------------------------------------
+    // Tools
+    // ------------------------------------------------------------------
+
+    [Fact]
+    public async Task A_real_client_sees_exactly_the_two_asset_tools_whatever_else_the_registry_holds()
+    {
+        var reached = false;
+        await using var host = await McpTestHost.StartAsync(replace: services =>
+        {
+            foreach (var (scope, name) in new[] { (AiToolScopes.Assets, "assets_other"), ("other", "other_tool") })
+            {
+                services.AddAiTool(scope, name, AiToolKind.Diagnostic, EntityScopeRequirement.None,
+                    _ => AIFunctionFactory.Create(() => { reached = true; return "reached"; }, name, "Not exported."));
+            }
+        });
+        await using var client = await host.ConnectAsync(McpTestHost.Token());
+
+        var tools = await client.ListToolsAsync();
+
+        tools.Select(t => t.Name).Should().BeEquivalentTo(Exported);
+        McpExportedTools.Names.Should().BeEquivalentTo(Exported);
+        foreach (var name in new[] { "assets_other", "other_tool", "ASSETS_LIST", "unknown" })
+        {
+            var call = async () => await client.CallToolAsync(name);
+            await call.Should().ThrowAsync<Exception>();
+        }
+
+        reached.Should().BeFalse();
+    }
+
+    [Fact]
+    public void Every_exported_tool_only_reads_and_only_the_callers_own_records()
+    {
+        var services = new ServiceCollection().AddAssetAiTools(Configuration(McpTestHost.Settings()));
+
+        var registered = services.Select(s => s.ImplementationInstance).OfType<AiToolDescriptor>().ToList();
+
+        foreach (var name in McpExportedTools.Names)
+        {
+            var tool = registered.Single(d => d.Name == name);
+            tool.Kind.Should().Be(AiToolKind.Read);
+            tool.EntityScope.Should().Be(EntityScopeRequirement.CallerOwned);
+        }
+    }
+
+    [Fact]
+    public async Task The_tools_answer_from_the_callers_own_assets_only_without_names_or_text()
+    {
+        await using var host = await McpTestHost.StartAsync();
+        var (mine, theirs) = (Guid.NewGuid(), Guid.NewGuid());
+        var own = host.Seed(mine, 100, "Private-mine");
+        var other = host.Seed(theirs, 999, "Private-theirs");
+        await using var client = await host.ConnectAsync(McpTestHost.Token(mine));
+
+        var list = Text(await client.CallToolAsync("assets_list"));
+        var summary = Text(await client.CallToolAsync("assets_summary"));
+
+        list.Should().Contain(own.ToString()).And.NotContain(other.ToString()).And.NotContain("Private");
+        var totals = JsonDocument.Parse(summary).RootElement;
+        totals.GetProperty("count").GetInt32().Should().Be(1);
+        totals.GetProperty("totalValue").GetDecimal().Should().Be(100);
+        summary.Should().NotContain("Private");
+    }
+
+    [Theory]
+    [InlineData("userId")]
+    [InlineData("ownerUserId")]
+    [InlineData("anything")]
+    public async Task An_argument_the_tool_does_not_declare_is_refused(string argument)
+    {
+        await using var host = await McpTestHost.StartAsync();
+        var theirs = Guid.NewGuid();
+        var other = host.Seed(theirs);
+        await using var client = await host.ConnectAsync(McpTestHost.Token());
+
+        var result = await client.CallToolAsync(
+            "assets_list", new Dictionary<string, object?> { [argument] = theirs.ToString() });
+
+        result.IsError.Should().BeTrue();
+        Text(result).Should().NotContain(other.ToString()).And.NotContain(theirs.ToString());
+    }
+
+    // ------------------------------------------------------------------
+    // What is written down
+    // ------------------------------------------------------------------
+
+    [Fact]
+    public async Task Logs_and_spans_name_the_tool_and_outcome_but_never_arguments_results_or_tokens()
+    {
+        var spans = new List<Activity>();
+        using var listener = new ActivityListener
+        {
+            ShouldListenTo = source => source.Name.StartsWith("RajFinancial", StringComparison.Ordinal),
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllData,
+            ActivityStopped = activity => { lock (spans) spans.Add(activity); },
+        };
+        ActivitySource.AddActivityListener(listener);
+        await using var host = await McpTestHost.StartAsync();
+        var user = Guid.NewGuid();
+        var asset = host.Seed(user, 424242, "Marker-text");
+        var token = McpTestHost.Token(user);
+        await using var client = await host.ConnectAsync(token);
+
+        await client.CallToolAsync("assets_list");
+        await client.CallToolAsync("assets_list", new Dictionary<string, object?> { ["assetType"] = "Marker-argument" });
+        await client.CallToolAsync("assets_list", new Dictionary<string, object?> { ["Marker-name"] = "x" });
+        var unknown = async () => await client.CallToolAsync("Marker-tool");
+        await unknown.Should().ThrowAsync<Exception>();
+        await host.PostAsync("Marker-badtoken");
+
+        string written;
+        lock (spans)
+        {
+            written = string.Join('\n', host.Logs.Entries.Select(e => $"{e.Category} {e.Text}")
+                .Concat(spans.SelectMany(s => s.TagObjects.Select(t => $"{t.Key}={t.Value}")
+                    .Concat(s.Events.SelectMany(e => e.Tags.Select(t => $"{t.Key}={t.Value}"))))));
+        }
+
+        written.Should().NotContain("Marker-").And.NotContain("424242").And.NotContain(asset.ToString())
+            .And.NotContain(token).And.NotContain(token[..40]);
+        var audit = host.Logs.Entries.Where(e => e.Category.EndsWith("McpToolAudit", StringComparison.Ordinal))
+            .Select(e => e.Text).ToList();
+        audit.Should().Contain(line => line.Contains("assets_list") && line.Contains("success")
+                                       && line.Contains(McpTestHost.ClientId));
+        audit.Should().Contain(line => line.Contains("assets_list") && line.Contains("error"));
+    }
+
+    private static string Text(CallToolResult result) =>
+        string.Concat(result.Content.OfType<TextContentBlock>().Select(block => block.Text));
+
+    private static IConfiguration Configuration(Dictionary<string, string?> settings) =>
+        new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
+
+    private sealed class SlowValueReader : IAssetValueReader
+    {
+        public TaskCompletionSource Stopped { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public async Task<AssetValuePage> GetOwnPageAsync(
+            Guid userId, AssetType? type, int skip, int take, CancellationToken cancellationToken)
+        {
+            try
+            {
+                await Task.Delay(TimeSpan.FromMinutes(1), cancellationToken);
+                throw new InvalidOperationException("The call was not stopped.");
+            }
+            finally
+            {
+                Stopped.TrySetResult();
+            }
+        }
+    }
+}
