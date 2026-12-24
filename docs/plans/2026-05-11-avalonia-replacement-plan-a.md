@@ -427,7 +427,7 @@ These were routinely deferred as "TODO" but take under half a day and their resu
   |---|---|---|---|---|
   | 1 | `/` | public | yes (landing) | Native: launch → sign-in. Not navigated to mid-session. |
   | 2 | `/dashboard` | RequireClient | yes | Standard nav target |
-  | 3 | `/portfolio` | RequireClient (alias of Dashboard) | yes | Same view as `/dashboard`; alias preserved |
+  | 3 | `/portfolio` → redirect | RequireClient (at `/dashboard`) | yes (old links) | Same view as `/dashboard`; alias preserved |
   | 4 | `/assets` | RequireClient | yes | Phase 4 vertical |
   | 5 | `/contacts` | RequireClient | yes | Phase 3 vertical |
   | 6 | `/settings/:tab` | RequireAuthenticated | yes (parameterized) | Tab segment must be a member of `ClientUrls.KnownSettingsTabs`: `profile` (Phase 1b), `ai-keys` (Phase 1b placeholder per §7; real impl in BYOK un-park), `sharing`, `subscription`, `export`, `delete-account`, `notifications`, `appearance` (the latter 6 land in Phase 2 — see §7 Phase 2 deliverables). The enum is **defined fully in Phase 1a** (Walking Skeleton's `ClientUrls.cs`) so the validator never has to evolve mid-flight; tabs whose views haven't shipped yet route to a "Coming Soon" placeholder VM that returns `[NotImplemented]` to telemetry but does **not** reject the deep link as malformed. Validator enforces enum membership per §6.3 step 3(d); per-phase view readiness is a separate UX concern, not a security concern.

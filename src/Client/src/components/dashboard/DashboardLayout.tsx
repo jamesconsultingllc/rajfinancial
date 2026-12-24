@@ -1,5 +1,7 @@
 import { useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
+import { useTranslation } from "react-i18next";
+import type { TFunction } from "i18next";
 import { Logo } from "@/components/Logo";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { Button } from "@/components/ui/button";
@@ -19,10 +21,8 @@ import {
 import {
   Home,
   LayoutDashboard,
-  Wallet,
   TrendingUp,
   Shield,
-  FileText,
   Users,
   Settings,
   LogOut,
@@ -52,25 +52,29 @@ interface NavSection {
   items: NavItem[];
 }
 
-const clientNavSections: NavSection[] = [
+const activeItemClass = "bg-primary/10 text-[hsl(43_82%_26%)] dark:text-primary";
+
+const clientNavSections = (t: TFunction): NavSection[] => [
   {
     title: "",
     dataTestId: "nav-main",
     items: [
-      { icon: Home, label: "Home", path: "/" },
-      { icon: LayoutDashboard, label: "Dashboard", path: "/dashboard" },
+      { icon: Home, label: t("common:menu.home"), path: "/" },
+      { icon: LayoutDashboard, label: t("common:menu.dashboard"), path: "/dashboard" },
     ],
   },
   {
-    title: "My Account",
-    dataTestId: "my-account",
+    title: t("common:menu.myMoney"),
+    dataTestId: "my-money",
     items: [
-      { icon: TrendingUp, label: "My Portfolio", path: "/portfolio" },
-      { icon: Package, label: "Assets", path: "/assets" },
-      { icon: Wallet, label: "Accounts", path: "/dashboard/accounts" },
-      { icon: Shield, label: "Insurance", path: "/dashboard/insurance" },
-      { icon: FileText, label: "Documents", path: "/dashboard/documents" },
-      { icon: Users, label: "Beneficiaries", path: "/contacts" },
+      { icon: Package, label: t("common:menu.assets"), path: "/assets" },
+    ],
+  },
+  {
+    title: t("common:menu.planning"),
+    dataTestId: "planning",
+    items: [
+      { icon: Users, label: t("common:menu.beneficiaries"), path: "/contacts" },
     ],
   },
 ];
@@ -97,7 +101,7 @@ const adminNavSections: NavSection[] = [
     title: "My Account",
     dataTestId: "my-account",
     items: [
-      { icon: TrendingUp, label: "My Portfolio", path: "/portfolio" },
+      { icon: TrendingUp, label: "My Portfolio", path: "/dashboard" },
       { icon: Package, label: "Assets", path: "/assets" },
     ],
   },
@@ -115,6 +119,7 @@ export function DashboardLayout({ children }: { children: React.ReactNode }) {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const location = useLocation();
+  const { t } = useTranslation("common");
   const navigate = useNavigate();
   const { user, logout, isAdmin } = useAuth();
   const { profile, isLoading: isProfileLoading } = useAuthProfile();
@@ -129,7 +134,7 @@ export function DashboardLayout({ children }: { children: React.ReactNode }) {
     initials: user?.initials ?? "U",
   };
 
-  const navSections = isAdmin ? adminNavSections : clientNavSections;
+  const navSections = isAdmin ? adminNavSections : clientNavSections(t);
 
   return (
     <div className="min-h-screen bg-background flex">
@@ -164,13 +169,18 @@ export function DashboardLayout({ children }: { children: React.ReactNode }) {
         {/* Nav items */}
         <nav className="flex-1 py-4 px-2 space-y-4 overflow-y-auto">
           {navSections.map((section) => (
-            <div key={section.dataTestId} data-testid={section.dataTestId}>
+            <div
+              key={section.dataTestId}
+              data-testid={section.dataTestId}
+              role={section.title ? "group" : undefined}
+              aria-labelledby={section.title ? `nav-${section.dataTestId}` : undefined}
+            >
               {section.title && (
-                <p className={cn(
-                  "text-xs font-semibold uppercase tracking-wider text-sidebar-foreground/50 mb-2",
-                  sidebarCollapsed ? "text-center" : "px-3"
-                )}>
-                  {!sidebarCollapsed && section.title}
+                <p
+                  id={`nav-${section.dataTestId}`}
+                  className={cn("text-[0.8125rem] font-semibold text-foreground mb-2 px-3", sidebarCollapsed && "sr-only")}
+                >
+                  {section.title}
                 </p>
               )}
               <div className="space-y-1">
@@ -180,11 +190,12 @@ export function DashboardLayout({ children }: { children: React.ReactNode }) {
                     <Link
                       key={item.path}
                       to={item.path}
+                      aria-current={isActive ? "page" : undefined}
                       onClick={() => setMobileOpen(false)}
                       className={cn(
                         "flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors",
                         isActive
-                          ? "bg-primary/10 text-primary"
+                          ? activeItemClass
                           : "text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
                         sidebarCollapsed && "justify-center px-2"
                       )}
@@ -204,26 +215,29 @@ export function DashboardLayout({ children }: { children: React.ReactNode }) {
         <div className={cn("p-2 border-t border-sidebar-border space-y-1", sidebarCollapsed && "flex flex-col items-center")}>
           <Link
             to="/settings"
+            aria-current={location.pathname.startsWith("/settings") ? "page" : undefined}
+            title={sidebarCollapsed ? t("common:menu.settings") : undefined}
             className={cn(
               "flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors",
               location.pathname.startsWith("/settings")
-                ? "bg-primary/10 text-primary"
+                ? activeItemClass
                 : "text-sidebar-foreground hover:bg-sidebar-accent",
               sidebarCollapsed && "justify-center px-2"
             )}
           >
             <Settings className="w-5 h-5 shrink-0" aria-hidden="true" />
-            {!sidebarCollapsed && <span>Settings</span>}
+            {!sidebarCollapsed && <span>{t("common:menu.settings")}</span>}
           </Link>
           <button
             onClick={() => logout()}
+            title={sidebarCollapsed ? t("common:menu.logOut") : undefined}
             className={cn(
               "flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium text-destructive hover:bg-sidebar-accent transition-colors w-full",
               sidebarCollapsed && "justify-center px-2"
             )}
           >
             <LogOut className="w-5 h-5 shrink-0" aria-hidden="true" />
-            {!sidebarCollapsed && <span>Log out</span>}
+            {!sidebarCollapsed && <span>{t("common:menu.logOut")}</span>}
           </button>
         </div>
 
