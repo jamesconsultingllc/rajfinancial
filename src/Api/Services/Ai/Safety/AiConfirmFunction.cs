@@ -67,6 +67,7 @@ namespace RajFinancial.Api.Services.Ai.Safety;
 internal sealed partial class AiConfirmFunction : AIFunction
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+    private const string CALLER_OWNED_REJECTED_OUTCOME = "CallerOwnedRejected";
 
     private readonly AIFunction _inner;
     private readonly AiToolDescriptor _descriptor;
@@ -140,6 +141,15 @@ internal sealed partial class AiConfirmFunction : AIFunction
             activity?.SetTag(AiSafetyTelemetry.TagConfirmInnerInvoked, false);
 
             var ctx = AiSafetyArgumentReader.ResolveRequestContext(arguments, _inner.Name, _descriptor.Scope);
+
+            if (_descriptor.EntityScope == EntityScopeRequirement.CallerOwned)
+            {
+                // Reject before ClaimAsync so a caller-owned confirm that names
+                // another target (or comes from an unverifiable caller) never
+                // moves the token row to InFlight. The post-claim re-check in
+                // HasEntityScopeViolation still runs on Granted/AlreadyCompleted.
+                EnforceCallerOwnedBeforeClaim(arguments, ctx, activity);
+            }
 
             var token = AiSafetyArgumentReader.ReadStringArgumentStrict(arguments, AiConfirmArgumentNames.ConfirmationToken);
             if (string.IsNullOrWhiteSpace(token))
@@ -304,7 +314,7 @@ internal sealed partial class AiConfirmFunction : AIFunction
             ThrowToolBindingMismatch(entry);
         }
 
-        if (HasEntityScopeViolation(ctx, entry))
+        if (HasEntityScopeViolation(ctx, entry, out var callerOwnedReason))
         {
             // Same rollback rationale as the cross-tool binding mismatch above:
             // ClaimAsync has already transitioned the row to InFlight, so a
@@ -313,7 +323,7 @@ internal sealed partial class AiConfirmFunction : AIFunction
             // until TTL cleanup and subsequent retries surface ConfirmInFlight
             // / ExecutionIncomplete instead of the real authorization failure.
             await AbandonQuietlyAsync(token, ctx.CallerSubjectHash).ConfigureAwait(false);
-            ThrowEntityScopeViolation(entry);
+            ThrowEntityScopeViolation(callerOwnedReason);
         }
 
         activity?.SetTag(AiSafetyTelemetry.TagConfirmInnerInvoked, true);
@@ -476,9 +486,9 @@ internal sealed partial class AiConfirmFunction : AIFunction
     /// </summary>
     private void EnsureEntityOwnership(AiRequestContext ctx, ConfirmationTokenEntry entry)
     {
-        if (HasEntityScopeViolation(ctx, entry))
+        if (HasEntityScopeViolation(ctx, entry, out var callerOwnedReason))
         {
-            ThrowEntityScopeViolation(entry);
+            ThrowEntityScopeViolation(callerOwnedReason);
         }
     }
 
@@ -495,6 +505,10 @@ internal sealed partial class AiConfirmFunction : AIFunction
     /// claim. Round 11 finding (AB#669): a user who lost their household claim
     /// between preview and confirm could otherwise still execute the cached
     /// write.</description></item>
+    /// <item><description><see cref="EntityScopeRequirement.CallerOwned"/> —
+    /// verifies the principal is still an authenticated caller whose object id
+    /// matches the request's caller hash, that the token was issued to that
+    /// caller hash, and that no entity is bound to it.</description></item>
     /// </list>
     /// Emits the bypass telemetry/log on failure (so callers can rely on a
     /// single side-effect surface) but does NOT throw. Callers decide whether
@@ -505,8 +519,10 @@ internal sealed partial class AiConfirmFunction : AIFunction
     /// catch of <see cref="AiSafetyInvariantViolationException"/> (which
     /// architecture tests forbid outside CitationValidatingChatClient).
     /// </summary>
-    private bool HasEntityScopeViolation(AiRequestContext ctx, ConfirmationTokenEntry entry)
+    private bool HasEntityScopeViolation(
+        AiRequestContext ctx, ConfirmationTokenEntry entry, out string? callerOwnedReason)
     {
+        callerOwnedReason = null;
         switch (_descriptor.EntityScope)
         {
             case EntityScopeRequirement.RequiresEntityClaim:
@@ -532,6 +548,10 @@ internal sealed partial class AiConfirmFunction : AIFunction
                 EmitEntityScopeBypass(entry.EntityId, "household_revoked_post_issue");
                 return true;
 
+            case EntityScopeRequirement.CallerOwned:
+                callerOwnedReason = CallerOwnedViolationReason(ctx, entry);
+                return callerOwnedReason is not null;
+
             case EntityScopeRequirement.None:
             case EntityScopeRequirement.Unknown:
             default:
@@ -542,6 +562,55 @@ internal sealed partial class AiConfirmFunction : AIFunction
                     $"Tool '{_inner.Name}' has invalid EntityScope '{_descriptor.EntityScope}'. " +
                     "Registry validation should have rejected this descriptor at startup.");
         }
+    }
+
+    /// <summary>
+    /// Confirm-time check for <see cref="EntityScopeRequirement.CallerOwned"/>:
+    /// the confirming principal must still be an authenticated caller with a
+    /// valid object id matching the request's caller hash, the token must have
+    /// been issued to that same caller hash, and no entity may be bound to it
+    /// (a caller-owned preview never binds one). The store's claim already
+    /// rejects another caller's token; the caller-hash comparison here is
+    /// defence in depth.
+    /// </summary>
+    private string? CallerOwnedViolationReason(AiRequestContext ctx, ConfirmationTokenEntry entry)
+    {
+        var reason = EntityClaimMatcher.CallerOwnedTokenViolation(
+            ctx.Principal, ctx.CallerSubjectHash, entry.CallerSubjectHash, entry.EntityId);
+        if (reason is null)
+        {
+            return null;
+        }
+
+        // Never log the bound value for a caller-owned tool: it could only
+        // have come from a model-supplied argument.
+        EmitEntityScopeBypass(entityId: null, reason);
+        return reason;
+    }
+
+    private void EnforceCallerOwnedBeforeClaim(AIFunctionArguments arguments, AiRequestContext ctx, Activity? activity)
+    {
+        // JsonSchema is the augmented schema, so the two security arguments count as declared.
+        var reason = EntityClaimMatcher.CallerOwnedInvocationViolation(
+            ctx.Principal, ctx.CallerSubjectHash, arguments, JsonSchema);
+        if (reason is null)
+        {
+            return;
+        }
+
+        var tags = new TagList
+        {
+            { AiSafetyTelemetry.TagSafetyInvariant, AiSafetyTelemetry.InvariantEntityScope },
+            { AiSafetyTelemetry.TagToolName, _inner.Name },
+            { AiSafetyTelemetry.TagToolScope, _descriptor.Scope },
+            { AiSafetyTelemetry.TagErrorType, reason },
+        };
+        AiSafetyTelemetry.Count(_logger, AiSafetyTelemetry.EntityScopeBlocked, tags);
+        AiSafetyTelemetry.Count(_logger, AiSafetyTelemetry.BypassAttempt, tags);
+        activity?.SetTag(AiSafetyTelemetry.TagConfirmOutcome, CALLER_OWNED_REJECTED_OUTCOME);
+        LogCallerOwnedPreClaimRejected(
+            _inner.Name, _descriptor.Scope, _descriptor.EntityScope.ToString(), ctx.CallerSubjectHash, reason);
+        throw AiSafetyInvariantViolationException.ForCallerOwnedRejection(reason);
     }
 
     private void EmitEntityScopeBypass(string? entityId, string reason)
@@ -559,8 +628,10 @@ internal sealed partial class AiConfirmFunction : AIFunction
     }
 
     [DoesNotReturn]
-    private void ThrowEntityScopeViolation(ConfirmationTokenEntry entry) =>
-        throw AiSafetyInvariantViolationException.ForCode(AiSafetyErrorCodes.EntityScopeViolation);
+    private void ThrowEntityScopeViolation(string? callerOwnedReason) =>
+        throw (callerOwnedReason is null
+            ? AiSafetyInvariantViolationException.ForCode(AiSafetyErrorCodes.EntityScopeViolation)
+            : AiSafetyInvariantViolationException.ForCallerOwnedTokenMismatch(callerOwnedReason));
 
     private object? RejectMissingArgument(Activity? activity, string argName)
     {

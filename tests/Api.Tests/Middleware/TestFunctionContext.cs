@@ -85,11 +85,13 @@ internal class TestFunctionContext : FunctionContext
 #pragma warning restore S2292
 #pragma warning restore CS8764
     /// <summary>
-    /// Gets or sets a custom FunctionDefinition for testing middleware that uses
-    /// <see cref="FunctionDefinition.EntryPoint"/> to resolve target methods.
-    /// Defaults to null (same behavior as before for existing tests).
+    /// Gets or sets the value returned by <see cref="FunctionDefinition"/>. It has a name by default,
+    /// as in the host: middleware reads it once any test is listening to its spans.
+    /// Set a custom one to test middleware that resolves target methods through
+    /// <see cref="FunctionDefinition.EntryPoint"/>.
     /// </summary>
-    public FunctionDefinition? FunctionDefinitionValue { get; set; }
+    public FunctionDefinition? FunctionDefinitionValue { get; set; } =
+        Mock.Of<FunctionDefinition>(definition => definition.Name == "test-function");
 
     public override FunctionDefinition FunctionDefinition => FunctionDefinitionValue!;
     public override IDictionary<object, object> Items
