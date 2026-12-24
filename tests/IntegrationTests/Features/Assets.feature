@@ -263,6 +263,22 @@ Feature: Asset CRUD Operations
         Then the response status should be 200
         And the asset detail should contain the metadata {"type":"BankAccount","bankAccountType":"Checking"}
 
+    Scenario: Type details stay when an update leaves them out
+        Given I am authenticated as user "owner@rajfinancial.com" with role "Client"
+        When I create a "Vehicle" asset with metadata {"type":"Vehicle","make":"Test Motors","model":"Sample","year":2024,"licensePlate":"TEST-1"}
+        And I update the asset with this body:
+            """
+            {"name":"Renamed","type":"Vehicle","currentValue":2000}
+            """
+        Then the response status should be 200
+        And the asset detail should contain the metadata {"type":"Vehicle","make":"Test Motors","model":"Sample","year":2024,"licensePlate":"TEST-1"}
+        When I update the asset with this body:
+            """
+            {"name":"Renamed","type":"Vehicle","currentValue":2000,"metadata":{"type":"Vehicle","make":"Test Motors","model":"Sample","year":2024}}
+            """
+        Then the response status should be 200
+        And the asset detail should contain the metadata {"type":"Vehicle","make":"Test Motors","model":"Sample","year":2024}
+
     Scenario Outline: Type details that do not fit are refused: <Case>
         Given I am authenticated as user "owner@rajfinancial.com" with role "Client"
         When I create a "Vehicle" asset with metadata <Metadata>
@@ -363,6 +379,28 @@ Feature: Asset CRUD Operations
         And the accountNumber should have no value
 
     @security
+    Scenario Outline: A protected value outside the sensitive block is refused: <Member>
+        Given I am authenticated as user "owner@rajfinancial.com" with role "Client"
+        When I create a "BankAccount" asset with the accountNumber "TEST-0000-1234"
+        And I update the asset with this body:
+            """
+            {"name":"Sample","type":"BankAccount","currentValue":2000,"<Member>":"TEST-0000-9999"}
+            """
+        Then the response status should be 400
+        And the error code should be "VALIDATION_FAILED"
+        And the response should contain the text "<Field>"
+        And the response should not contain the text "TEST-0000-9999"
+        And the stored accountNumber should be "TEST-0000-1234"
+
+        Examples:
+            | Member        | Field                   |
+            | accountNumber | sensitive.accountNumber |
+            | policyNumber  | sensitive.accountNumber |
+            | routingNumber | sensitive.routingNumber |
+            | ein           | sensitive.ein           |
+            | vin           | sensitive.vin           |
+
+    @security
     Scenario Outline: A protected value that cannot be stored is refused: <Case>
         Given I am authenticated as user "owner@rajfinancial.com" with role "Client"
         When I create a "BankAccount" asset with the accountNumber "TEST-0000-1234"
@@ -377,6 +415,8 @@ Feature: Asset CRUD Operations
         Examples:
             | Case                     | Sensitive                                                     |
             | masked value             | {"accountNumber":{"op":"replace","value":"••••1234"}}         |
+            | value masked with X      | {"accountNumber":{"op":"replace","value":"XXXX1234"}}         |
+            | unknown field            | {"policyNumber":{"op":"replace","value":"TEST-0000-9999"}}    |
             | replace without a value  | {"accountNumber":{"op":"replace"}}                            |
             | value without replace    | {"accountNumber":{"value":"TEST-0000-9999"}}                  |
             | unknown operation        | {"accountNumber":{"op":"erase"}}                              |

@@ -152,7 +152,7 @@ The API never returns a full protected value. It returns a masked form and wheth
 | Business | `ein` | Last 4 digits | `••••1234` |
 | Vehicle | `vin` | Last 6 characters | `•••••••••••123456` |
 
-A value no longer than its visible part is masked completely (`••••`). License plates, serial numbers and certificate numbers are ordinary metadata.
+Nothing of a value shorter than 8 characters is shown (`••••`). License plates, serial numbers and certificate numbers are ordinary metadata.
 
 ### API Behavior
 
@@ -186,13 +186,15 @@ Requests change a value with an explicit operation:
 | `replace` | The value is stored | Required |
 | `clear` | The stored value is removed | Not allowed |
 
-- A field that is left out is kept, so an update that sends a response back changes nothing.
+- A field that is left out is kept, so an update that sends a response back changes nothing. `hasValue` and `masked` are ignored in a request.
+- Any other unknown member of `sensitive` is rejected.
+- `accountNumber`, `policyNumber`, `routingNumber`, `ein` and `vin` beside `sensitive`, at the top level of a request, are rejected with 400 and the name of the `sensitive` field to use.
 - Create accepts `replace` only.
-- A value that contains a mask character (`•`, `●`, `∙`, `·`, `*`) is rejected.
+- A value that looks masked is rejected: any mask symbol (such as `•`, `●`, `·`, `*`, also full-width), `##`, `...`, four `X` in a row or three at the start. Spaces and hyphens are ignored in this check.
 - A new routing number, EIN or VIN is accepted only on its own asset type. A type change keeps stored values until they are cleared, and `clear` works on every type.
 - Formats: account number up to 100 characters; routing number 9 digits with a valid ABA checksum; EIN `XX-XXXXXXX`; VIN 17 letters and digits without I, O and Q.
 - Protected values are not accepted inside `metadata`.
-- Custom fields of type Other are checked for protected values: names such as account, policy, routing, tax ID or VIN, and whole values that are a routing number (valid checksum), an EIN with its hyphen or a VIN. The error says which `sensitive` field to use. This guards against mistakes; it is not a guarantee, and other free-text fields are not checked.
+- Custom fields of type Other are checked for protected values: names such as account, policy, routing, tax ID or VIN, and names or values that contain a routing number (valid checksum, also with spaces between the digits), an EIN or Social Security number with its hyphens, or a VIN. The error says which `sensitive` field to use. This guards against mistakes; it is not a guarantee, and other free-text fields are not checked.
 
 **Reveal endpoint (planned, not available)** — `GET /api/assets/{id}/sensitive/{fieldName}`:
 - Requires the **same authorization** as the asset itself (tenant + ownership)
@@ -205,6 +207,8 @@ Requests change a value with an explicit operation:
 - `Assets.ProtectedValues` holds the full values as one JSON document. `Assets.ProtectedValueSuffixes` holds only the visible parts. Lists read the suffix column and never the full values.
 - **The full values are not yet encrypted at rest by the application.** The registered `UnencryptedSensitiveValueProtector` returns them unchanged. `ISensitiveValueProtector` is the single place that converts to and from the stored form; encryption is added there by replacing that one registration.
 - The earlier `Assets.AccountNumber` column keeps the values it had when `ProtectedValues` was added. The API does not read it, and replacing or clearing an account number empties it. It must be dropped before encryption is considered complete.
+- An account number written by an earlier API version after the migration is only in the earlier column. `scripts/sql/copy-late-asset-account-numbers.sql` copies it to the new columns. Run it in each environment after the new version is live and no instance of the earlier version is running, and before the values are encrypted. It can be repeated and prints `RowsFound`.
+- **The earlier column may be dropped only when a run of that script finds 0 rows.** An account number that was removed with the earlier version after the migration can't be recognized this way; it stays in `ProtectedValues` until it is cleared.
 - Planned: application-level or column-level encryption with keys in Azure Key Vault.
 
 ### UI Pattern (planned with the reveal endpoint)

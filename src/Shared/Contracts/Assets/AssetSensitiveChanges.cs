@@ -1,3 +1,5 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using MemoryPack;
 
 namespace RajFinancial.Shared.Contracts.Assets;
@@ -24,4 +26,9 @@ public sealed partial record AssetSensitiveChanges
     /// <summary>17-character Vehicle Identification Number. Vehicles only.</summary>
     [MemoryPackOrder(3)]
     public SensitiveFieldChange? Vin { get; init; }
+
+    /// <summary>JSON members this block does not define. Any is refused.</summary>
+    [MemoryPackIgnore]
+    [JsonExtensionData]
+    public Dictionary<string, JsonElement>? UnrecognizedMembers { get; init; }
 }

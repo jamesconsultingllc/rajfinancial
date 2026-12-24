@@ -24,9 +24,24 @@ internal static class AssetMetadataJson
     public static string? Serialize(IAssetMetadata? metadata) =>
         metadata is null ? null : JsonSerializer.Serialize(metadata, JsonOptions);
 
-    /// <summary>Reads metadata from the column.</summary>
-    public static IAssetMetadata? Deserialize(string? json) =>
-        json is null ? null : JsonSerializer.Deserialize<IAssetMetadata>(json, JsonOptions);
+    /// <summary>
+    ///     Reads metadata from the column. Text that cannot be read gives <c>null</c>, so one row never
+    ///     prevents the others from being returned; the service logs the asset.
+    /// </summary>
+    public static IAssetMetadata? Deserialize(string? json)
+    {
+        if (json is null)
+            return null;
+
+        try
+        {
+            return JsonSerializer.Deserialize<IAssetMetadata>(json, JsonOptions);
+        }
+        catch (System.Exception ex) when (ex is JsonException or NotSupportedException)
+        {
+            return null;
+        }
+    }
 
     // Requests reject unknown members. Stored rows must stay readable after a field is retired.
     private static void SkipUnknownMembers(JsonTypeInfo typeInfo)

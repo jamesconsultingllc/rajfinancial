@@ -86,6 +86,16 @@ public class CreateAssetRequestValidator : AbstractValidator<CreateAssetRequest>
             .WithErrorCode(AssetErrorCodes.UsefulLifeRequired)
             .WithMessage("Useful life is required when a depreciation method is specified");
 
+        RuleFor(x => x.CurrentValue).StorableAmount();
+        RuleFor(x => x.PurchasePrice).StorableAmount();
+        RuleFor(x => x.SalvageValue).StorableAmount();
+        RuleFor(x => x.MarketValue).StorableAmount();
+
+        RuleFor(x => x.PurchaseDate).StorableDate(AssetErrorCodes.DateOutOfRange);
+        RuleFor(x => x.InServiceDate).StorableDate(AssetErrorCodes.DateOutOfRange);
+        RuleFor(x => x.LastValuationDate).StorableDate(AssetErrorCodes.DateOutOfRange);
+
+        RuleFor(x => x.UnrecognizedMembers).NoMisplacedProtectedValue();
         this.AddMetadataRules(x => x.Metadata, x => x.Type);
         this.AddSensitiveRules(x => x.Sensitive, x => x.Type, isCreate: true);
     }

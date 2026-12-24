@@ -1,3 +1,5 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using MemoryPack;
 using RajFinancial.Shared.Contracts.Assets.Metadata;
 using RajFinancial.Shared.Entities.Assets;
@@ -90,4 +92,9 @@ public sealed partial record CreateAssetRequest
     /// <summary>Per-type metadata (vehicle details, real estate details, etc.).</summary>
     [MemoryPackOrder(15)]
     public IAssetMetadata? Metadata { get; init; }
+
+    /// <summary>JSON members this request does not define. The ones named after a protected value are refused.</summary>
+    [MemoryPackIgnore]
+    [JsonExtensionData]
+    public Dictionary<string, JsonElement>? UnrecognizedMembers { get; init; }
 }

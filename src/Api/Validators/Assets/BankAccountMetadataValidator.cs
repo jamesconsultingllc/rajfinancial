@@ -12,6 +12,7 @@ internal sealed class BankAccountMetadataValidator : AbstractValidator<BankAccou
     {
         RuleFor(x => x.BankAccountType).KnownValue();
         RuleFor(x => x.Apy).UpTo(MetadataRules.MaxPercent);
+        RuleFor(x => x.MaturityDate).StorableDate();
         RuleFor(x => x.Term).UpTo(MetadataRules.MaxMonths);
     }
 }

@@ -34,6 +34,7 @@ using RajFinancial.Api.Functions.Assets;
 using RajFinancial.Api.Middleware;
 using RajFinancial.Api.Middleware.Content;
 using RajFinancial.Api.Services.AssetService;
+using RajFinancial.Api.Tests.Contracts;
 using RajFinancial.Api.Tests.Middleware;
 using RajFinancial.Shared.Contracts.Assets;
 using RajFinancial.Shared.Contracts.Assets.Metadata;
@@ -367,6 +368,72 @@ public sealed class AssetMemoryPackValidationPipelineTests : IDisposable
         rejection.Errors.Should().NotBeEmpty();
         rejection.Message.Should().NotContain(SYNTHETIC_VIN);
         AssertServiceNeverCalled();
+    }
+
+    private const string RETIRED = "TEST-0000-4830";
+
+    [Fact]
+    public async Task MemoryPack_dates_that_cannot_be_stored_are_rejected()
+    {
+        var body = Serialize(new CreateAssetRequest
+        {
+            Name = "Synthetic", Type = AssetType.BankAccount, CurrentValue = 1, PurchaseDate = UnstorableDates.AfterMaxValue,
+            Metadata = new BankAccountMetadata { BankAccountType = BankAccountType.Cd, MaturityDate = UnstorableDates.AfterMaxValue }
+        }, SerializationFactory.MemoryPackContentType);
+        var (context, request) = CreatePipelineContext(body, SerializationFactory.MemoryPackContentType);
+
+        var act = () => RunPipelineAsync(context, (sut, ctx) => sut.CreateAsset(request, ctx));
+
+        var rejection = (await act.Should().ThrowAsync<ValidationException>()).Which;
+        rejection.Errors!.Keys.Should().BeEquivalentTo("PurchaseDate", "Metadata.MaturityDate");
+        AssertServiceNeverCalled();
+    }
+
+    [Theory]
+    [InlineData("accountNumber", "AccountNumber", "sensitive.accountNumber")]
+    [InlineData("AccountNumber", "AccountNumber", "sensitive.accountNumber")]
+    [InlineData("policyNumber", "PolicyNumber", "sensitive.accountNumber")]
+    [InlineData("routingNumber", "RoutingNumber", "sensitive.routingNumber")]
+    [InlineData("ein", "Ein", "sensitive.ein")]
+    [InlineData("vin", "Vin", "sensitive.vin")]
+    public async Task Protected_value_outside_the_sensitive_block_is_rejected(string member, string field, string advice) =>
+        await AssertUpdateRejectedAsync($$""" "{{member}}":"{{RETIRED}}" """, field, advice);
+
+    [Theory]
+    [InlineData(""" "sensitive":{"policyNumber":{"op":"replace","value":"TEST-0000-4830"}} """, "Sensitive")]
+    [InlineData(""" "sensitive":{"accountNumber":{"operation":"replace","value":null,"new":"TEST-0000-4830"}} """, "Sensitive.AccountNumber")]
+    public async Task Unknown_member_of_the_sensitive_block_is_rejected(string member, string field) =>
+        await AssertUpdateRejectedAsync(member, field, "accepts only");
+
+    private async Task AssertUpdateRejectedAsync(string member, string field, string advice)
+    {
+        var body = System.Text.Encoding.UTF8.GetBytes($$"""{"name":"Synthetic","type":"BankAccount","currentValue":1,{{member}}}""");
+        var (context, request) = CreatePipelineContext(body, SerializationFactory.JsonContentType);
+
+        var act = () => RunPipelineAsync(context, (sut, ctx) => sut.UpdateAsset(request, ctx, TestAssetId.ToString()));
+
+        var rejection = (await act.Should().ThrowAsync<ValidationException>()).Which;
+        rejection.Errors!.Keys.Should().Equal(field);
+        rejection.Message.Should().Contain(advice);
+        rejection.ToString().Should().NotContain(RETIRED);
+        AssertServiceNeverCalled();
+    }
+
+    [Fact]
+    public async Task Response_can_be_sent_back_as_an_update()
+    {
+        assetService.Setup(s => s.UpdateAssetAsync(TestUserId, TestAssetId, It.IsAny<UpdateAssetRequest>())).ReturnsAsync(SyntheticAssetDto("Synthetic"));
+        var response = SyntheticAssetDto("Synthetic") with
+        {
+            Sensitive = new AssetSensitiveDto { AccountNumber = new SensitiveValueDto { HasValue = true, Masked = "••••4830" } }
+        };
+        var body = await Serialization.SerializeAsync(response, SerializationFactory.JsonContentType);
+        var (context, request) = CreatePipelineContext(body, SerializationFactory.JsonContentType);
+
+        await RunPipelineAsync(context, (sut, ctx) => sut.UpdateAsset(request, ctx, TestAssetId.ToString()));
+
+        assetService.Verify(s => s.UpdateAssetAsync(TestUserId, TestAssetId, It.Is<UpdateAssetRequest>(
+            r => r.Sensitive!.AccountNumber!.Op == SensitiveFieldOperation.Keep)), Times.Once);
     }
 
     [Fact]
