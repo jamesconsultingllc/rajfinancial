@@ -37,6 +37,11 @@ namespace RajFinancial.Api.Services.Ai;
 /// </remarks>
 internal sealed partial class ChatClientFactory : IChatClientFactory, IDisposable
 {
+    // Each round is one more paid provider call that carries the earlier tool results again, and the
+    // library allows 40. A question needs a total and a few list pages; on the last call the model is
+    // offered no tools, so it has to answer.
+    internal const int MAX_TOOL_ROUNDS_PER_REQUEST = 5;
+
     private readonly AiOptions _options;
     private readonly IOptionsMonitor<AiOptions> _optionsMonitor;
     private readonly IReadOnlyDictionary<AiProviderId, IChatClientProvider> _providers;
@@ -220,6 +225,7 @@ internal sealed partial class ChatClientFactory : IChatClientFactory, IDisposabl
             var accessor = _requestContextAccessor;
             builder = builder.UseFunctionInvocation(loggerFactory: null, configure: fic =>
             {
+                fic.MaximumIterationsPerRequest = MAX_TOOL_ROUNDS_PER_REQUEST;
                 fic.FunctionInvoker = async (ctx, ct) =>
                 {
                     // Round-A3-rev2 (Copilot review): always overwrite
