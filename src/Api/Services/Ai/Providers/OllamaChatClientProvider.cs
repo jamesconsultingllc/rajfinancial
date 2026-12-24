@@ -115,7 +115,7 @@ internal sealed partial class OllamaChatClientProvider(
     /// </summary>
     internal static IChatClient BuildPipeline(IChatClient inner, AiProviderOptions options) =>
         new ChatClientBuilder(inner)
-            .UseProviderTelemetry()
+            .UseProviderTelemetry(options.Model)
             .ConfigureOptions(o => o.ModelId ??= options.Model)
             .Build();
 }

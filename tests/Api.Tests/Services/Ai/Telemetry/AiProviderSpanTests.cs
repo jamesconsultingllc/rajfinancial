@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Diagnostics.Metrics;
 using FluentAssertions;
 using Microsoft.Extensions.AI;
 using RajFinancial.Api.Configuration;
@@ -102,6 +103,135 @@ public sealed class AiProviderSpanTests
         spans.Select(AllText).Should().OnlyContain(text => !text.Contains(Marker));
     }
 
+    public static TheoryData<Provider, bool> Answers()
+    {
+        var data = new TheoryData<Provider, bool>();
+        foreach (var provider in Enum.GetValues<Provider>())
+        {
+            data.Add(provider, false);
+            data.Add(provider, true);
+        }
+
+        return data;
+    }
+
+    [Theory]
+    [MemberData(nameof(Answers))]
+    public async Task Provider_response_text_stays_off_spans_and_metrics(Provider provider, bool streaming)
+    {
+        var inner = new AnsweringChatClient(new ChatFinishReason(Marker));
+        var client = Pipeline(provider, inner);
+        var mine = new AsyncLocal<bool> { Value = true };
+        var measured = new List<string>();
+        using var meters = new MeterListener();
+        meters.InstrumentPublished = (instrument, listener) =>
+        {
+            if (instrument.Meter.Name == ObservabilityDomains.Ai && instrument.Name.StartsWith("gen_ai.", StringComparison.Ordinal))
+                listener.EnableMeasurementEvents(instrument);
+        };
+        void Measure(ReadOnlySpan<KeyValuePair<string, object?>> tags)
+        {
+            if (!mine.Value) return;
+            foreach (var tag in tags) measured.Add($"{tag.Key}={tag.Value}");
+        }
+
+        meters.SetMeasurementEventCallback<int>((_, _, tags, _) => Measure(tags));
+        meters.SetMeasurementEventCallback<double>((_, _, tags, _) => Measure(tags));
+        meters.Start();
+        var request = new ChatOptions { StopSequences = [Marker], ConversationId = Marker, Temperature = 0.5f };
+        ChatResponse? buffered = null;
+        var updates = new List<ChatResponseUpdate>();
+
+        var (caught, spans) = await RunAsync(async () =>
+        {
+            ChatMessage[] messages = [new(ChatRole.User, Marker)];
+            if (!streaming)
+            {
+                buffered = await client.GetResponseAsync(messages, request);
+                return;
+            }
+
+            await foreach (var update in client.GetStreamingResponseAsync(messages, request))
+                updates.Add(update);
+        });
+
+        caught.Should().BeNull();
+        if (streaming)
+            updates.Should().Equal(inner.Updates, "the caller gets the provider's own updates");
+        else
+            buffered.Should().BeSameAs(inner.Response, "the caller gets the provider's own response");
+        inner.Received!.StopSequences.Should().Equal(Marker);
+        inner.Received.ConversationId.Should().Be(Marker);
+        inner.Received.Temperature.Should().Be(0.5f);
+        var span = spans.Should().ContainSingle().Which;
+        AllText(span).Should().NotContain(Marker);
+        span.GetTagItem("gen_ai.request.model").Should().Be(Options.Model);
+        span.GetTagItem("gen_ai.response.model").Should().Be(Options.Model);
+        span.GetTagItem("gen_ai.usage.input_tokens").Should().Be(3);
+        AllText(span).Should().Contain("gen_ai.response.finish_reasons=").And.Contain("other");
+        measured.Should().NotBeEmpty().And.OnlyContain(tag => !tag.Contains(Marker));
+    }
+
+    [Theory]
+    [InlineData("stop")]
+    [InlineData("length")]
+    [InlineData("tool_calls")]
+    [InlineData("content_filter")]
+    public async Task Known_finish_reasons_stay_on_the_span(string reason)
+    {
+        var client = Pipeline(Provider.Ollama, new AnsweringChatClient(new ChatFinishReason(reason)));
+
+        var (_, spans) = await RunAsync(() => client.GetResponseAsync("question"));
+
+        AllText(spans.Should().ContainSingle().Which).Should().Contain(reason);
+    }
+
+    public enum StreamFault { Current, DisposeAfterLastUpdate, DisposeAfterFailure, DisposeAfterEarlyBreak }
+
+    [Theory]
+    [InlineData(StreamFault.Current)]
+    [InlineData(StreamFault.DisposeAfterLastUpdate)]
+    [InlineData(StreamFault.DisposeAfterFailure)]
+    [InlineData(StreamFault.DisposeAfterEarlyBreak)]
+    public async Task A_stream_that_fails_outside_MoveNext_keeps_its_message_off_the_span(StreamFault fault)
+    {
+        var first = new InvalidOperationException(Marker);
+        var onDispose = new IOException(Marker);
+        var client = Wrapper(new FaultyStreamChatClient(fault, first, onDispose));
+
+        var (caught, spans) = await RunAsync(async () =>
+        {
+            await foreach (var _ in client.GetStreamingResponseAsync("question"))
+            {
+                if (fault == StreamFault.DisposeAfterEarlyBreak) break;
+            }
+        });
+
+        var expected = fault is StreamFault.Current or StreamFault.DisposeAfterFailure ? (Exception)first : onDispose;
+        caught.Should().BeSameAs(expected);
+        var span = spans.Should().ContainSingle().Which;
+        span.Status.Should().Be(ActivityStatusCode.Error);
+        AllText(span).Should().NotContain(Marker);
+        span.Events.Should().ContainSingle(e => e.Name == "exception").Which.Tags.Should().ContainSingle()
+            .Which.Value.Should().Be(expected.GetType().FullName);
+    }
+
+    [Fact]
+    public async Task The_failure_is_recorded_on_the_calls_own_span_not_an_ambient_one()
+    {
+        var client = Wrapper(new LeavesSpanOpenChatClient(new InvalidOperationException(Marker)));
+
+        var (_, spans) = await RunAsync(() => client.GetResponseAsync("question"));
+
+        var provider = spans.Should().ContainSingle(a => a.GetTagItem("gen_ai.operation.name") != null).Which;
+        provider.Events.Should().ContainSingle(e => e.Name == "exception");
+    }
+
+    // The telemetry wrapper with nothing between it and the client, so a layer in between cannot
+    // hide where a failure comes from.
+    private static IChatClient Wrapper(IChatClient inner) =>
+        new ChatClientBuilder(inner).UseProviderTelemetry(Options.Model).Build();
+
     private static IChatClient Pipeline(Provider provider, IChatClient inner) => provider switch
     {
         Provider.Ollama => OllamaChatClientProvider.BuildPipeline(inner, Options),
@@ -110,8 +240,16 @@ public sealed class AiProviderSpanTests
         _ => throw new ArgumentOutOfRangeException(nameof(provider)),
     };
 
-    private static async Task<(Exception? Caught, List<Activity> Spans)> RunAsync(IChatClient client, Failure failure,
+    private static Task<(Exception? Caught, List<Activity> Spans)> RunAsync(IChatClient client, Failure failure,
         ChatOptions? options = null)
+    {
+        ChatMessage[] messages = [new(ChatRole.User, "synthetic question")];
+        return RunAsync(() => failure == Failure.Call
+            ? client.GetResponseAsync(messages, options)
+            : client.GetStreamingResponseAsync(messages, options).ToChatResponseAsync());
+    }
+
+    private static async Task<(Exception? Caught, List<Activity> Spans)> RunAsync(Func<Task> call)
     {
         var stopped = new List<Activity>();
         using var listener = new ActivityListener
@@ -126,18 +264,10 @@ public sealed class AiProviderSpanTests
         ActivitySource.AddActivityListener(listener);
 
         using var parent = TestSource.StartActivity("test")!;
-        ChatMessage[] messages = [new(ChatRole.User, "synthetic question")];
         Exception? caught = null;
         try
         {
-            if (failure == Failure.Call)
-            {
-                await client.GetResponseAsync(messages, options);
-            }
-            else
-            {
-                await client.GetStreamingResponseAsync(messages, options).ToChatResponseAsync();
-            }
+            await call();
         }
         catch (Exception exception)
         {
@@ -192,5 +322,109 @@ public sealed class AiProviderSpanTests
                 return exception;
             }
         }
+    }
+
+    private abstract class FakeChatClient : IChatClient
+    {
+        public virtual Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages,
+            ChatOptions? options = null, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public virtual IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
+            IEnumerable<ChatMessage> messages, ChatOptions? options = null,
+            CancellationToken cancellationToken = default) => throw new NotSupportedException();
+
+        public object? GetService(Type serviceType, object? serviceKey = null) => null;
+
+        public void Dispose()
+        {
+            Dispose(disposing: true);
+            GC.SuppressFinalize(this);
+        }
+
+        protected virtual void Dispose(bool disposing)
+        {
+            // These fakes hold nothing to release.
+        }
+    }
+
+    private sealed class AnsweringChatClient(ChatFinishReason reason) : FakeChatClient
+    {
+        public ChatOptions? Received { get; private set; }
+
+        public ChatResponse Response { get; } = new(new ChatMessage(ChatRole.Assistant, Marker))
+        {
+            ResponseId = Marker,
+            ModelId = Marker,
+            ConversationId = Marker,
+            FinishReason = reason,
+            Usage = new UsageDetails { InputTokenCount = 3, OutputTokenCount = 4 },
+            AdditionalProperties = new() { [Marker] = Marker },
+        };
+
+        public List<ChatResponseUpdate> Updates { get; } =
+        [
+            new(ChatRole.Assistant, Marker) { ResponseId = Marker, ModelId = Marker, ConversationId = Marker },
+            new(ChatRole.Assistant, [new UsageContent(new UsageDetails { InputTokenCount = 3, OutputTokenCount = 4 })])
+            {
+                ResponseId = Marker, ModelId = Marker, FinishReason = reason,
+                AdditionalProperties = new() { [Marker] = Marker },
+            },
+        ];
+
+        public override Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages,
+            ChatOptions? options = null, CancellationToken cancellationToken = default)
+        {
+            Received = options;
+            return Task.FromResult(Response);
+        }
+
+        public override async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
+            IEnumerable<ChatMessage> messages, ChatOptions? options = null,
+            [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            Received = options;
+            foreach (var update in Updates)
+            {
+                await Task.Yield();
+                yield return update;
+            }
+        }
+    }
+
+    private sealed class LeavesSpanOpenChatClient(Exception error) : FakeChatClient
+    {
+        public override Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages,
+            ChatOptions? options = null, CancellationToken cancellationToken = default)
+        {
+            // An SDK that leaves its own span current when it fails.
+            _ = TestSource.StartActivity("sdk");
+            return Task.FromException<ChatResponse>(error);
+        }
+    }
+
+    private sealed class FaultyStreamChatClient(StreamFault fault, Exception first, Exception onDispose)
+        : FakeChatClient, IAsyncEnumerable<ChatResponseUpdate>, IAsyncEnumerator<ChatResponseUpdate>
+    {
+        private int moves;
+
+        public override IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
+            IEnumerable<ChatMessage> messages, ChatOptions? options = null,
+            CancellationToken cancellationToken = default) => this;
+
+        public IAsyncEnumerator<ChatResponseUpdate> GetAsyncEnumerator(CancellationToken cancellationToken = default) =>
+            this;
+
+        public ChatResponseUpdate Current => fault == StreamFault.Current
+            ? throw first
+            : new ChatResponseUpdate(ChatRole.Assistant, "part");
+
+        public ValueTask<bool> MoveNextAsync()
+        {
+            if (++moves == 1) return ValueTask.FromResult(true);
+            return fault == StreamFault.DisposeAfterFailure ? throw first : ValueTask.FromResult(false);
+        }
+
+        public ValueTask DisposeAsync() => fault == StreamFault.Current ? ValueTask.CompletedTask : throw onDispose;
     }
 }
