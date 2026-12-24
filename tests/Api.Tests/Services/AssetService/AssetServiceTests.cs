@@ -5,6 +5,7 @@ using Microsoft.Extensions.Logging;
 using Moq;
 using RajFinancial.Api.Data;
 using RajFinancial.Api.Middleware.Exception;
+using RajFinancial.Api.Services.AssetService.Sensitive;
 using RajFinancial.Api.Services.Authorization;
 using RajFinancial.Shared.Contracts.Assets;
 using RajFinancial.Shared.Entities.Access;
@@ -51,7 +52,8 @@ public sealed class AssetServiceTests : IDisposable
         authMock.Setup(a => a.CheckAccessAsync(StrangerId, OwnerId, DataCategories.Assets, It.IsAny<AccessType>()))
             .ReturnsAsync(AccessDecision.Deny());
 
-        service = new Api.Services.AssetService.AssetService(dbContext, authMock.Object, logger.Object);
+        service = new Api.Services.AssetService.AssetService(
+            dbContext, authMock.Object, new AssetSensitiveValues(new PassThroughSensitiveValueProtector()), logger.Object);
     }
 
     public void Dispose()

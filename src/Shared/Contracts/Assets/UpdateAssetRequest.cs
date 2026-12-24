@@ -10,6 +10,8 @@ namespace RajFinancial.Shared.Contracts.Assets;
 /// <remarks>
 ///     Used by <c>PUT /api/assets/{id}</c>. All fields are required for a full update.
 ///     The service validates user ownership before applying changes.
+///     <see cref="Sensitive"/> is the one exception to full replacement: a protected value changes
+///     only through an explicit operation.
 /// </remarks>
 [MemoryPackable(SerializeLayout.Explicit)]
 [GenerateTypeScript]
@@ -43,9 +45,12 @@ public sealed partial record UpdateAssetRequest
     [MemoryPackOrder(6)]
     public string? Location { get; init; }
 
-    /// <summary>Account or policy number (max 100 characters).</summary>
+    /// <summary>
+    ///     Changes to the protected values (account or policy number, routing number, EIN, VIN).
+    ///     A field that is left out keeps its stored value.
+    /// </summary>
     [MemoryPackOrder(7)]
-    public string? AccountNumber { get; init; }
+    public AssetSensitiveChanges? Sensitive { get; init; }
 
     /// <summary>Financial institution holding the asset (max 200 characters).</summary>
     [MemoryPackOrder(8)]

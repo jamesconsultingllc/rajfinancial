@@ -57,7 +57,7 @@ public sealed class AssetMemoryPackValidationPipelineTests : IDisposable
     private const string NEGATIVE_CURRENT_VALUE_MESSAGE = "Current value must be greater than or equal to zero";
     private const string USEFUL_LIFE_REQUIRED_MESSAGE = "Useful life is required when a depreciation method is specified";
 
-    private const string SYNTHETIC_VIN = "SYNTHETIC00000483";
+    private const string SYNTHETIC_VIN = "TESTV1N0000000483";
     private const string SYNTHETIC_LICENSE_PLATE = "SYN-483";
     private const string CREATE_ACCOUNT_NUMBER = "SYN-0483";
     private const string UPDATE_ACCOUNT_NUMBER = "SYN-0483-U";
@@ -337,6 +337,52 @@ public sealed class AssetMemoryPackValidationPipelineTests : IDisposable
     }
 
     // =========================================================================
+    // Metadata and protected values in JSON bodies
+    // =========================================================================
+
+    public static TheoryData<string, string> MalformedTypeDetails => new()
+    {
+        { "unknown discriminator", """ "metadata":{"type":"Spaceship","make":"Test"} """ },
+        { "missing discriminator", """ "metadata":{"make":"Test","model":"Test","year":2024} """ },
+        { "discriminator of the wrong kind", """ "metadata":{"type":7} """ },
+        { "missing required member", """ "metadata":{"type":"Vehicle","make":"Test"} """ },
+        { "wrong member type", """ "metadata":{"type":"Vehicle","make":"Test","model":"Test","year":"soon"} """ },
+        { "metadata is not an object", """ "metadata":"Vehicle" """ },
+        { "VIN in metadata", """ "metadata":{"type":"Vehicle","make":"Test","model":"Test","year":2024,"vin":"TESTV1N0000000483"} """ },
+        { "unknown operation", """ "sensitive":{"vin":{"op":"erase"}} """ },
+        { "plain text instead of an operation", """ "sensitive":{"vin":"TESTV1N0000000483"} """ },
+        { "infinite number", """ "metadata":{"type":"BankAccount","bankAccountType":"Checking","apy":1e400} """ }
+    };
+
+    [Theory]
+    [MemberData(nameof(MalformedTypeDetails))]
+    public async Task Malformed_type_details_are_rejected_before_the_service(string name, string member)
+    {
+        var body = System.Text.Encoding.UTF8.GetBytes($$"""{"name":"Synthetic","type":"Vehicle","currentValue":1,{{member}}}""");
+        var (context, request) = CreatePipelineContext(body, SerializationFactory.JsonContentType);
+
+        var act = () => RunPipelineAsync(context, (sut, ctx) => sut.CreateAsset(request, ctx));
+
+        var rejection = (await act.Should().ThrowAsync<ValidationException>(name)).Which;
+        rejection.Errors.Should().NotBeEmpty();
+        rejection.Message.Should().NotContain(SYNTHETIC_VIN);
+        AssertServiceNeverCalled();
+    }
+
+    [Fact]
+    public async Task Discriminator_may_follow_the_other_members()
+    {
+        assetService.Setup(s => s.CreateAssetAsync(TestUserId, It.IsAny<CreateAssetRequest>())).ReturnsAsync(SyntheticAssetDto("Synthetic"));
+        var body = """{"name":"Synthetic","type":"Vehicle","currentValue":1,"metadata":{"make":"Test","model":"Test","year":2024,"type":"Vehicle"}}"""u8.ToArray();
+        var (context, request) = CreatePipelineContext(body, SerializationFactory.JsonContentType);
+
+        await RunPipelineAsync(context, (sut, ctx) => sut.CreateAsset(request, ctx));
+
+        assetService.Verify(s => s.CreateAssetAsync(
+            TestUserId, It.Is<CreateAssetRequest>(r => ((VehicleMetadata)r.Metadata!).Year == 2024)), Times.Once);
+    }
+
+    // =========================================================================
     // Pipeline helpers
     // =========================================================================
 
@@ -469,7 +515,7 @@ public sealed class AssetMemoryPackValidationPipelineTests : IDisposable
         PurchaseDate = SyntheticPurchaseDate,
         Description = CREATE_DESCRIPTION,
         Location = CREATE_LOCATION,
-        AccountNumber = CREATE_ACCOUNT_NUMBER,
+        Sensitive = SyntheticSensitiveChanges(CREATE_ACCOUNT_NUMBER),
         InstitutionName = SYNTHETIC_INSTITUTION_NAME,
         DepreciationMethod = DepreciationMethod.StraightLine,
         SalvageValue = CREATE_SALVAGE_VALUE,
@@ -489,7 +535,7 @@ public sealed class AssetMemoryPackValidationPipelineTests : IDisposable
         PurchaseDate = SyntheticPurchaseDate,
         Description = UPDATE_DESCRIPTION,
         Location = UPDATE_LOCATION,
-        AccountNumber = UPDATE_ACCOUNT_NUMBER,
+        Sensitive = SyntheticSensitiveChanges(UPDATE_ACCOUNT_NUMBER),
         InstitutionName = SYNTHETIC_INSTITUTION_NAME,
         DepreciationMethod = DepreciationMethod.DecliningBalance,
         SalvageValue = UPDATE_SALVAGE_VALUE,
@@ -500,9 +546,14 @@ public sealed class AssetMemoryPackValidationPipelineTests : IDisposable
         Metadata = SyntheticVehicleMetadata()
     };
 
+    private static AssetSensitiveChanges SyntheticSensitiveChanges(string accountNumber) => new()
+    {
+        AccountNumber = new SensitiveFieldChange { Op = SensitiveFieldOperation.Replace, Value = accountNumber },
+        Vin = new SensitiveFieldChange { Op = SensitiveFieldOperation.Replace, Value = SYNTHETIC_VIN }
+    };
+
     private static VehicleMetadata SyntheticVehicleMetadata() => new()
     {
-        Vin = SYNTHETIC_VIN,
         Make = SYNTHETIC_VEHICLE_MAKE,
         Model = SYNTHETIC_VEHICLE_MODEL,
         Year = SYNTHETIC_VEHICLE_YEAR,
