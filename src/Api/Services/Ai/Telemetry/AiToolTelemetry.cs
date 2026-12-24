@@ -45,11 +45,11 @@ internal static class AiToolTelemetry
 
     internal static Counter<long>? ToolInvocations => ToolInvocationsDeferred.Value;
 
-    private static readonly Deferred<Counter<long>> ToolInvocationsDeferred = new(() =>
+    private static readonly Deferred<Counter<long>> ToolInvocationsDeferred = new("ai.tool.invocations.count", () =>
         Meter.CreateCounter<long>("ai.tool.invocations.count", description: "AI tool invocations."));
 
     internal static Histogram<double>? ToolDurationMs => ToolDurationMsDeferred.Value;
 
-    private static readonly Deferred<Histogram<double>> ToolDurationMsDeferred = new(() =>
+    private static readonly Deferred<Histogram<double>> ToolDurationMsDeferred = new("ai.tool.duration.ms", () =>
         Meter.CreateHistogram<double>("ai.tool.duration.ms", unit: "ms", description: "AI tool invocation duration."));
 }

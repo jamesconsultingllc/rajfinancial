@@ -80,7 +80,7 @@ internal sealed partial class FoundryChatClientProvider(
         var credential = CredentialFactory();
         var azureClient = CreateAzureClient(endpoint, credential);
         IChatClient innerClient = azureClient.GetChatClient(options.Model).AsIChatClient();
-        var instrumented = BuildPipeline(innerClient, options);
+        var instrumented = BuildPipeline(innerClient, options, logger);
 
 #pragma warning disable CA1873 // LogProviderInitialized fires once per provider per app start; RedactBaseUrlForLog cost is negligible.
         LogProviderInitialized(options.Model, RedactBaseUrlForLog(options.BaseUrl));
@@ -144,9 +144,10 @@ internal sealed partial class FoundryChatClientProvider(
     /// intentionally NOT added here — <see cref="ChatClientFactory"/> installs it
     /// centrally with the scope-forwarding FunctionInvoker.
     /// </summary>
-    internal static IChatClient BuildPipeline(IChatClient inner, AiProviderOptions options) =>
+    internal static IChatClient BuildPipeline(
+        IChatClient inner, AiProviderOptions options, ILogger? logger = null) =>
         new ChatClientBuilder(inner)
-            .UseProviderTelemetry(options.Model)
+            .UseProviderTelemetry(options.Model, logger)
             .ConfigureOptions(o => o.ModelId ??= options.Model)
-            .Build();
+            .BuildOrDispose(inner);
 }

@@ -58,7 +58,7 @@ internal sealed partial class AnthropicChatClientProvider(
         }
 
         var sdkClient = CreateSdkClient(apiKey, options.BaseUrl);
-        var instrumented = BuildPipeline(sdkClient.Messages, options);
+        var instrumented = BuildPipeline(sdkClient.Messages, options, logger);
 
 #pragma warning disable CA1873 // LogProviderInitialized fires once per provider per app start; RedactBaseUrlForLog cost is negligible.
         LogProviderInitialized(options.Model, RedactBaseUrlForLog(options.BaseUrl));
@@ -134,9 +134,10 @@ internal sealed partial class AnthropicChatClientProvider(
     /// <c>caller -&gt; OpenTelemetry (observes full call) -&gt; ConfigureOptions (defaults
     /// ModelId before delegating to the SDK) -&gt; inner</c>.
     /// </remarks>
-    internal static IChatClient BuildPipeline(IChatClient inner, AiProviderOptions options) =>
+    internal static IChatClient BuildPipeline(
+        IChatClient inner, AiProviderOptions options, ILogger? logger = null) =>
         new ChatClientBuilder(inner)
-            .UseProviderTelemetry(options.Model)
+            .UseProviderTelemetry(options.Model, logger)
             .ConfigureOptions(o => o.ModelId ??= options.Model)
-            .Build();
+            .BuildOrDispose(inner);
 }

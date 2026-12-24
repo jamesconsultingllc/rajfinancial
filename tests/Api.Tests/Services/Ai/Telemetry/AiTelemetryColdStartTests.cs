@@ -4,7 +4,7 @@ using System.Reflection;
 using System.Runtime.Loader;
 using FluentAssertions;
 using Microsoft.Extensions.AI;
-using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Moq;
 using RajFinancial.Api.Services.Ai;
@@ -51,11 +51,13 @@ public sealed class AiTelemetryColdStartTests
             };
             listener.Start();
             armed = true;
+            var logger = new Mock<ILogger>();
+            logger.Setup(l => l.IsEnabled(It.IsAny<LogLevel>())).Returns(true);
 
-            (await InvokeToolAsync(assembly)).Should().Be("synthetic result");
-            (await ValidateAsync(assembly, """{"question":"synthetic","answer":"No figures.","citations":[]}"""))
+            (await InvokeToolAsync(assembly, logger.Object)).Should().Be("synthetic result");
+            (await ValidateAsync(assembly, """{"question":"synthetic","answer":"No figures.","citations":[]}""", logger.Object))
                 .Should().BeNull();
-            var rejection = await ValidateAsync(assembly, """{"question":"synthetic","answer":"You have 42 accounts.","citations":[]}""");
+            var rejection = await ValidateAsync(assembly, """{"question":"synthetic","answer":"You have 42 accounts.","citations":[]}""", logger.Object);
             rejection!.GetType().FullName.Should().Be(typeof(AiSafetyInvariantViolationException).FullName);
 
             published.Should().Contain(failing, "otherwise the publication was not cold");
@@ -65,6 +67,11 @@ public sealed class AiTelemetryColdStartTests
                 .ToList();
             instruments.Where(property => property.GetValue(null) is null).Select(property => property.Name)
                 .Should().Equal(unsetField);
+            logger.Invocations.Where(i => i.Method.Name == nameof(ILogger.Log))
+                .Select(i => i.Arguments[2]!.ToString())
+                .Should().ContainSingle(message => message!.Contains(failing))
+                .Which.Should().Contain(typeof(InvalidOperationException).FullName)
+                .And.NotContain("synthetic listener failure");
         }
         finally
         {
@@ -106,8 +113,8 @@ public sealed class AiTelemetryColdStartTests
             ActivitySource.AddActivityListener(listener);
             armed = true;
 
-            (await InvokeToolAsync(assembly)).Should().Be("synthetic result");
-            (await InvokeToolAsync(assembly)).Should().Be("synthetic result");
+            (await InvokeToolAsync(assembly, Mock.Of<ILogger>())).Should().Be("synthetic result");
+            (await InvokeToolAsync(assembly, Mock.Of<ILogger>())).Should().Be("synthetic result");
 
             calls.Should().Be(1, "a source that failed is not created again");
         }
@@ -117,20 +124,20 @@ public sealed class AiTelemetryColdStartTests
         }
     }
 
-    private static async Task<object?> InvokeToolAsync(Assembly assembly)
+    private static async Task<object?> InvokeToolAsync(Assembly assembly, ILogger logger)
     {
         var optionsType = assembly.GetType(typeof(AiTelemetryRedactorOptions).FullName!, true)!;
         var options = typeof(Options).GetMethod(nameof(Options.Create))!.MakeGenericMethod(optionsType)
             .Invoke(null, [Activator.CreateInstance(optionsType)]);
         var redactor = Create(assembly, typeof(DefaultAiTelemetryRedactor), options);
         var inner = AIFunctionFactory.Create(() => "synthetic result", "synthetic_tool");
-        var tool = (AIFunction)Create(assembly, typeof(TelemetryAIFunction), inner, redactor, "synthetic.scope", null);
+        var tool = (AIFunction)Create(assembly, typeof(TelemetryAIFunction), inner, redactor, "synthetic.scope", logger);
 
         var result = await tool.InvokeAsync(new AIFunctionArguments());
         return result?.ToString();
     }
 
-    private static async Task<Exception?> ValidateAsync(Assembly assembly, string answer)
+    private static async Task<Exception?> ValidateAsync(Assembly assembly, string answer, ILogger logger)
     {
         var inner = new Mock<IChatClient>();
         inner.Setup(client => client.GetResponseAsync(
@@ -140,8 +147,9 @@ public sealed class AiTelemetryColdStartTests
         {
             Safety = new AiSafetyOptions { CitationRetryBudget = 0 },
         });
-        var loggerType = typeof(NullLogger<>).MakeGenericType(
+        var loggerType = typeof(Logger<>).MakeGenericType(
             assembly.GetType(typeof(CitationValidatingChatClient).FullName!, true)!);
+        var loggers = Mock.Of<ILoggerFactory>(f => f.CreateLogger(It.IsAny<string>()) == logger);
         var client = (IChatClient)Create(assembly, typeof(CitationValidatingChatClient),
             inner.Object,
             default(AiProviderId),
@@ -149,7 +157,7 @@ public sealed class AiTelemetryColdStartTests
             "synthetic-model",
             monitor,
             Create(assembly, typeof(AiProviderCapabilities), monitor),
-            loggerType.GetField(nameof(NullLogger.Instance))!.GetValue(null));
+            Activator.CreateInstance(loggerType, loggers));
 
         try
         {

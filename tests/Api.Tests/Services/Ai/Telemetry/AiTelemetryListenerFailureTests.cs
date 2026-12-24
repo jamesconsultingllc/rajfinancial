@@ -75,6 +75,27 @@ public sealed class AiTelemetryListenerFailureTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_log_sink_failure_is_swallowed_unless_it_holds_a_cancellation(bool cancellation)
+    {
+        Exception inner = cancellation ? new OperationCanceledException() : new IOException("synthetic");
+        var logger = new Mock<ILogger>();
+        logger.Setup(l => l.IsEnabled(It.IsAny<LogLevel>())).Returns(true);
+        logger.Setup(l => l.Log(It.IsAny<LogLevel>(), It.IsAny<EventId>(), It.IsAny<It.IsAnyType>(),
+                It.IsAny<Exception?>(), It.IsAny<Func<It.IsAnyType, Exception?, string>>()))
+            .Throws(new AggregateException(new AggregateException(inner)));
+
+        var emit = () => AiTelemetrySources.Emit(logger.Object,
+            () => throw new InvalidOperationException("synthetic listener failure"));
+
+        if (cancellation)
+            emit.Should().Throw<AggregateException>();
+        else
+            emit.Should().NotThrow();
+    }
+
+    [Theory]
     [InlineData(Throws.OnRecord)]
     [InlineData(Throws.OnSpanStart)]
     [InlineData(Throws.OnSpanStop)]
@@ -133,7 +154,7 @@ public sealed class AiTelemetryListenerFailureTests
     {
         var error = (Exception)Activator.CreateInstance(thrown)!;
 
-        var create = () => AiTelemetrySources.TryCreate<Counter<long>>(() => throw error);
+        var create = () => AiTelemetrySources.TryCreate<Counter<long>>("synthetic", () => throw error);
 
         create.Should().Throw<Exception>().Which.Should().BeSameAs(error);
     }

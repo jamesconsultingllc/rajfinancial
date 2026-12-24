@@ -48,7 +48,7 @@ public sealed class AiProviderContentCaptureTests
             ActivitySource.AddActivityListener(listener);
             using var parent = new Activity("content-capture-test").Start();
 
-            using var client = (IChatClient)build.Invoke(null, [new EchoChatClient(), options])!;
+            using var client = (IChatClient)build.Invoke(null, [new EchoChatClient(), options, null])!;
             await client.GetResponseAsync(MARKER);
 
             isolated.Assemblies.Select(a => a.GetName().Name).Should().Contain(LIBRARY);

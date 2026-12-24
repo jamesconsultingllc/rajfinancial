@@ -1,6 +1,8 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
 using System.Runtime.CompilerServices;
+using System.Runtime.ExceptionServices;
 using Microsoft.Extensions.Logging;
 using RajFinancial.Api.Configuration;
 
@@ -23,16 +25,23 @@ namespace RajFinancial.Api.Services.Ai.Telemetry;
 internal static partial class AiTelemetrySources
 {
     private static readonly ConditionalWeakTable<ILogger, object> Reported = new();
+
+    // Instruments that could not be created stay silent until restart, so each is reported.
+    private static readonly ConcurrentQueue<(string Instrument, string? ErrorType)> Dropped = new();
+
     private static readonly Deferred<ActivitySource> Source =
-        new(() => new ActivitySource(ObservabilityDomains.Ai));
+        new("ActivitySource", () => new ActivitySource(ObservabilityDomains.Ai));
 
     internal static readonly Meter Meter = new(ObservabilityDomains.Ai);
 
     /// <summary>The source, or null when a listener failed as it was created.</summary>
     internal static ActivitySource? ActivitySource => Source.Value;
 
-    /// <summary>Creates an instrument or source, or returns null when a listener fails on it.</summary>
-    internal static T? TryCreate<T>(Func<T> create)
+    /// <summary>
+    /// Creates an instrument or source, or returns null when a listener fails on it. The next
+    /// <see cref="Emit"/> reports that, by name and failure type.
+    /// </summary>
+    internal static T? TryCreate<T>(string instrument, Func<T> create)
         where T : class
     {
         try
@@ -42,6 +51,7 @@ internal static partial class AiTelemetrySources
         catch (Exception error) when (error is not (OperationCanceledException or OutOfMemoryException
             or StackOverflowException or AccessViolationException))
         {
+            Dropped.Enqueue((instrument, error.GetType().FullName));
             return null;
         }
     }
@@ -61,6 +71,9 @@ internal static partial class AiTelemetrySources
         {
             Report(logger, error);
         }
+
+        while (Dropped.TryDequeue(out var dropped))
+            Write(logger, dropped.ErrorType, dropped.Instrument);
     }
 
     /// <summary>
@@ -88,14 +101,23 @@ internal static partial class AiTelemetrySources
         return new Span(logger, started);
     }
 
-    private static void Report(ILogger logger, Exception error)
+    /// <summary>Reports a swallowed failure to <paramref name="logger"/>, once per logger.</summary>
+    internal static void Report(ILogger logger, Exception error)
     {
-        if (!Reported.TryAdd(logger, logger))
-            return;
+        if (Reported.TryAdd(logger, logger))
+            Write(logger, error.GetType().FullName, instrument: null);
+    }
 
+    private static void Write(ILogger logger, string? errorType, string? instrument)
+    {
         try
         {
-            LogTelemetryFailed(logger, error.GetType().FullName);
+            LogTelemetryFailed(logger, errorType, instrument ?? "any");
+        }
+        catch (AggregateException logging)
+        {
+            // Logging wraps sink failures, so what may not be swallowed is looked for inside.
+            ThrowIfNotIgnorable(logging);
         }
         catch (Exception logging) when (logging is not (OperationCanceledException or OutOfMemoryException
             or StackOverflowException or AccessViolationException))
@@ -104,9 +126,17 @@ internal static partial class AiTelemetrySources
         }
     }
 
+    private static void ThrowIfNotIgnorable(AggregateException error)
+    {
+        if (!error.Flatten().InnerExceptions.All(inner => inner is not (OperationCanceledException or OutOfMemoryException
+                or StackOverflowException or AccessViolationException)))
+            ExceptionDispatchInfo.Throw(error);
+    }
+
     [LoggerMessage(EventId = 8290, Level = LogLevel.Warning,
-        Message = "AI telemetry failed and was ignored (errorType={ErrorType}). Later failures are not logged.")]
-    private static partial void LogTelemetryFailed(ILogger logger, string? errorType);
+        Message = "AI telemetry failed and was ignored (errorType={ErrorType}, instrument={Instrument}). " +
+                  "Further publication failures are not logged.")]
+    private static partial void LogTelemetryFailed(ILogger logger, string? errorType, string instrument);
 
     private sealed class Span(ILogger logger, Activity? span) : IDisposable
     {
@@ -133,7 +163,7 @@ internal static partial class AiTelemetrySources
 /// Creates its value on first use and remembers it, a failed creation included. Cancellation and
 /// fatal errors are not remembered, so they leave no type or value broken.
 /// </summary>
-internal sealed class Deferred<T>(Func<T> create)
+internal sealed class Deferred<T>(string name, Func<T> create)
     where T : class
 {
     private T? value;
@@ -145,7 +175,7 @@ internal sealed class Deferred<T>(Func<T> create)
         {
             if (!created)
             {
-                value = AiTelemetrySources.TryCreate(create);
+                value = AiTelemetrySources.TryCreate(name, create);
                 created = true;
             }
 
