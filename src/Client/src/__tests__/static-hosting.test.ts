@@ -2,29 +2,36 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 
-const root = process.cwd();
-const read = (file: string) => readFileSync(path.join(root, file), "utf8");
+const read = (file: string) => readFileSync(path.join(process.cwd(), file), "utf8");
 const fallback: { rewrite: string; exclude: string[] } = JSON.parse(
   read("public/staticwebapp.config.json"),
 ).navigationFallback;
-const exclusions = fallback.exclude;
-const excludedFolders = exclusions.filter((pattern) => pattern.endsWith("/*")).map((pattern) => pattern.slice(1, -2));
-const pageFolders = [...read("src/App.tsx").matchAll(/path="\/?([a-z][^"/:]*)/g)].map((match) => match[1]);
+
+/** Matches an address the way Static Web Apps does: * is any text and {a,b} is a choice. */
+function matches(pattern: string, address: string) {
+  const source = pattern
+    .replace(/[.+?^$()|[\]\\]/g, "\\$&")
+    .replace(/\{([^}]*)\}/g, (_, choices: string) => `(${choices.replaceAll(",", "|")})`)
+    .replaceAll("*", ".*");
+  return new RegExp(`^${source}$`, "i").test(address);
+}
+
+const isExcluded = (address: string) => fallback.exclude.some((pattern) => matches(pattern, address));
+
+const pages = [...read("src/App.tsx").matchAll(/<Route\s+path="(\/[^"]*)"/g)].map((match) =>
+  match[1].replace(/:\w+/g, "example").replace("*", "example"),
+);
 
 describe("static hosting", () => {
   it("returns the app for every page address", () => {
     expect(fallback.rewrite).toBe("/index.html");
-    expect(pageFolders).toContain("assets");
-    expect(exclusions.filter((pattern) => pattern.startsWith("/assets"))).toHaveLength(1);
-    expect(pageFolders.filter((folder) => excludedFolders.includes(folder))).toEqual([]);
+    expect(pages).toEqual(expect.arrayContaining(["/assets", "/contacts", "/admin/dashboard"]));
+    expect([...pages, "/assets/new", "/assets/example/edit"].filter(isExcluded)).toEqual([]);
   });
 
-  it("keeps a missing built file a 404 instead of returning the app", () => {
+  it("keeps a missing built file a 404, also from before the files moved out of /assets", () => {
     const builtFiles = /assetsDir: "([^"]+)"/.exec(read("vite.config.ts"))?.[1];
-    expect(excludedFolders).toContain(builtFiles);
-  });
-
-  it("keeps built files from before the move a 404", () => {
-    expect(exclusions).toContain("/assets/*.{js,css,map,png,jpg,jpeg,gif,svg,webp,ico,woff,woff2}");
+    const files = [`/${builtFiles}/index-old.js`, `/${builtFiles}/logo-old.png`, "/assets/index-old.js", "/assets/index-old.css"];
+    expect(files.filter((file) => !isExcluded(file))).toEqual([]);
   });
 });
