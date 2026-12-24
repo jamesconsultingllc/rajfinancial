@@ -9,6 +9,7 @@ using RajFinancial.Api.Middleware.Content;
 using RajFinancial.Api.Middleware.Exception;
 using RajFinancial.Api.Observability;
 using RajFinancial.Api.Services.EntityService;
+using RajFinancial.Api.Services.Versioning;
 using RajFinancial.Shared.Contracts.Entities;
 using RajFinancial.Shared.Entities;
 
@@ -103,7 +104,7 @@ public partial class EntityFunctions(
         activity?.SetTag(EntityTelemetry.EntityTypeTag, entity.Type.ToString());
 
         return await context.CreateSerializedResponseAsync(
-            req, HttpStatusCode.OK, entity, serializationFactory);
+            req, HttpStatusCode.OK, entity, serializationFactory, RecordVersion.ToEntityTag(entity.Version));
     }
 
     // =========================================================================
@@ -135,7 +136,7 @@ public partial class EntityFunctions(
         activity?.SetTag(EntityTelemetry.EntityTypeTag, entity.Type.ToString());
 
         return await context.CreateSerializedResponseAsync(
-            req, HttpStatusCode.Created, entity, serializationFactory);
+            req, HttpStatusCode.Created, entity, serializationFactory, RecordVersion.ToEntityTag(entity.Version));
     }
 
     // =========================================================================
@@ -158,18 +159,19 @@ public partial class EntityFunctions(
         if (!Guid.TryParse(id, out var entityId))
             throw new ValidationException(INVALID_ENTITY_ID_MESSAGE) { LogCode = "INVALID_ENTITY_ID" };
 
+        var expectedVersion = VersionPreconditions.RequireEntityVersion(req);
         var request = await context.GetValidatedBodyAsync<UpdateEntityRequest>();
 
         activity?.SetTag(EntityTelemetry.EntityIdTag, entityId.ToString());
 
         LogUpdatingEntity(entityId, userId);
 
-        var entity = await entityService.UpdateEntityAsync(userId, entityId, request);
+        var entity = await entityService.UpdateEntityAsync(userId, entityId, request, expectedVersion);
 
         activity?.SetTag(EntityTelemetry.EntityTypeTag, entity.Type.ToString());
 
         return await context.CreateSerializedResponseAsync(
-            req, HttpStatusCode.OK, entity, serializationFactory);
+            req, HttpStatusCode.OK, entity, serializationFactory, RecordVersion.ToEntityTag(entity.Version));
     }
 
     // =========================================================================
@@ -192,11 +194,13 @@ public partial class EntityFunctions(
         if (!Guid.TryParse(id, out var entityId))
             throw new ValidationException(INVALID_ENTITY_ID_MESSAGE) { LogCode = "INVALID_ENTITY_ID" };
 
+        var expectedVersion = VersionPreconditions.RequireEntityVersion(req);
+
         activity?.SetTag(EntityTelemetry.EntityIdTag, entityId.ToString());
 
         LogDeletingEntity(entityId, userId);
 
-        await entityService.DeleteEntityAsync(userId, entityId);
+        await entityService.DeleteEntityAsync(userId, entityId, expectedVersion);
 
         return req.CreateResponse(HttpStatusCode.NoContent);
     }

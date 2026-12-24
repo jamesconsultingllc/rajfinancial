@@ -62,6 +62,11 @@ public partial class Entity
     [MemoryPackOrder(9)]
     public DateTimeOffset? UpdatedAt { get; set; }
 
+    /// <summary>The row version that changes are checked against. SQL Server sets it on every write.</summary>
+    [MemoryPackIgnore]
+    [System.Text.Json.Serialization.JsonIgnore]
+    public byte[] RowVersion { get; set; } = [];
+
     // ── Type-specific metadata (JSON columns via ToJson()) ──
 
     /// <summary>Business-specific metadata. Null for non-Business entities.</summary>

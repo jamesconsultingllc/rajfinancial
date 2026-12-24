@@ -1,13 +1,13 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Net.Http.Headers;
 
-namespace RajFinancial.Api.Services.AssetService;
+namespace RajFinancial.Api.Services.Versioning;
 
 /// <summary>
-///     The version of an asset as clients see it: the SQL row version in hexadecimal. Clients treat it
+///     The version of a record as clients see it: the SQL row version in hexadecimal. Clients treat it
 ///     as opaque; the same text is the <c>version</c> field and the quoted <c>ETag</c>.
 /// </summary>
-internal static class AssetVersion
+internal static class RecordVersion
 {
     private const int ROW_VERSION_BYTES = 8;
 

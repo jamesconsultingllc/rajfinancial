@@ -1,3 +1,4 @@
+using RajFinancial.Api.Services.Versioning;
 using RajFinancial.Shared.Contracts.Entities;
 using RajFinancial.Shared.Contracts.Entities.Business;
 using RajFinancial.Shared.Contracts.Entities.Trust;
@@ -23,7 +24,8 @@ internal static class EntityMapper
         UpdatedAt = entity.UpdatedAt?.UtcDateTime,
         Business = entity.Type == EntityType.Business ? Returnable(entity.Business) : null,
         Trust = entity.Type == EntityType.Trust ? Returnable(entity.Trust) : null,
-        Sensitive = EntitySensitiveValues.ToDto(entity.ProtectedValueSuffixes)
+        Sensitive = EntitySensitiveValues.ToDto(entity.ProtectedValueSuffixes),
+        Version = RecordVersion.Format(entity.RowVersion)
     };
 
     public static EntityDetailDto ToDetailDto(this Entity entity) => new()
@@ -41,7 +43,8 @@ internal static class EntityMapper
         Trust = entity.Type == EntityType.Trust ? Returnable(entity.Trust) : null,
         Roles = entity.Roles.Select(r => r.ToRoleDto()).ToArray(),
         ChildEntityCount = entity.ChildEntities.Count,
-        Sensitive = EntitySensitiveValues.ToDto(entity.ProtectedValueSuffixes)
+        Sensitive = EntitySensitiveValues.ToDto(entity.ProtectedValueSuffixes),
+        Version = RecordVersion.Format(entity.RowVersion)
     };
 
     // The metadata of an entity just saved is the object the request carried, so the retired

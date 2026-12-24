@@ -287,6 +287,8 @@ public sealed partial class EntityEinSqlTests : IAsyncLifetime
         await ShouldStopAsync(() => database.MigrateToAsync(BEFORE_PROTECTED_EIN), MIGRATION_STOPPED, DOCUMENT_SECTION);
         (await ReadAsync()).Should().BeEquivalentTo(before);
 
+        // The stopped revert had already reverted the later migrations, which the service needs.
+        await database.MigrateToAsync(null);
         await ChangeEinAsync(differs, SensitiveFieldOperation.Replace, NEW_EIN);
         await database.MigrateToAsync(BEFORE_PROTECTED_EIN);
 
@@ -308,6 +310,8 @@ public sealed partial class EntityEinSqlTests : IAsyncLifetime
         (await ReadAsync()).Should().BeEquivalentTo(before);
         (await QueryIdsAsync(DocumentedSql("no metadata"))).Should().BeEquivalentTo([business, trust]);
 
+        // The stopped revert had already reverted the later migrations, which the service needs.
+        await database.MigrateToAsync(null);
         await SaveMetadataAsync(business, EntityType.Business);
         await SaveMetadataAsync(trust, EntityType.Trust);
         (await QueryIdsAsync(DocumentedSql("no metadata"))).Should().BeEmpty();
@@ -402,7 +406,7 @@ public sealed partial class EntityEinSqlTests : IAsyncLifetime
         await using var db = database.NewContext();
         var service = new EntityServiceImpl(db, authorization.Object, Mock.Of<IContactResolver>(),
             new EntitySensitiveValues(new UnencryptedSensitiveValueProtector()), NullLogger<EntityServiceImpl>.Instance);
-        return await service.UpdateEntityAsync(ownerId, id, request);
+        return await service.UpdateEntityAsync(ownerId, id, request, db.EntityVersion(id));
     }
 
     private Task<Guid> InsertAsync(EntityType type, string? ein, string? protectedEin = null) =>

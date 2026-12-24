@@ -29,6 +29,9 @@ public class EntitySteps
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase
     };
 
+    private const string IfMatch = "If-Match";
+    private const string UnusedVersion = "0000000000000001";
+
     private readonly FunctionsHostFixture fixture;
     private readonly TestAuthHelper authHelper;
     private readonly HttpClient client;
@@ -36,6 +39,7 @@ public class EntitySteps
     private string? responseBody;
     private string? authToken;
     private string? lastCreatedEntityId;
+    private string? readVersion;
     private string? ownerUserId;
 
     // createdEntityIds map retained for step definitions that reference prior "Owner Co" / named
@@ -232,6 +236,7 @@ public class EntitySteps
             JsonSerializer.Serialize(body, JsonOptions),
             Encoding.UTF8, "application/json");
         SetAuthHeader(request);
+        await AddCurrentVersionAsync(request);
 
         response = await client.SendAsync(request);
         responseBody = await response.Content.ReadAsStringAsync();
@@ -248,6 +253,7 @@ public class EntitySteps
             JsonSerializer.Serialize(body, JsonOptions),
             Encoding.UTF8, "application/json");
         SetAuthHeader(request);
+        await AddCurrentVersionAsync(request);
 
         response = await client.SendAsync(request);
         responseBody = await response.Content.ReadAsStringAsync();
@@ -259,6 +265,7 @@ public class EntitySteps
         lastCreatedEntityId.Should().NotBeNullOrEmpty();
         using var request = new HttpRequestMessage(HttpMethod.Delete, $"/api/entities/{lastCreatedEntityId}");
         SetAuthHeader(request);
+        await AddCurrentVersionAsync(request);
         response = await client.SendAsync(request);
         responseBody = await response.Content.ReadAsStringAsync();
     }
@@ -269,6 +276,7 @@ public class EntitySteps
         var personalId = await GetPersonalEntityIdAsync();
         using var request = new HttpRequestMessage(HttpMethod.Delete, $"/api/entities/{personalId}");
         SetAuthHeader(request);
+        await AddCurrentVersionAsync(request);
         response = await client.SendAsync(request);
         responseBody = await response.Content.ReadAsStringAsync();
     }
@@ -368,6 +376,8 @@ public class EntitySteps
         using var request = new HttpRequestMessage(method, path);
         request.Content = new StringContent(body, Encoding.UTF8, "application/json");
         SetAuthHeader(request);
+        if (method == HttpMethod.Put)
+            await AddCurrentVersionAsync(request);
         response = await client.SendAsync(request);
         responseBody = await response.Content.ReadAsStringAsync();
     }
@@ -428,6 +438,68 @@ public class EntitySteps
         var status = (int)response!.StatusCode;
         status.Should().Be(404,
             "cross-user entity access must return 404 (not 403) to avoid leaking resource existence (OWASP A01).");
+    }
+
+    // =========================================================================
+    // Versions (ETag and If-Match)
+    // =========================================================================
+
+    [Given("the entity has changed since I read it")]
+    public async Task GivenTheEntityHasChangedSinceIReadIt()
+    {
+        readVersion = await ReadVersionAsync();
+        await WhenIUpdateTheEntityWithName("Changed elsewhere");
+        response!.StatusCode.Should().Be(HttpStatusCode.OK, "setup: the other change should succeed");
+    }
+
+    [When(@"^I (update|delete) the entity without a version$")]
+    public Task WhenIChangeTheEntityWithoutAVersion(string change) => SendChangeAsync(change, version: null);
+
+    [When(@"^I (update|delete) the entity with the version I read$")]
+    public Task WhenIChangeTheEntityWithTheVersionIRead(string change) => SendChangeAsync(change, readVersion);
+
+    [Then("the response should carry the entity version as its entity tag")]
+    public void ThenTheResponseShouldCarryTheVersionAsItsEntityTag()
+    {
+        response!.Headers.ETag.Should().NotBeNull($"the body is {TruncateBody()}");
+        var version = JsonDocument.Parse(responseBody!).RootElement.GetProperty("version").GetString();
+        response.Headers.ETag!.ToString().Should().Be($"\"{version}\"");
+    }
+
+    private async Task SendChangeAsync(string change, string? version)
+    {
+        using var request = new HttpRequestMessage(
+            change == "update" ? HttpMethod.Put : HttpMethod.Delete, $"/api/entities/{lastCreatedEntityId}");
+        if (change == "update")
+            request.Content = new StringContent("""{"name":"Outdated"}""", Encoding.UTF8, "application/json");
+        SetAuthHeader(request);
+        if (version is not null)
+            request.Headers.TryAddWithoutValidation(IfMatch, $"\"{version}\"").Should().BeTrue();
+
+        response = await client.SendAsync(request);
+        responseBody = await response.Content.ReadAsStringAsync();
+    }
+
+    private async Task<string> ReadVersionAsync()
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, $"/api/entities/{lastCreatedEntityId}");
+        SetAuthHeader(request);
+        using var current = await client.SendAsync(request);
+        current.StatusCode.Should().Be(HttpStatusCode.OK);
+        return JsonDocument.Parse(await current.Content.ReadAsStringAsync()).RootElement.GetProperty("version").GetString()!;
+    }
+
+    // As a client does: read the entity, then send the version with the change. A caller who cannot read
+    // it sends a version of nothing, so the change still reaches the endpoint's own checks.
+    private async Task AddCurrentVersionAsync(HttpRequestMessage change)
+    {
+        using var read = new HttpRequestMessage(HttpMethod.Get, change.RequestUri);
+        SetAuthHeader(read);
+        using var current = await client.SendAsync(read);
+        var version = current.IsSuccessStatusCode
+            ? JsonDocument.Parse(await current.Content.ReadAsStringAsync()).RootElement.GetProperty("version").GetString()
+            : UnusedVersion;
+        change.Headers.TryAddWithoutValidation(IfMatch, $"\"{version}\"").Should().BeTrue();
     }
 
     // =========================================================================

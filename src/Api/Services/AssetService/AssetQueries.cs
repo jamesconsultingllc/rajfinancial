@@ -1,3 +1,4 @@
+using RajFinancial.Api.Services.Versioning;
 using Microsoft.EntityFrameworkCore;
 using RajFinancial.Api.Data;
 using RajFinancial.Api.Middleware;
@@ -49,7 +50,7 @@ internal static class AssetQueries
 
         rows.RemoveAt(query.Limit);
         var last = rows[^1];
-        return (rows, new AssetCursor(query.SortBy, query.Descending, last.Id, AssetVersion.Format(last.RowVersion)).Encode());
+        return (rows, new AssetCursor(query.SortBy, query.Descending, last.Id, RecordVersion.Format(last.RowVersion)).Encode());
     }
 
     /// <summary>
@@ -88,7 +89,7 @@ internal static class AssetQueries
                 .Where(a => a.Id == cursor.AssetId)
                 .Select(a => new { a.Id, a.Name, a.CurrentValue, a.PurchaseDate, a.RowVersion })
                 .SingleOrDefaultAsync();
-            if (last is not null && AssetVersion.Format(last.RowVersion) == cursor.Version)
+            if (last is not null && RecordVersion.Format(last.RowVersion) == cursor.Version)
                 return new AssetPosition(last.Id, last.Name, last.CurrentValue, last.PurchaseDate);
         }
 

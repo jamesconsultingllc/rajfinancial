@@ -237,6 +237,46 @@ Feature: Entity CRUD Operations
         And the error code should be "ENTITY_PERSONAL_NAME_IMMUTABLE"
 
     # =========================================================================
+    # Versions (ETag and If-Match)
+    # =========================================================================
+
+    Scenario: A single-entity response carries the version
+        Given I am authenticated as user "owner@rajfinancial.com" with role "Client"
+        And I have created a business entity "Versioned LLC"
+        When I request the entity by its ID
+        Then the response should carry the entity version as its entity tag
+        When I update the entity with name "Versioned Holdings LLC"
+        Then the response status should be 200
+        And the response should carry the entity version as its entity tag
+
+    Scenario Outline: A change without a version is refused: <Change>
+        Given I am authenticated as user "owner@rajfinancial.com" with role "Client"
+        And I have created a business entity "Unversioned <Change> LLC"
+        When I <Change> the entity without a version
+        Then the response status should be 428
+        And the error code should be "ENTITY_VERSION_REQUIRED"
+
+        Examples:
+            | Change |
+            | update |
+            | delete |
+
+    Scenario Outline: A change based on an old version is refused: <Change>
+        Given I am authenticated as user "owner@rajfinancial.com" with role "Client"
+        And I have created a business entity "Outdated <Change> LLC"
+        And the entity has changed since I read it
+        When I <Change> the entity with the version I read
+        Then the response status should be 412
+        And the error code should be "ENTITY_VERSION_STALE"
+        When I request the entity by its ID
+        Then the response should contain the entity name "Changed elsewhere"
+
+        Examples:
+            | Change |
+            | update |
+            | delete |
+
+    # =========================================================================
     # DELETE /api/entities/{id} — Delete Entity
     # =========================================================================
 

@@ -175,6 +175,9 @@ public sealed class TrustUpdateSteps(FunctionsHostFixture fixture, TestAuthHelpe
         using var request = new HttpRequestMessage(method, path) { Content = content };
         request.Headers.Authorization = new AuthenticationHeaderValue(BearerScheme, token);
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue(Json));
+        // The version read at setup. A caller who cannot read the target gets the same answer with it.
+        if (method == HttpMethod.Put)
+            request.Headers.TryAddWithoutValidation("If-Match", $"\"{before.Version}\"").Should().BeTrue();
         using var response = await fixture.Client.SendAsync(request);
         return (response.StatusCode, await response.Content.ReadFromJsonAsync<JsonElement>());
     }

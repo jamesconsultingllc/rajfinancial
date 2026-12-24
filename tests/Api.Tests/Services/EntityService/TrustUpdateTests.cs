@@ -2,6 +2,7 @@ using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
+using RajFinancial.Api.Tests.Data;
 using RajFinancial.Api.Data;
 using RajFinancial.Api.Middleware;
 using RajFinancial.Api.Middleware.Exception;
@@ -52,7 +53,7 @@ public sealed class TrustUpdateTests
             Name = "Changed", IsActive = false, StorageConnectionId = Guid.NewGuid(), Trust = Invalid
         };
 
-        var act = () => service.UpdateEntityAsync(caller, entity.Id, request);
+        var act = () => service.UpdateEntityAsync(caller, entity.Id, request, db.EntityVersion(entity.Id));
 
         if (authorized)
         {

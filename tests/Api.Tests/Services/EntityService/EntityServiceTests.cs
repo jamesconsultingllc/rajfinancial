@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Logging;
 using Moq;
+using RajFinancial.Api.Tests.Data;
 using RajFinancial.Api.Data;
 using RajFinancial.Api.Middleware.Exception;
 using RajFinancial.Api.Services.Authorization;
@@ -270,7 +271,7 @@ public sealed class EntityServiceTests : IDisposable
             }
         };
 
-        var result = await service.UpdateEntityAsync(OwnerId, entity.Id, request);
+        var result = await service.UpdateEntityAsync(OwnerId, entity.Id, request, dbContext.EntityVersion(entity.Id));
 
         result.Name.Should().Be("Acme Holdings LLC");
         result.Business!.Industry.Should().Be("Holdings");
@@ -288,7 +289,7 @@ public sealed class EntityServiceTests : IDisposable
             IsActive = true
         };
 
-        var act = () => service.UpdateEntityAsync(OwnerId, personal.Id, request);
+        var act = () => service.UpdateEntityAsync(OwnerId, personal.Id, request, dbContext.EntityVersion(personal.Id));
 
         var ex = await act.Should().ThrowAsync<BusinessRuleException>();
         ex.Which.ErrorCode.Should().Be(EntityErrorCodes.PersonalNameImmutable);
@@ -305,7 +306,7 @@ public sealed class EntityServiceTests : IDisposable
             IsActive = true
         };
 
-        var act = () => service.UpdateEntityAsync(StrangerId, entity.Id, request);
+        var act = () => service.UpdateEntityAsync(StrangerId, entity.Id, request, dbContext.EntityVersion(entity.Id));
 
         // IDOR prevention (ADR 0001): cross-user update deny must produce the
         // same ErrorCode/Message as Update against a missing id.
@@ -324,7 +325,7 @@ public sealed class EntityServiceTests : IDisposable
     {
         var entity = await SeedEntityAsync(OwnerId, "Acme LLC", EntityType.Business);
 
-        await service.DeleteEntityAsync(OwnerId, entity.Id);
+        await service.DeleteEntityAsync(OwnerId, entity.Id, dbContext.EntityVersion(entity.Id));
 
         var inDb = await dbContext.Entities.FindAsync(entity.Id);
         inDb.Should().BeNull();
@@ -335,7 +336,7 @@ public sealed class EntityServiceTests : IDisposable
     {
         var personal = await SeedEntityAsync(OwnerId, "Personal", EntityType.Personal);
 
-        var act = () => service.DeleteEntityAsync(OwnerId, personal.Id);
+        var act = () => service.DeleteEntityAsync(OwnerId, personal.Id, dbContext.EntityVersion(personal.Id));
 
         var ex = await act.Should().ThrowAsync<BusinessRuleException>();
         ex.Which.ErrorCode.Should().Be(EntityErrorCodes.PersonalCannotDelete);
@@ -346,7 +347,7 @@ public sealed class EntityServiceTests : IDisposable
     {
         var entity = await SeedEntityAsync(OwnerId, "Acme LLC", EntityType.Business);
 
-        var act = () => service.DeleteEntityAsync(StrangerId, entity.Id);
+        var act = () => service.DeleteEntityAsync(StrangerId, entity.Id, dbContext.EntityVersion(entity.Id));
 
         // IDOR prevention (ADR 0001): cross-user delete deny must produce the
         // same ErrorCode/Message as Delete against a missing id.

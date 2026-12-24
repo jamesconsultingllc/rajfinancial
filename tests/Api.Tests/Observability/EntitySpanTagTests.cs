@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Logging;
 using Moq;
+using RajFinancial.Api.Tests.Data;
 using RajFinancial.Api.Configuration;
 using RajFinancial.Api.Data;
 using RajFinancial.Api.Functions.Entities;
@@ -72,12 +73,12 @@ public sealed class EntitySpanTagTests : IDisposable
         var created = await service.CreateEntityAsync(userId,
             new CreateEntityRequest { Name = "qzmk Holdings", Slug = SLUG, Type = EntityType.Business });
         await service.GetEntityByIdAsync(userId, created.Id);
-        await service.UpdateEntityAsync(userId, created.Id, new UpdateEntityRequest { Name = "qzmk Holdings" });
+        await service.UpdateEntityAsync(userId, created.Id, new UpdateEntityRequest { Name = "qzmk Holdings" }, database.EntityVersion(created.Id));
         await service.GetRolesAsync(userId, created.Id);
         var role = await service.AssignRoleAsync(userId, created.Id,
             new CreateEntityRoleRequest { ContactId = Guid.NewGuid(), RoleType = EntityRoleType.Officer });
         await service.RemoveRoleAsync(userId, created.Id, role.Id);
-        await service.DeleteEntityAsync(userId, created.Id);
+        await service.DeleteEntityAsync(userId, created.Id, database.EntityVersion(created.Id));
 
         AssertTags(9, SLUG, personal.Slug);
     }
@@ -91,11 +92,11 @@ public sealed class EntitySpanTagTests : IDisposable
             .ReturnsAsync(new EntityDetailDto
             {
                 Id = entityId, Slug = SLUG, Type = EntityType.Business, Name = "qzmk", IsActive = true,
-                CreatedAt = DateTime.UtcNow, ChildEntityCount = 0,
+                CreatedAt = DateTime.UtcNow, ChildEntityCount = 0, Version = "",
             });
-        var entity = new EntityDto { Id = entityId, Slug = SLUG, Type = EntityType.Business, Name = "qzmk", IsActive = true, CreatedAt = DateTime.UtcNow };
+        var entity = new EntityDto { Id = entityId, Slug = SLUG, Type = EntityType.Business, Name = "qzmk", IsActive = true, CreatedAt = DateTime.UtcNow, Version = "" };
         entities.Setup(s => s.CreateEntityAsync(userId, It.IsAny<CreateEntityRequest>())).ReturnsAsync(entity);
-        entities.Setup(s => s.UpdateEntityAsync(userId, entityId, It.IsAny<UpdateEntityRequest>()))
+        entities.Setup(s => s.UpdateEntityAsync(userId, entityId, It.IsAny<UpdateEntityRequest>(), It.IsAny<string>()))
             .ReturnsAsync(entity);
         var functions = new EntityFunctions(entities.Object, CreateMemoryPackNegotiatingFactory(),
             Mock.Of<ILogger<EntityFunctions>>());
@@ -107,7 +108,9 @@ public sealed class EntitySpanTagTests : IDisposable
         await functions.CreateEntity(create.CreateMockHttpRequest().Object, create);
         var update = new TestFunctionContext().WithAuthentication(userId)
             .WithRequestBody(new UpdateEntityRequest { Name = "qzmk Holdings" });
-        await functions.UpdateEntity(update.CreateMockHttpRequest().Object, update, entityId.ToString());
+        var change = update.CreateMockHttpRequest();
+        change.Object.Headers.TryAddWithoutValidation("If-Match", "\"00000000000007d1\"");
+        await functions.UpdateEntity(change.Object, update, entityId.ToString());
 
         AssertTags(3, SLUG);
     }

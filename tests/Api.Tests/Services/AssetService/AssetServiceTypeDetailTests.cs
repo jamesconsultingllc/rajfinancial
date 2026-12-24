@@ -1,3 +1,4 @@
+using RajFinancial.Api.Services.Versioning;
 using System.Text.Json;
 using FluentAssertions;
 using MemoryPack;
@@ -137,7 +138,7 @@ public sealed class AssetServiceTypeDetailTests : IDisposable
 
         foreach (var method in new[] { DepreciationMethod.StraightLine, DepreciationMethod.None })
         {
-            var version = AssetVersion.Format((await FindAsync(created.Id)).RowVersion);
+            var version = RecordVersion.Format((await FindAsync(created.Id)).RowVersion);
             await RunAsync(s => s.UpdateAssetAsync(OwnerId, created.Id, new UpdateAssetRequest
             {
                 Name = "Sample", Type = AssetType.Vehicle, CurrentValue = 1, DepreciationMethod = method
@@ -280,7 +281,7 @@ public sealed class AssetServiceTypeDetailTests : IDisposable
         {
             Name = "Sample", Type = type, CurrentValue = 1, Sensitive = sensitive,
             Metadata = metadataOf is { } key ? AssetTypeSamples.All[key] : null
-        }, AssetVersion.Format((await FindAsync(id)).RowVersion)));
+        }, RecordVersion.Format((await FindAsync(id)).RowVersion)));
 
     private async Task<T> RunAsync<T>(Func<AssetServiceImpl, Task<T>> action, ISensitiveValueProtector? protector = null)
     {

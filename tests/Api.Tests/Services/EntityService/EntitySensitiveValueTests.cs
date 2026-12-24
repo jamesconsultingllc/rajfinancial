@@ -7,6 +7,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
+using RajFinancial.Api.Tests.Data;
 using RajFinancial.Api.Data;
 using RajFinancial.Api.Middleware;
 using RajFinancial.Api.Middleware.Exception;
@@ -125,7 +126,7 @@ public sealed class EntitySensitiveValueTests : IDisposable
             Name = "Renamed",
             Business = new BusinessEntityMetadata { Industry = "Changed" },
             Sensitive = op is null ? null : new EntitySensitiveChanges { Ein = new SensitiveFieldChange() },
-        });
+        }, db.EntityVersion(created.Id));
 
         updated.Sensitive.Ein.Masked.Should().Be(MASKED);
         (await StoredAsync(created.Id)).Should().Contain(EIN);
@@ -139,7 +140,7 @@ public sealed class EntitySensitiveValueTests : IDisposable
 
         var echoed = JsonSerializer.Deserialize<UpdateEntityRequest>(JsonSerializer.Serialize(detail, Json), Json)!;
         new UpdateEntityRequestValidator().Validate(echoed).IsValid.Should().BeTrue();
-        await service.UpdateEntityAsync(Owner, created.Id, echoed);
+        await service.UpdateEntityAsync(Owner, created.Id, echoed, db.EntityVersion(created.Id));
 
         (await StoredAsync(created.Id)).Should().Contain(EIN);
     }
@@ -242,7 +243,7 @@ public sealed class EntitySensitiveValueTests : IDisposable
         foreach (var id in new[] { created.Id, trust.Id })
         {
             var detail = await service.GetEntityByIdAsync(Owner, id);
-            var updated = await service.UpdateEntityAsync(Owner, id, new UpdateEntityRequest { Name = "Sample" });
+            var updated = await service.UpdateEntityAsync(Owner, id, new UpdateEntityRequest { Name = "Sample" }, db.EntityVersion(id));
 
             (detail.Business?.LegacyEin ?? detail.Trust?.LegacyEin).Should().BeNull();
             foreach (var text in Payloads(updated, detail, list.ToArray()))
@@ -327,7 +328,7 @@ public sealed class EntitySensitiveValueTests : IDisposable
         {
             Name = "Sample",
             Sensitive = new EntitySensitiveChanges { Ein = new SensitiveFieldChange { Op = op, Value = value } },
-        });
+        }, db.EntityVersion(id));
 
     private async Task<string?> StoredAsync(Guid id) =>
         (await db.Entities.AsNoTracking().SingleAsync(e => e.Id == id)).ProtectedValues;

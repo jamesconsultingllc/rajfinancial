@@ -141,7 +141,7 @@ public partial class EntityService(
                     "CreateEntityRequest.Type was null despite validation; validator likely misconfigured.");
 
             await ValidatePersonalUniquenessAsync(userId, requestedType);
-            await ValidateParentEntityAsync(userId, request.ParentEntityId);
+            var parent = await ValidateParentEntityAsync(userId, request.ParentEntityId);
 
             var slug = await ResolveUniqueSlugAsync(userId, request.Name, request.Slug);
 
@@ -162,10 +162,12 @@ public partial class EntityService(
 
             sensitiveValues.Apply(entity, request.Sensitive);
             db.Entities.Add(entity);
+            if (parent is not null)
+                EntityVersionRule.Touch(parent);
 
             try
             {
-                await db.SaveChangesAsync();
+                await SaveRelatedChangeAsync(parent?.Id ?? entity.Id);
             }
             catch (DbUpdateException ex) when (EntityDbErrors.IsUniqueConstraintViolation(ex))
             {
@@ -207,10 +209,10 @@ public partial class EntityService(
                 "User already has a Personal entity.");
     }
 
-    private async Task ValidateParentEntityAsync(Guid userId, Guid? parentEntityId)
+    private async Task<Entity?> ValidateParentEntityAsync(Guid userId, Guid? parentEntityId)
     {
         if (!parentEntityId.HasValue)
-            return;
+            return null;
 
         var parent = await db.Entities
             .FirstOrDefaultAsync(e => e.Id == parentEntityId.Value)
@@ -222,6 +224,8 @@ public partial class EntityService(
             throw new BusinessRuleException(
                 EntityErrorCodes.ParentNotFound,
                 $"Parent entity {parentEntityId.Value} was not found.");
+
+        return parent;
     }
 
     private async Task<string> ResolveUniqueSlugAsync(Guid userId, string name, string? explicitSlug)
@@ -249,7 +253,8 @@ public partial class EntityService(
     public async Task<EntityDto> UpdateEntityAsync(
         Guid requestingUserId,
         Guid entityId,
-        UpdateEntityRequest request)
+        UpdateEntityRequest request,
+        string expectedVersion)
     {
         using var activity = EntityTelemetry.StartActivity(EntityTelemetry.ActivityUpdateEntityService);
         activity?.SetTag(EntityTelemetry.EntityIdTag, entityId.ToString());
@@ -265,6 +270,8 @@ public partial class EntityService(
             // requests throw NotFound (anti-enumeration); pre-auth tagging
             // would leak cross-tenant entity details into telemetry.
             activity?.SetTag(EntityTelemetry.EntityTypeTag, entity.Type.ToString());
+
+            EntityVersionRule.RequireCurrent(entity, expectedVersion);
 
             if (entity.Type == EntityType.Personal && !string.Equals(entity.Name, request.Name, StringComparison.Ordinal))
                 throw new BusinessRuleException(
@@ -303,7 +310,7 @@ public partial class EntityService(
 
             sensitiveValues.Apply(entity, request.Sensitive);
 
-            await db.SaveChangesAsync();
+            await SaveChangeAsync(entityId);
 
             LogEntityUpdated(entity.Id, requestingUserId);
 
@@ -316,7 +323,7 @@ public partial class EntityService(
         }
     }
 
-    public async Task DeleteEntityAsync(Guid requestingUserId, Guid entityId)
+    public async Task DeleteEntityAsync(Guid requestingUserId, Guid entityId, string expectedVersion)
     {
         using var activity = EntityTelemetry.StartActivity(EntityTelemetry.ActivityDeleteEntityService);
         activity?.SetTag(EntityTelemetry.EntityIdTag, entityId.ToString());
@@ -333,6 +340,8 @@ public partial class EntityService(
             // would leak cross-tenant entity details into telemetry.
             activity?.SetTag(EntityTelemetry.EntityTypeTag, entity.Type.ToString());
 
+            EntityVersionRule.RequireCurrent(entity, expectedVersion);
+
             if (entity.Type == EntityType.Personal)
                 throw new BusinessRuleException(
                     EntityErrorCodes.PersonalCannotDelete,
@@ -348,8 +357,11 @@ public partial class EntityService(
             if (roles.Count > 0)
                 db.EntityRoles.RemoveRange(roles);
 
+            if (entity.ParentEntityId is { } parentId)
+                EntityVersionRule.Touch(await db.Entities.FirstAsync(e => e.Id == parentId));
+
             db.Entities.Remove(entity);
-            await db.SaveChangesAsync();
+            await SaveDeleteAsync(entity);
 
             LogEntityDeleted(entityId, requestingUserId);
         }
@@ -475,7 +487,8 @@ public partial class EntityService(
             var role = EntityRoleFactory.Build(entityId, roleType, request);
 
             db.EntityRoles.Add(role);
-            await db.SaveChangesAsync();
+            EntityVersionRule.Touch(entity);
+            await SaveRelatedChangeAsync(entityId);
 
             activity?.SetTag(EntityTelemetry.EntityRoleIdTag, role.Id.ToString());
 
@@ -619,7 +632,8 @@ public partial class EntityService(
                            $"Role {roleId} was not found on entity {entityId}.");
 
             db.EntityRoles.Remove(role);
-            await db.SaveChangesAsync();
+            EntityVersionRule.Touch(entity);
+            await SaveRelatedChangeAsync(entityId);
 
             LogRoleRemoved(roleId, entityId, requestingUserId);
         }
