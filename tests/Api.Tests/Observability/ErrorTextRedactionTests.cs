@@ -1,12 +1,15 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Text.Json;
+using System.Diagnostics.Metrics;
+using Azure.Monitor.OpenTelemetry.Exporter;
 using FluentAssertions;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using Moq;
 using OpenTelemetry;
 using OpenTelemetry.Trace;
@@ -267,8 +270,104 @@ public sealed class ErrorTextRedactionTests : IDisposable
         }
 
         var type = typeof(InvalidOperationException).FullName;
-        spans.Text.Should().NotContain(MARKER).And.Contain("synthetic_error").And.Contain($"exception:exception.type={type}");
+        spans.Text.Should().NotContain(MARKER).And.Contain("synthetic_error").And.Contain($"exception:exception.type={type}")
+            .And.Contain("exception:exception.stacktrace=").And.Contain(nameof(Thrown), "the library's frames stay");
         azureMonitor.Text.Should().NotContain(MARKER).And.Contain(type);
+        azureMonitor.Items.Should().Contain(item => item.Contains("ExceptionData", StringComparison.Ordinal)
+            && item.Contains(nameof(Thrown), StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void A_span_with_an_exception_event_added_directly_reaches_no_exporter()
+    {
+        using var source = new ActivitySource("System.Net.Http");
+        var dropped = new ConcurrentQueue<string?>();
+        using var meters = new MeterListener();
+        meters.InstrumentPublished = (instrument, listener) =>
+        {
+            if (instrument.Name == "telemetry.spans.dropped.count")
+                listener.EnableMeasurementEvents(instrument);
+        };
+        meters.SetMeasurementEventCallback<long>((_, _, tags, _) =>
+        {
+            foreach (var tag in tags)
+                dropped.Enqueue(tag.Value?.ToString());
+        });
+        meters.Start();
+
+        for (var i = 0; i < 2; i++)
+        {
+            using var activity = source.StartActivity("synthetic-dropped");
+            activity!.AddEvent(new ActivityEvent("exception", tags: new ActivityTagsCollection
+            {
+                ["exception.message"] = MARKER,
+            }));
+        }
+
+        source.StartActivity("synthetic-kept")?.Dispose();
+
+        azureMonitor.Text.Should().Contain("synthetic-kept")
+            .And.NotContain("synthetic-dropped").And.NotContain(MARKER);
+        dropped.Should().Equal(source.Name, source.Name);
+        logs.Text.Split('\n').Where(line => line.StartsWith("A span from", StringComparison.Ordinal))
+            .Should().ContainSingle("there is one log for each source").Which.Should().Contain(source.Name);
+    }
+
+    [Fact]
+    public void The_sources_of_dropped_spans_are_logged_up_to_a_bound()
+    {
+        using var processor = new SpanTextRedactionProcessor(
+            services.GetRequiredService<ILogger<SpanTextRedactionProcessor>>());
+
+        for (var i = 0; i < 100; i++)
+        {
+            using var source = new ActivitySource($"Synthetic.Library{i}");
+            using var activity = new Activity("synthetic");
+            activity.Start();
+            activity.ActivityTraceFlags = ActivityTraceFlags.Recorded;
+            activity.AddEvent(new ActivityEvent("exception"));
+            processor.OnEnd(activity);
+            activity.Recorded.Should().BeFalse();
+        }
+
+        logs.Text.Split('\n').Count(line => line.StartsWith("A span from", StringComparison.Ordinal))
+            .Should().BeLessThanOrEqualTo(33);
+    }
+
+    [Fact]
+    public void Recording_exception_events_does_not_make_activities_nobody_listens_to()
+    {
+        using var source = new ActivitySource($"Synthetic.Unheard.{Guid.NewGuid():N}");
+
+        using var activity = source.StartActivity("synthetic");
+
+        activity.Should().BeNull();
+    }
+
+    [Fact]
+    public void An_exception_this_application_records_is_one_event_and_is_exported()
+    {
+        using var source = new ActivitySource(ObservabilityDomains.Ai);
+
+        using (var activity = source.StartActivity("synthetic-own"))
+        {
+            activity!.RecordExceptionOutcome(Thrown(new InvalidOperationException(MARKER)));
+            activity!.Events.Should().ContainSingle();
+        }
+
+        azureMonitor.Text.Should().Contain("synthetic-own").And.NotContain(MARKER);
+    }
+
+    [Fact]
+    public void The_exception_recorder_stops_with_the_host()
+    {
+        services.Dispose();
+        using var activity = new Activity("synthetic");
+        activity.Start();
+
+        activity.AddException(new InvalidOperationException(MARKER));
+
+        activity.Events.Single().Tags.Should().Contain(tag => Equals(tag.Value, MARKER));
     }
 
     [Fact]
@@ -290,6 +389,22 @@ public sealed class ErrorTextRedactionTests : IDisposable
     {
         AppContext.TryGetSwitch("OpenAI.Experimental.EnableOpenTelemetry", out var enabled).Should().BeTrue();
         enabled.Should().BeFalse();
+    }
+
+    [Fact]
+    public void Live_metrics_are_off_because_they_read_spans_that_are_not_exported()
+    {
+        var collection = new ServiceCollection();
+        var environment = Mock.Of<IHostEnvironment>(e => e.EnvironmentName == Environments.Production);
+        collection.AddApplicationObservability(environment, new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["APPLICATIONINSIGHTS_CONNECTION_STRING"] = "InstrumentationKey=00000000-0000-0000-0000-000000000000",
+            }).Build());
+        using var production = collection.BuildServiceProvider();
+
+        production.GetRequiredService<IOptionsMonitor<AzureMonitorExporterOptions>>().CurrentValue
+            .EnableLiveMetrics.Should().BeFalse();
     }
 
     private static System.Exception Thrown(System.Exception error)

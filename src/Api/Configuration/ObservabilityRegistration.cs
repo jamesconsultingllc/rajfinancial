@@ -110,7 +110,8 @@ internal static class ObservabilityRegistration
         {
             tracing
                 // First, so every exporter sees the span after it.
-                .AddProcessor(new SpanTextRedactionProcessor())
+                .AddProcessor(provider => new SpanTextRedactionProcessor(
+                    provider.GetRequiredService<ILogger<SpanTextRedactionProcessor>>()))
                 .AddHttpClientInstrumentation()
                 .AddEntityFrameworkCoreInstrumentation()
                 .AddSource(DomainSources);
@@ -160,7 +161,8 @@ internal static class ObservabilityRegistration
                     "(Azure) or the environment before starting the host.");
             }
 
-            otelBuilder.UseAzureMonitorExporter();
+            // Live metrics reads every ended span, also one the redaction processor holds back.
+            otelBuilder.UseAzureMonitorExporter(options => options.EnableLiveMetrics = false);
         }
     }
 }
