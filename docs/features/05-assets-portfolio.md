@@ -428,6 +428,7 @@ A client written for the earlier API must change these requests:
 |---------|--------|-----|
 | `GET /api/assets` | An array of all assets | One page, `{ "items": [...], "nextCursor": "..." }`, of 50 assets by default; see [Lists and Pages](#lists-and-pages) |
 | `GET /api/assets?includeDisposed=true` | Adds disposed assets | Refused with `400`, like every unknown parameter; use `disposed=all` |
+| `GET /api/assets` with an invalid `type` or `ownerUserId` | The value is ignored | Refused with `400` |
 | `PUT` and `DELETE /api/assets/{id}` | No version | `If-Match` is required, otherwise `428`; see [Versions](#versions) |
 | `POST /api/assets`, `PUT /api/assets/{id}` | `accountNumber` at the top level | Refused with `400`; send it in `sensitive`, see [Sensitive Field Handling](#sensitive-field-handling) |
 | `PUT /api/assets/{id}` without an account number | Removes the number | Keeps it; to remove it, send `"op": "clear"` in `sensitive.accountNumber` |
