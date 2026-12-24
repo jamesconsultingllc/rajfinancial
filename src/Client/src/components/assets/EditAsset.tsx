@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Helmet } from "react-helmet-async";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { Archive, ArchiveRestore, MoreHorizontal, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -15,6 +15,7 @@ import { cn } from "@/lib/utils";
 import { useAsset } from "@/services/asset-service";
 import type { AssetDetailDto } from "@/types/assets";
 import { AssetForm } from "./AssetForm";
+import { listPath } from "./list-path";
 import { BeneficiaryAssignmentDialog } from "./BeneficiaryAssignmentDialog";
 import { DeleteAssetDialog } from "./DeleteAssetDialog";
 import { DisposalNotice } from "./DisposalNotice";
@@ -57,6 +58,7 @@ function Loading() {
 }
 
 function Unavailable({ notFound, onRetry }: { notFound: boolean; onRetry: () => void }) {
+  const { search } = useLocation();
   const { t } = useTranslation("assets");
   const heading = useRef<HTMLHeadingElement>(null);
   const title = t(notFound ? "editor.notFound" : "editor.loadFailed");
@@ -78,7 +80,7 @@ function Unavailable({ notFound, onRetry }: { notFound: boolean; onRetry: () => 
         </Button>
       )}
       <Button asChild variant="link" className={cn("text-foreground underline", FOCUS)}>
-        <Link to="/assets">{t("editor.back")}</Link>
+        <Link to={listPath(search)}>{t("editor.back")}</Link>
       </Button>
     </div>
   );
@@ -91,6 +93,7 @@ function LoadedAsset({ asset, initialFocus, refetch }: {
 }) {
   const { t } = useTranslation("assets");
   const navigate = useNavigate();
+  const { search } = useLocation();
   const queryClient = useQueryClient();
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [disposal, setDisposal] = useState<"dispose" | "restore">();
@@ -109,6 +112,10 @@ function LoadedAsset({ asset, initialFocus, refetch }: {
     setOpened(({ generation }) => ({ asset: result.data!, generation: generation + 1 }));
     return true;
   }
+
+  // After a change of its own the server has answered with the asset; nothing is read again.
+  const showSaved = (saved: AssetDetailDto) =>
+    setOpened(({ generation }) => ({ asset: saved, generation: generation + 1 }));
 
   // The beneficiary dialog has no trigger of its own to hand focus back to.
   useEffect(() => {
@@ -174,7 +181,7 @@ function LoadedAsset({ asset, initialFocus, refetch }: {
         returnFocusTo={menuButton}
         onDeleted={() => {
           leave.current?.();
-          navigate("/assets", { state: { focusAssetId: asset.id } });
+          navigate(listPath(search), { state: { focusAssetId: asset.id } });
           queryClient.removeQueries({ queryKey: ["assets", asset.id] });
         }}
       />
@@ -182,7 +189,7 @@ function LoadedAsset({ asset, initialFocus, refetch }: {
         asset={disposal === "dispose" ? opened.asset : null}
         unsaved={unsaved.current}
         onClose={() => setDisposal(undefined)}
-        onDisposed={loadLatest}
+        onDisposed={showSaved}
         onLoadLatest={loadLatest}
         returnFocusTo={menuButton}
       />
@@ -190,7 +197,7 @@ function LoadedAsset({ asset, initialFocus, refetch }: {
         asset={disposal === "restore" ? opened.asset : null}
         unsaved={unsaved.current}
         onClose={() => setDisposal(undefined)}
-        onRestored={loadLatest}
+        onRestored={showSaved}
         onLoadLatest={loadLatest}
         returnFocusTo={menuButton}
       />

@@ -95,6 +95,33 @@ function dropIfUnsure(qc: QueryClient, error: unknown) {
   qc.removeQueries({ queryKey: SUMMARY_KEY });
 }
 
+/**
+ * Puts the asset the server answered with, and its new version, on its page and in the cached
+ * lists, so that they are right even if nothing can be read again.
+ */
+function keepSaved(qc: QueryClient, saved: AssetDetailDto) {
+  qc.setQueryData<AssetDetailDto>(["assets", saved.id], (cached) => cached && saved);
+  for (const { queryKey } of qc.getQueryCache().findAll({ queryKey: LIST_KEY })) {
+    const { type, disposed = "false" } = queryKey[2] as { type?: string; disposed?: string };
+    const belongs = (disposed === "all" || disposed === String(saved.isDisposed)) && (!type || type === saved.type);
+    const cached = qc.getQueryData<InfiniteData<AssetPage>>(queryKey);
+    const held = cached?.pages.some((page) => page.items.some((item: AssetDto) => item.id === saved.id));
+    // A list that lacks it now is read afresh when it is next looked at.
+    if (belongs && !held) qc.removeQueries({ queryKey, exact: true, type: "inactive" });
+    else {
+      qc.setQueryData<InfiniteData<AssetPage>>(queryKey, (old) => old && {
+        ...old,
+        pages: old.pages.map((page) => ({
+          ...page,
+          items: belongs
+            ? page.items.map((item: AssetDto) => item.id === saved.id ? saved : item)
+            : page.items.filter((item: AssetDto) => item.id !== saved.id),
+        })),
+      });
+    }
+  }
+}
+
 const SUMMARY_KEY = ["assets", "summary"];
 const LIST_KEY = ["assets", "list"];
 
@@ -193,7 +220,10 @@ export function useDisposeAsset() {
     mutationFn: ({ id, data, version }: { id: string; data: DisposeAssetRequest; version: string }) =>
       disposeAsset(id, data, { version }),
     throwOnError: false,
-    onSuccess: () => refreshAssets(qc),
+    onSuccess: (saved) => {
+      keepSaved(qc, saved);
+      return refreshAssets(qc);
+    },
     onError: (error) => refreshIfBehind(qc, error),
   });
 }
@@ -203,7 +233,10 @@ export function useRestoreAsset() {
   return useMutation({
     mutationFn: ({ id, version }: { id: string; version: string }) => restoreAsset(id, { version }),
     throwOnError: false,
-    onSuccess: () => refreshAssets(qc),
+    onSuccess: (saved) => {
+      keepSaved(qc, saved);
+      return refreshAssets(qc);
+    },
     onError: (error) => refreshIfBehind(qc, error),
   });
 }

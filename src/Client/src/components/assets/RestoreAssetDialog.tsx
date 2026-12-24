@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { useReturnFocus } from "@/hooks/use-return-focus";
 import { cn } from "@/lib/utils";
 import { useRestoreAsset } from "@/services/asset-service";
+import type { AssetDetailDto } from "@/types/assets";
 import { DialogFailure } from "./DialogFailure";
 import { type DisposalAsset, disposalFailure, isOutOfDate } from "./disposal";
 import { DARK_TEXT, FOCUS, OUTLINE_BUTTON, PRIMARY_BUTTON } from "./styles";
@@ -19,7 +20,8 @@ export function RestoreAssetDialog({ asset, unsaved, onClose, onRestored, onLoad
   asset: DisposalAsset | null;
   unsaved?: boolean;
   onClose: () => void;
-  onRestored?: () => void;
+  /** Given the asset as the server now has it. */
+  onRestored?: (saved: AssetDetailDto) => void;
   onLoadLatest?: () => Promise<boolean>;
   returnFocusTo?: RefObject<HTMLElement>;
 }) {
@@ -40,10 +42,10 @@ export function RestoreAssetDialog({ asset, unsaved, onClose, onRestored, onLoad
     if (!asset || busy) return;
     if (outOfDate) { loadLatest(); return; }
     restore.mutate({ id: asset.id, version: asset.version }, {
-      onSuccess: () => {
+      onSuccess: (saved) => {
         toast.success(t("disposal.restored", { name: asset.name }));
         close();
-        onRestored?.();
+        onRestored?.(saved);
       },
     });
   }

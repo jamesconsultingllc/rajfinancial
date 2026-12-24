@@ -344,3 +344,164 @@ describe("on the asset's page", () => {
     expect(dialog).toHaveTextContent("Your unsaved changes on this page will be lost.");
   });
 });
+
+describe("after the change, when nothing can be read again", () => {
+  const failReads = () => fetchMock.mockImplementation(async (url, init) =>
+    init?.method === "POST" ? answer(url, init) : json({ code: "X", message: "x" }, 500));
+  afterEach(() => fetchMock.mockImplementation(answer));
+
+  it("shows on its page what the server answered, and sends the new version next", async () => {
+    renderAt("/assets/a1/edit");
+    const user = userEvent.setup();
+    await screen.findByRole("textbox", { name: /^Name/ });
+    const dialog = await openDispose(user);
+    await fill(user, dialog);
+    failReads();
+    await submit(user, dialog);
+
+    expect(await screen.findByRole("region", { name: "Sold or disposed" })).toBeInTheDocument();
+    await pick(user, "Restore");
+    await user.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Restore" }));
+
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Sold or disposed" })).not.toBeInTheDocument());
+    expect(changes().map((change) => change.ifMatch)).toEqual(['"00000000000000a1"', '"00000000000000b2"']);
+  });
+
+  it("takes it out of the list it has left", async () => {
+    renderAt("/assets");
+    const user = userEvent.setup();
+    const dialog = await openDispose(user);
+    await fill(user, dialog);
+    failReads();
+    await submit(user, dialog);
+
+    await waitFor(() => expect(screen.queryByRole("link", { name: "Old truck" })).not.toBeInTheDocument());
+    expect(screen.getByRole("heading", { level: 1 })).toHaveFocus();
+  });
+
+  it("takes a restored asset out of the sold or disposed list", async () => {
+    server = { ...gone };
+    renderAt("/assets");
+    const user = userEvent.setup();
+    await show(user, "Sold or disposed");
+    await pick(user, "Restore");
+    failReads();
+    await user.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Restore" }));
+
+    await waitFor(() => expect(screen.queryByRole("link", { name: "Old truck" })).not.toBeInTheDocument());
+  });
+});
+
+describe("correcting what the server refused", () => {
+  it("says nothing more about it while the date is typed again", async () => {
+    refuse = json(disposal.ASSET_DISPOSAL_BEFORE_PURCHASE, 400);
+    renderAt("/assets");
+    const user = userEvent.setup();
+    const dialog = await openDispose(user);
+    await fill(user, dialog);
+    await submit(user, dialog);
+    await waitFor(() => expect(dateField(dialog)).toHaveAccessibleDescription(/before the purchase/));
+
+    await user.clear(dateField(dialog));
+    await user.type(dateField(dialog), "2025-04-01");
+
+    expect(within(dialog).queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("says when the price is too high", async () => {
+    renderAt("/assets");
+    const user = userEvent.setup();
+    const dialog = await openDispose(user);
+    await user.type(dateField(dialog), "2025-03-14");
+    await user.type(within(dialog).getByLabelText(/^Price/), "2000000000000000");
+    await submit(user, dialog);
+
+    expect(within(dialog).getByLabelText(/^Price/)).toHaveAccessibleDescription(/too high/);
+  });
+});
+
+describe("the chosen view", () => {
+  it("is still chosen after saving a disposed asset from it", async () => {
+    server = { ...gone };
+    renderAt("/assets");
+    const user = userEvent.setup();
+    await show(user, "Sold or disposed");
+    await user.click(await screen.findByRole("link", { name: "Old truck" }));
+    await user.type(await screen.findByRole("textbox", { name: /^Name/ }), " x");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    expect(await screen.findByRole("combobox", { name: "Show" })).toHaveValue("disposed");
+    expect(await screen.findByRole("link", { name: "Old truck" })).toHaveFocus();
+  });
+
+  it("comes from the address", async () => {
+    server = { ...gone };
+    renderAt("/assets?view=disposed");
+    expect(await screen.findByRole("link", { name: "Old truck" })).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Show" })).toHaveValue("disposed");
+  });
+
+  it("is announced by its name", async () => {
+    renderAt("/assets");
+    const user = userEvent.setup();
+    await screen.findByRole("link", { name: "Old truck" });
+    await show(user, "All assets");
+    await show(user, "Active assets");
+    await waitFor(() => expect(screen.getByTestId("list-status")).toHaveTextContent("Active assets"));
+  });
+
+  it.each([
+    ["disposed", "Show active assets"],
+    ["active", "Show sold or disposed"],
+  ])("keeps focus when the %s view has nothing and its button is used", async (view, button) => {
+    server = view === "disposed" ? { ...active } : { ...gone };
+    renderAt(`/assets?view=${view}`);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: button }));
+    expect(screen.getByRole("heading", { level: 1 })).toHaveFocus();
+  });
+
+  it("shows every asset when asked from a filter with no match", async () => {
+    server = { ...gone };
+    renderAt("/assets?view=disposed");
+    const user = userEvent.setup();
+    await screen.findByRole("link", { name: "Old truck" });
+    fetchMock.mockImplementation(async (url, init) =>
+      url.includes("type=") ? json({ items: [] }) : answer(url, init));
+    await user.click(screen.getByRole("radio", { name: "Vehicles" }));
+    await user.click(await screen.findByRole("button", { name: "Show all assets" }));
+    fetchMock.mockImplementation(answer);
+
+    expect(screen.getByRole("combobox", { name: "Show" })).toHaveValue("all");
+    expect(screen.getByRole("radio", { name: "All" })).toBeChecked();
+  });
+
+  it("does not claim there are no assets when the totals cannot be read", async () => {
+    server = { ...gone };
+    fetchMock.mockImplementation(async (url, init) =>
+      url.includes("/summary") ? json({ code: "X", message: "x" }, 500) : answer(url, init));
+    renderAt("/assets");
+
+    expect(await screen.findByRole("button", { name: "Show sold or disposed" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "No assets yet" })).not.toBeInTheDocument();
+    fetchMock.mockImplementation(answer);
+  });
+});
+
+describe("loading the latest", () => {
+  it("needs only the list, not the totals", async () => {
+    refuse = json(errors.ASSET_VERSION_STALE, 412);
+    renderAt("/assets");
+    const user = userEvent.setup();
+    const dialog = await openDispose(user);
+    await fill(user, dialog);
+    await submit(user, dialog);
+    await within(dialog).findByRole("alert");
+    fetchMock.mockImplementation(async (url, init) =>
+      url.includes("/summary") ? json({ code: "X", message: "x" }, 500) : answer(url, init));
+    await user.click(within(dialog).getByRole("button", { name: "Load latest" }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    fetchMock.mockImplementation(answer);
+  });
+});

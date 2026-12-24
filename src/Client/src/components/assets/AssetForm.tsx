@@ -8,8 +8,7 @@ import { FormProvider, get, useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useTranslation } from "react-i18next";
 import { Helmet } from "react-helmet-async";
-import { useNavigate } from "react-router-dom";
-import { useQueryClient } from "@tanstack/react-query";
+import { useLocation, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import { Card } from "@/components/ui/card";
 import { trySilentSignIn } from "@/auth/silent-sign-in";
@@ -18,6 +17,7 @@ import { useCreateAsset, useUpdateAsset } from "@/services/asset-service";
 import { ApiError } from "@/types/api";
 import type { AssetDetailDto, AssetType, CreateAssetRequest, SensitiveName } from "@/types/assets";
 import { AssetField, type AssetFieldProps } from "./AssetField";
+import { listPath } from "./list-path";
 import { AssetFormSection } from "./AssetFormSection";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -59,7 +59,7 @@ export function AssetForm({ asset: latest, initialType, initialFocus, headerActi
   const { t } = useTranslation("assets");
   const message = useMessage();
   const navigate = useNavigate();
-  const queryClient = useQueryClient();
+  const { search } = useLocation();
   const createAsset = useCreateAsset();
   const updateAsset = useUpdateAsset();
 
@@ -123,11 +123,11 @@ export function AssetForm({ asset: latest, initialType, initialFocus, headerActi
       const saved = await save(toRequest(valid, asset));
       const focusAssetId = saved.id;
       allowNext();
-      navigate("/assets", { state: { focusAssetId } });
+      navigate(listPath(search), { state: { focusAssetId } });
       toast.success(t(asset ? "toast.updated" : "toast.added"), asset ? undefined : {
         action: BENEFICIARIES_AVAILABLE ? {
           label: t("editor.assignBeneficiaries"),
-          onClick: () => navigate("/assets", { state: { focusAssetId, assignAssetId: focusAssetId } }),
+          onClick: () => navigate(listPath(search), { state: { focusAssetId, assignAssetId: focusAssetId } }),
         } : undefined,
       });
     } catch (error) {

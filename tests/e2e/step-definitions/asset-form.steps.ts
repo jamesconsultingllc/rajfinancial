@@ -87,7 +87,8 @@ Then("my asset is listed", async function (this: CustomWorld) {
 });
 
 Then("my asset is not listed", async function (this: CustomWorld) {
-  await expect(assetLink(this, myAsset(this))).toHaveCount(0);
+  // Looks on every page of the list, once it has loaded.
+  expect(await isListed(this, myAsset(this))).toBe(false);
 });
 
 // The server refuses the save because it is sent with a version it no longer has.

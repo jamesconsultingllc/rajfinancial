@@ -11,10 +11,11 @@ export function useLoadLatest(onLoadLatest: (() => Promise<boolean>) | undefined
     if (loading) return;
     setLoading(true);
     setLoadFailed(false);
-    // Without a reader of its own, the list behind reads the assets again.
+    // Without a reader of its own, the list behind reads the assets again. The totals follow
+    // by themselves, and failing to read them is no reason to keep the dialog.
     const loaded = onLoadLatest
       ? await onLoadLatest()
-      : await queryClient.refetchQueries({ queryKey: ["assets"] }, { throwOnError: true }).then(() => true, () => false);
+      : await queryClient.refetchQueries({ queryKey: ["assets", "list"], type: "active" }, { throwOnError: true }).then(() => true, () => false);
     setLoading(false);
     if (loaded) close();
     else setLoadFailed(true);

@@ -13,7 +13,7 @@ import { useReturnFocus } from "@/hooks/use-return-focus";
 import { cn } from "@/lib/utils";
 import { useDisposeAsset } from "@/services/asset-service";
 import { ApiError } from "@/types/api";
-import type { DisposeAssetRequest } from "@/types/assets";
+import type { AssetDetailDto, DisposeAssetRequest } from "@/types/assets";
 import { parseNumber } from "./asset-form-values";
 import { DialogFailure } from "./DialogFailure";
 import { type DisposalAsset, disposalFailure, isOutOfDate } from "./disposal";
@@ -35,7 +35,8 @@ export function DisposeAssetDialog({ asset, unsaved, onClose, onDisposed, onLoad
   /** The page behind has edits that reloading the asset will drop. */
   unsaved?: boolean;
   onClose: () => void;
-  onDisposed?: () => void;
+  /** Given the asset as the server now has it. */
+  onDisposed?: (saved: AssetDetailDto) => void;
   onLoadLatest?: () => Promise<boolean>;
   returnFocusTo?: RefObject<HTMLElement>;
 }) {
@@ -73,7 +74,8 @@ export function DisposeAssetDialog({ asset, unsaved, onClose, onDisposed, onLoad
     else if (values.date < "1000-01-01") problems.date = t("disposal.dateInvalid");
     else if (values.date > format(new Date(), "yyyy-MM-dd")) problems.date = t("disposal.dateInFuture");
     else if (asset?.purchaseDate && values.date < asset.purchaseDate.slice(0, 10)) problems.date = t("disposal.beforePurchase");
-    if (amount !== undefined && !(amount >= 0 && amount <= MAX_AMOUNT)) problems.price = t("disposal.priceInvalid");
+    if (amount !== undefined && !(amount >= 0)) problems.price = t("disposal.priceInvalid");
+    else if (amount !== undefined && amount > MAX_AMOUNT) problems.price = t("disposal.priceTooHigh");
     if (values.notes.length > MAX_NOTES) problems.notes = t("disposal.notesTooLong");
     return problems;
   }
@@ -90,10 +92,10 @@ export function DisposeAssetDialog({ asset, unsaved, onClose, onDisposed, onLoad
       disposalNotes: values.notes.trim() || undefined,
     };
     dispose.mutate({ id: asset.id, data, version: asset.version }, {
-      onSuccess: () => {
+      onSuccess: (saved) => {
         toast.success(t("disposal.disposed", { name: asset.name }));
         close();
-        onDisposed?.();
+        onDisposed?.(saved);
       },
       onError: (error) => {
         if (!(error instanceof ApiError) || error.status !== 400) return;
@@ -111,6 +113,8 @@ export function DisposeAssetDialog({ asset, unsaved, onClose, onDisposed, onLoad
   const set = (name: FieldName) => (event: { target: { value: string } }) => {
     setValues((current) => ({ ...current, [name]: event.target.value }));
     setErrors((current) => ({ ...current, [name]: undefined }));
+    // What was refused is being corrected; the refusal no longer says anything.
+    if (dispose.error instanceof ApiError && dispose.error.status === 400) dispose.reset();
   };
   const control = (name: FieldName) => ({
     id: `dispose-${name}`,

@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
-import { Link, useLocation, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { Helmet } from "react-helmet-async";
 import { DashboardLayout } from "@/components/dashboard/DashboardLayout";
 import { Card, CardContent } from "@/components/ui/card";
@@ -46,7 +46,11 @@ function AssetIcon({ type }: { type: AssetType }) {
   );
 }
 
-const editPath = (asset: AssetDto) => `/assets/${asset.id}/edit`;
+/** An asset's page, keeping the chosen view in its address. */
+function useEditPath() {
+  const { search } = useLocation();
+  return (asset: AssetDto) => `/assets/${asset.id}/edit${search}`;
+}
 
 interface AssetActions {
   onDelete: (asset: AssetDto, menuButton: HTMLElement | null) => void;
@@ -63,6 +67,7 @@ interface ReturnState {
 
 /** The asset's name, linking to its page. */
 function AssetLink({ asset, className }: { asset: AssetDto; className?: string }) {
+  const editPath = useEditPath();
   return (
     <Link to={editPath(asset)} data-asset-id={asset.id} className={cn("font-medium text-foreground", LINK, className)}>
       {asset.name}
@@ -71,6 +76,7 @@ function AssetLink({ asset, className }: { asset: AssetDto; className?: string }
 }
 
 function ActionsMenu({ asset, onDelete, onDispose, onRestore, onManageBeneficiaries }: AssetActions & { asset: AssetDto }) {
+  const editPath = useEditPath();
   const { t } = useTranslation("assets");
   const trigger = useRef<HTMLButtonElement>(null);
   return (
@@ -307,10 +313,14 @@ export default function Assets() {
     localStorage.setItem("assets-view-mode", viewMode);
   }, [viewMode]);
 
-  const [view, setView] = useState<AssetView>("active");
+  // The view is in the address, so that it is kept when an asset's page is left again.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const chosen = searchParams.get("view");
+  const view: AssetView = chosen === "disposed" || chosen === "all" ? chosen : "active";
+  const [viewChosen, setViewChosen] = useState(false);
   const [assetToDispose, setAssetToDispose] = useState<AssetDto | null>(null);
   const [assetToRestore, setAssetToRestore] = useState<AssetDto | null>(null);
-  const summary = useAssetSummary().data;
+  const { data: summary, isPending: totalling } = useAssetSummary();
   const queryParams = {
     ...(activeFilter === "All" ? {} : { type: activeFilter }),
     ...(view === "active" ? {} : { disposed: view === "disposed" ? "true" as const : "all" as const }),
@@ -323,7 +333,11 @@ export default function Assets() {
   // What a filter found is said only once one has been chosen, not when the page opens.
   const [filtered, setFiltered] = useState(false);
   const chooseFilter = (filter: AssetFilter) => { setFiltered(true); setActiveFilter(filter); };
-  const chooseView = (next: AssetView) => { setFiltered(true); setView(next); };
+  const chooseView = (next: AssetView) => {
+    setFiltered(true);
+    setViewChosen(true);
+    setSearchParams(next === "active" ? {} : { view: next }, { replace: true });
+  };
   const everything = activeFilter === "All" && view === "active" && !!data && !list.hasNextPage;
 
   // With no further page the button is gone, so focus goes to the first asset that arrived.
@@ -350,8 +364,8 @@ export default function Assets() {
       if (loaded) setBeneficiaryAsset(loaded);
       else getAsset(assignId).then(setBeneficiaryAsset, () => {});
     }
-    navigate(location.pathname, { replace: true, state: null });
-  }, [returned, data, navigate, location.pathname]);
+    navigate({ pathname: location.pathname, search: location.search }, { replace: true, state: null });
+  }, [returned, data, navigate, location.pathname, location.search]);
 
   const actions: AssetActions = {
     onDelete: ask(setAssetToDelete),
@@ -363,7 +377,9 @@ export default function Assets() {
     if (!filtered) return "";
     if (isLoading) return t("list.loading");
     if (isError && !data) return "";
-    const filter = view === "active" ? t(`filters.${activeFilter}`) : `${t(`views.${view}`)}, ${t(`filters.${activeFilter}`)}`;
+    const type = t(`filters.${activeFilter}`);
+    let filter = view === "active" ? type : `${t(`views.${view}`)}, ${type}`;
+    if (view === "active" && viewChosen && activeFilter === "All") filter = t("views.active");
     return filteredAssets.length
       ? t("list.shown", { filter, count: filteredAssets.length })
       : t("list.none", { filter });
@@ -432,13 +448,18 @@ export default function Assets() {
           activeFilter !== "All" ? (
             <NoMatches onShowAll={() => {
               chooseFilter("All");
+              if (view === "disposed") chooseView("all");
               // The button goes with the message.
               heading.current?.focus();
             }} />
           ) : view === "disposed" ? (
-            <NothingHere title={t("views.noDisposed")} action={t("views.showActive")} onAction={() => chooseView("active")} />
-          ) : view === "active" && !!summary?.disposedAssets ? (
-            <NothingHere title={t("views.noActive")} action={t("views.showDisposed")} onAction={() => chooseView("disposed")} />
+            <NothingHere title={t("views.noDisposed")} action={t("views.showActive")} onAction={() => { chooseView("active"); heading.current?.focus(); }} />
+          ) : view === "active" && !summary && totalling ? (
+            <LoadingState />
+          ) : view === "active" && (!summary || summary.disposedAssets > 0) ? (
+            // Without the totals it is not known that there are none at all.
+            <NothingHere title={t("views.noActive")} action={t("views.showDisposed")}
+              onAction={() => { chooseView("disposed"); heading.current?.focus(); }} />
           ) : <EmptyState />
         ) : (
           viewMode === "table" ? (

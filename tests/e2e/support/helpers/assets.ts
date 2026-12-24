@@ -71,10 +71,16 @@ export async function deleteFromPage(world: CustomWorld, name: string) {
   await expect(world.page.getByRole("heading", { level: 1, ...exactly(assets.page.heading) })).toBeVisible();
 }
 
+/** Until an asset or a message that there is none is on screen, the list is still loading. */
+export async function listLoaded(world: CustomWorld) {
+  await world.page.waitForLoadState("networkidle");
+  await expect(world.page.locator("main [data-asset-id], main h2").first()).toBeVisible();
+}
+
 /** Chooses which assets the list shows, and waits for them. */
 export async function showView(world: CustomWorld, view: ListView) {
   await world.page.getByRole("combobox", exactly(assets.views.label)).selectOption({ label: assets.views[view] });
-  await world.page.waitForLoadState("networkidle");
+  await listLoaded(world);
 }
 
 /** Finds the asset in the list, loading further pages if need be. */
@@ -83,7 +89,7 @@ export async function isListed(world: CustomWorld, name: string, view?: ListView
   const more = loadMore(world);
   await expect(world.page.getByRole("link", exactly(assets.page.addAsset))).toBeVisible();
   await expect(world.page.getByRole("radio", { name: assets.filters.All })).toBeVisible();
-  await world.page.waitForLoadState("networkidle");
+  await listLoaded(world);
   if (view) await showView(world, view);
   while (!(await link.isVisible()) && (await more.isVisible())) {
     await more.click();

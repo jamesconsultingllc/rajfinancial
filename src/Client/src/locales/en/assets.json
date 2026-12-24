@@ -612,6 +612,7 @@
     "dateInFuture": "The date cannot be in the future.",
     "beforePurchase": "The date cannot be before the purchase date.",
     "priceInvalid": "Enter an amount of zero or more.",
+    "priceTooHigh": "The price is too high. Enter at most 1,000,000,000,000,000.",
     "notesTooLong": "Notes can be at most 2000 characters.",
     "stale": "\"{{name}}\" changed after you opened it. Load the latest and check it first.",
     "already": "\"{{name}}\" is already marked as sold or disposed. Load the latest to see it.",
