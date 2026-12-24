@@ -242,10 +242,18 @@ in the `Values` of `src/Api/local.settings.json`, then restart the host.
 With the switch on, a request gets MemoryPack only when its `Accept`
 header contains `application/x-memorypack` and doesn't contain
 `application/json`. Every other request, including one with no `Accept`
-header or `*/*`, still gets JSON. The switch is ignored unless
-`AZURE_FUNCTIONS_ENVIRONMENT` is explicitly `Development` (an unset
-value doesn't count) and the host isn't Azure App Service
+header or `*/*`, still gets JSON. The switch is ignored unless the
+environment is `Development` and the host isn't Azure App Service
 (`WEBSITE_SITE_NAME` unset), so it never changes a deployed app.
+
+### Environment names
+
+Only `Development` (any letter case) turns on Development behaviour. An
+unset or unrecognised `AZURE_FUNCTIONS_ENVIRONMENT` behaves as
+`Production`. Bicep sets it on every deployed Function App through the
+`functionsEnvironment` parameter, which allows `Production` and `Dev`
+only. `Dev` is the deployed development app: it behaves like Production,
+except that contact test seeding is allowed there.
 
 Error responses are always JSON, with their `code` and `message`,
 whatever the switch and the `Accept` header say.

@@ -183,7 +183,7 @@ traces
 | Logger category | Old EventId | New EventId | Where to look |
 |---|---|---|---|
 | `RajFinancial.Api.Middleware.UserProfileProvisioningMiddleware` | 5100 | 5200 | `exceptions` (the log carries an exception) |
-| `RajFinancial.Api.Middleware.Content.SerializationFactory` | 5101 | 5511 | JSON is the default in `Development`, even for MemoryPack requests. An unset `AZURE_FUNCTIONS_ENVIRONMENT` always selects JSON. Look for `Development environment: using JSON serialization` in local `logs/` on a Development worker, otherwise in `traces` if Debug is exported. |
+| `RajFinancial.Api.Middleware.Content.SerializationFactory` | 5101 | 5511 | JSON is the default in `Development`, even for MemoryPack requests. Every other environment, including an unset one, defaults to MemoryPack and does not emit 5511. Look for `Development environment: using JSON serialization` in local `logs/` on a Development worker, otherwise in `traces` if Debug is exported. |
 | `RajFinancial.Api.Middleware.Content.SerializationFactory` | 5102–5105 | 5512–5515 (same order) | Serialization and deserialization: local `logs/` in `Development`, otherwise `traces` if Debug is exported. |
 | `RajFinancial.Api.Middleware.Content.SerializationFactory` | 5106 | 5516 | MemoryPack selection requires explicit `Development`, `Serialization:PreferMemoryPackInDevelopment` set to `true`, no App Service site name and a request for MemoryPack without JSON. Check local `logs/` on a Development worker, otherwise `traces` if Debug is exported. |
 
@@ -191,7 +191,7 @@ The lookup uses `Azure.Monitor.OpenTelemetry.Exporter` 1.4.0 (`src/Api/RajFinanc
 
 A `Development` worker writes to the checkout's `logs/` directory instead of registering the Azure Monitor exporter. This refers to the worker environment, not the deployed dev app or the Functions host's own telemetry. Staging and Production filters admit Warning events 5100 and 5200 but suppress Debug by default. Check for overrides such as `Logging__LogLevel__RajFinancial`.
 
-With `AZURE_FUNCTIONS_ENVIRONMENT` explicitly set to `Staging` or `Production`, the serializer emits neither 5511 nor 5516. If unset, the serializer selects JSON (5511) without changing the worker's log filters.
+Outside `Development` (deployed `Dev`, `Production`, unset or any other value), the serializer emits neither 5511 nor 5516.
 
 Rate-limit EventIds (5100–5104, 5110–5112, 5150–5152) did not change. The following query shows requests rejected for exceeding the quota (5100). It excludes requests rejected because the store was unavailable (5101):
 ```kql
