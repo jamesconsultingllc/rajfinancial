@@ -17,7 +17,7 @@ public class DeploymentEnvironmentInvariantsTests
     {
         for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir != null; dir = dir.Parent)
         {
-            var candidate = Path.Combine([dir.FullName, .. path]);
+            var candidate = Path.Join([dir.FullName, .. path]);
             if (File.Exists(candidate))
                 return File.ReadAllText(candidate);
         }
