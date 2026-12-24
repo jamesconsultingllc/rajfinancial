@@ -120,6 +120,26 @@ Evidence: `src/Api/Services/Ai/Tools/Assets/`;
 
 ---
 
+### 2.3 MCP endpoint (off by default)
+
+`POST /api/mcp` exports `assets_list` and `assets_summary` to approved MCP
+clients. It exists only when `Mcp:Enabled` is `true`; it is off by default. The
+contract is in [05-assets-portfolio.md](../features/05-assets-portfolio.md#mcp-endpoint-off-by-default).
+
+| Control | Implementation |
+|---------|----------------|
+| Own authentication policy | Its own issuer, audience, `Assets.Read` scope and client allow-list; signed-in users only. An incomplete configuration stops the host. |
+| Object and function authorization (API1, API5) | The two tools are `CallerOwned`; the principal passed to them holds only the caller's `oid`. Tools are exported by name, never by registration. |
+| Data minimization (LLM02) | The projection of section 2.2. |
+| No excessive agency (LLM06) | Read only. |
+| Resource limits (API4, LLM10) | Rate limit per user and client that fails closed, body cap, time limit, one message per request. |
+| Browser and host checks (API8) | `Origin` and host allow-lists; no CORS. |
+| Token handling | Read by the admission step only and removed from the request before the protocol layer. |
+| Audit, no content | Tool, outcome, duration, caller hash, client ID, protocol date. Never arguments, results or tokens; the protocol library's logging is switched off. |
+
+Evidence: `src/Api/Services/Mcp/`; `tests/Api.Tests/Services/Mcp/McpEndpointTests.cs`;
+`tests/Architecture.Tests/McpInvariantsTests.cs`.
+
 ## 3. NIST AI RMF + GenAI Profile — control matrix
 
 The full RMF spans Govern / Map / Measure / Manage; this table covers the GenAI

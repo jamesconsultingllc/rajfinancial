@@ -597,6 +597,81 @@ are `null` when no schedule can be calculated.
 
 ---
 
+## MCP Endpoint (off by default)
+
+`POST /api/mcp` lets an approved MCP client read the signed-in user's assets through the
+official MCP C# SDK (Streamable HTTP, stateless). It is off unless `Mcp:Enabled` is `true`,
+and no environment turns it on. While off, both routes answer 404.
+
+### Routes
+
+| Method | Route | Description |
+|--------|-------|-------------|
+| `POST` | `/api/mcp` | One JSON-RPC message; no batches. Answers as `text/event-stream`. |
+| `GET` | `/api/mcp/.well-known/oauth-protected-resource` | Protected resource metadata (RFC 9728), public |
+
+### Tools
+
+Exactly `assets_list` (`assetType`, `page`) and `assets_summary`, the same registry tools
+and the same caller-owned rule as Ask. Results hold an opaque reference, type, value, dates
+and counts: no names and no free text. Both only read.
+
+### Who may call
+
+A token from the configured issuer, for the MCP audience (never an API audience), signed
+with RS256 and not expired, for a signed-in user, with the `Assets.Read` scope, from a
+client on the allow-list. App-only tokens are refused. Data-access grants and roles widen
+nothing. The API's unsigned development validator does not apply here.
+
+### Status codes
+
+| Status | When |
+|--------|------|
+| 401 | No token, or one that is not a signed-in user's valid token for this endpoint. `WWW-Authenticate` names the resource metadata. |
+| 403 | Missing scope (`error="insufficient_scope"`), unknown client, or an `Origin` or host that is not allowed |
+| 404 | The endpoint is off |
+| 405 | `GET` or `DELETE` on `/api/mcp` |
+| 413 | Body over the limit (64 KiB by default) |
+| 415 | Not `application/json` |
+| 400 | Not a single JSON object, or refused by the protocol layer |
+| 429 | Over the rate limit (30 a minute and 300 an hour per user and client by default), with `Retry-After` |
+| 503 | The rate-limit store or the signing keys are unavailable; nothing runs |
+| 504 | The call passed the time limit (30 seconds by default, 40 at most) |
+
+### Settings
+
+| Setting | Meaning |
+|---------|---------|
+| `Mcp:Enabled` | `true` turns the endpoint on. Also needs `Ai:Tools:Assets:Enabled`. |
+| `Mcp:ResourceUrl` | Public https URL of the endpoint, ending in `/api/mcp` |
+| `Mcp:AuthorizationServer` | Issuer URL that clients sign in with |
+| `Mcp:Issuer` | Expected `iss` of a token |
+| `Mcp:MetadataAddress` | https discovery document holding the signing keys |
+| `Mcp:Audience` | Expected `aud`; must differ from the API's audiences |
+| `Mcp:AllowedClientIds:n` | Client applications that may call (`azp`) |
+| `Mcp:AllowedOrigins:n` | Browser origins that may call; empty refuses every `Origin` |
+| `Mcp:AllowedHosts:n` | Further host names the function sees, for example behind a proxy. The resource URL's host is always allowed. |
+| `Mcp:RequestsPerMinute`, `Mcp:RequestsPerHour`, `Mcp:TimeoutSeconds`, `Mcp:MaxRequestBodyBytes` | Optional limits |
+
+Turning it on with a required setting missing or unusable stops the host at startup.
+
+### Website, for when it is turned on
+
+Not added yet, because a static file is served whether or not the endpoint is on.
+
+- A static copy of the resource metadata at
+  `/.well-known/oauth-protected-resource/api/mcp` on the website, with the same content as
+  the metadata route.
+- `"/.well-known/*"` in `navigationFallback.exclude` of `staticwebapp.config.json`, so the
+  file is not rewritten to `index.html`.
+
+To be checked on a preview: that the website's proxy passes `Authorization`,
+`WWW-Authenticate`, `Origin`, the `MCP-*` headers and the event stream unchanged, and which
+host name the function sees. Browser clients also need preflight (`OPTIONS`) support, which
+is not built.
+
+---
+
 ## Service Interface
 
 ```csharp
