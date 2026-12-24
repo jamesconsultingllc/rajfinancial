@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { AlertCircle } from "lucide-react";
 import { toast } from "sonner";
 import {
-  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
+  AlertDialog, AlertDialogCancel, AlertDialogContent,
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
@@ -88,24 +88,23 @@ export function DeleteAssetDialog({ asset, onClose, onDeleted, onLoadLatest, ret
           <AlertDialogCancel aria-disabled={busy || undefined} className={cn(OUTLINE_BUTTON, "aria-disabled:opacity-50")}>
             {t("deleteDialog.cancel")}
           </AlertDialogCancel>
-          <AlertDialogAction asChild>
-            <Button
-              variant={stale ? "outline" : "default"}
-              onClick={(event) => {
-                event.preventDefault();
-                // Deleting again would send the same old version.
-                if (stale) loadLatest();
-                else confirm();
-              }}
-              className={cn(stale
-                ? cn(OUTLINE_BUTTON, "aria-disabled:opacity-50")
-                : "bg-destructive text-destructive-foreground hover:bg-destructive/90 aria-disabled:opacity-50", FOCUS)}
-              aria-disabled={busy || undefined}
-            >
-              {t(stale ? "deleteDialog.loadLatest"
-                : deleting ? "deleteDialog.deleting" : deleteAsset.isError ? "deleteDialog.retry" : "deleteDialog.confirm")}
-            </Button>
-          </AlertDialogAction>
+          {/* A plain button: the action wrapper would close the dialog, and lay its own colors over these. */}
+          <Button
+            variant={stale ? "outline" : "default"}
+            onClick={(event) => {
+              event.preventDefault();
+              // Deleting again would send the same old version.
+              if (stale) loadLatest();
+              else confirm();
+            }}
+            className={cn(stale
+              ? cn(OUTLINE_BUTTON, "aria-disabled:opacity-50")
+              : "bg-destructive text-destructive-foreground hover:bg-destructive/90 aria-disabled:opacity-50", FOCUS)}
+            aria-disabled={busy || undefined}
+          >
+            {t(stale ? "deleteDialog.loadLatest"
+              : deleting ? "deleteDialog.deleting" : deleteAsset.isError ? "deleteDialog.retry" : "deleteDialog.confirm")}
+          </Button>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

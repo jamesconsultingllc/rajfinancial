@@ -208,6 +208,9 @@ describe("deleting with versions", () => {
     const dialog = screen.getByRole("alertdialog");
     expect(await within(dialog).findByRole("alert")).toHaveTextContent("changed after you opened it");
     expect(within(dialog).queryByRole("button", { name: /Delete|Try again/ })).not.toBeInTheDocument();
+    const loadButton = within(dialog).getByRole("button", { name: "Load latest" });
+    expect(loadButton).toHaveFocus();
+    expect(loadButton).not.toHaveClass("bg-primary");
     expect(writes()).toEqual([`DELETE "${OLD}"`]);
 
     await user.click(within(dialog).getByRole("button", { name: "Load latest" }));
