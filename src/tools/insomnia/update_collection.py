@@ -274,6 +274,44 @@ new_resources = [
         "parentId": "fld_assets",
         **req_defaults()
     },
+    # POST /assets/{id}/dispose
+    {
+        "_id": "req_assets_dispose",
+        "_type": "request",
+        "name": "POST /assets/{id}/dispose (Dispose of Asset)",
+        "description": "Marks an asset as disposed. disposalPrice and disposalNotes are optional. Set asset_id and asset_version (the version field of the last response) in environment first. Returns 200 OK, 404, 409 when the asset is already disposed, 412 for an old version or 428 without one.",
+        "method": "POST",
+        "url": "{{ _.endpoint }}/assets/{{ _.asset_id }}/dispose",
+        "headers": [
+            {"name": "Content-Type", "value": "application/json"},
+            {"name": "Accept", "value": "application/json"},
+            {"name": "If-Match", "value": "\"{{ _.asset_version }}\""}
+        ],
+        "authentication": oauth2_auth(),
+        "body": {
+            "mimeType": "application/json",
+            "text": json.dumps({"disposalDate": "2026-02-01T00:00:00Z", "disposalPrice": 25000.00, "disposalNotes": "Sold"}, indent=2)
+        },
+        "parentId": "fld_assets",
+        **req_defaults()
+    },
+    # POST /assets/{id}/restore
+    {
+        "_id": "req_assets_restore",
+        "_type": "request",
+        "name": "POST /assets/{id}/restore (Restore Asset)",
+        "description": "Makes a disposed asset active again and removes the details of the disposal. Set asset_id and asset_version (the version field of the last response) in environment first. Returns 200 OK, 404, 409 when the asset is not disposed, 412 for an old version or 428 without one.",
+        "method": "POST",
+        "url": "{{ _.endpoint }}/assets/{{ _.asset_id }}/restore",
+        "headers": [
+            {"name": "Accept", "value": "application/json"},
+            {"name": "If-Match", "value": "\"{{ _.asset_version }}\""}
+        ],
+        "authentication": oauth2_auth(),
+        "body": {},
+        "parentId": "fld_assets",
+        **req_defaults()
+    },
     # Assets no-auth folder
     {
         "_id": "fld_assets_no_auth",

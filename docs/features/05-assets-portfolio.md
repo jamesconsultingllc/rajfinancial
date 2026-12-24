@@ -131,7 +131,7 @@ public enum DepreciationMethod
 
 | Field | C# Type | Notes |
 |-------|---------|-------|
-| `disposalDate` | `DateTimeOffset?` | |
+| `disposalDate` | `DateTimeOffset?` | Not before `purchaseDate` |
 | `disposalPrice` | `decimal?` | |
 | `disposalNotes` | `string?` | |
 
@@ -387,6 +387,8 @@ public enum AssetDocumentType
 | `POST` | `/api/assets` | Create asset (includes metadata by type) |
 | `PUT` | `/api/assets/{id}` | Update asset + metadata |
 | `DELETE` | `/api/assets/{id}` | Delete asset (cascades to AssetContactLink + Documents) |
+| `POST` | `/api/assets/{id}/dispose` | Mark an asset as disposed, see [Disposal](#disposal) |
+| `POST` | `/api/assets/{id}/restore` | Make a disposed asset active again, see [Disposal](#disposal) |
 
 #### Lists and Pages
 
@@ -426,6 +428,9 @@ in quotes. A change must send the version it is based on: `If-Match: "<version>"
 |--------|------|------|
 | `428` | `ASSET_VERSION_REQUIRED` | `If-Match` is missing: send the change again with the version |
 | `400` | `ASSET_VERSION_INVALID` | `If-Match` is not one quoted version as the API returned it (`*`, weak tags and lists are refused) |
+| `400` | `ASSET_DISPOSAL_BEFORE_PURCHASE` | See [Disposal](#disposal); the key in `details` is the date that was sent, `DisposalDate` or `PurchaseDate` |
+| `409` | `ASSET_ALREADY_DISPOSED` | The asset to dispose of is already disposed |
+| `409` | `ASSET_NOT_DISPOSED` | The asset to restore is not disposed |
 | `412` | `ASSET_VERSION_STALE` | The asset has changed since that version: reload it before trying again |
 
 `404` comes before `412`: a caller who may not change the asset cannot tell a stale version from a
@@ -437,6 +442,18 @@ disposal details and the protected values stay; the depreciation details are fil
 
 A `412` does not prove that an own change failed. When a change was saved but its answer was lost, sending
 it again also gives `412`. Reload the asset and compare it instead of assuming that nothing was saved.
+
+#### Disposal
+
+`POST /api/assets/{id}/dispose` takes `disposalDate` (required), `disposalPrice` and `disposalNotes`.
+`POST /api/assets/{id}/restore` has no body; it makes the asset active and removes all three values. Both need
+`If-Match` and write access like an update, and return the asset detail with its new version.
+
+- Disposing of a disposed asset, or restoring an active one, is refused with `409`.
+- The disposal date may be the purchase date, but not before it. Only the calendar dates in UTC are compared.
+  An update of a disposed asset cannot move the purchase date past the disposal date either.
+- The disposal date may not be in the future. One extra day is allowed for time zones ahead of UTC.
+- An update leaves the disposal as it is. To correct its details, restore the asset and dispose of it again.
 
 #### Errors and Limits
 
@@ -463,6 +480,9 @@ The rules of a body, all answered with `VALIDATION_FAILED`:
 |---------|------|------------------|
 | `currentValue`, `purchasePrice`, `salvageValue`, `marketValue` | 0 to 1,000,000,000,000,000 | The member, such as `CurrentValue` |
 | `purchaseDate`, `inServiceDate`, `lastValuationDate` | 1000-01-01 to 9998-12-31 | The member, such as `PurchaseDate` |
+| `disposalDate` | Required, from 1000-01-01, not in the future | `DisposalDate` |
+| `disposalPrice` | 0 to 1,000,000,000,000,000 | `DisposalPrice` |
+| `disposalNotes` | At most 2000 characters | `DisposalNotes` |
 | Dates in `metadata` | 1000-01-01 to 9998-12-31 | The path, such as `Metadata.MaturityDate` |
 | `accountNumber`, `policyNumber`, `routingNumber`, `ein`, `vin` at the top level | Not accepted; the message names the `sensitive` field to use | The member, such as `AccountNumber` |
 | Unknown members of `sensitive` | Not accepted | `Sensitive`, or the field, such as `Sensitive.AccountNumber` |
@@ -521,6 +541,12 @@ public interface IAssetService
     // Portfolio summary
     Task<PortfolioSummaryDto> GetSummaryAsync(Guid requestingUserId, Guid ownerUserId);
 }
+
+public interface IAssetDisposalService
+{
+    Task<AssetDetailDto> DisposeAsync(Guid requestingUserId, Guid assetId, DisposeAssetRequest request, string expectedVersion);
+    Task<AssetDetailDto> RestoreAsync(Guid requestingUserId, Guid assetId, string expectedVersion);
+}
 ```
 
 ---
@@ -555,6 +581,17 @@ public sealed record CreateAssetRequest
 
     // The metadata record matching Type
     public IAssetMetadata? Metadata { get; init; }
+}
+```
+
+### DisposeAssetRequest
+
+```csharp
+public sealed record DisposeAssetRequest
+{
+    public DateTime? DisposalDate { get; init; }  // required
+    public double? DisposalPrice { get; init; }
+    public string? DisposalNotes { get; init; }
 }
 ```
 
