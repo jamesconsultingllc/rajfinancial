@@ -28,7 +28,7 @@ import {
   type AssetDto, type AssetType, ASSET_TYPE_LABELS, ASSET_TYPE_ICONS, formatCurrency,
 } from "@/types/assets";
 import { DeleteAssetDialog } from "@/components/assets/DeleteAssetDialog";
-import { LINK, OUTLINE_BUTTON, PRIMARY_BUTTON, RING } from "@/components/assets/styles";
+import { LINK, OUTLINE_BUTTON, PRIMARY_BUTTON, RING, DARK_TEXT } from "@/components/assets/styles";
 import { BeneficiaryAssignmentDialog } from "@/components/assets/BeneficiaryAssignmentDialog";
 
 function AssetIcon({ type }: { type: AssetType }) {
@@ -322,7 +322,7 @@ export default function Assets() {
         <title>{t("page.title")}</title>
       </Helmet>
 
-      <div className="space-y-6">
+      <div className={cn("space-y-6", DARK_TEXT)}>
         <SummaryCards allAssets={everything ? assets : undefined} />
 
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">

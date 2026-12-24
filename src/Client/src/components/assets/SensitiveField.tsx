@@ -83,7 +83,7 @@ export function SensitiveField({ field, name, stored, width, required, helpKey }
         </>
       ) : (
         <div className="flex min-h-10 flex-wrap items-center gap-2">
-          <p className="mr-1 text-sm text-foreground">
+          <p className="w-full text-sm text-foreground">
             {suffix ? t("sensitive.endingIn", { suffix }) : t("sensitive.saved")}
           </p>
           <Button ref={replaceButton} type="button" variant="outline" size="sm" className={BUTTON}

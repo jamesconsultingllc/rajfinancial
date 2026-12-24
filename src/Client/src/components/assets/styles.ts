@@ -15,3 +15,10 @@ export const OUTLINE_BUTTON = `border-muted-foreground/80 hover:text-foreground 
 
 /** Dark text on gold in both themes; the shared button style is unchanged. */
 export const PRIMARY_BUTTON = `text-foreground dark:text-primary-foreground ${FOCUS}`;
+
+/** White text in dark mode where the shared muted color is gray; asset pages only. */
+export const DARK_TEXT = "dark:[&_.text-muted-foreground]:text-foreground";
+
+/** Darker than the shared destructive red in light mode, whose hover is below 4.5:1 with white. */
+export const DESTRUCTIVE_BUTTON =
+  "bg-red-700 text-white hover:bg-red-800 dark:bg-destructive dark:text-destructive-foreground dark:hover:bg-destructive/90 aria-disabled:opacity-50";

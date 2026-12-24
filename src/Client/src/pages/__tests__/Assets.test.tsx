@@ -512,7 +512,7 @@ describe("Assets Page — Delete Functionality", () => {
     });
 
     const dialog = screen.getByRole("alertdialog");
-    const deleteButton = dialog.querySelector("button.bg-destructive");
+    const deleteButton = dialog.querySelector("button.bg-red-700");
     expect(deleteButton).toBeInTheDocument();
   });
 });

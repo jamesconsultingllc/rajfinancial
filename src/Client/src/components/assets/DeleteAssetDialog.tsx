@@ -12,7 +12,7 @@ import { useReturnFocus } from "@/hooks/use-return-focus";
 import { useDeleteAsset } from "@/services/asset-service";
 import { cn } from "@/lib/utils";
 import { isAssetStale } from "./asset-form-mapping";
-import { FOCUS, OUTLINE_BUTTON } from "./styles";
+import { DARK_TEXT, DESTRUCTIVE_BUTTON, FOCUS, OUTLINE_BUTTON } from "./styles";
 
 /** Confirms and deletes `asset`; open while there is one. */
 export function DeleteAssetDialog({ asset, onClose, onDeleted, onLoadLatest, returnFocusTo }: {
@@ -68,7 +68,7 @@ export function DeleteAssetDialog({ asset, onClose, onDeleted, onLoadLatest, ret
   return (
     // Escape and Cancel both arrive here; a delete already running cannot be taken back.
     <AlertDialog open={!!asset} onOpenChange={(open) => { if (!open && !busy) close(); }}>
-      <AlertDialogContent {...returnFocus}>
+      <AlertDialogContent {...returnFocus} className={DARK_TEXT}>
         <AlertDialogHeader>
           <AlertDialogTitle>{t("deleteDialog.title")}</AlertDialogTitle>
           <AlertDialogDescription className="text-foreground">
@@ -99,7 +99,7 @@ export function DeleteAssetDialog({ asset, onClose, onDeleted, onLoadLatest, ret
             }}
             className={cn(stale
               ? cn(OUTLINE_BUTTON, "aria-disabled:opacity-50")
-              : "bg-destructive text-destructive-foreground hover:bg-destructive/90 aria-disabled:opacity-50", FOCUS)}
+              : DESTRUCTIVE_BUTTON, FOCUS)}
             aria-disabled={busy || undefined}
           >
             {t(stale ? "deleteDialog.loadLatest"
