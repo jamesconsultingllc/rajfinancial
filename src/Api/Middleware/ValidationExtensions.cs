@@ -29,6 +29,7 @@ public static class ValidationExtensions
     {
         PropertyNameCaseInsensitive = true,
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        AllowOutOfOrderMetadataProperties = true,
         Converters = { new JsonStringEnumConverter() }
     };
 
@@ -103,6 +104,12 @@ public static class ValidationExtensions
                 // Uses JsonException.Path (e.g. "$.name") to attribute the error to a field.
                 throw ToValidationException<T>(ex);
             }
+            catch (NotSupportedException ex)
+            {
+                // System.Text.Json reports a polymorphic value without its type discriminator this
+                // way instead of with a JsonException. It carries no path to attribute to a field.
+                throw ToValidationException(ex, BODY_FIELD);
+            }
         }
 
         return null;
@@ -152,6 +159,10 @@ public static class ValidationExtensions
         {
             // Other non-JSON content types fall back to JSON deserialization.
             throw ToValidationException<T>(ex);
+        }
+        catch (NotSupportedException ex)
+        {
+            throw ToValidationException(ex, BODY_FIELD);
         }
     }
 

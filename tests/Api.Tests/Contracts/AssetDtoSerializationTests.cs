@@ -35,6 +35,7 @@ public class AssetDtoSerializationTests
             IsDepreciable = false,
             IsDisposed = false,
             HasBeneficiaries = false,
+            Version = "00000000000007d1",
             CreatedAt = DateTime.UtcNow
         };
 
@@ -56,11 +57,12 @@ public class AssetDtoSerializationTests
             PurchaseDate = new DateTime(2023, 6, 15, 0, 0, 0, DateTimeKind.Utc),
             Description = "Rental property in Austin, TX",
             Location = "123 Main St, Austin TX 78701",
-            AccountNumber = "PROP-001",
+            Sensitive = new AssetSensitiveDto { AccountNumber = new SensitiveValueDto { HasValue = true, Masked = "••••-001" } },
             InstitutionName = "First National Bank",
             IsDepreciable = true,
             IsDisposed = false,
             HasBeneficiaries = true,
+            Version = "00000000000007d1",
             CreatedAt = new DateTime(2023, 1, 1, 0, 0, 0, DateTimeKind.Utc),
             UpdatedAt = DateTime.UtcNow
         };
@@ -94,6 +96,7 @@ public class AssetDtoSerializationTests
             IsDepreciable = false,
             IsDisposed = false,
             HasBeneficiaries = false,
+            Version = "00000000000007d1",
             CreatedAt = DateTime.UtcNow
         };
 
@@ -115,6 +118,7 @@ public class AssetDtoSerializationTests
             IsDepreciable = false,
             IsDisposed = false,
             HasBeneficiaries = false,
+            Version = "00000000000007d1",
             CreatedAt = DateTime.UtcNow
         };
 
@@ -140,6 +144,7 @@ public class AssetDtoSerializationTests
             IsDepreciable = false,
             IsDisposed = false,
             HasBeneficiaries = false,
+            Version = "00000000000007d1",
             CreatedAt = DateTime.UtcNow
         };
 
@@ -162,7 +167,7 @@ public class AssetDtoSerializationTests
             PurchaseDate = new DateTime(2020, 3, 1, 0, 0, 0, DateTimeKind.Utc),
             Description = "Two-unit duplex in downtown area",
             Location = "456 Oak Ave, Portland OR",
-            AccountNumber = "RE-2020-001",
+            Sensitive = new AssetSensitiveDto { AccountNumber = new SensitiveValueDto { HasValue = true, Masked = "••••-001" } },
             InstitutionName = "Pacific Mortgage",
             IsDepreciable = true,
             DepreciationMethod = DepreciationMethod.StraightLine,
@@ -180,6 +185,7 @@ public class AssetDtoSerializationTests
             MarketValue = 375_000d,
             LastValuationDate = now,
             HasBeneficiaries = true,
+            Version = "00000000000007d1",
             Beneficiaries =
             [
                 new BeneficiaryAssignmentDto
@@ -224,6 +230,7 @@ public class AssetDtoSerializationTests
             DisposalPrice = 12_500d,
             DisposalNotes = "Traded in at dealer",
             HasBeneficiaries = false,
+            Version = "00000000000007d1",
             CreatedAt = new DateTime(2022, 1, 1, 0, 0, 0, DateTimeKind.Utc),
             UpdatedAt = new DateTime(2025, 6, 1, 0, 0, 0, DateTimeKind.Utc)
         };
@@ -253,6 +260,7 @@ public class AssetDtoSerializationTests
             DepreciationMethod = method,
             IsDisposed = false,
             HasBeneficiaries = false,
+            Version = "00000000000007d1",
             CreatedAt = DateTime.UtcNow
         };
 
@@ -334,7 +342,7 @@ public class AssetDtoSerializationTests
             PurchaseDate = new DateTime(2021, 9, 15, 0, 0, 0, DateTimeKind.Utc),
             Description = "Three-story commercial building",
             Location = "789 Commerce Blvd, Seattle WA",
-            AccountNumber = "COMM-2021-003",
+            Sensitive = new AssetSensitiveChanges { AccountNumber = new SensitiveFieldChange { Op = SensitiveFieldOperation.Replace, Value = "COMM-2021-003" } },
             InstitutionName = "US Bank",
             DepreciationMethod = DepreciationMethod.Macrs,
             SalvageValue = 100_000d,
@@ -380,7 +388,7 @@ public class AssetDtoSerializationTests
             PurchaseDate = new DateTime(2019, 1, 15, 0, 0, 0, DateTimeKind.Utc),
             Description = "Updated description",
             Location = "Updated location",
-            AccountNumber = "UPD-001",
+            Sensitive = new AssetSensitiveChanges { AccountNumber = new SensitiveFieldChange { Op = SensitiveFieldOperation.Replace, Value = "UPD-001" } },
             InstitutionName = "Updated Bank",
             DepreciationMethod = DepreciationMethod.StraightLine,
             SalvageValue = 50_000d,
@@ -412,11 +420,11 @@ public class AssetDtoSerializationTests
             PurchaseDate = null,
             Description = null,
             Location = null,
-            AccountNumber = null,
             InstitutionName = null,
             IsDepreciable = false,
             IsDisposed = false,
             HasBeneficiaries = false,
+            Version = "00000000000007d1",
             CreatedAt = DateTime.UtcNow,
             UpdatedAt = null
         };
@@ -427,7 +435,7 @@ public class AssetDtoSerializationTests
         result.PurchaseDate.Should().BeNull();
         result.Description.Should().BeNull();
         result.Location.Should().BeNull();
-        result.AccountNumber.Should().BeNull();
+        result.Sensitive.Should().Be(new AssetSensitiveDto());
         result.InstitutionName.Should().BeNull();
         result.UpdatedAt.Should().BeNull();
     }
@@ -444,6 +452,7 @@ public class AssetDtoSerializationTests
             IsDepreciable = false,
             IsDisposed = false,
             HasBeneficiaries = false,
+            Version = "00000000000007d1",
             Beneficiaries = [],
             CreatedAt = DateTime.UtcNow
         };
@@ -476,6 +485,7 @@ public class AssetDtoSerializationTests
             IsDepreciable = false,
             IsDisposed = false,
             HasBeneficiaries = true,
+            Version = "00000000000007d1",
             Beneficiaries = beneficiaries,
             CreatedAt = DateTime.UtcNow
         };

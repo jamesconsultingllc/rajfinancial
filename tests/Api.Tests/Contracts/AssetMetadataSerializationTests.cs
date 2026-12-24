@@ -30,7 +30,6 @@ public class AssetMetadataSerializationTests
     {
         var original = new VehicleMetadata
         {
-            Vin = "1HGCM82633A004352",
             Make = "Tesla",
             Model = "Model 3",
             Year = 2024,
@@ -93,7 +92,7 @@ public class AssetMetadataSerializationTests
             PropertyType = PropertyType.SingleFamily,
             SquareFeet = 2400,
             YearBuilt = 1995,
-            LotSize = "0.25 acres",
+            LotSizeAcres = 0.25,
             Bedrooms = 4,
             Bathrooms = 2.5
         };
@@ -260,7 +259,6 @@ public class AssetMetadataSerializationTests
         var original = new BankAccountMetadata
         {
             BankAccountType = BankAccountType.Cd,
-            RoutingNumber = "021000021",
             Apy = 5.25,
             MaturityDate = new DateTime(2026, 6, 1, 0, 0, 0, DateTimeKind.Utc),
             Term = 12,
@@ -369,7 +367,6 @@ public class AssetMetadataSerializationTests
         {
             EntityType = BusinessEntityType.Llc,
             OwnershipPercent = 51.0,
-            Ein = "12-3456789",
             NaicsCode = "541511",
             DunsNumber = "123456789",
             Industry = "Software Development",
@@ -680,13 +677,13 @@ public class AssetMetadataSerializationTests
             IsDepreciable = true,
             IsDisposed = false,
             HasBeneficiaries = false,
+            Version = "00000000000007d1",
             CreatedAt = DateTime.UtcNow,
             Metadata = new VehicleMetadata
             {
                 Make = "Tesla",
                 Model = "Model 3",
-                Year = 2024,
-                Vin = "5YJ3E1EA0RF123456"
+                Year = 2024
             }
         };
 
@@ -708,6 +705,7 @@ public class AssetMetadataSerializationTests
             IsDepreciable = false,
             IsDisposed = false,
             HasBeneficiaries = false,
+            Version = "00000000000007d1",
             CreatedAt = DateTime.UtcNow,
             Metadata = null
         };
@@ -729,6 +727,7 @@ public class AssetMetadataSerializationTests
             IsDepreciable = false,
             IsDisposed = false,
             HasBeneficiaries = false,
+            Version = "00000000000007d1",
             CreatedAt = DateTime.UtcNow,
             Metadata = new RealEstateMetadata
             {

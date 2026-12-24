@@ -25,7 +25,7 @@ namespace RajFinancial.Api.Middleware.Exception;
 /// <para>
 /// <b>What the client receives:</b> 401, 403 and 500 bodies, and the 409 for a database
 /// concurrency conflict, carry fixed messages from <see cref="ClientErrorMessages"/>. 400, 404,
-/// 422, 429, 503 (rate-limit store unavailable) and other 409 bodies carry the domain exception's
+/// 412, 422, 428, 429, 503 (rate-limit store unavailable) and other 409 bodies carry the domain exception's
 /// message, which is client-facing by contract (see <see cref="ClientErrorMessages"/>).
 /// </para>
 /// <para>
@@ -202,6 +202,8 @@ public partial class ExceptionMiddleware(
         ForbiddenException => HttpStatusCode.Forbidden,
         ConflictException or DbUpdateConcurrencyException => HttpStatusCode.Conflict,
         BusinessRuleException => HttpStatusCode.UnprocessableEntity,
+        PreconditionException { IsMissing: true } => HttpStatusCode.PreconditionRequired,
+        PreconditionException => HttpStatusCode.PreconditionFailed,
         RateLimitedException { StoreUnavailable: true } => HttpStatusCode.ServiceUnavailable,
         RateLimitedException => HttpStatusCode.TooManyRequests,
         _ => HttpStatusCode.InternalServerError,
@@ -228,8 +230,8 @@ public partial class ExceptionMiddleware(
                 return new ErrorBody(nfe.ErrorCode, nfe.Message);
             case ValidationException vex:
                 LogValidationFailed(
-                    vex, vex.LogCode ?? MiddlewareErrorCodes.ValidationFailed, ExceptionLogFields.FieldNames(vex), function, invocation);
-                return new ErrorBody(MiddlewareErrorCodes.ValidationFailed, vex.Message, vex.Errors);
+                    vex, vex.LogCode ?? vex.ErrorCode, ExceptionLogFields.FieldNames(vex), function, invocation);
+                return new ErrorBody(vex.ErrorCode, vex.Message, vex.Errors);
             case UnauthorizedException uex:
                 // 401 and 403 never say why access was refused.
                 LogUnauthorized(uex, MiddlewareErrorCodes.AuthRequired, function, invocation);
@@ -249,6 +251,9 @@ public partial class ExceptionMiddleware(
             case BusinessRuleException brex:
                 LogBusinessRuleViolation(brex, brex.ErrorCode, function, invocation);
                 return new ErrorBody(brex.ErrorCode, brex.Message);
+            case PreconditionException pex:
+                LogPreconditionNotMet(pex, pex.ErrorCode, function, invocation);
+                return new ErrorBody(pex.ErrorCode, pex.Message);
             case RateLimitedException rlex:
                 LogRateLimited(rlex, rlex.Window.ToString(), rlex.StoreUnavailable,
                     RateLimitResponseHelper.RetryAfterSeconds(rlex), function, invocation);
@@ -309,6 +314,11 @@ public partial class ExceptionMiddleware(
 
     [LoggerMessage(EventId = 5006, Level = LogLevel.Warning, Message = "Business rule violation: {Code} in {FunctionName} (invocation {InvocationId})")]
     private partial void LogBusinessRuleViolation(
+        System.Exception ex, string code, string functionName, string invocationId);
+
+    [LoggerMessage(EventId = 5017, Level = LogLevel.Warning,
+        Message = "Precondition not met: {Code} in {FunctionName} (invocation {InvocationId})")]
+    private partial void LogPreconditionNotMet(
         System.Exception ex, string code, string functionName, string invocationId);
 
     [LoggerMessage(EventId = 5007, Level = LogLevel.Error, Message = "Configuration error: {Code} in {FunctionName} (invocation {InvocationId})")]

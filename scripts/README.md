@@ -9,6 +9,8 @@ scripts/
 +-- README.md                           # This file
 +-- infra/                              # Infrastructure provisioning (one-time setup)
 |   +-- register-entra-apps.ps1         # Register SPA & API apps in Entra External ID
++-- sql/                                # Database scripts run by hand
+|   +-- copy-late-asset-account-numbers.sql # After the protected-values release; see docs/features/05-assets-portfolio.md
 +-- setup-entra-oidc.ps1                # Create GitHub Actions OIDC service principal
 +-- add-entra-federated-credentials.ps1 # Add OIDC credentials to existing app
 +-- configure-user-flows.ps1            # Check/configure Entra user flows & MFA

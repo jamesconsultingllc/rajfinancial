@@ -1,7 +1,10 @@
-﻿namespace RajFinancial.Api.Middleware;
+﻿using RajFinancial.Api.Middleware.Exception;
+
+namespace RajFinancial.Api.Middleware;
 
 /// <summary>
-/// Exception thrown when request validation fails. Maps to HTTP 400 <c>VALIDATION_FAILED</c>.
+/// Exception thrown when request validation fails. Maps to HTTP 400, with
+/// <c>VALIDATION_FAILED</c> unless <see cref="ErrorCode"/> names a more specific code.
 /// </summary>
 /// <remarks>
 /// <paramref name="message"/> and the messages in <paramref name="errors"/> are sent to the client
@@ -19,9 +22,12 @@ public class ValidationException(
 {
     public Dictionary<string, object>? Errors { get; } = errors;
 
+    /// <summary>The stable error code of the response.</summary>
+    public string ErrorCode { get; init; } = MiddlewareErrorCodes.ValidationFailed;
+
     /// <summary>
-    ///     What the log calls this failure when the message alone would tell two cases apart. The
-    ///     client still gets <c>VALIDATION_FAILED</c>.
+    ///     What the log calls this failure when <see cref="ErrorCode"/> alone would not tell two cases
+    ///     apart. The client still gets <see cref="ErrorCode"/>.
     /// </summary>
     public string? LogCode { get; init; }
 }

@@ -864,7 +864,9 @@ Standard codes: `AUTH_REQUIRED`, `AUTH_FORBIDDEN`, `RESOURCE_NOT_FOUND`, `VALIDA
 | `403` | Authenticated but insufficient permissions |
 | `404` | Resource not found |
 | `409` | Conflict (duplicate, concurrent modification) |
+| `412` | `If-Match` names a version that is no longer current |
 | `422` | Business logic validation failure |
+| `428` | A change without the required `If-Match` header |
 | `429` | Rate limited |
 | `500` | Unexpected server error |
 

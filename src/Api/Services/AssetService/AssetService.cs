@@ -12,8 +12,10 @@ using Microsoft.Extensions.Logging;
 using RajFinancial.Api.Data;
 using RajFinancial.Api.Middleware.Exception;
 using RajFinancial.Api.Observability;
+using RajFinancial.Api.Services.AssetService.Sensitive;
 using RajFinancial.Api.Services.Authorization;
 using RajFinancial.Shared.Contracts.Assets;
+using RajFinancial.Shared.Contracts.Assets.Metadata;
 using RajFinancial.Shared.Entities.Access;
 using RajFinancial.Shared.Entities.Assets;
 
@@ -25,17 +27,14 @@ namespace RajFinancial.Api.Services.AssetService;
 public partial class AssetService(
     ApplicationDbContext db,
     IAuthorizationService authorizationService,
+    AssetSensitiveValues sensitiveValues,
     ILogger<AssetService> logger) : IAssetService
 {
-    public async Task<IReadOnlyList<AssetDto>> GetAssetsAsync(
-        Guid requestingUserId,
-        Guid ownerUserId,
-        AssetType? filterType = null,
-        bool includeDisposed = false)
+    public async Task<AssetPageDto> GetAssetsAsync(Guid requestingUserId, Guid ownerUserId, AssetListQuery query)
     {
         using var activity = AssetsTelemetry.ActivitySource.StartActivity(AssetsTelemetry.ActivityGetListService);
-        if (filterType.HasValue)
-            activity?.SetTag(AssetsTelemetry.TagAssetType, filterType.Value.ToString());
+        if (query.Type.HasValue)
+            activity?.SetTag(AssetsTelemetry.TagAssetType, query.Type.Value.ToString());
 
         try
         {
@@ -46,22 +45,32 @@ public partial class AssetService(
             // telemetry.
             activity?.SetTag(AssetsTelemetry.TagOwnerUserId, ownerUserId);
 
-            var query = db.Assets
-                .AsNoTracking()
-                .Where(a => a.UserId == ownerUserId);
+            var (rows, nextCursor) = await db.GetPageAsync(ownerUserId, query);
 
-            if (filterType.HasValue)
-                query = query.Where(a => a.Type == filterType.Value);
+            activity?.SetTag(AssetsTelemetry.TagAssetsCount, rows.Count);
+            return new AssetPageDto
+            {
+                Items = rows.Select(a => LogIfUnreadable(a.ToDto(), a.MetadataJson)).ToArray(),
+                NextCursor = nextCursor
+            };
+        }
+        catch (Exception ex)
+        {
+            activity?.RecordExceptionOutcome(ex);
+            throw;
+        }
+    }
 
-            if (!includeDisposed)
-                query = query.Where(a => !a.IsDisposed);
+    public async Task<PortfolioSummaryDto> GetSummaryAsync(Guid requestingUserId, Guid ownerUserId)
+    {
+        using var activity = AssetsTelemetry.ActivitySource.StartActivity(AssetsTelemetry.ActivityGetSummaryService);
 
-            var assets = await query
-                .OrderBy(a => a.Name)
-                .ToListAsync();
+        try
+        {
+            await AuthorizeReadAsync(requestingUserId, ownerUserId, assetId: null);
+            activity?.SetTag(AssetsTelemetry.TagOwnerUserId, ownerUserId);
 
-            activity?.SetTag(AssetsTelemetry.TagAssetsCount, assets.Count);
-            return assets.Select(a => a.ToDto()).ToList();
+            return await db.GetSummaryAsync(ownerUserId);
         }
         catch (Exception ex)
         {
@@ -90,7 +99,9 @@ public partial class AssetService(
 
             activity?.SetTag(AssetsTelemetry.TagOwnerUserId, asset.UserId);
 
-            return asset.ToDetailDto();
+            var detail = asset.ToDetailDto();
+            LogIfUnreadable(asset.Id, asset.MetadataJson, detail.Metadata);
+            return detail;
         }
         catch (Exception ex)
         {
@@ -122,7 +133,6 @@ public partial class AssetService(
                     PurchaseDate = request.PurchaseDate,
                     Description = request.Description,
                     Location = request.Location,
-                    AccountNumber = request.AccountNumber,
                     InstitutionName = request.InstitutionName,
                     MarketValue = request.MarketValue.ToMoney(),
                     LastValuationDate = request.LastValuationDate,
@@ -143,12 +153,14 @@ public partial class AssetService(
                     PurchaseDate = request.PurchaseDate,
                     Description = request.Description,
                     Location = request.Location,
-                    AccountNumber = request.AccountNumber,
                     InstitutionName = request.InstitutionName,
                     MarketValue = request.MarketValue.ToMoney(),
                     LastValuationDate = request.LastValuationDate,
                     CreatedAt = DateTimeOffset.UtcNow
                 };
+
+            asset.MetadataJson = AssetMetadataJson.Serialize(request.Metadata);
+            sensitiveValues.Apply(asset, request.Sensitive);
 
             db.Assets.Add(asset);
             await db.SaveChangesAsync();
@@ -165,7 +177,8 @@ public partial class AssetService(
         }
     }
 
-    public async Task<AssetDto> UpdateAssetAsync(Guid requestingUserId, Guid assetId, UpdateAssetRequest request)
+    public async Task<AssetDto> UpdateAssetAsync(
+        Guid requestingUserId, Guid assetId, UpdateAssetRequest request, string expectedVersion)
     {
         using var activity = AssetsTelemetry.ActivitySource.StartActivity(AssetsTelemetry.ActivityUpdateService);
         activity?.SetTag(AssetsTelemetry.TagAssetId, assetId);
@@ -173,51 +186,23 @@ public partial class AssetService(
 
         try
         {
-            var asset = await db.Assets.FirstOrDefaultAsync(a => a.Id == assetId)
-                        ?? throw NotFoundException.Asset(assetId);
-
-            await AuthorizeWriteAsync(requestingUserId, asset.UserId, asset.Id);
+            var asset = await db.LoadForChangeAsync(
+                authorizationService, requestingUserId, assetId, expectedVersion);
 
             activity?.SetTag(AssetsTelemetry.TagOwnerUserId, asset.UserId);
 
-            var nowIsDepreciable = request.DepreciationMethod.HasValue
-                                   && request.DepreciationMethod != DepreciationMethod.None;
-            var wasDepreciable = asset is DepreciableAsset;
+            AssetDisposalDates.CheckPurchaseDate(request.PurchaseDate, asset.DisposalDate);
 
-            // If the asset type is changing between depreciable and non-depreciable,
-            // we need to delete and recreate due to TPH discriminator constraints.
-            // Wrapped in a transaction to ensure atomicity of remove+add.
-            // DbUpdateException is caught to handle concurrent type-switch race conditions
-            // (e.g., two requests both attempting to switch the same asset's type simultaneously).
-            if (nowIsDepreciable != wasDepreciable)
-            {
-                var newAsset = asset.Recreate(request, nowIsDepreciable);
+            // Metadata that is left out stays as it is, unless it belongs to an earlier asset type.
+            var keepsMetadata = request.Metadata is null && request.Type == asset.Type;
 
-                try
-                {
-                    await using var transaction = await db.Database.BeginTransactionAsync();
-                    db.Assets.Remove(asset);
-                    await db.SaveChangesAsync();
+            var toDepreciable = request.DepreciationMethod.HasValue
+                                && request.DepreciationMethod != DepreciationMethod.None;
+            var loaded = asset;
+            var isSwitch = toDepreciable != asset is DepreciableAsset;
+            if (isSwitch)
+                asset = AssetTypeSwitcher.Begin(db, asset, toDepreciable);
 
-                    db.Assets.Add(newAsset);
-                    await db.SaveChangesAsync();
-                    await transaction.CommitAsync();
-                }
-                catch (DbUpdateException ex)
-                {
-                    LogAssetConcurrentTypeSwitch(ex, assetId);
-
-                    throw new BusinessRuleException(
-                        "ASSET_CONCURRENT_MODIFICATION",
-                        $"Asset '{assetId}' was modified by another request. Please retry.");
-                }
-
-                LogAssetTypeChanged(assetId, nowIsDepreciable, asset.UserId);
-
-                return newAsset.ToDto();
-            }
-
-            // Update common fields
             asset.Name = request.Name;
             asset.Type = request.Type;
             asset.CurrentValue = request.CurrentValue.ToMoney();
@@ -225,26 +210,29 @@ public partial class AssetService(
             asset.PurchaseDate = request.PurchaseDate;
             asset.Description = request.Description;
             asset.Location = request.Location;
-            asset.AccountNumber = request.AccountNumber;
             asset.InstitutionName = request.InstitutionName;
             asset.MarketValue = request.MarketValue.ToMoney();
             asset.LastValuationDate = request.LastValuationDate;
             asset.UpdatedAt = DateTimeOffset.UtcNow;
+            if (!keepsMetadata)
+                asset.MetadataJson = AssetMetadataJson.Serialize(request.Metadata);
+            sensitiveValues.Apply(asset, request.Sensitive);
 
-            // Update depreciation fields if applicable
-            if (asset is DepreciableAsset depreciable && nowIsDepreciable)
+            (asset as DepreciableAsset)?.SetDepreciation(request, toDepreciable);
+
+            if (isSwitch)
             {
-                depreciable.DepreciationMethod = request.DepreciationMethod!.Value;
-                depreciable.SalvageValue = request.SalvageValue.ToMoney();
-                depreciable.UsefulLifeMonths = request.UsefulLifeMonths;
-                depreciable.InServiceDate = request.InServiceDate;
+                await AssetTypeSwitcher.SaveAsync(db, logger, loaded, asset);
+                LogAssetTypeChanged(assetId, toDepreciable, asset.UserId);
             }
-
-            await db.SaveChangesAsync();
+            else
+            {
+                await db.SaveChangeAsync(logger, assetId);
+            }
 
             LogAssetUpdated(assetId, requestingUserId);
 
-            return asset.ToDto();
+            return LogIfUnreadable(asset.ToDto(), asset.MetadataJson) with { IsDepreciable = toDepreciable };
         }
         catch (Exception ex)
         {
@@ -253,24 +241,22 @@ public partial class AssetService(
         }
     }
 
-    public async Task DeleteAssetAsync(Guid requestingUserId, Guid assetId)
+    public async Task DeleteAssetAsync(Guid requestingUserId, Guid assetId, string expectedVersion)
     {
         using var activity = AssetsTelemetry.ActivitySource.StartActivity(AssetsTelemetry.ActivityDeleteService);
         activity?.SetTag(AssetsTelemetry.TagAssetId, assetId);
 
         try
         {
-            var asset = await db.Assets.FirstOrDefaultAsync(a => a.Id == assetId)
-                        ?? throw NotFoundException.Asset(assetId);
-
-            await AuthorizeWriteAsync(requestingUserId, asset.UserId, asset.Id);
+            var asset = await db.LoadForChangeAsync(
+                authorizationService, requestingUserId, assetId, expectedVersion);
 
             activity?.SetTag(AssetsTelemetry.TagAssetType, asset.Type.ToString());
 
             activity?.SetTag(AssetsTelemetry.TagOwnerUserId, asset.UserId);
 
             db.Assets.Remove(asset);
-            await db.SaveChangesAsync();
+            await db.SaveChangeAsync(logger, assetId);
 
             LogAssetDeleted(assetId, requestingUserId);
         }
@@ -279,6 +265,19 @@ public partial class AssetService(
             activity?.RecordExceptionOutcome(ex);
             throw;
         }
+    }
+
+    private AssetDto LogIfUnreadable(AssetDto asset, string? metadataJson)
+    {
+        LogIfUnreadable(asset.Id, metadataJson, asset.Metadata);
+        return asset;
+    }
+
+    /// <summary>Logs the ID of an asset whose stored metadata could not be read, and nothing of the metadata.</summary>
+    private void LogIfUnreadable(Guid assetId, string? metadataJson, IAssetMetadata? metadata)
+    {
+        if (metadataJson is not null && metadata is null)
+            LogAssetMetadataUnreadable(assetId);
     }
 
     // =========================================================================
@@ -302,20 +301,6 @@ public partial class AssetService(
     {
         var decision = await authorizationService.CheckAccessAsync(
             requestingUserId, ownerUserId, DataCategories.Assets, AccessType.Read);
-
-        if (!decision.IsGranted)
-            throw AssetAuthorizationDenials.Deny(ownerUserId, assetId);
-    }
-
-    /// <summary>
-    ///     Checks write access for <paramref name="requestingUserId"/> against
-    ///     <paramref name="ownerUserId"/>. On deny, throws <see cref="NotFoundException"/>
-    ///     to prevent IDOR enumeration (OWASP A01) — see ADR 0001.
-    /// </summary>
-    private async Task AuthorizeWriteAsync(Guid requestingUserId, Guid ownerUserId, Guid? assetId)
-    {
-        var decision = await authorizationService.CheckAccessAsync(
-            requestingUserId, ownerUserId, DataCategories.Assets, AccessType.Full);
 
         if (!decision.IsGranted)
             throw AssetAuthorizationDenials.Deny(ownerUserId, assetId);
@@ -350,8 +335,8 @@ public partial class AssetService(
     private partial void LogAssetTypeChanged(Guid assetId, bool isDepreciable, Guid userId);
 
     [LoggerMessage(
-        EventId = 2010,
+        EventId = 2011,
         Level = LogLevel.Warning,
-        Message = "Concurrent type-switch conflict for asset {AssetId}. Client should retry.")]
-    private partial void LogAssetConcurrentTypeSwitch(Exception exception, Guid assetId);
+        Message = "The stored metadata of asset {AssetId} could not be read. The asset is returned without it.")]
+    private partial void LogAssetMetadataUnreadable(Guid assetId);
 }

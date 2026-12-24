@@ -106,10 +106,6 @@ namespace RajFinancial.Api.Data.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uniqueidentifier");
 
-                    b.Property<string>("AccountNumber")
-                        .HasMaxLength(100)
-                        .HasColumnType("nvarchar(100)");
-
                     b.Property<string>("AssetDiscriminator")
                         .IsRequired()
                         .HasMaxLength(21)
@@ -147,6 +143,11 @@ namespace RajFinancial.Api.Data.Migrations
                     b.Property<DateTimeOffset?>("LastValuationDate")
                         .HasColumnType("datetimeoffset");
 
+                    b.Property<string>("LegacyAccountNumber")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)")
+                        .HasColumnName("AccountNumber");
+
                     b.Property<string>("Location")
                         .HasMaxLength(500)
                         .HasColumnType("nvarchar(500)");
@@ -155,10 +156,19 @@ namespace RajFinancial.Api.Data.Migrations
                         .HasPrecision(18, 2)
                         .HasColumnType("decimal(18,2)");
 
+                    b.Property<string>("MetadataJson")
+                        .HasColumnType("nvarchar(max)");
+
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasMaxLength(200)
                         .HasColumnType("nvarchar(200)");
+
+                    b.Property<string>("ProtectedValueSuffixes")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("ProtectedValues")
+                        .HasColumnType("nvarchar(max)");
 
                     b.Property<DateTimeOffset?>("PurchaseDate")
                         .HasColumnType("datetimeoffset");
@@ -166,6 +176,12 @@ namespace RajFinancial.Api.Data.Migrations
                     b.Property<decimal?>("PurchasePrice")
                         .HasPrecision(18, 2)
                         .HasColumnType("decimal(18,2)");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
 
                     b.Property<string>("Type")
                         .IsRequired()
@@ -185,6 +201,8 @@ namespace RajFinancial.Api.Data.Migrations
                     b.HasIndex("UserId", "IsDisposed");
 
                     b.HasIndex("UserId", "Type");
+
+                    b.HasIndex("UserId", "Name", "Id");
 
                     b.ToTable("Assets");
 

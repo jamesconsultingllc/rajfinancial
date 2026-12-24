@@ -86,6 +86,26 @@ public class ExceptionMiddlewarePipelineTests
         return AssertResponseAsync(new ConflictException(ERROR, REASON), HttpStatusCode.Conflict, ERROR, REASON);
     }
 
+    [Theory]
+    [InlineData(true, HttpStatusCode.PreconditionRequired)]
+    [InlineData(false, HttpStatusCode.PreconditionFailed)]
+    public Task Precondition_preserves_domain_error(bool isMissing, HttpStatusCode expected)
+    {
+        const string ERROR = "ITEM_VERSION";
+        const string REASON = "Item version problem";
+        return AssertResponseAsync(
+            new PreconditionException(ERROR, REASON) { IsMissing = isMissing }, expected, ERROR, REASON);
+    }
+
+    [Fact]
+    public Task Validation_failure_can_name_a_specific_code()
+    {
+        const string ERROR = "ITEM_VERSION_INVALID";
+        const string REASON = "Invalid version";
+        return AssertResponseAsync(
+            new ValidationException(REASON) { ErrorCode = ERROR }, HttpStatusCode.BadRequest, ERROR, REASON);
+    }
+
     [Fact]
     public Task Business_rule_preserves_domain_error()
     {

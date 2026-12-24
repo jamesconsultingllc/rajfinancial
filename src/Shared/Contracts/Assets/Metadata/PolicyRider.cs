@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using MemoryPack;
 using RajFinancial.Shared.Entities.Assets;
 
@@ -8,6 +9,7 @@ namespace RajFinancial.Shared.Contracts.Assets.Metadata;
 /// </summary>
 [MemoryPackable(SerializeLayout.Explicit)]
 [GenerateTypeScript]
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed partial record PolicyRider
 {
     /// <summary>Type of rider.</summary>
