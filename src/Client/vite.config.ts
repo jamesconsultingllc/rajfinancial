@@ -20,6 +20,10 @@ export default defineConfig(({ mode }) => ({
     },
   },
   plugins: [react(), basicSsl()],
+  build: {
+    // Not the default "assets": /assets is a page. staticwebapp.config.json excludes this folder from the fallback.
+    assetsDir: "static",
+  },
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "./src"),
