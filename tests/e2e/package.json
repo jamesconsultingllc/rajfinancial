@@ -24,8 +24,8 @@
     "typescript": "^5.9.3"
   },
   "dependencies": {
-    "imapflow": "^2.15.1",
-    "mailparser": "^3.15.6"
+    "imapflow": "^2.15.2",
+    "mailparser": "^3.15.9"
   },
   "overrides": {
     "@cucumber/cucumber": {
@@ -36,6 +36,9 @@
     },
     "@axe-core/playwright": {
       "playwright-core": "~1.59.1"
+    },
+    "html-to-text": {
+      "dom-serializer": "^3.1.2"
     }
   }
 }
