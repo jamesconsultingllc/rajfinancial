@@ -633,7 +633,7 @@ The token must also be of the directory that owns the user IDs: exactly one `tid
 |--------|------|
 | 200 | An answer, including a tool's own error and a JSON-RPC error such as an unknown method or tool |
 | 202 | A notification |
-| 400 | Not a single JSON object; a message that cannot be read, such as an unknown charset or a repeated member (empty body); or one the protocol layer refuses, such as a session ID or nesting over 64 levels |
+| 400 | Not a single JSON object; a message that cannot be read, such as a charset other than UTF-8, a repeated member or nesting over 64 levels (empty body); or one the protocol layer refuses, such as a session ID |
 | 401 | No token, or one that is not a signed-in user's valid token for this endpoint, another directory's included. `WWW-Authenticate` names the resource metadata. |
 | 403 | Missing scope (`error="insufficient_scope"`), unknown client, or an `Origin` or host that is not allowed |
 | 404 | The endpoint is off |
@@ -641,7 +641,8 @@ The token must also be of the directory that owns the user IDs: exactly one `tid
 | 413 | Body over the limit (64 KiB by default) |
 | 415 | Not `application/json` |
 | 429 | Over the rate limit (30 a minute and 300 an hour per user and client by default), with `Retry-After` |
-| 503 | The rate-limit store or the signing keys are unavailable, or the discovery document names another issuer; nothing runs |
+| 500 | A fault of the server |
+| 503 | The rate-limit store or the signing keys are unavailable, or the discovery document names another issuer (it is then asked for again); nothing runs |
 | 504 | The call passed the time limit (30 seconds by default, 40 at most) |
 
 ### Settings
@@ -665,15 +666,23 @@ Turning it on with a required setting missing or unusable stops the host at star
 ### What is recorded
 
 Each tool call writes its tool, outcome, duration, caller hash, client ID and protocol date
-at Information. `appsettings.Production.json` keeps the API's logs at Warning, so that line
-is not kept in production unless the level of this category is lowered.
+at Information. `appsettings.Production.json` keeps the API's logs at Warning, with this one
+category at Information so that the line is kept: the one exception to the production log
+level in `AGENTS.md`.
 
-Each refusal writes one Warning with a fixed reason:
+A refusal has one of these fixed reasons:
 `host_not_allowed`, `origin_not_allowed`, `method_not_allowed`, `no_token`,
 `invalid_token`, `token_expired`, `signing_keys_unavailable`, `issuer_mismatch`,
 `not_a_user`, `wrong_tenant`, `unknown_client`, `missing_scope`, `rate_limited`,
 `rate_limit_unavailable`, `unsupported_media_type`, `body_too_large`, `not_one_message`,
 `unreadable_message`, `protocol_refused`, `protocol_error`, `unknown_tool` or `timed_out`.
+
+Once the token's signature is verified, each refusal writes one Warning. The first eight
+reasons come before that, so anyone can cause them. Each such refusal is counted in
+`mcp.refusals.anonymous.count`, tagged with its reason, and each instance writes at most one
+Warning per reason per minute. Its `notLogged` says how many of that reason wrote no line
+since the one before, so it appears only when a later refusal writes. A fault of the server
+while a message is handled writes an Error with the exception's type.
 
 The caller hash and client ID are written only after the token's signature was verified,
 and the client ID only if it is a listed one or a GUID. Nothing else from a request is
@@ -684,6 +693,19 @@ subscription tier `unknown`.
 ### Before it is turned on
 
 - The MCP C# SDK must be at 2.5.x. The endpoint is built and tested on 2.4.1.
+- The two switched-on scenarios of `McpEndpoint.feature` must pass on a real Functions host
+  at the commit being turned on; CI runs with the endpoint off and skips them (see the
+  integration test README). Last result: 2026-12-24 at `e8d79024`, 2 of 2 passed on a local
+  Functions host with Azurite and LocalDB. They cover a call without a token (401 with the
+  challenge) and the public metadata. Neither sends a token. **Run again after the SDK
+  update and any later change.**
+- A preview check with real Entra tokens through the website's proxy. Not done. A listed
+  client's call succeeds; a token with another audience, directory, scope or client is
+  refused; the proxy passes what is listed under Website below; and the tool call audit
+  line and `mcp.refusals.anonymous.count` arrive in Application Insights.
+- Decide about requests refused before a token is verified. Open: they are not rate
+  limited. Only their log lines are bounded, per instance, so a limit would have to sit in
+  front of the API.
 
 ### Website, for when it is turned on
 

@@ -137,8 +137,8 @@ contract is in [05-assets-portfolio.md](../features/05-assets-portfolio.md#mcp-e
 | Resource limits (API4, LLM10) | Rate limit per user and client that fails closed, body cap, time limit, one message per request. |
 | Browser and host checks (API8) | `Origin` and host allow-lists; no CORS. |
 | Token handling | Read by the admission step only and removed from the request before the protocol layer. |
-| Audit, no content | Tool, outcome, duration, caller hash, client ID, protocol date. Never arguments, results or tokens; the protocol library's logging is switched off. Written at Information, which the production log level (Warning) does not keep. |
-| Refusals on record (API8, OWASP A09) | One Warning with a fixed reason code each; caller hash and client ID only after the signature is verified; no request text. Rate-limit counters under `McpToolCalling`. |
+| Audit, no content | Tool, outcome, duration, caller hash, client ID, protocol date. Never arguments, results or tokens; the protocol library's logging is switched off. Written at Information; the production settings keep that one category at Information. Its arrival in Application Insights is not yet checked. |
+| Refusals on record (API8, OWASP A09) | Each has a fixed reason code. One Warning per refusal once the token's signature is verified; before that, counted in `mcp.refusals.anonymous.count` and at most one Warning per reason, per minute and instance (those requests are not rate limited). Caller hash and client ID only after the signature is verified; no request text. Rate-limit counters under `McpToolCalling`. |
 | Errors that leak nothing (OWASP A10) | A message that cannot be read is an empty 400, and only the exception's type is logged. A failure inside a tool stays the tool's error. |
 
 Evidence: `src/Api/Services/Mcp/`; `tests/Api.Tests/Services/Mcp/McpEndpointTests.cs`;
