@@ -2,8 +2,11 @@ using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
 using Microsoft.Extensions.AI;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using RajFinancial.Api.Configuration;
 using RajFinancial.Api.Observability;
+using RajFinancial.Api.Services.Ai.Telemetry;
 
 namespace RajFinancial.Api.Services.Ai.Providers;
 
@@ -28,15 +31,48 @@ internal static class AiProviderTelemetry
     // current activity is the caller's, records nothing on the caller's span.
     private const string OPERATION_TAG = "gen_ai.operation.name";
 
-    internal static ChatClientBuilder UseProviderTelemetry(this ChatClientBuilder builder, string model) =>
+    internal static ChatClientBuilder UseProviderTelemetry(
+        this ChatClientBuilder builder, string model, ILogger? logger = null) =>
         builder
             .Use(inner => new CallerFacingChatClient(inner, model))
-            .UseOpenTelemetry(
-                loggerFactory: null,
-                sourceName: ObservabilityDomains.Ai,
-                // Set here, this overrides OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT.
-                configure: telemetry => telemetry.EnableSensitiveData = false)
+            .Use(inner => WithLibraryTelemetry(inner, logger ?? NullLogger.Instance))
             .Use(inner => new ProviderFacingChatClient(inner, model));
+
+    /// <summary>Builds the pipeline, disposing the provider's client if that fails.</summary>
+    internal static IChatClient BuildOrDispose(this ChatClientBuilder builder, IChatClient inner)
+    {
+        try
+        {
+            return builder.Build();
+        }
+        catch
+        {
+            inner.Dispose();
+            throw;
+        }
+    }
+
+    // OpenTelemetryChatClient creates its source, meter and histograms as it is constructed, which
+    // publishes them to listeners. One that throws costs the library's telemetry, not the client.
+    private static IChatClient WithLibraryTelemetry(IChatClient inner, ILogger logger)
+    {
+        try
+        {
+            return new ChatClientBuilder(inner)
+                .UseOpenTelemetry(
+                    loggerFactory: null,
+                    sourceName: ObservabilityDomains.Ai,
+                    // Set here, this overrides OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT.
+                    configure: telemetry => telemetry.EnableSensitiveData = false)
+                .Build();
+        }
+        catch (Exception error) when (error is not (OperationCanceledException or OutOfMemoryException
+            or StackOverflowException or AccessViolationException))
+        {
+            AiTelemetrySources.Report(logger, error);
+            return inner;
+        }
+    }
 
     /// <summary>
     /// Passes a stream through, mapping each update. Everything that can throw (opening,

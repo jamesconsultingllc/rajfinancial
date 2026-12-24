@@ -216,74 +216,74 @@ internal static class AiSafetyTelemetry
 
     internal static Counter<long>? CitationValidationFailed => CitationValidationFailedDeferred.Value;
 
-    private static readonly Deferred<Counter<long>> CitationValidationFailedDeferred = new(() =>
+    private static readonly Deferred<Counter<long>> CitationValidationFailedDeferred = new("ai.safety.citation_validation_failed.count", () =>
         Meter.CreateCounter<long>("ai.safety.citation_validation_failed.count",
             description: "Free-text numeric content rejected by citation validation (AC1)."));
 
     internal static Counter<long>? ProviderCapabilityRejected => ProviderCapabilityRejectedDeferred.Value;
 
-    private static readonly Deferred<Counter<long>> ProviderCapabilityRejectedDeferred = new(() =>
+    private static readonly Deferred<Counter<long>> ProviderCapabilityRejectedDeferred = new("ai.safety.provider_capability_rejected.count", () =>
         Meter.CreateCounter<long>("ai.safety.provider_capability_rejected.count",
             description: "Requests rejected because the (provider, model) lacks structured-output capability (AC2)."));
 
     internal static Counter<long>? EntityScopeBlocked => EntityScopeBlockedDeferred.Value;
 
-    private static readonly Deferred<Counter<long>> EntityScopeBlockedDeferred = new(() =>
+    private static readonly Deferred<Counter<long>> EntityScopeBlockedDeferred = new("ai.safety.entity_scope_blocked.count", () =>
         Meter.CreateCounter<long>("ai.safety.entity_scope_blocked.count",
             description: "Tool invocations blocked by entity-scope enforcement (AC3)."));
 
     internal static Counter<long>? PreviewRequired => PreviewRequiredDeferred.Value;
 
-    private static readonly Deferred<Counter<long>> PreviewRequiredDeferred = new(() =>
+    private static readonly Deferred<Counter<long>> PreviewRequiredDeferred = new("ai.safety.preview_required.count", () =>
         Meter.CreateCounter<long>("ai.safety.preview_required.count",
             description: "Write-tool invocations rejected because no prior preview/confirmation token was supplied (AC4)."));
 
     internal static Counter<long>? TokenIdempotentHit => TokenIdempotentHitDeferred.Value;
 
-    private static readonly Deferred<Counter<long>> TokenIdempotentHitDeferred = new(() =>
+    private static readonly Deferred<Counter<long>> TokenIdempotentHitDeferred = new("ai.safety.token_idempotent_hit.count", () =>
         Meter.CreateCounter<long>("ai.safety.token_idempotent_hit.count",
             description: "Confirmation-token reuses within TTL that returned the cached result (AC5)."));
 
     internal static Counter<long>? TokenExpired => TokenExpiredDeferred.Value;
 
-    private static readonly Deferred<Counter<long>> TokenExpiredDeferred = new(() =>
+    private static readonly Deferred<Counter<long>> TokenExpiredDeferred = new("ai.safety.token_expired.count", () =>
         Meter.CreateCounter<long>("ai.safety.token_expired.count",
             description: "Confirmation-token consumption attempts after TTL expiry (AC5)."));
 
     internal static Counter<long>? BypassAttempt => BypassAttemptDeferred.Value;
 
-    private static readonly Deferred<Counter<long>> BypassAttemptDeferred = new(() =>
+    private static readonly Deferred<Counter<long>> BypassAttemptDeferred = new("ai.safety.bypass_attempt.count", () =>
         Meter.CreateCounter<long>("ai.safety.bypass_attempt.count",
             description: "Catch-all counter for any host-level safety invariant violation (AC8)."));
 
     internal static Counter<long>? CitationRetry => CitationRetryDeferred.Value;
 
-    private static readonly Deferred<Counter<long>> CitationRetryDeferred = new(() =>
+    private static readonly Deferred<Counter<long>> CitationRetryDeferred = new("ai.safety.citation_retry.count", () =>
         Meter.CreateCounter<long>("ai.safety.citation_retry.count",
             description: "Strict re-prompts issued during a single AI request when the first response failed citation validation."));
 
     internal static Counter<long>? StreamingRejected => StreamingRejectedDeferred.Value;
 
-    private static readonly Deferred<Counter<long>> StreamingRejectedDeferred = new(() =>
+    private static readonly Deferred<Counter<long>> StreamingRejectedDeferred = new("ai.safety.streaming_rejected.count", () =>
         Meter.CreateCounter<long>("ai.safety.streaming_rejected.count",
             description: "Streaming AI requests rejected by the citation-validation gate (AC1) — streaming cannot be post-hoc validated."));
 
     internal static Histogram<double>? ConfirmCleanupDuration => ConfirmCleanupDurationDeferred.Value;
 
-    private static readonly Deferred<Histogram<double>> ConfirmCleanupDurationDeferred = new(() =>
+    private static readonly Deferred<Histogram<double>> ConfirmCleanupDurationDeferred = new("ai.safety.confirm_cleanup.duration.ms", () =>
         Meter.CreateHistogram<double>("ai.safety.confirm_cleanup.duration.ms",
             unit: "ms",
             description: "Duration of the weekly confirmation-token cleanup sweep (PR-C)."));
 
     internal static Counter<long>? ConfirmCleanupRowsDeleted => ConfirmCleanupRowsDeletedDeferred.Value;
 
-    private static readonly Deferred<Counter<long>> ConfirmCleanupRowsDeletedDeferred = new(() =>
+    private static readonly Deferred<Counter<long>> ConfirmCleanupRowsDeletedDeferred = new("ai.safety.confirm_cleanup.rows_deleted.count", () =>
         Meter.CreateCounter<long>("ai.safety.confirm_cleanup.rows_deleted.count",
             description: "Number of expired confirmation-token rows deleted by the cleanup sweep (PR-C)."));
 
     internal static Counter<long>? ConfirmCleanupBatchFailed => ConfirmCleanupBatchFailedDeferred.Value;
 
-    private static readonly Deferred<Counter<long>> ConfirmCleanupBatchFailedDeferred = new(() =>
+    private static readonly Deferred<Counter<long>> ConfirmCleanupBatchFailedDeferred = new("ai.safety.confirm_cleanup.batch_failed.count", () =>
         Meter.CreateCounter<long>("ai.safety.confirm_cleanup.batch_failed.count",
             description: "Best-effort cleanup batches that failed and were skipped so the remaining batches/pages could continue (PR-C)."));
 
@@ -299,7 +299,7 @@ internal static class AiSafetyTelemetry
     /// </summary>
     internal static Counter<long>? RegistrationViolation => RegistrationViolationDeferred.Value;
 
-    private static readonly Deferred<Counter<long>> RegistrationViolationDeferred = new(() =>
+    private static readonly Deferred<Counter<long>> RegistrationViolationDeferred = new("ai.safety.registration_violation.count", () =>
         Meter.CreateCounter<long>("ai.safety.registration_violation.count",
             description: "AI tool registry invariant violations detected at startup (AC8 cat 5)."));
 

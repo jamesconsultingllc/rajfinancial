@@ -3,6 +3,7 @@ using System.Diagnostics.Metrics;
 using FluentAssertions;
 using Microsoft.Extensions.AI;
 using RajFinancial.Api.Configuration;
+using RajFinancial.Api.Tests.Observability;
 using RajFinancial.Api.Services.Ai.Providers;
 using RajFinancial.Shared.Contracts.Ai;
 
@@ -251,13 +252,16 @@ public sealed class AiProviderSpanTests
 
     private static async Task<(Exception? Caught, List<Activity> Spans)> RunAsync(Func<Task> call)
     {
+        var telemetry = new TelemetryTestScope();
         var stopped = new List<Activity>();
         using var listener = new ActivityListener
         {
             ShouldListenTo = source => source == TestSource || source.Name == ObservabilityDomains.Ai,
-            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) =>
+                telemetry.IsCurrent ? ActivitySamplingResult.AllDataAndRecorded : ActivitySamplingResult.None,
             ActivityStopped = activity =>
             {
+                if (!telemetry.IsCurrent) return;
                 lock (stopped) stopped.Add(activity);
             },
         };
@@ -277,8 +281,7 @@ public sealed class AiProviderSpanTests
         AllText(parent).Should().NotContain(Marker);
         lock (stopped)
         {
-            // Other tests emit on the same source in parallel; only this trace is this test's.
-            return (caught, stopped.Where(a => a.TraceId == parent.TraceId && a.Source != TestSource).ToList());
+            return (caught, stopped.Where(a => a.Source != TestSource).ToList());
         }
     }
 
