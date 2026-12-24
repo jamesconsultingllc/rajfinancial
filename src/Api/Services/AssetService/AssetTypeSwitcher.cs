@@ -12,7 +12,7 @@ internal static class AssetTypeSwitcher
 {
     /// <summary>
     ///     Builds a new <see cref="Asset"/> (or <see cref="DepreciableAsset"/>)
-    ///     that preserves the identity, audit and disposal state of
+    ///     that preserves the identity, audit, disposal state and protected values of
     ///     <paramref name="existing"/> while applying the fields from
     ///     <paramref name="request"/>.
     /// </summary>
@@ -43,6 +43,10 @@ internal static class AssetTypeSwitcher
         newAsset.DisposalPrice = existing.DisposalPrice;
         newAsset.DisposalNotes = existing.DisposalNotes;
 
+        newAsset.ProtectedValues = existing.ProtectedValues;
+        newAsset.ProtectedValueSuffixes = existing.ProtectedValueSuffixes;
+        newAsset.LegacyAccountNumber = existing.LegacyAccountNumber;
+
         newAsset.Name = request.Name;
         newAsset.Type = request.Type;
         newAsset.CurrentValue = request.CurrentValue.ToMoney();
@@ -50,10 +54,10 @@ internal static class AssetTypeSwitcher
         newAsset.PurchaseDate = request.PurchaseDate;
         newAsset.Description = request.Description;
         newAsset.Location = request.Location;
-        newAsset.AccountNumber = request.AccountNumber;
         newAsset.InstitutionName = request.InstitutionName;
         newAsset.MarketValue = request.MarketValue.ToMoney();
         newAsset.LastValuationDate = request.LastValuationDate;
+        newAsset.MetadataJson = AssetMetadataJson.Serialize(request.Metadata);
 
         return newAsset;
     }

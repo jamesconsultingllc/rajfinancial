@@ -41,6 +41,31 @@ public static class AssetErrorCodes
     public const string MarketValueNegative = "ASSET_MARKET_VALUE_NEGATIVE";
 
     // =========================================================================
+    // Type-specific metadata
+    // =========================================================================
+
+    public const string MetadataTypeMismatch = "ASSET_METADATA_TYPE_MISMATCH";
+    public const string MetadataFieldRequired = "ASSET_METADATA_FIELD_REQUIRED";
+    public const string MetadataFieldInvalid = "ASSET_METADATA_FIELD_INVALID";
+    public const string MetadataFieldMaxLength = "ASSET_METADATA_FIELD_MAX_LENGTH";
+    public const string MetadataFieldOutOfRange = "ASSET_METADATA_FIELD_OUT_OF_RANGE";
+    public const string MetadataTooManyItems = "ASSET_METADATA_TOO_MANY_ITEMS";
+    public const string MetadataSensitiveValue = "ASSET_METADATA_SENSITIVE_VALUE";
+
+    // =========================================================================
+    // Protected values
+    // =========================================================================
+
+    public const string SensitiveOperationInvalid = "ASSET_SENSITIVE_OPERATION_INVALID";
+    public const string SensitiveValueRequired = "ASSET_SENSITIVE_VALUE_REQUIRED";
+    public const string SensitiveValueUnexpected = "ASSET_SENSITIVE_VALUE_UNEXPECTED";
+    public const string SensitiveValueMasked = "ASSET_SENSITIVE_VALUE_MASKED";
+    public const string SensitiveFieldNotApplicable = "ASSET_SENSITIVE_FIELD_NOT_APPLICABLE";
+    public const string RoutingNumberInvalid = "ASSET_ROUTING_NUMBER_INVALID";
+    public const string EinInvalid = "ASSET_EIN_INVALID";
+    public const string VinInvalid = "ASSET_VIN_INVALID";
+
+    // =========================================================================
     // Service-level errors
     // =========================================================================
 

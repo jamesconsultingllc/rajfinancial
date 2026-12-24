@@ -23,7 +23,7 @@ namespace RajFinancial.IntegrationTests.StepDefinitions;
 /// </summary>
 [Binding]
 [Scope(Tag = "assets")]
-public class AssetSteps
+public partial class AssetSteps
 {
     private static readonly JsonSerializerOptions JsonOptions = new()
     {

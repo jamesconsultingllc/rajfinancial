@@ -31,7 +31,7 @@ public class AssetConfiguration : IEntityTypeConfiguration<Asset>
         builder.Property(e => e.Name).IsRequired().HasMaxLength(200);
         builder.Property(e => e.Description).HasMaxLength(2000);
         builder.Property(e => e.Location).HasMaxLength(500);
-        builder.Property(e => e.AccountNumber).HasMaxLength(100);
+        builder.Property(e => e.LegacyAccountNumber).HasColumnName("AccountNumber").HasMaxLength(100);
         builder.Property(e => e.InstitutionName).HasMaxLength(200);
         builder.Property(e => e.DisposalNotes).HasMaxLength(2000);
 

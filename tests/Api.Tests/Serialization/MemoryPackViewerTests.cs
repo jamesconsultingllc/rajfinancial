@@ -643,7 +643,6 @@ public sealed class MemoryPackViewerFixtureTests
         var fixedTime = new DateTime(2026, 5, 4, 10, 30, 0, DateTimeKind.Utc);
         var vehicle = new VehicleMetadata
         {
-            Vin = "SYNTHETIC-VIN",
             Make = "Synthetic",
             Model = "Fixture",
             Year = 2026,
@@ -662,7 +661,11 @@ public sealed class MemoryPackViewerFixtureTests
             PurchaseDate = fixedTime,
             Description = null,
             Location = "Synthetic City",
-            AccountNumber = null,
+            Sensitive = new AssetSensitiveDto
+            {
+                AccountNumber = new SensitiveValueDto { HasValue = true, Masked = "••••1234" },
+                Vin = new SensitiveValueDto { HasValue = true, Masked = "•••••••••••123456" }
+            },
             InstitutionName = "Synthetic Bank",
             IsDepreciable = true,
             IsDisposed = false,
@@ -682,7 +685,11 @@ public sealed class MemoryPackViewerFixtureTests
             PurchaseDate = fixedTime,
             Description = null,
             Location = "Synthetic City",
-            AccountNumber = null,
+            Sensitive = new AssetSensitiveDto
+            {
+                AccountNumber = new SensitiveValueDto { HasValue = true, Masked = "••••1234" },
+                Vin = new SensitiveValueDto { HasValue = true, Masked = "•••••••••••123456" }
+            },
             InstitutionName = "Synthetic Bank",
             IsDepreciable = true,
             DepreciationMethod = DepreciationMethod.StraightLine,
@@ -757,7 +764,7 @@ public sealed class MemoryPackViewerFixtureTests
                 PropertyType = PropertyType.Condo,
                 SquareFeet = 1200,
                 YearBuilt = 2020,
-                LotSize = "0.1 acres",
+                LotSizeAcres = 0.1,
                 Bedrooms = 2,
                 Bathrooms = 1.5
             },
@@ -795,7 +802,6 @@ public sealed class MemoryPackViewerFixtureTests
             new BankAccountMetadata
             {
                 BankAccountType = BankAccountType.Savings,
-                RoutingNumber = "000000000",
                 Apy = 3.5,
                 MaturityDate = fixedTime.AddYears(1),
                 Term = 12,
@@ -827,7 +833,6 @@ public sealed class MemoryPackViewerFixtureTests
             {
                 EntityType = BusinessEntityType.Llc,
                 OwnershipPercent = 25,
-                Ein = "00-0000000",
                 NaicsCode = "000000",
                 DunsNumber = "000000000",
                 Industry = "Synthetic industry",

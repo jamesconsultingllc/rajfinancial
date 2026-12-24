@@ -44,9 +44,12 @@ public sealed partial record CreateAssetRequest
     [MemoryPackOrder(6)]
     public string? Location { get; init; }
 
-    /// <summary>Account or policy number (max 100 characters).</summary>
+    /// <summary>
+    ///     Changes to the protected values (account or policy number, routing number, EIN, VIN).
+    ///     On create only <see cref="SensitiveFieldOperation.Replace"/> is valid.
+    /// </summary>
     [MemoryPackOrder(7)]
-    public string? AccountNumber { get; init; }
+    public AssetSensitiveChanges? Sensitive { get; init; }
 
     /// <summary>Financial institution holding the asset (max 200 characters).</summary>
     [MemoryPackOrder(8)]

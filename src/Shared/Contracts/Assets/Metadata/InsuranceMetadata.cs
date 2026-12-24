@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using MemoryPack;
 using RajFinancial.Shared.Entities.Assets;
 
@@ -5,9 +6,11 @@ namespace RajFinancial.Shared.Contracts.Assets.Metadata;
 
 /// <summary>
 ///     Metadata for insurance policy assets (whole life, term, universal, annuity).
+///     The policy number is a protected value: see <see cref="AssetSensitiveChanges.AccountNumber"/>.
 /// </summary>
 [MemoryPackable(SerializeLayout.Explicit)]
 [GenerateTypeScript]
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed partial record InsuranceMetadata : IAssetMetadata
 {
     /// <summary>Type of insurance policy.</summary>

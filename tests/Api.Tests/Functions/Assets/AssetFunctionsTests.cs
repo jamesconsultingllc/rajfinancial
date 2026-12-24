@@ -536,6 +536,39 @@ public class AssetFunctionsTests
     }
 
     // =========================================================================
+    // Logging
+    // =========================================================================
+
+    [Fact]
+    public async Task Logs_never_contain_what_the_user_typed()
+    {
+        const string typed = "TypedByTheUser";
+        var context = CreateAuthenticatedContext();
+        var req = CreateMockRequest(context);
+        SetupSerializationResponse(context);
+        var dto = CreateAssetDto(typed);
+        assetServiceMock.Setup(s => s.GetAssetByIdAsync(TestUserId, TestAssetId))
+            .ReturnsAsync(CreateAssetDetailDto() with { Name = typed });
+        assetServiceMock.Setup(s => s.CreateAssetAsync(TestUserId, It.IsAny<CreateAssetRequest>())).ReturnsAsync(dto);
+        assetServiceMock.Setup(s => s.UpdateAssetAsync(TestUserId, TestAssetId, It.IsAny<UpdateAssetRequest>())).ReturnsAsync(dto);
+        loggerMock.Setup(l => l.IsEnabled(It.IsAny<LogLevel>())).Returns(true);
+
+        await sut.GetAssetById(req.Object, context, TestAssetId.ToString());
+        context.WithRequestBody(new CreateAssetRequest { Name = typed, Type = AssetType.Other, CurrentValue = 1, Description = typed });
+        await sut.CreateAsset(req.Object, context);
+        context.WithRequestBody(new UpdateAssetRequest { Name = typed, Type = AssetType.Other, CurrentValue = 1, Description = typed });
+        await sut.UpdateAsset(req.Object, context, TestAssetId.ToString());
+
+        var states = loggerMock.Invocations
+            .Where(i => i.Method.Name == nameof(ILogger.Log))
+            .SelectMany(i => ((IReadOnlyList<KeyValuePair<string, object?>>)i.Arguments[2])
+                .Select(p => p.Value?.ToString()).Append(i.Arguments[2].ToString()))
+            .ToList();
+        states.Should().NotBeEmpty();
+        states.Should().NotContain(text => text != null && text.Contains(typed));
+    }
+
+    // =========================================================================
     // Helpers
     // =========================================================================
 
