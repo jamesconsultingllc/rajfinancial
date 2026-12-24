@@ -89,6 +89,18 @@ export async function showView(world: CustomWorld, view: ListView) {
   await expect(world.page.locator("main [data-asset-id], main h2").first()).toBeVisible();
 }
 
+/** The button that opens the categories; its name starts with its label. */
+const categories = (world: CustomWorld) =>
+  world.page.getByRole("button", { name: new RegExp(`^${assets.categories.label}`) });
+
+/** Leaves only the given category chosen. */
+export async function showOnly(world: CustomWorld, category: string) {
+  await categories(world).click();
+  await world.page.getByRole("menuitemcheckbox", { name: assets.categories.all, exact: true }).click();
+  await world.page.getByRole("menuitemcheckbox", { name: category, exact: true }).click();
+  await world.page.keyboard.press("Escape");
+}
+
 /** Finds the asset in the list, loading further pages if need be. */
 export async function isListed(world: CustomWorld, name: string, view?: ListView): Promise<boolean> {
   const link = assetLink(world, name);
@@ -96,7 +108,7 @@ export async function isListed(world: CustomWorld, name: string, view?: ListView
   const reading = world.page.getByRole("button", exactly(assets.list.loadingMore));
   const shown = world.page.locator("main [data-asset-id]");
   await expect(world.page.getByRole("link", exactly(assets.page.addAsset))).toBeVisible();
-  await expect(world.page.getByRole("radio", { name: assets.filters.All })).toBeVisible();
+  await expect(categories(world)).toBeVisible();
   await listLoaded(world);
   if (view) await showView(world, view);
   while (!(await link.isVisible()) && (await more.isVisible())) {

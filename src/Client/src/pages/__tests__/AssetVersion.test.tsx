@@ -55,7 +55,7 @@ const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
   if (url === "/api/assets/summary") {
     return json({ totalValue: 100, totalAssets: 1, disposedAssets: 0, byType: [{ type: "Other", count: 1, totalValue: 100 }] });
   }
-  return json(url === "/api/assets" ? { items: [server] } : server);
+  return json(/\/api\/assets(\?|$)/.test(url) ? { items: [server] } : server);
 });
 
 const writes = () => fetchMock.mock.calls

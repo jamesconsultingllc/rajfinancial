@@ -25,7 +25,7 @@ import { RestoreAssetDialog } from "@/components/assets/RestoreAssetDialog";
 import { DisposedBadge } from "@/components/assets/DisposedBadge";
 import { type AssetView, ViewSelect } from "@/components/assets/ViewSelect";
 import { SummaryCards } from "@/components/assets/SummaryCards";
-import { type AssetFilter, TypeFilter } from "@/components/assets/TypeFilter";
+import { CategoryFilter } from "@/components/assets/CategoryFilter";
 import { LoadMore } from "@/components/assets/LoadMore";
 import { useLoadMore } from "@/components/assets/use-load-more";
 import {
@@ -240,11 +240,11 @@ function LoadingState() {
   );
 }
 
-function NoMatches({ onShowAll }: { onShowAll: () => void }) {
+function NoMatches({ categories, onShowAll }: { categories: number; onShowAll: () => void }) {
   const { t } = useTranslation("assets");
   return (
     <div className="flex flex-col items-center justify-center py-16 text-center">
-      <h2 className="text-lg font-semibold text-foreground mb-1">{t("empty.filteredTitle")}</h2>
+      <h2 className="text-lg font-semibold text-foreground mb-1">{t("empty.filteredTitle", { count: categories })}</h2>
       <p className="text-sm text-foreground mb-6 max-w-sm">{t("empty.filteredDescription")}</p>
       <Button type="button" variant="outline" className={OUTLINE_BUTTON} onClick={onShowAll}>{t("empty.showAll")}</Button>
     </div>
@@ -293,7 +293,8 @@ function EmptyState() {
 
 export default function Assets() {
   const { t } = useTranslation("assets");
-  const [activeFilter, setActiveFilter] = useState<AssetFilter>("All");
+  // In the order the list offers them; none means all of them.
+  const [categories, setCategories] = useState<AssetType[]>([]);
   const [viewMode, setViewMode] = useState<"card" | "table">(() => {
     const stored = localStorage.getItem("assets-view-mode");
     return stored === "card" || stored === "table" ? stored : "card";
@@ -324,23 +325,23 @@ export default function Assets() {
   // Totals kept from before a change, and not read again yet, say nothing about what there is now.
   const totals = totalsFailed || retotalling ? undefined : summary;
   const queryParams = {
-    ...(activeFilter === "All" ? {} : { type: activeFilter }),
+    ...(categories.length ? { type: categories.join(",") } : {}),
     ...(view === "active" ? {} : { disposed: view === "disposed" ? "true" as const : "all" as const }),
   };
   const list = useAssets(queryParams);
   const { data, isLoading, isError, refetch } = list;
   const assets = data && uniqueAssets(data.pages);
   const filteredAssets = assets ?? [];
-  const { added, loadMore } = useLoadMore(list, filteredAssets, `${activeFilter} ${view}`);
+  const { added, loadMore } = useLoadMore(list, filteredAssets, `${categories.join(",")} ${view}`);
   // What a filter found is said only once one has been chosen, not when the page opens.
   const [filtered, setFiltered] = useState(false);
-  const chooseFilter = (filter: AssetFilter) => { setFiltered(true); setActiveFilter(filter); };
+  const chooseCategories = (next: AssetType[]) => { setFiltered(true); setCategories(next); };
   const chooseView = (next: AssetView) => {
     setFiltered(true);
     setViewChosen(true);
     setSearchParams(next === "active" ? {} : { view: next }, { replace: true });
   };
-  const everything = activeFilter === "All" && view === "active" && !!data && !list.hasNextPage;
+  const everything = categories.length === 0 && view === "active" && !!data && !list.hasNextPage;
 
   // With no further page the button is gone, so focus goes to the first asset that arrived.
   useEffect(() => {
@@ -389,9 +390,11 @@ export default function Assets() {
     if (!filtered) return "";
     if (isLoading || arriving) return t("list.loading");
     if (isError && !data) return "";
-    const type = t(`filters.${activeFilter}`);
+    const type = categories.length === 0 ? t("filters.All")
+      : categories.length > 3 ? t("categories.count", { count: categories.length })
+      : categories.map((each) => t(`filters.${each}`)).join(", ");
     let filter = view === "active" ? type : `${t(`views.${view}`)}, ${type}`;
-    if (view === "active" && viewChosen && activeFilter === "All") filter = t("views.active");
+    if (view === "active" && viewChosen && categories.length === 0) filter = t("views.active");
     return filteredAssets.length
       ? t("list.shown", { filter, count: filteredAssets.length })
       : t("list.none", { filter });
@@ -414,6 +417,7 @@ export default function Assets() {
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <h1 ref={heading} tabIndex={-1} className={cn("rounded-sm text-2xl font-bold text-foreground", RING)}>{t("page.heading")}</h1>
           <div className="flex flex-wrap items-center gap-3">
+            <CategoryFilter value={categories} onChange={chooseCategories} />
             <ViewSelect value={view} onChange={chooseView} />
             <div className="flex border border-border rounded-lg overflow-hidden" role="group" aria-label={t("page.viewModeLabel")}>
               <button
@@ -451,16 +455,14 @@ export default function Assets() {
           </div>
         </div>
 
-        <TypeFilter value={activeFilter} onChange={chooseFilter} />
-
         {isLoading || arriving ? (
           <LoadingState />
         ) : isError && !assets ? (
           <LoadFailed onRetry={() => refetch()} />
         ) : filteredAssets.length === 0 ? (
-          activeFilter !== "All" ? (
-            <NoMatches onShowAll={() => {
-              chooseFilter("All");
+          categories.length > 0 ? (
+            <NoMatches categories={categories.length} onShowAll={() => {
+              chooseCategories([]);
               if (view === "disposed") chooseView("all");
               // The button goes with the message.
               heading.current?.focus();

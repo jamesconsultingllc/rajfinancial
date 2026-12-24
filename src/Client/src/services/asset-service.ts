@@ -30,14 +30,14 @@ export async function getAssets(params?: {
   type?: string;
   disposed?: "false" | "true" | "all";
   cursor?: string;
-}): Promise<AssetPage> {
+}, signal?: AbortSignal): Promise<AssetPage> {
   // The API refuses parameters that are empty or unknown, so only set ones are sent.
   const query = new URLSearchParams();
   if (params?.type) query.set("type", params.type);
   if (params?.disposed) query.set("disposed", params.disposed);
   if (params?.cursor) query.set("cursor", params.cursor);
   const suffix = query.toString();
-  return apiClient<AssetPage>(suffix ? `/assets?${suffix}` : "/assets", { json: true });
+  return apiClient<AssetPage>(suffix ? `/assets?${suffix}` : "/assets", { json: true, signal });
 }
 
 export async function getAssetSummary(): Promise<PortfolioSummary> {
@@ -122,7 +122,7 @@ async function dropIfUnsure(qc: QueryClient, error: unknown) {
 function keepInLists(qc: QueryClient, saved: AssetDto) {
   for (const { queryKey } of qc.getQueryCache().findAll({ queryKey: LIST_KEY })) {
     const { type, disposed = "false" } = queryKey[2] as { type?: string; disposed?: string };
-    const belongs = (disposed === "all" || disposed === String(saved.isDisposed)) && (!type || type === saved.type);
+    const belongs = (disposed === "all" || disposed === String(saved.isDisposed)) && (!type || type.split(",").includes(saved.type));
     const cached = qc.getQueryData<InfiniteData<AssetPage>>(queryKey);
     const held = cached?.pages.some((page) => page.items.some((item: AssetDto) => item.id === saved.id));
     // A list that lacks it now is read afresh when it is next looked at.
@@ -150,10 +150,12 @@ function keepSaved(qc: QueryClient, saved: AssetDetailDto) {
 const SUMMARY_KEY = ["assets", "summary"];
 const LIST_KEY = ["assets", "list"];
 
+/** `type` is one type or several, separated by commas in the order of the categories. */
 export function useAssets(params?: { type?: string; disposed?: "true" | "all" }) {
   return useInfiniteQuery({
     queryKey: [...LIST_KEY, params ?? {}],
-    queryFn: ({ pageParam }) => getAssets({ ...params, cursor: pageParam }),
+    // A read that is no longer wanted is stopped.
+    queryFn: ({ pageParam, signal }) => getAssets({ ...params, cursor: pageParam }, signal),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (page) => page.nextCursor,
     // A list marked out of date, whose reading failed, is read on the next visit.

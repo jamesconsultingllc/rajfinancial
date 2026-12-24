@@ -12,6 +12,7 @@ import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { createQueryClient } from "@/lib/query-client";
 import { toast } from "sonner";
+import { categoriesButton, toggleCategories } from "@/test/categories";
 import Assets from "../Assets";
 import AssetEditor from "../AssetEditor";
 
@@ -187,14 +188,14 @@ describe("Load more", () => {
     const user = userEvent.setup();
     await screen.findByRole("link", { name: "Asset 2" });
     await user.click(screen.getByRole("button", { name: "Load more" }));
-    await user.click(screen.getByRole("radio", { name: "Vehicles" }));
+    await toggleCategories(user, "Vehicles");
     await screen.findByRole("link", { name: "Asset 5" });
 
     open();
     await settle();
 
     expect(status()).not.toHaveTextContent("more asset");
-    expect(screen.getByRole("radio", { name: "Vehicles" })).toHaveFocus();
+    expect(categoriesButton()).toHaveFocus();
   });
 
   it("shows an asset that arrives twice once, as it is on the later page", async () => {
@@ -240,10 +241,10 @@ describe("filter results are announced", () => {
     await screen.findByRole("link", { name: "Asset 1" });
     expect(status()).toHaveTextContent("");
 
-    await user.click(screen.getByRole("radio", { name: "Vehicles" }));
+    await toggleCategories(user, "Vehicles");
     await waitFor(() => expect(status()).toHaveTextContent("Vehicles: 1 asset shown."));
 
-    await user.click(screen.getByRole("radio", { name: "Business" }));
+    await toggleCategories(user, "Vehicles", "Business");
     await waitFor(() => expect(status()).toHaveTextContent("Business: No assets match this filter"));
   });
 });
@@ -323,7 +324,7 @@ describe("focus when what it came from is gone", () => {
     renderAt("/assets");
     const user = userEvent.setup();
     await screen.findByRole("link", { name: "Asset 1" });
-    await user.click(screen.getByRole("radio", { name: "Vehicles" }));
+    await toggleCategories(user, "Vehicles");
 
     await user.click(await screen.findByRole("button", { name: "Show all assets" }));
 

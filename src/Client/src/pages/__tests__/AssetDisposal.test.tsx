@@ -14,6 +14,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { createQueryClient } from "@/lib/query-client";
 import disposal from "@/test/fixtures/assets/disposal.json";
 import errors from "@/test/fixtures/assets/asset-errors.json";
+import { categoriesButton, toggleCategories } from "@/test/categories";
 import Assets from "../Assets";
 import AssetEditor from "../AssetEditor";
 
@@ -468,12 +469,12 @@ describe("the chosen view", () => {
     await screen.findByRole("link", { name: "Old truck" });
     fetchMock.mockImplementation(async (url, init) =>
       url.includes("type=") ? json({ items: [] }) : answer(url, init));
-    await user.click(screen.getByRole("radio", { name: "Vehicles" }));
+    await toggleCategories(user, "Vehicles");
     await user.click(await screen.findByRole("button", { name: "Show all assets" }));
     fetchMock.mockImplementation(answer);
 
     expect(screen.getByRole("combobox", { name: "Show" })).toHaveValue("all");
-    expect(screen.getByRole("radio", { name: "All" })).toBeChecked();
+    expect(categoriesButton()).toHaveAccessibleName("Categories All categories");
   });
 
   it("does not claim there are no assets when the totals cannot be read", async () => {

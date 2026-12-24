@@ -6,7 +6,6 @@
     "viewModeLabel": "View mode",
     "cardView": "Card view",
     "tableView": "Table view",
-    "filterLabel": "Filter by asset type",
     "editorTitle": "{{title}} | RAJ Financial",
     "errorTitle": "Error: {{title}}"
   },
@@ -59,7 +58,8 @@
     "title": "No assets yet",
     "description": "Start building your financial picture by adding your first asset — property, accounts, investments, and more.",
     "addFirst": "Add Your First Asset",
-    "filteredTitle": "No assets match this filter",
+    "filteredTitle_one": "No assets match this filter",
+    "filteredTitle_other": "No assets match these categories",
     "filteredDescription": "Your other assets are still there.",
     "showAll": "Show all assets"
   },
@@ -576,6 +576,12 @@
     "remove": "Remove",
     "keep": "Keep saved number",
     "willRemove": "The saved number will be removed when you save."
+  },
+  "categories": {
+    "label": "Categories",
+    "all": "All categories",
+    "count_one": "{{count}} category",
+    "count_other": "{{count}} categories"
   },
   "list": {
     "loadFailed": "Your assets could not be loaded.",

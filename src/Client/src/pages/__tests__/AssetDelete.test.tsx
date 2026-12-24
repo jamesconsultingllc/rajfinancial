@@ -31,7 +31,7 @@ const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     deleted = true;
     return new Response(null, { status: 204 });
   }
-  if (url === "/api/assets") return json({ items: deleted ? [] : [asset] });
+  if (url.startsWith("/api/assets?") || url === "/api/assets") return json({ items: deleted ? [] : [asset] });
   return deleted ? json({ code: "ASSET_NOT_FOUND", message: "x" }, 404) : json(asset);
 });
 

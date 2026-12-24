@@ -1,0 +1,161 @@
+/** Choosing categories, against a server that pages them. */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { axe, toHaveNoViolations } from "jest-axe";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { HelmetProvider } from "react-helmet-async";
+import { MemoryRouter } from "react-router-dom";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import { createQueryClient } from "@/lib/query-client";
+import list from "@/test/fixtures/assets/list.json";
+import { categoriesButton, toggleCategories } from "@/test/categories";
+import Assets from "../Assets";
+
+expect.extend(toHaveNoViolations);
+
+vi.mock("@/auth/AuthProvider", () => ({
+  msalInstance: { getActiveAccount: () => ({}), acquireTokenSilent: async () => ({ accessToken: "test-token" }) },
+}));
+vi.mock("@/components/dashboard/DashboardLayout", () => ({
+  DashboardLayout: ({ children }: { children: React.ReactNode }) => <main>{children}</main>,
+}));
+vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+
+const [sample] = list.page.items;
+const item = (n: number, type = "Vehicle") =>
+  ({ ...sample, type, id: `id-${n}`, name: `Asset ${String(n).padStart(2, "0")}`, version: `v${n}` });
+
+let stored: ReturnType<typeof item>[] = [];
+/** Holds back list answers for which it returns a promise. */
+let hold: (url: URL) => Promise<unknown> | undefined;
+
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+const fetchMock = vi.fn(async (input: string, init?: RequestInit) => {
+  const url = new URL(input, "http://test");
+  if (url.pathname.endsWith("/summary")) return json({ ...list.summary, totalAssets: stored.length });
+  await hold(url);
+  if (init?.signal?.aborted) throw new DOMException("aborted", "AbortError");
+  const types = url.searchParams.get("type")?.split(",");
+  const matching = stored.filter((asset) => !types || types.includes(asset.type));
+  const size = 50;
+  const start = Number(url.searchParams.get("cursor") ?? 0);
+  return json({
+    items: matching.slice(start, start + size),
+    ...(start + size < matching.length ? { nextCursor: String(start + size) } : {}),
+  });
+});
+const listRequests = () => fetchMock.mock.calls.map(([url]) => String(url)).filter((url) => !url.includes("summary"));
+
+beforeEach(() => {
+  localStorage.clear();
+  stored = [];
+  hold = () => undefined;
+  fetchMock.mockClear();
+  vi.stubGlobal("fetch", fetchMock);
+});
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+function open(entry: string | { pathname: string; state: unknown } = "/assets", client = createQueryClient({ retry: false })) {
+  return render(
+    <HelmetProvider>
+      <QueryClientProvider client={client}>
+        <TooltipProvider><MemoryRouter initialEntries={[entry]}><Assets /></MemoryRouter></TooltipProvider>
+      </QueryClientProvider>
+    </HelmetProvider>,
+  );
+}
+
+const shown = () => screen.queryAllByRole("link", { name: /^Asset \d/ }).length;
+const status = () => screen.getByTestId("list-status");
+const loaded = () => screen.findByRole("link", { name: "Asset 01" });
+const checked = (name: string) => screen.getByRole("menuitemcheckbox", { name }).getAttribute("aria-checked");
+
+describe("categories", () => {
+  beforeEach(() => { stored = [item(1, "Vehicle"), item(2, "Investment"), item(3, "Other")]; });
+
+  it("shows every category to begin with", async () => {
+    const { container } = open();
+    await loaded();
+
+    expect(categoriesButton()).toHaveAccessibleName("Categories All categories");
+    expect(categoriesButton()).toHaveAttribute("aria-haspopup", "menu");
+    expect(categoriesButton()).toHaveAttribute("aria-expanded", "false");
+    expect(await axe(container)).toHaveNoViolations();
+  }, 20000);
+
+  it("takes several, stays open, names them in the list's order and reads the list once per choice", async () => {
+    open();
+    await loaded();
+    const user = userEvent.setup();
+    await user.click(categoriesButton());
+
+    expect(screen.getAllByRole("menuitemcheckbox")).toHaveLength(13);
+    expect(checked("All categories")).toBe("true");
+    await user.click(screen.getByRole("menuitemcheckbox", { name: "Investments" }));
+    await user.click(screen.getByRole("menuitemcheckbox", { name: "Vehicles" }));
+
+    expect(screen.getByRole("menu")).toBeInTheDocument();
+    expect([checked("All categories"), checked("Vehicles"), checked("Investments")]).toEqual(["false", "true", "true"]);
+    await waitFor(() => expect(shown()).toBe(2));
+    expect(listRequests().at(-1)).toBe("/api/assets?type=Vehicle%2CInvestment");
+    await waitFor(() => expect(status()).toHaveTextContent("Vehicles, Investments: 2 assets shown."));
+
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+    expect(categoriesButton()).toHaveFocus();
+    expect(categoriesButton()).toHaveAccessibleName("Categories Vehicles, Investments");
+  });
+
+  it("goes back to all of them when chosen, or when the last is cleared", async () => {
+    open();
+    await loaded();
+    const user = userEvent.setup();
+    await toggleCategories(user, "Vehicles", "Other", "All categories");
+    expect(categoriesButton()).toHaveAccessibleName("Categories All categories");
+
+    await toggleCategories(user, "Vehicles", "Vehicles");
+    expect(categoriesButton()).toHaveAccessibleName("Categories All categories");
+    await waitFor(() => expect(shown()).toBe(3));
+  });
+
+  it("is worked from the keyboard", async () => {
+    open();
+    await loaded();
+    const user = userEvent.setup();
+    categoriesButton().focus();
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(screen.getByRole("menuitemcheckbox", { name: "All categories" })).toHaveFocus());
+
+    await user.keyboard("{ArrowDown}{ArrowDown} ");
+
+    expect(checked("Vehicles")).toBe("true");
+    expect(screen.getByRole("menuitemcheckbox", { name: "Vehicles" })).toHaveFocus();
+  });
+
+  it("says how many are chosen when their names do not fit, and keeps the names for a screen reader", async () => {
+    vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockReturnValue(500);
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(100);
+    open();
+    await loaded();
+    const user = userEvent.setup();
+    await toggleCategories(user, "Vehicles", "Investments");
+
+    expect(categoriesButton()).toHaveAccessibleName("Categories 2 categories");
+    expect(categoriesButton()).toHaveAccessibleDescription("Vehicles, Investments");
+  });
+
+  it("says nothing matches several of them, and shows everything again", async () => {
+    open();
+    await loaded();
+    const user = userEvent.setup();
+    await toggleCategories(user, "Business", "Insurance");
+
+    await screen.findByRole("heading", { name: "No assets match these categories" });
+    expect(status()).toHaveTextContent("Insurance, Business: No assets match this filter");
+    await user.click(screen.getByRole("button", { name: "Show all assets" }));
+    await loaded();
+    expect(categoriesButton()).toHaveAccessibleName("Categories All categories");
+  });
+});

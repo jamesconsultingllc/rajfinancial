@@ -13,7 +13,6 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { createQueryClient } from "@/lib/query-client";
 import errors from "@/test/fixtures/assets/asset-errors.json";
 import list from "@/test/fixtures/assets/list.json";
-import { ASSET_TYPE_LABELS } from "@/types/assets";
 import Assets from "../Assets";
 
 expect.extend(toHaveNoViolations);
@@ -432,34 +431,6 @@ describe("arriving while the list is being read again", () => {
     expect(screen.queryByText("No active assets")).not.toBeInTheDocument();
     await act(async () => answer());
     expect(await screen.findByRole("link", { name: "Asset 1" })).toBeInTheDocument();
-  });
-});
-
-describe("type filter", () => {
-  it("offers every asset type and announces the chosen one", async () => {
-    open();
-    const user = userEvent.setup();
-    const group = await screen.findByRole("group", { name: "Filter by asset type" });
-    expect(within(group).getAllByRole("radio")).toHaveLength(1 + Object.keys(ASSET_TYPE_LABELS).length);
-    expect(within(group).getByRole("radio", { name: "All" })).toBeChecked();
-
-    await user.click(within(group).getByRole("radio", { name: "Cryptocurrency" }));
-
-    expect(within(group).getByRole("radio", { name: "Cryptocurrency" })).toBeChecked();
-    await screen.findByText("No assets match this filter");
-    expect(listRequests().at(-1)).toBe("/api/assets?type=Cryptocurrency");
-  });
-
-  it("is one tab stop, moved with the arrow keys", async () => {
-    open();
-    const user = userEvent.setup();
-    await screen.findByRole("link", { name: "Asset 2" });
-    screen.getByRole("radio", { name: "All" }).focus();
-
-    await user.keyboard("{ArrowRight}");
-
-    expect(screen.getByRole("radio", { name: "Real Estate" })).toBeChecked();
-    expect(screen.getByRole("radio", { name: "Real Estate" })).toHaveFocus();
   });
 });
 

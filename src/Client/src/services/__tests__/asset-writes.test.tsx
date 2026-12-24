@@ -170,3 +170,23 @@ describe("asset writes", () => {
     expect(ids("Vehicle")).toEqual(["b"]);
   });
 });
+
+describe("lists of several types", () => {
+  it("keeps an asset whose type is one of them, and drops one that is none", async () => {
+    const state = server();
+    const { client, wrapper, visit } = setup();
+    await visit("Vehicle,Other");
+    state.readsFail = true;
+    const { result } = renderHook(() => useUpdateAsset(), { wrapper });
+    const ids = () => client.getQueryData<InfiniteData<AssetPage>>(["assets", "list", { type: "Vehicle,Other" }])
+      ?.pages.flatMap((page) => page.items.map((item) => item.id));
+
+    state.written = { ...vehicle, type: "Other" };
+    await act(() => result.current.mutateAsync({ id: "a", data: {} as never, version: "1" }));
+    expect(ids()).toEqual(["a", "b"]);
+
+    state.written = { ...vehicle, type: "Business" };
+    await act(() => result.current.mutateAsync({ id: "a", data: {} as never, version: "1" }));
+    expect(ids()).toEqual(["b"]);
+  });
+});

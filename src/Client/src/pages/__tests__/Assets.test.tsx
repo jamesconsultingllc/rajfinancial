@@ -7,6 +7,7 @@ import { HelmetProvider } from "react-helmet-async";
 import { ThemeProvider } from "@/hooks/use-theme";
 import { createQueryClient } from "@/lib/query-client";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { categoriesButton, toggleCategories } from "@/test/categories";
 
 // Kept and tested for when assignments are stored (AB#1309, AB#1310).
 vi.mock("@/components/assets/features", () => ({ BENEFICIARIES_AVAILABLE: true }));
@@ -146,14 +147,14 @@ describe("Assets Page — adding", () => {
 
   it("says a filter matched nothing and offers to show all (AB#1214)", async () => {
     useAssets.mockImplementation((params?: { type?: string }) =>
-      listed(params ? [] : mockAssets));
+      listed(params?.type ? [] : mockAssets));
     render(<Assets />, { wrapper: createTestWrapper() });
     const user = userEvent.setup();
-    await user.click(screen.getByRole("radio", { name: "Business" }));
+    await toggleCategories(user, "Business");
     expect(screen.getByRole("heading", { name: "No assets match this filter" })).toBeInTheDocument();
     expect(screen.queryByText("No assets yet")).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Show all assets" }));
-    expect(screen.getByRole("radio", { name: "All" })).toBeChecked();
+    expect(categoriesButton()).toHaveAccessibleName("Categories All categories");
   });
 });
 
@@ -319,36 +320,18 @@ describe("Assets Page — Filter Tabs", () => {
     localStorage.clear();
   });
 
-  it("renders all filter tabs", () => {
+  it("offers every category", async () => {
     render(<Assets />, { wrapper: createTestWrapper() });
 
-    // Use semantic role query for radio buttons (filter group)
-    const filterRadios = screen.getAllByRole("radio");
-    
-    expect(filterRadios.length).toBeGreaterThanOrEqual(8); // All, Real Estate, Vehicles, etc.
+    await userEvent.setup().click(categoriesButton());
+
+    expect(screen.getAllByRole("menuitemcheckbox")).toHaveLength(13);
   });
 
-  it("highlights 'All' filter by default", () => {
+  it("shows all categories by default", () => {
     render(<Assets />, { wrapper: createTestWrapper() });
 
-    // Find the All filter radio by accessible name
-    const allRadio = screen.getByRole("radio", { name: "All" });
-    
-    expect(allRadio).toBeChecked();
-  });
-
-  it("changes active filter when tab is clicked", async () => {
-    render(<Assets />, { wrapper: createTestWrapper() });
-
-    const allRadio = screen.getByRole("radio", { name: "All" });
-    const vehiclesRadio = screen.getByRole("radio", { name: "Vehicles" });
-    
-    fireEvent.click(vehiclesRadio);
-
-    await waitFor(() => {
-      expect(vehiclesRadio).toBeChecked();
-      expect(allRadio).not.toBeChecked();
-    });
+    expect(categoriesButton()).toHaveAccessibleName("Categories All categories");
   });
 });
 

@@ -13,7 +13,7 @@ import { openApp } from "../support/helpers/app-navigation";
 import { CustomWorld } from "../support/world";
 import { withSafeFailure } from "../support/helpers/safe-diagnostics";
 import {
-  addAsset, assetLink, assets, deleteFromPage, exactly, isListed, loadMore, mine, myAsset, newName,
+  addAsset, assetLink, assets, deleteFromPage, exactly, isListed, loadMore, mine, myAsset, newName, showOnly,
 } from "../support/helpers/assets";
 
 // Runs whether or not the scenario passed, for every @assets feature. A name that never
@@ -59,7 +59,7 @@ When("the list is read one asset at a time", async function (this: CustomWorld) 
       return route.fallback({ url: url.href });
     });
     // A filter not looked at before is read from the server.
-    await this.page.getByRole("radio", { name: assets.filters.Other }).check({ force: true });
+    await showOnly(this, assets.filters.Other);
     await expect(loadMore(this)).toBeVisible();
   });
 });
@@ -78,7 +78,7 @@ Then("one more asset is listed", async function (this: CustomWorld) {
 When("I show only {string}", async function (this: CustomWorld, type: string) {
   await withSafeFailure("Filtering the list", async () => {
     const filter = type === "Other" ? assets.filters.Other : assets.filters.RealEstate;
-    await this.page.getByRole("radio", { name: filter }).check({ force: true });
+    await showOnly(this, filter);
   });
 });
 
