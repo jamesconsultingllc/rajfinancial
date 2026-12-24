@@ -110,7 +110,8 @@ internal static class ObservabilityRegistration
         {
             tracing
                 // First, so every exporter sees the span after it.
-                .AddProcessor(new SpanTextRedactionProcessor())
+                .AddProcessor(provider => new SpanTextRedactionProcessor(
+                    provider.GetRequiredService<ILogger<SpanTextRedactionProcessor>>()))
                 .AddHttpClientInstrumentation()
                 .AddEntityFrameworkCoreInstrumentation()
                 .AddSource(DomainSources);

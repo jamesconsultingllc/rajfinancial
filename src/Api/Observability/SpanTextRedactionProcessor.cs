@@ -1,89 +1,99 @@
 using System.Diagnostics;
-using System.Diagnostics.CodeAnalysis;
-using System.Reflection;
-using System.Runtime.CompilerServices;
+using Microsoft.Extensions.Logging;
 using OpenTelemetry;
 using RajFinancial.Api.Middleware;
 
 namespace RajFinancial.Api.Observability;
 
 /// <summary>
-///     Removes provider-chosen tool call IDs, and exception text from spans this application does not write itself (AB#1320): library
-///     instrumentation, and the <c>execute_tool</c> span of Microsoft.Extensions.AI, which puts a
-///     tool's exception message in its status. Exception events a library adds to any span are
-///     replaced by ones that carry the type and nothing else.
+///     Keeps exception text off spans (AB#1320). While it lives, what
+///     <see cref="Activity.AddException" /> records is redacted as it is recorded. As each span ends
+///     it removes provider-chosen tool call IDs and the text on spans this application does not write
+///     itself: library instrumentation, and the <c>execute_tool</c> span of Microsoft.Extensions.AI,
+///     which puts a tool's exception message in its status. A span that still has an exception event
+///     of another shape is not exported.
 /// </summary>
 /// <remarks>
 ///     This application's own spans set only fixed descriptions and type names. It has to be added
-///     before the exporters, which read the span after it.
+///     before the exporters, which read the span after it. A processor that ignores
+///     <see cref="Activity.Recorded" /> still sees a span that is not exported.
 /// </remarks>
-internal sealed class SpanTextRedactionProcessor : BaseProcessor<Activity>
+internal sealed partial class SpanTextRedactionProcessor : BaseProcessor<Activity>
 {
     private const string ERROR_TYPE_TAG = "error.type";
-    private const string EXCEPTION_EVENT = "exception";
-    private const string EXCEPTION_MESSAGE_TAG = "exception.message";
-    private const string REDACTED = "[redacted]";
     private const string TOOL_CALL_ID_TAG = "gen_ai.tool.call.id";
     private const string OPERATION_TAG = "gen_ai.operation.name";
     private const string TOOL_OPERATION = "execute_tool";
+    private const int MAX_LOGGED_SOURCES = 32;
 
-    // The tags of the events this application built itself. An event copies its tags as it is made,
-    // and every copy of the event shares that one object.
-    private static readonly ConditionalWeakTable<object, object?> Redacted = new();
+    private readonly ILogger logger;
+    private readonly ActivityListener recorder = ExceptionEvents.Recorder();
+    private readonly HashSet<string> loggedSources = new(StringComparer.Ordinal);
 
-    // An activity has no way to remove or replace an event, so its list is reached directly.
-    [SuppressMessage("Major Code Smell", "S3011",
-        Justification = "The only way to take an exception's text off a span before it is exported.")]
-    private static readonly FieldInfo? Events =
-        typeof(Activity).GetField("_events", BindingFlags.Instance | BindingFlags.NonPublic);
-
-    /// <summary>Marks an exception event built from a <see cref="RedactedException" />, to be kept.</summary>
-    internal static void MarkRedacted(ActivityEvent recorded) => Redacted.AddOrUpdate(recorded.Tags, null);
+    public SpanTextRedactionProcessor(ILogger<SpanTextRedactionProcessor> logger)
+    {
+        this.logger = logger;
+        ActivitySource.AddActivityListener(recorder);
+    }
 
     public override void OnEnd(Activity data)
     {
-        data.SetTag(EXCEPTION_MESSAGE_TAG, null);
+        data.SetTag(ExceptionEvents.MessageTag, null);
         // Chosen by the provider or its model, so it is their text, not an ID of ours.
         data.SetTag(TOOL_CALL_ID_TAG, null);
-        RedactExceptionEvents(data);
 
         if (data.StatusDescription is not null && !IsOwnText(data))
             data.SetStatus(data.Status, data.GetTagItem(ERROR_TYPE_TAG)?.ToString());
+
+        if (data.Recorded && HasUnredactedException(data))
+            Drop(data);
     }
 
-    private static void RedactExceptionEvents(Activity span)
+    protected override void Dispose(bool disposing)
     {
-        var events = span.Events.ToList();
-        if (!events.Exists(HoldsText))
-            return;
+        if (disposing)
+            recorder.Dispose();
 
-        if (Events is null)
+        base.Dispose(disposing);
+    }
+
+    private static bool HasUnredactedException(Activity span)
+    {
+        foreach (var item in span.EnumerateEvents())
         {
-            // Fail closed: a span whose events cannot be rewritten is not exported.
-            span.ActivityTraceFlags &= ~ActivityTraceFlags.Recorded;
-            return;
+            if (item.Name == ExceptionEvents.Name && !ExceptionEvents.IsRedacted(item))
+                return true;
         }
 
-        Events.SetValue(span, null);
-        foreach (var item in events)
-            span.AddEvent(HoldsText(item) ? TypeOnly(item) : item);
+        return false;
     }
 
-    private static bool HoldsText(ActivityEvent item) =>
-        item.Name == EXCEPTION_EVENT && !Redacted.TryGetValue(item.Tags, out _);
-
-    private static ActivityEvent TypeOnly(ActivityEvent item)
+    // An activity has no way to remove or replace an event, so the whole span is held back.
+    private void Drop(Activity span)
     {
-        var type = item.Tags.FirstOrDefault(tag => tag.Key == MiddlewareTelemetry.ExceptionTypeTag).Value;
-        return new ActivityEvent(EXCEPTION_EVENT, item.Timestamp, new ActivityTagsCollection
+        span.ActivityTraceFlags &= ~ActivityTraceFlags.Recorded;
+
+        var source = span.Source.Name;
+        bool first;
+        bool named;
+        lock (loggedSources)
         {
-            [MiddlewareTelemetry.ExceptionTypeTag] = type,
-            // The Azure Monitor exporter drops an exception event without a message.
-            [EXCEPTION_MESSAGE_TAG] = type ?? REDACTED,
-        });
+            first = loggedSources.Count < MAX_LOGGED_SOURCES && loggedSources.Add(source);
+            // Sources past the bound share one value, so the metric stays small too.
+            named = first || loggedSources.Contains(source);
+        }
+
+        MiddlewareTelemetry.RecordDroppedSpan(named ? source : "other");
+        if (first)
+            LogDroppedSpan(source);
     }
 
     private static bool IsOwnText(Activity span) =>
         span.Source.Name.StartsWith("RajFinancial.", StringComparison.Ordinal)
         && !Equals(span.GetTagItem(OPERATION_TAG), TOOL_OPERATION);
+
+    [LoggerMessage(Level = LogLevel.Warning,
+        Message = "A span from {ActivitySource} had an exception event that was not redacted and was not exported. " +
+                  "Further spans from this source are counted, not logged.")]
+    private partial void LogDroppedSpan(string activitySource);
 }

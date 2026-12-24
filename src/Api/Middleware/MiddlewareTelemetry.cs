@@ -18,6 +18,8 @@ internal static class MiddlewareTelemetry
 
     private const string ExceptionsInstrument = "middleware.exceptions.count";
     private const string DurationInstrument = "middleware.duration.ms";
+    private const string DroppedSpansInstrument = "telemetry.spans.dropped.count";
+    private const string ActivitySourceTag = "activity_source";
 
     // Tag keys — centralized so middleware classes never inline meaningful strings.
     internal const string MiddlewareTag = "middleware";
@@ -48,6 +50,9 @@ internal static class MiddlewareTelemetry
 
     private static readonly Histogram<double> Duration =
         Meter.CreateHistogram<double>(DurationInstrument);
+
+    private static readonly Counter<long> DroppedSpans =
+        Meter.CreateCounter<long>(DroppedSpansInstrument);
 
     internal static Activity? StartActivity(string name) => ActivitySource.StartActivity(name);
 
@@ -90,6 +95,10 @@ internal static class MiddlewareTelemetry
             tags.Add(OutcomeTag, outcome);
         Exceptions.Add(1, tags);
     }
+
+    /// <summary>Counts a span that was held back from export.</summary>
+    internal static void RecordDroppedSpan(string activitySource) =>
+        DroppedSpans.Add(1, new TagList { { ActivitySourceTag, activitySource } });
 
     internal static void RecordDuration(string middlewareName, double elapsedMs)
     {
