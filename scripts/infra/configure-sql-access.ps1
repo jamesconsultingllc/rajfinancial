@@ -23,7 +23,11 @@
 param(
     [Parameter(Mandatory = $true)]
     [ValidateSet('dev', 'prod')]
-    [string]$Environment
+    [string]$Environment,
+
+    # The Azure subscription that holds the SQL server. Defaults to the CLI's current one.
+    [Parameter()]
+    [string]$SubscriptionId
 )
 
 $ErrorActionPreference = "Stop"
@@ -48,6 +52,7 @@ $config = @{
 }
 
 $envConfig = $config[$Environment]
+$subscriptionArgs = if ($SubscriptionId) { @('--subscription', $SubscriptionId) } else { @() }
 
 Write-Host ""
 Write-Host "╔════════════════════════════════════════════════════════════════╗" -ForegroundColor Cyan
@@ -65,6 +70,7 @@ Write-Host "→ Getting SQL Server details..." -ForegroundColor Yellow
 $sqlServer = az sql server show `
     --resource-group $envConfig.ResourceGroup `
     --name $envConfig.SqlServer `
+    @subscriptionArgs `
     --output json 2>$null | ConvertFrom-Json
 
 if (-not $sqlServer) {
@@ -83,6 +89,7 @@ Write-Host "→ Getting access token for SQL..." -ForegroundColor Yellow
 
 $token = az account get-access-token `
     --resource "https://database.windows.net/" `
+    @subscriptionArgs `
     --query accessToken `
     --output tsv
 

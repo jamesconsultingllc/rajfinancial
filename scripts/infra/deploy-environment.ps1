@@ -39,6 +39,15 @@ param(
 $ErrorActionPreference = "Stop"
 $scriptDir = $PSScriptRoot
 
+# Runs an Azure CLI command and stops the script if it fails.
+function Invoke-Az {
+    $output = & az @args
+    if ($LASTEXITCODE -ne 0) {
+        throw "Azure CLI call failed (exit $LASTEXITCODE): az $($args[0..2] -join ' ')"
+    }
+    $output
+}
+
 # ============================================================================
 # Configuration
 # ============================================================================
@@ -113,8 +122,13 @@ if (-not $SkipInfra) {
     az account set --subscription $envConfig.SubscriptionId 2>$null
     if ($LASTEXITCODE -ne 0) {
         Write-Host "  Logging into Azure subscription tenant..." -ForegroundColor Yellow
-        az login --tenant $envConfig.SubscriptionTenantId --output none
-        az account set --subscription $envConfig.SubscriptionId
+        Invoke-Az login --tenant $envConfig.SubscriptionTenantId --output none
+        Invoke-Az account set --subscription $envConfig.SubscriptionId
+    }
+    # Confirm where the CLI is pointing before anything is written.
+    $current = Invoke-Az account show --output json | Out-String | ConvertFrom-Json
+    if ($current.id -ne $envConfig.SubscriptionId -or $current.tenantId -ne $envConfig.SubscriptionTenantId) {
+        throw "The Azure CLI is on subscription '$($current.id)' in tenant '$($current.tenantId)', not '$($envConfig.SubscriptionId)' in '$($envConfig.SubscriptionTenantId)'. Nothing was deployed."
     }
     Write-Host "  ✓ Using subscription: $($envConfig.SubscriptionId)" -ForegroundColor Green
 
@@ -175,23 +189,23 @@ if (-not $SkipInfra) {
     $deploymentName = "rajfinancial-$Environment-$(Get-Date -Format 'yyyyMMddHHmmss')"
 
     # Check if resource group exists
-    $rgExists = az group exists --name $envConfig.ResourceGroup 2>$null
+    $rgExists = (Invoke-Az group exists --name $envConfig.ResourceGroup --subscription $envConfig.SubscriptionId | Out-String).Trim()
+    if ($rgExists -notin 'true', 'false') {
+        throw "Could not tell whether resource group $($envConfig.ResourceGroup) exists."
+    }
     if ($rgExists -eq "false") {
         Write-Host "  Creating resource group: $($envConfig.ResourceGroup)" -ForegroundColor Yellow
-        az group create --name $envConfig.ResourceGroup --location $Location --output none
+        Invoke-Az group create --name $envConfig.ResourceGroup --location $Location --subscription $envConfig.SubscriptionId --output none
     }
 
-    $deployment = az deployment sub create `
+    # Warnings and errors go to the console, so the JSON on stdout stays parseable.
+    $deployment = Invoke-Az deployment sub create `
         --name $deploymentName `
         --location $Location `
         --template-file $templateFile `
         --parameters $paramFile `
-        --output json 2>&1
-
-    if ($LASTEXITCODE -ne 0) {
-        Write-Error "Infrastructure deployment failed: $deployment"
-        exit 1
-    }
+        --subscription $envConfig.SubscriptionId `
+        --output json
 
     $outputs = $deployment | ConvertFrom-Json
     Write-Host "  ✓ Infrastructure deployed successfully" -ForegroundColor Green
@@ -222,7 +236,11 @@ if (-not $SkipInfra -and -not $SkipSqlAccess) {
 
     $sqlAccessScript = Join-Path $scriptDir "configure-sql-access.ps1"
     if (Test-Path $sqlAccessScript) {
-        & $sqlAccessScript -Environment $Environment
+        $global:LASTEXITCODE = 0
+        & $sqlAccessScript -Environment $Environment -SubscriptionId $envConfig.SubscriptionId
+        if ($LASTEXITCODE -ne 0) {
+            throw "Configuring SQL database access failed."
+        }
     } else {
         Write-Host "  ⚠ SQL access script not found. Run manually:" -ForegroundColor Yellow
         Write-Host "    .\configure-sql-access.ps1 -Environment $Environment" -ForegroundColor Gray
