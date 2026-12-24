@@ -97,6 +97,28 @@ public sealed class AssetListSqlServerTests(SqlServerTestDatabase database) : IC
     }
 
     [SqlServerFact]
+    public async Task Several_types_are_filtered_in_the_database_on_every_page()
+    {
+        await AddOwnerAsync(ownerId);
+        await using (var db = database.NewContext())
+        {
+            db.Assets.AddRange(
+                NewAsset(ownerId, "A", AssetType.BankAccount, 1m),
+                NewAsset(ownerId, "B", AssetType.Other, 1m),
+                NewAsset(ownerId, "C", AssetType.Vehicle, 1m),
+                NewAsset(ownerId, "D", AssetType.Other, 1m));
+            await db.SaveChangesAsync();
+        }
+
+        var found = await ReadAllAsync(new AssetListQuery
+        {
+            Limit = 1, Types = AssetTypeFilter.Of(AssetType.Vehicle, AssetType.BankAccount)
+        });
+
+        found.Select(a => a.Name).Should().Equal("A", "C");
+    }
+
+    [SqlServerFact]
     public async Task The_summary_is_grouped_in_the_database_and_leaves_disposed_assets_out_of_the_totals()
     {
         await AddOwnerAsync(ownerId);

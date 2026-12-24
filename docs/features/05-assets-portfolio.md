@@ -410,14 +410,15 @@ All query parameters are optional:
 | Parameter | Values | Default |
 |-----------|--------|---------|
 | `ownerUserId` | A user ID | The caller |
-| `type` | Name or number of an `AssetType` | All types |
+| `type` | Names or numbers of `AssetType`s, separated by commas, for example `Vehicle,RealEstate` | All types |
 | `disposed` | `false` (active assets), `true` (disposed assets) or `all` | `false` |
 | `sort` | `name` or `-name`; assets with the same name are ordered by ID | `name` |
 | `limit` | 1 to 200 | 50 |
 | `cursor` | `nextCursor` of the previous page, with the same filters and sort | The first page |
 
 A parameter that is unknown, repeated or empty, or has another value, is refused with `400` and never
-ignored. Assets that are added, changed or removed between two pages do not make a page repeat or skip any
+ignored. Several types go in one `type`: an asset of any of them is returned, the order makes no difference,
+a type given twice counts once, and more values than there are types are refused. Assets that are added, changed or removed between two pages do not make a page repeat or skip any
 other asset. If the last asset of a page has itself changed or been deleted, its cursor is refused with
 `ASSET_CURSOR_INVALID`: start again from the first page.
 

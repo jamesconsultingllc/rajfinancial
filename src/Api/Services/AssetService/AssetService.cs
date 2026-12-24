@@ -33,8 +33,8 @@ public partial class AssetService(
     public async Task<AssetPageDto> GetAssetsAsync(Guid requestingUserId, Guid ownerUserId, AssetListQuery query)
     {
         using var activity = AssetsTelemetry.ActivitySource.StartActivity(AssetsTelemetry.ActivityGetListService);
-        if (query.Type.HasValue)
-            activity?.SetTag(AssetsTelemetry.TagAssetType, query.Type.Value.ToString());
+        if (!query.Types.IsAll)
+            activity?.SetTag(AssetsTelemetry.TagAssetType, query.Types.ToString());
 
         try
         {

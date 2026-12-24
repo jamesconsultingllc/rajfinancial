@@ -324,10 +324,10 @@
     {
       "_id": "req_assets_list_filtered",
       "_type": "request",
-      "name": "GET /assets?type=RealEstate (Filtered by Type)",
-      "description": "List assets filtered by type. AssetType: RealEstate=0, Vehicle=1, Investment=2, Retirement=3, BankAccount=4, Insurance=5, Business=6, PersonalProperty=7, Collectible=8, Cryptocurrency=9, IntellectualProperty=10, Other=99.",
+      "name": "GET /assets?type=RealEstate,Vehicle (Filtered by Type)",
+      "description": "List assets filtered by one or more types, separated by commas. AssetType: RealEstate=0, Vehicle=1, Investment=2, Retirement=3, BankAccount=4, Insurance=5, Business=6, PersonalProperty=7, Collectible=8, Cryptocurrency=9, IntellectualProperty=10, Other=99.",
       "method": "GET",
-      "url": "{{ _.endpoint }}/assets?type=RealEstate&disposed=false",
+      "url": "{{ _.endpoint }}/assets?type=RealEstate,Vehicle&disposed=false",
       "headers": [
         {
           "name": "Accept",

@@ -65,9 +65,16 @@ public class AssetFunctionsTests
     {
         { "ownerUserId", OTHER_USER_ID, new AssetListQuery() },
         { "OWNERUSERID", OTHER_USER_ID, new AssetListQuery() },
-        { "type", "Vehicle", new AssetListQuery { Type = AssetType.Vehicle } },
-        { "type", "vehicle", new AssetListQuery { Type = AssetType.Vehicle } },
-        { "type", "1", new AssetListQuery { Type = AssetType.Vehicle } },
+        { "type", "Vehicle", new AssetListQuery { Types = AssetTypeFilter.Of(AssetType.Vehicle) } },
+        { "type", "vehicle", new AssetListQuery { Types = AssetTypeFilter.Of(AssetType.Vehicle) } },
+        { "type", "1", new AssetListQuery { Types = AssetTypeFilter.Of(AssetType.Vehicle) } },
+        { "type", "Vehicle,Other", new AssetListQuery { Types = AssetTypeFilter.Of(AssetType.Vehicle, AssetType.Other) } },
+        // The same types in another order, or given twice, are the same filter.
+        { "type", "Other,vehicle,1,99", new AssetListQuery { Types = AssetTypeFilter.Of(AssetType.Vehicle, AssetType.Other) } },
+        {
+            "type", string.Join(',', Enum.GetNames<AssetType>()),
+            new AssetListQuery { Types = AssetTypeFilter.Of(Enum.GetValues<AssetType>()) }
+        },
         { "disposed", "false", new AssetListQuery() },
         { "disposed", "true", new AssetListQuery { Disposed = AssetDisposedFilter.Disposed } },
         { "disposed", "all", new AssetListQuery { Disposed = AssetDisposedFilter.All } },
@@ -90,7 +97,7 @@ public class AssetFunctionsTests
     public Task GetAssets_WithoutParameters_ListsTheFirst50ActiveAssetsOfTheCaller() =>
         ShouldListAsync([], TestUserId, new AssetListQuery
         {
-            Type = null, Disposed = AssetDisposedFilter.Active, Descending = false, Limit = 50, Cursor = null
+            Types = AssetTypeFilter.All, Disposed = AssetDisposedFilter.Active, Descending = false, Limit = 50, Cursor = null
         });
 
     [Fact]
@@ -104,7 +111,7 @@ public class AssetFunctionsTests
             Guid.Parse(OTHER_USER_ID),
             new AssetListQuery
             {
-                Type = AssetType.RealEstate, Disposed = AssetDisposedFilter.All, Descending = true, Limit = 25, Cursor = "opaque"
+                Types = AssetTypeFilter.Of(AssetType.RealEstate), Disposed = AssetDisposedFilter.All, Descending = true, Limit = 25, Cursor = "opaque"
             });
 
     private async Task ShouldListAsync(NameValueCollection query, Guid ownerId, AssetListQuery expected)
@@ -129,7 +136,13 @@ public class AssetFunctionsTests
     [InlineData("type", "typed", AssetErrorCodes.QueryValueInvalid)]
     [InlineData("type", "999", AssetErrorCodes.QueryValueInvalid)]
     [InlineData("type", "+1", AssetErrorCodes.QueryValueInvalid)]
-    [InlineData("type", "Vehicle,Other", AssetErrorCodes.QueryValueInvalid)]
+    [InlineData("type", "Vehicle,typed", AssetErrorCodes.QueryValueInvalid)]
+    [InlineData("type", "Vehicle,", AssetErrorCodes.QueryValueInvalid)]
+    [InlineData("type", ",", AssetErrorCodes.QueryValueInvalid)]
+    [InlineData("type", "Vehicle, Other", AssetErrorCodes.QueryValueInvalid)]
+    [InlineData("type", "Vehicle;Other", AssetErrorCodes.QueryValueInvalid)]
+    // One more value than there are types, although each is known.
+    [InlineData("type", "1,1,1,1,1,1,1,1,1,1,1,1,1", AssetErrorCodes.QueryValueInvalid)]
     [InlineData("disposed", "typed", AssetErrorCodes.QueryValueInvalid)]
     [InlineData("disposed", "ALL", AssetErrorCodes.QueryValueInvalid)]
     [InlineData("sort", "currentValue", AssetErrorCodes.QueryValueInvalid)]

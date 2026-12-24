@@ -20,6 +20,8 @@ internal static class AssetQueryString
     private const string LIMIT = "limit";
     private const string CURSOR = "cursor";
 
+    private const char TYPE_SEPARATOR = ',';
+
     private const string SORT_NAME = "name";
     private const string SORT_NAME_DESCENDING = "-name";
 
@@ -30,7 +32,7 @@ internal static class AssetQueryString
         var values = ReadValues(request, OWNER_USER_ID, TYPE, DISPOSED, SORT, LIMIT, CURSOR);
         return (ReadOwnerUserId(values), new AssetListQuery
         {
-            Type = ReadType(values),
+            Types = ReadTypes(values),
             Disposed = ReadDisposed(values),
             Descending = ReadDescending(values),
             Limit = ReadLimit(values),
@@ -72,23 +74,30 @@ internal static class AssetQueryString
         return Guid.TryParse(value, out var id) ? id : throw RefuseValue(OWNER_USER_ID, "a GUID");
     }
 
-    // Enum.TryParse would also accept lists such as "Vehicle,Other".
-    private static AssetType? ReadType(Dictionary<string, string> values)
+    private static AssetTypeFilter ReadTypes(Dictionary<string, string> values)
     {
         if (!values.TryGetValue(TYPE, out var value))
-            return null;
+            return AssetTypeFilter.All;
 
-        foreach (var type in Enum.GetValues<AssetType>())
-        {
-            if (value.Equals(type.ToString(), StringComparison.OrdinalIgnoreCase)
-                || value == ((int)type).ToString(CultureInfo.InvariantCulture))
-            {
-                return type;
-            }
-        }
+        // No more values than there are types, which also bounds the work done on them.
+        var all = Enum.GetValues<AssetType>();
+        var parts = value.Split(TYPE_SEPARATOR, all.Length + 1);
+        if (parts.Length > all.Length)
+            throw RefuseTypes();
 
-        throw RefuseValue(TYPE, "the name or number of an asset type");
+        return AssetTypeFilter.Of(parts.Select(part => ReadType(all, part)).ToArray());
     }
+
+    // Enum.TryParse would also accept spaces and signs.
+    private static AssetType ReadType(AssetType[] all, string value) =>
+        all.Where(type => value.Equals(type.ToString(), StringComparison.OrdinalIgnoreCase)
+                          || value == ((int)type).ToString(CultureInfo.InvariantCulture))
+            .Select(type => (AssetType?)type)
+            .FirstOrDefault()
+        ?? throw RefuseTypes();
+
+    private static ValidationException RefuseTypes() =>
+        RefuseValue(TYPE, "the names or numbers of asset types, separated by commas");
 
     private static AssetDisposedFilter ReadDisposed(Dictionary<string, string> values) =>
         values.GetValueOrDefault(DISPOSED) switch
