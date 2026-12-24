@@ -21,6 +21,18 @@ function global:az {
     $ignored = $env:FAKE_AZ_IGNORE -and $entry -match $env:FAKE_AZ_IGNORE
     $option = { param($name) $args_[[array]::IndexOf($args_, $name) + 1] }
     $args_ = $args
+    # Notes how each file handed to az was protected, to check it afterwards.
+    foreach ($flag in '--body', '--file') {
+        if ($args -contains $flag -and -not $IsWindows) {
+            $handed = (& $option $flag).TrimStart('@')
+            Add-Content -LiteralPath "$env:FAKE_AZ_LOG.files" -Value "$([System.IO.File]::GetUnixFileMode($handed))|$handed|$entry"
+        }
+    }
+    if ($args[0] -eq 'keyvault' -and $args[1] -eq 'secret' -and $args[2] -eq 'set') {
+        $state.secrets[(& $option '--name')] = Get-Content -Raw -LiteralPath (& $option '--file')
+        & $save
+        return
+    }
     if ($args[0] -eq 'account' -and $args[1] -eq 'show') {
         return @{ tenantId = $state.tenantId } | ConvertTo-Json
     }
@@ -111,6 +123,16 @@ function global:az {
             if (-not $ignored) { $state.assignments = @($state.assignments | Where-Object { $_ }) + $body }
             $result = $body
         }
+        '^GET servicePrincipals/[^/]+/appRoleAssignedTo$' { $result = @{ value = @($state.assignments) } }
+        '^POST servicePrincipals/[^/]+/appRoleAssignedTo$' { $state.assignments = @($state.assignments | Where-Object { $_ }) + $body; $result = $body }
+        '^GET groups$' { $result = @{ value = @(& $filtered $state.groups 'displayName') } }
+        '^POST groups$' { $body.id = 'group'; $state.groups = @($body); $result = $body }
+        '^GET groups/[^/]+/members$' { $result = @{ value = @($state.members | ForEach-Object { @{ id = $_ } }) } }
+        '^POST groups/[^/]+/members/\$ref$' { $state.members = @($state.members) + ($body.'@odata.id' -split '/')[-1] }
+        '^GET users$' { $result = @{ value = @(& $filtered $state.users 'userPrincipalName') } }
+        '^POST users$' { $body.id = "user-$($body.mailNickname)"; $state.users = @($state.users) + $body; $result = $body }
+        '^GET identity/conditionalAccess/policies$' { $result = @{ value = @($state.policies) } }
+        '^POST identity/conditionalAccess/policies$' { $body.id = 'policy'; $state.policies = @($body); $result = $body }
         '^GET servicePrincipals$' { $result = @{ value = @(& $filtered $state.servicePrincipals 'appId') } }
         '^POST servicePrincipals$' {
             $body.id = "sp-$($body.appId)"
