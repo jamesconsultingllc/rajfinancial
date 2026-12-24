@@ -153,7 +153,11 @@ const SUMMARY_KEY = ["assets", "summary"];
 const LIST_KEY = ["assets", "list"];
 
 /** `type` is one type or several, separated by commas in the order of the categories. */
-export function useAssets(params?: { type?: string; disposed?: "true" | "all"; limit?: number }) {
+export function useAssets(
+  params?: { type?: string; disposed?: "true" | "all"; limit?: number },
+  /** Whether assets from an earlier choice can stay on screen if this one cannot be read. */
+  keepsShown = false,
+) {
   return useInfiniteQuery({
     queryKey: [...LIST_KEY, params ?? {}],
     // A read that is no longer wanted is stopped.
@@ -167,8 +171,10 @@ export function useAssets(params?: { type?: string; disposed?: "true" | "all"; l
     getNextPageParam: (page) => page.nextCursor,
     // A list marked out of date, whose reading failed, is read on the next visit.
     refetchOnMount: (query) => query.state.isInvalidated,
-    // With assets on screen, a failed request is shown beside them.
-    throwOnError: (error, query) => query.state.data === undefined && shouldThrowApiError(error),
+    // With assets on screen, a failed request is shown beside them. A lost connection leaves
+    // them there too; being signed out or refused does not.
+    throwOnError: (error, query) => query.state.data === undefined && shouldThrowApiError(error)
+      && !(keepsShown && error instanceof ApiError && error.status === 0),
   });
 }
 

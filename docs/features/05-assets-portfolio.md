@@ -420,7 +420,8 @@ A parameter that is unknown, repeated or empty, or has another value, is refused
 ignored. Several types go in one `type`: an asset of any of them is returned, the order makes no difference,
 a type given twice counts once, and more values than there are types are refused. Assets that are added, changed or removed between two pages do not make a page repeat or skip any
 other asset. If the last asset of a page has itself changed or been deleted, its cursor is refused with
-`ASSET_CURSOR_INVALID`: start again from the first page.
+`ASSET_CURSOR_INVALID`: start again from the first page. A cursor used with other filters is not
+refused; assets that sort before it are left out.
 
 The cursor is opaque. It holds the ID and the version of the last asset, never its name, because URLs are
 logged.

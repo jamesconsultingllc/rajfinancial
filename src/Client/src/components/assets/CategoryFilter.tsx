@@ -25,12 +25,22 @@ function Choice({ label, checked, onChange, className }: {
       )}
     >
       <span aria-hidden="true"
-        className="flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded border border-muted-foreground/80 group-data-[state=checked]:border-primary group-data-[state=checked]:bg-primary">
+        className="flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded border border-muted-foreground/80 group-data-[state=checked]:border-gold-dark group-data-[state=checked]:bg-gold-dark dark:group-data-[state=checked]:border-primary dark:group-data-[state=checked]:bg-primary">
         <Menu.ItemIndicator><Check className="h-3.5 w-3.5 text-primary-foreground" /></Menu.ItemIndicator>
       </span>
       {label}
     </Menu.CheckboxItem>
   );
+}
+
+const TABBABLE = 'a[href], button, input, select, textarea, [tabindex]';
+
+/** What Tab, or Shift+Tab, would reach from the element. */
+function beside(element: HTMLElement, back: boolean) {
+  const all = [...document.querySelectorAll<HTMLElement>(TABBABLE)].filter((each) =>
+    each === element || (each.tabIndex >= 0 && !each.matches(":disabled, [data-radix-focus-guard]")
+      && !each.closest('[inert], [hidden], [role="menu"]') && each.checkVisibility?.() !== false));
+  return all[all.indexOf(element) + (back ? -1 : 1)] ?? element;
 }
 
 /** Whether the text fits its box; followed as the box changes size. */
@@ -58,6 +68,10 @@ function useFits(text: string) {
 export function CategoryFilter({ value, onChange }: { value: AssetType[]; onChange: (value: AssetType[]) => void }) {
   const { t } = useTranslation("assets");
   const id = useId();
+  const [open, setOpen] = useState(false);
+  const button = useRef<HTMLButtonElement>(null);
+  // Set when Tab closed the menu: focus then goes on, not back to the button.
+  const tabbed = useRef<"on" | "back">();
   const names = value.map((type) => t(`filters.${type}`)).join(", ");
   const { box, measure, fits } = useFits(names);
   const collapsed = value.length > 0 && !fits;
@@ -70,9 +84,10 @@ export function CategoryFilter({ value, onChange }: { value: AssetType[]; onChan
     <div className="flex w-full items-center gap-2 text-sm font-medium text-foreground sm:w-auto">
       <span id={`${id}-label`}>{t("categories.label")}</span>
       {/* Not modal: the list behind changes with each choice, and is not hidden from anyone. */}
-      <Menu.Root modal={false}>
+      <Menu.Root modal={false} open={open} onOpenChange={setOpen}>
         <Menu.Trigger
           id={`${id}-button`}
+          ref={button}
           aria-labelledby={`${id}-label ${id}-value`}
           aria-describedby={collapsed ? `${id}-names` : undefined}
           className={cn("relative flex h-10 min-w-0 flex-1 items-center gap-2 rounded-md border px-3 sm:w-56 sm:flex-none", CONTROL, RING)}
@@ -85,6 +100,19 @@ export function CategoryFilter({ value, onChange }: { value: AssetType[]; onChan
         </Menu.Trigger>
         {collapsed && <span id={`${id}-names`} className="sr-only">{names}</span>}
         <DropdownMenuContent align="end" collisionPadding={8}
+          onKeyDown={(event) => {
+            if (event.key !== "Tab") return;
+            event.preventDefault();
+            tabbed.current = event.shiftKey ? "back" : "on";
+            setOpen(false);
+          }}
+          onCloseAutoFocus={(event) => {
+            const way = tabbed.current;
+            tabbed.current = undefined;
+            if (!way || !button.current) return;
+            event.preventDefault();
+            beside(button.current, way === "back").focus();
+          }}
           className="max-h-[var(--radix-dropdown-menu-content-available-height)] w-64 overflow-y-auto">
           <Choice label={t("categories.all")} checked={value.length === 0} onChange={() => onChange([])}
             className="font-bold" />

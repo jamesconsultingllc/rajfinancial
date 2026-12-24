@@ -137,6 +137,25 @@ describe("categories", () => {
     expect(screen.getByRole("menuitemcheckbox", { name: "Vehicles" })).toHaveFocus();
   });
 
+  it("closes on Tab and moves on from its button, either way", async () => {
+    open();
+    await loaded();
+    const user = userEvent.setup();
+
+    await user.click(categoriesButton());
+    await user.tab();
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("combobox", { name: "Show" })).toHaveFocus());
+
+    // Something ahead of the page's own controls, as the app's header is.
+    const before = document.body.insertBefore(document.createElement("button"), document.body.firstChild);
+    await user.click(categoriesButton());
+    await user.tab({ shift: true });
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+    await waitFor(() => expect(before).toHaveFocus());
+    before.remove();
+  });
+
   it("says how many are chosen when their names do not fit, and keeps the names for a screen reader", async () => {
     vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockReturnValue(500);
     vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(100);
@@ -239,23 +258,68 @@ describe("assets per page", () => {
     expect(sizes()).toHaveValue("48");
   });
 
-  it("keeps the choice and its focus when the list cannot be read at the new size", async () => {
+  const failing = [
+    ["the server fails", async () => json({ code: "SERVER_ERROR" }, 500)],
+    ["the connection drops", async () => { throw new TypeError("offline"); }],
+  ] as const;
+
+  it.each(failing)("keeps the assets and the choice when %s at the new size", async (_, fail) => {
     open();
     await loaded();
     const user = userEvent.setup();
     const answer = fetchMock.getMockImplementation()!;
-    fetchMock.mockImplementation(async (url, init) =>
-      url.includes("limit=24") ? json({ code: "SERVER_ERROR" }, 500) : answer(url, init));
+    fetchMock.mockImplementation(async (url, init) => (url.includes("limit=24") ? fail() : answer(url, init)));
 
     await user.selectOptions(sizes(), "24");
 
-    await waitFor(() => expect(shown()).toBe(0), { timeout: 4000 });
+    expect(await screen.findByRole("alert")).toHaveTextContent("The assets shown are from before your last choice.");
+    expect(shown()).toBe(12);
     expect(sizes()).toHaveFocus();
     expect(sizes()).toHaveValue("24");
-    await user.selectOptions(sizes(), "12");
-    await loaded();
-    expect(sizes()).toHaveFocus();
+    expect(screen.queryByRole("button", { name: "Load more" })).not.toBeInTheDocument();
+
+    // Trying again and failing leaves the button where it is.
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Try again" })).toHaveFocus());
+
     fetchMock.mockImplementation(answer);
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(shown()).toBe(24));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    await waitFor(() => expect(sizes()).toHaveFocus());
+  });
+
+  it.each(failing)("keeps the assets when %s for a new category", async (_, fail) => {
+    stored = many(3);
+    open();
+    await loaded();
+    const user = userEvent.setup();
+    const answer = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (url, init) => (url.includes("type=") ? fail() : answer(url, init)));
+
+    await toggleCategories(user, "Vehicles");
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("The assets shown are from before your last choice.");
+    expect(shown()).toBe(3);
+    fetchMock.mockImplementation(answer);
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+    // With no size choice to go to, the heading takes the focus of the button that is gone.
+    await waitFor(() => expect(screen.getByRole("heading", { level: 1, name: "Assets" })).toHaveFocus());
+  });
+
+  it("keeps the chosen size in view once its list is read", async () => {
+    const scrolled = vi.fn();
+    Element.prototype.scrollIntoView = scrolled;
+    open();
+    await loaded();
+    expect(scrolled).not.toHaveBeenCalled();
+
+    await userEvent.setup().selectOptions(sizes(), "24");
+
+    await waitFor(() => expect(scrolled).toHaveBeenCalledWith({ block: "nearest", behavior: "instant" }));
+    expect(scrolled.mock.contexts.at(-1)).toBe(sizes());
+    delete (Element.prototype as Partial<Element>).scrollIntoView;
   });
 
   it("offers no further page while the new size is being read", async () => {

@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
-import { useQueryClient } from "@tanstack/react-query";
+import { type InfiniteData, useQueryClient } from "@tanstack/react-query";
 import { Helmet } from "react-helmet-async";
 import { DashboardLayout } from "@/components/dashboard/DashboardLayout";
 import { Card, CardContent } from "@/components/ui/card";
@@ -33,7 +33,7 @@ import { readPreference, savePreference } from "@/components/assets/preference";
 import { LoadMore } from "@/components/assets/LoadMore";
 import { useLoadMore } from "@/components/assets/use-load-more";
 import {
-  type AssetDto, type AssetType, ASSET_TYPE_LABELS, ASSET_TYPE_ICONS, formatCurrency,
+  type AssetDto, type AssetPage, type AssetType, ASSET_TYPE_LABELS, ASSET_TYPE_ICONS, formatCurrency,
 } from "@/types/assets";
 import { DeleteAssetDialog } from "@/components/assets/DeleteAssetDialog";
 import { MENU_ITEM, FOCUS, LINK, OUTLINE_BUTTON, PRIMARY_BUTTON, RING, DARK_TEXT } from "@/components/assets/styles";
@@ -265,11 +265,11 @@ function NothingHere({ title, action, onAction }: { title: string; action: strin
   );
 }
 
-function LoadFailed({ onRetry }: { onRetry: () => void }) {
+function LoadFailed({ message, onRetry }: { message: string; onRetry: () => void }) {
   const { t } = useTranslation("assets");
   return (
-    <div className="flex flex-col items-center gap-4 py-16 text-center">
-      <p role="alert" className="text-sm font-medium text-foreground">{t("list.loadFailed")}</p>
+    <div className="flex flex-col items-center gap-4 py-8 text-center">
+      <p role="alert" className="text-sm font-medium text-foreground">{message}</p>
       <Button type="button" variant="outline" className={OUTLINE_BUTTON} onClick={onRetry}>{t("editor.retry")}</Button>
     </div>
   );
@@ -336,11 +336,20 @@ export default function Assets() {
     ...(view === "active" ? {} : { disposed: view === "disposed" ? "true" as const : "all" as const }),
     limit: pageSize,
   };
-  const list = useAssets(queryParams);
   const queryClient = useQueryClient();
-  const { data, isLoading, isError, isPlaceholderData, refetch } = list;
+  // The last list that was on screen, to stay there if the next choice cannot be read.
+  const lastShown = useRef<{ key: unknown[]; data: InfiniteData<AssetPage> }>();
+  const list = useAssets(queryParams, !!lastShown.current?.data.pages[0]?.items.length);
+  const { data, isLoading, isError, isFetching, isPlaceholderData, errorUpdateCount, refetch } = list;
+  if (data && !isPlaceholderData) lastShown.current = { key: ["assets", "list", queryParams], data };
+  // This choice could not be read, or is being tried again.
+  const unread = (!data || isPlaceholderData) && errorUpdateCount > 0 && (isError || isFetching);
+  const last = unread ? lastShown.current : undefined;
+  // As cached now, if it still is: a change made since is then in it.
+  const kept = last && uniqueAssets((queryClient.getQueryData<InfiniteData<AssetPage>>(last.key) ?? last.data).pages);
+  const stayed = !!kept?.length;
   const assets = data && uniqueAssets(data.pages);
-  const filteredAssets = assets ?? [];
+  const filteredAssets = (stayed ? kept : assets) ?? [];
   const { added, loadMore } = useLoadMore(list, filteredAssets, `${categories.join(",")} ${view} ${pageSize}`);
   // What a filter found is said only once one has been chosen, not when the page opens.
   const [filtered, setFiltered] = useState(false);
@@ -348,6 +357,7 @@ export default function Assets() {
   const choosePageSize = (size: number) => {
     setFiltered(true);
     setResized(true);
+    resizing.current = true;
     savePageSize(size);
     // The list is read from the start, not shown as it was last read at this size.
     queryClient.removeQueries({ queryKey: ["assets", "list", { ...queryParams, limit: size }], exact: true });
@@ -367,11 +377,31 @@ export default function Assets() {
     else heading.current?.focus();
   }, [added]);
 
+  // The list above the size choice changes height, so bring the choice back into view.
+  const resizing = useRef(false);
+  useEffect(() => {
+    if (!resizing.current || isPlaceholderData || (!data && !isError)) return;
+    resizing.current = false;
+    const select = sizeSelect();
+    if (select && select === document.activeElement) select.scrollIntoView?.({ block: "nearest", behavior: "instant" });
+  }, [pageSize, data, isError, isPlaceholderData]);
+
+  // "Try again" goes once the list is read, and its focus would go with it.
+  const retried = useRef(false);
+  const retry = () => { retried.current = true; void refetch(); };
+  useEffect(() => {
+    if (!retried.current || isError || isFetching || !data) return;
+    retried.current = false;
+    if (document.activeElement === document.body) (sizeSelect() ?? heading.current)?.focus();
+  }, [data, isError, isFetching]);
+
   // Returning from the add or edit page: focus the saved asset, and open the
   // beneficiary dialog if that was asked for.
   const location = useLocation();
   const navigate = useNavigate();
   const heading = useRef<HTMLHeadingElement>(null);
+  const bottom = useRef<HTMLDivElement>(null);
+  const sizeSelect = () => bottom.current?.querySelector("select");
   const returned = location.state as ReturnState | null;
   // The list is being read again and nothing cached holds the asset just saved: what is
   // cached says nothing about what there is now.
@@ -406,6 +436,8 @@ export default function Assets() {
   function filterResult() {
     // What is shown while the size changes is the old page: the result is said once, when it is read.
     if (!filtered || isPlaceholderData) return "";
+    // The message on screen says it.
+    if (unread) return "";
     if (isLoading || arriving) return t("list.loading");
     if (isError && !data) return "";
     const type = categories.length === 0 ? t("filters.All")
@@ -473,10 +505,12 @@ export default function Assets() {
           </div>
         </div>
 
-        {isLoading || arriving ? (
+        {stayed && <LoadFailed message={t("list.keptAfterFailure")} onRetry={retry} />}
+
+        {(isLoading && !stayed) || arriving ? (
           <LoadingState />
-        ) : isError && !assets ? (
-          <LoadFailed onRetry={() => refetch()} />
+        ) : isError && !assets && !stayed ? (
+          <LoadFailed message={t("list.loadFailed")} onRetry={retry} />
         ) : filteredAssets.length === 0 ? (
           categories.length > 0 ? (
             <NoMatches categories={categories.length} onShowAll={() => {
@@ -502,9 +536,9 @@ export default function Assets() {
           )
         )}
 
-        {!isLoading && !arriving && (isPlaceholderData || filteredAssets.length > PAGE_SIZES[0] || list.hasNextPage
-          || (resized && isError && !data)) && (
-          <div className="flex flex-wrap items-center justify-center gap-4">
+        {(!isLoading || stayed) && !arriving && (isPlaceholderData || filteredAssets.length > PAGE_SIZES[0]
+          || list.hasNextPage || (resized && unread)) && (
+          <div ref={bottom} className="flex flex-wrap items-center justify-center gap-4">
             {/* Not while the list is out of date: a further page would not read the others again. */}
             {!list.isRefetchError && !isPlaceholderData && filteredAssets.length > 0 && list.hasNextPage && (
               <LoadMore loading={list.isFetchingNextPage} failed={list.isFetchNextPageError && !list.isFetching}
