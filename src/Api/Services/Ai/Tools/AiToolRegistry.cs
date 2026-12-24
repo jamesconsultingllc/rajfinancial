@@ -27,8 +27,8 @@ namespace RajFinancial.Api.Services.Ai.Tools;
 ///   outside <see cref="AiToolKind.Diagnostic"/>.</item>
 ///   <item>For <see cref="EntityScopeRequirement.CallerOwned"/> tools, rejects (after the
 ///   factory runs, since the schema lives on the built <see cref="AIFunction"/>) any input
-///   schema that declares an entity id, household id, owner or user property at any
-///   nesting level, or that cannot be inspected.</item>
+///   schema that is not closed, names an owner at any nesting level, or cannot be
+///   inspected. <see cref="CallerOwnedTool"/> builds closed schemas.</item>
 ///   <item>Invokes each descriptor's <c>Factory</c> exactly once with the root
 ///   <see cref="IServiceProvider"/>. A factory returning <c>null</c> is a fatal
 ///   configuration bug and throws.</item>
@@ -422,15 +422,15 @@ internal sealed partial class AiToolRegistry : IAiToolRegistry
 
     /// <summary>
     /// A caller-owned tool must never let the model name its target, so its input
-    /// schema may not declare an entity id, household id, owner or user property
-    /// (any casing, any nesting). A schema the inspector cannot fully walk is also
-    /// rejected. Runtime enforcement in <see cref="SafetyAIFunction"/> /
+    /// schema must be closed and may not declare a property named like an owner,
+    /// user, entity or household (any casing, any nesting). A schema the inspector
+    /// cannot fully walk is also rejected. Runtime enforcement in <see cref="SafetyAIFunction"/> /
     /// <see cref="AiConfirmFunction"/> still applies; this check surfaces the
     /// mistake at startup instead of on the first call.
     /// </summary>
     private void ValidateCallerOwnedSchema(AiToolDescriptor descriptor, AIFunction raw)
     {
-        var reason = CallerOwnedArgumentInspector.InspectSchema(raw.JsonSchema);
+        var reason = CallerOwnedSchemaInspector.Inspect(raw.JsonSchema);
         if (reason is null)
         {
             return;
@@ -442,8 +442,9 @@ internal sealed partial class AiToolRegistry : IAiToolRegistry
             descriptor.Scope,
             descriptor.Name,
             $"AI tool '{descriptor.Name}' has EntityScope={nameof(EntityScopeRequirement.CallerOwned)} but its input " +
-            "schema declares an entity id, household id, owner or user argument, or could not be inspected " +
-            $"({reason}). Caller-owned tools must derive their target from the signed-in caller only.");
+            "schema names an owner, user, entity or household, is not closed, or could not be inspected " +
+            $"({reason}). Build the tool with {nameof(CallerOwnedTool)}.{nameof(CallerOwnedTool.Create)}, use typed " +
+            $"parameters, and take the owner from {nameof(VerifiedCaller)} only.");
     }
 
     private void ValidateWritePreviewPair(

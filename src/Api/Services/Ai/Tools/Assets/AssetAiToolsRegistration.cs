@@ -1,4 +1,3 @@
-using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using RajFinancial.Api.Services.Ai.Safety;
@@ -13,12 +12,6 @@ internal static class AssetAiToolsRegistration
 {
     internal const string EnabledKey = "Ai:Tools:Assets:Enabled";
 
-    // The caller-owned rule accepts no parameter outside the declared, typed ones.
-    private static readonly AIJsonSchemaCreateOptions ClosedSchema = new()
-    {
-        TransformOptions = new AIJsonSchemaTransformOptions { DisallowAdditionalProperties = true },
-    };
-
     internal static IServiceCollection AddAssetAiTools(this IServiceCollection services, IConfiguration configuration)
     {
         // Anything but a plain "true" leaves the tools off, including a section in its place.
@@ -28,7 +21,6 @@ internal static class AssetAiToolsRegistration
             return services;
         }
 
-        services.AddSingleton<IAssetToolCaller, RequestContextAssetToolCaller>();
         services.AddScoped<IAssetTotalsProvider, AssetListTotalsProvider>();
 
         Add(services, "assets.list", AssetReadTools.ListAsync,
@@ -47,10 +39,5 @@ internal static class AssetAiToolsRegistration
             name,
             AiToolKind.Read,
             EntityScopeRequirement.CallerOwned,
-            _ => AIFunctionFactory.Create(method, new AIFunctionFactoryOptions
-            {
-                Name = name,
-                Description = description,
-                JsonSchemaCreateOptions = ClosedSchema,
-            }));
+            _ => CallerOwnedTool.Create(method, name, description));
 }

@@ -99,7 +99,6 @@ public sealed class AssetAiToolsTests : IDisposable
         services.GetRequiredService<IAiToolRegistry>().IsEmpty.Should().BeTrue();
         using var scope = services.CreateScope();
         scope.ServiceProvider.GetService<IAssetTotalsProvider>().Should().BeNull();
-        scope.ServiceProvider.GetService<IAssetToolCaller>().Should().BeNull();
     }
 
     [Fact]
@@ -205,21 +204,6 @@ public sealed class AssetAiToolsTests : IDisposable
         }
 
         accessChecks.Should().OnlyContain(check => check.Requester == caller && check.Owner == caller);
-    }
-
-    [Fact]
-    public async Task The_owner_comes_only_from_the_caller_interface()
-    {
-        Seed(Owner, value: 5);
-        var substituted = Seed(Other, value: 7);
-        var caller = new Mock<IAssetToolCaller>();
-        caller.Setup(c => c.GetCallerId(It.IsAny<AIFunctionArguments>())).Returns(Other);
-        using var services = BuildServices("true", replace: s => s.AddSingleton(caller.Object));
-
-        References(await InvokeAsync(services, Owner, LIST)).Should().Equal(substituted.ToString());
-        (await InvokeAsync(services, Owner, SUMMARY)).GetProperty("totalValue").GetDecimal().Should().Be(7);
-        (await InvokeAsync(services, Owner, GET, ("reference", substituted.ToString())))
-            .GetProperty("found").GetBoolean().Should().BeTrue();
     }
 
     // ------------------------------------------------------------------
@@ -351,26 +335,24 @@ public sealed class AssetAiToolsTests : IDisposable
         }
     }
 
-    // The safety layer refuses identity names; one it does not know is simply not a parameter. Either
-    // way it cannot change the owner.
+    // Neither an identity name nor any other argument a tool does not declare gets as far as the tool.
     [Theory]
     [InlineData("ownerUserId")]
     [InlineData("Owner-User-Id")]
     [InlineData("requestingUserId")]
     [InlineData("tenantId")]
-    public async Task An_argument_no_tool_declares_cannot_change_whose_assets_are_read(string argument)
+    [InlineData("anything")]
+    public async Task An_argument_no_tool_declares_is_refused(string argument)
     {
-        var mine = Seed(Owner, value: 5);
-        var theirs = Seed(Other, value: 7);
         using var services = BuildServices("true");
 
-        await RefusedOrAsync(async () => References(
-            await InvokeAsync(services, Owner, LIST, (argument, Other.ToString()))).Should().Equal(mine.ToString()));
-        await RefusedOrAsync(async () => (await InvokeAsync(
-                services, Owner, GET, (argument, Other.ToString()), ("reference", theirs.ToString())))
-            .GetProperty("found").GetBoolean().Should().BeFalse());
-        await RefusedOrAsync(async () => (await InvokeAsync(services, Owner, SUMMARY, (argument, Other.ToString())))
-            .GetProperty("totalValue").GetDecimal().Should().Be(5));
+        foreach (var tool in new[] { LIST, GET, SUMMARY })
+        {
+            var call = () => InvokeAsync(services, Owner, tool, (argument, Other.ToString()));
+
+            (await call.Should().ThrowAsync<AiSafetyInvariantViolationException>(tool))
+                .Which.ErrorCode.Should().Be(AiSafetyErrorCodes.EntityScopeViolation);
+        }
     }
 
     [Theory]
@@ -479,18 +461,6 @@ public sealed class AssetAiToolsTests : IDisposable
     // ------------------------------------------------------------------
     // Fixtures
     // ------------------------------------------------------------------
-
-    private static async Task RefusedOrAsync(Func<Task> call)
-    {
-        try
-        {
-            await call();
-        }
-        catch (AiSafetyInvariantViolationException refused)
-        {
-            refused.ErrorCode.Should().Be(AiSafetyErrorCodes.EntityScopeViolation);
-        }
-    }
 
     private static IEnumerable<string> References(JsonElement list) =>
         list.GetProperty("assets").EnumerateArray().Select(a => a.GetProperty("reference").GetString()!);

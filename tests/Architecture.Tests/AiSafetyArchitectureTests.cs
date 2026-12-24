@@ -566,14 +566,70 @@ public class AiSafetyArchitectureTests
             string.Join(", ", violations));
     }
 
+    // A cast from any operand, an "as" cast, or a System.Enum call that names the type.
+    private static readonly Regex EntityScopeConversionRegex = new(
+        @"(?<!\b(?:typeof|nameof|default|sizeof)\s*)\(\s*(?:[\w.:]+[.:])?EntityScopeRequirement\s*\??\s*\)\s*[\w(@~+-]"
+        + @"|\bas\s+(?:[\w.:]+[.:])?EntityScopeRequirement\b"
+        + @"|\bEnum\s*\.\s*\w+[^;{}]*\bEntityScopeRequirement\b",
+        RegexOptions.CultureInvariant);
+
+    [Theory]
+    [InlineData("var s = (EntityScopeRequirement)4;", true)]
+    [InlineData("var s = (EntityScopeRequirement)value;", true)]
+    [InlineData("var s = (Safety.EntityScopeRequirement) (value + 1);", true)]
+    [InlineData("var s = (global::RajFinancial.EntityScopeRequirement?)value;", true)]
+    [InlineData("var s = boxed as EntityScopeRequirement?;", true)]
+    [InlineData("var s = Enum.Parse<EntityScopeRequirement>(name);", true)]
+    [InlineData("var s = Enum.Parse(typeof(EntityScopeRequirement), name);", true)]
+    [InlineData("Enum.TryParse(name, out EntityScopeRequirement s);", true)]
+    [InlineData("var s = Enum.ToObject(typeof(EntityScopeRequirement), 4);", true)]
+    [InlineData("var s = System.Enum.GetValues<EntityScopeRequirement>()[4];", true)]
+    [InlineData("void Add(string name, EntityScopeRequirement scope) { }", false)]
+    [InlineData("var s = nameof(EntityScopeRequirement) + name;", false)]
+    [InlineData("var s = descriptor.EntityScope == EntityScopeRequirement.None;", false)]
+    public void Entity_scope_conversion_scan_matches_casts_and_enum_calls(string source, bool expected)
+    {
+        EntityScopeConversionRegex.IsMatch(source).Should().Be(expected);
+    }
+
+    [Fact]
+    public void Only_the_verifier_creates_a_VerifiedCaller_and_only_the_scope_check_publishes_it()
+    {
+        // A tool that built its own VerifiedCaller could name any owner.
+        var rules = new (Regex Pattern, string AllowedFile)[]
+        {
+            (new Regex(@"\bnew\s+VerifiedCaller\s*\(", RegexOptions.CultureInvariant), "Services/Ai/Safety/CallerObjectIdVerifier.cs"),
+            (new Regex(@"\.\s*PublishTo\s*\(", RegexOptions.CultureInvariant), "Services/Ai/Safety/EntityClaimMatcher.cs"),
+        };
+        var apiSrcRoot = LocateApiSrcRoot();
+
+        foreach (var (pattern, allowedFile) in rules)
+        {
+            var files = Directory.EnumerateFiles(apiSrcRoot, "*.cs", SearchOption.AllDirectories)
+                .Select(f => (Path: f, Rel: Path.GetRelativePath(apiSrcRoot, f).Replace('\\', '/')))
+                .Where(f => !f.Rel.StartsWith("obj/", StringComparison.Ordinal) && !f.Rel.StartsWith("bin/", StringComparison.Ordinal))
+                .Where(f => pattern.IsMatch(StripCommentsForScan(File.ReadAllText(f.Path))))
+                .Select(f => f.Rel);
+
+            files.Should().BeEquivalentTo([allowedFile], "pattern {0} is allowed in one file only", pattern);
+        }
+    }
+
     [Fact]
     public void Production_code_names_CallerOwned_only_in_reviewed_files()
     {
-        // Production code may name the value only where it is declared and
-        // enforced, and in the registration of the tools in AssetAiToolsArchitectureTests.
-        // Any other reference (an AddAiTool call, a descriptor, a helper that builds one) would register a caller-owned
-        // tool without its own review. Numeric casts to EntityScopeRequirement
-        // are forbidden everywhere so the value cannot be reached by number.
+        // Production code may name CallerOwned only where it is declared and
+        // enforced, and where the asset tools listed in AssetAiToolsArchitectureTests
+        // are registered. Any other reference (an AddAiTool call, a
+        // descriptor, a helper that builds one) would register a caller-owned
+        // tool without its own review. Casts to EntityScopeRequirement and
+        // System.Enum calls on it are forbidden everywhere, so the value cannot
+        // be reached by number or by name.
+        //
+        // This is a text scan. It cannot see a value produced through a type
+        // alias, a generic helper, reflection or JSON deserialization.
+        // ApplicationServicesRegistrationTests.AddApplicationServices_registers_only_the_reviewed_CallerOwned_AI_tools
+        // checks the descriptors that are really registered, which covers those.
         var apiSrcRoot = LocateApiSrcRoot();
         var allowed = new HashSet<string>(StringComparer.Ordinal)
         {
@@ -584,7 +640,6 @@ public class AiSafetyArchitectureTests
             "Services/Ai/Tools/Assets/AssetAiToolsRegistration.cs",
         };
         var callerOwnedRegex = new Regex(@"\bCallerOwned\b", RegexOptions.CultureInvariant);
-        var numericCastRegex = new Regex(@"\(\s*(?:[\w\.]+\.)?EntityScopeRequirement\s*\)\s*[-\d(]", RegexOptions.CultureInvariant);
         var violations = new List<string>();
 
         foreach (var file in Directory.EnumerateFiles(apiSrcRoot, "*.cs", SearchOption.AllDirectories))
@@ -600,9 +655,9 @@ public class AiSafetyArchitectureTests
             {
                 violations.Add($"{rel} (references CallerOwned)");
             }
-            if (numericCastRegex.IsMatch(text))
+            if (EntityScopeConversionRegex.IsMatch(text))
             {
-                violations.Add($"{rel} (numeric cast to EntityScopeRequirement)");
+                violations.Add($"{rel} (conversion to EntityScopeRequirement)");
             }
         }
 

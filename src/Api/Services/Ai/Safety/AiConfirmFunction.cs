@@ -591,7 +591,9 @@ internal sealed partial class AiConfirmFunction : AIFunction
 
     private void EnforceCallerOwnedBeforeClaim(AIFunctionArguments arguments, AiRequestContext ctx, Activity? activity)
     {
-        var reason = EntityClaimMatcher.CallerOwnedInvocationViolation(ctx.Principal, ctx.CallerSubjectHash, arguments);
+        // JsonSchema is the augmented schema, so the two security arguments count as declared.
+        var reason = EntityClaimMatcher.CallerOwnedInvocationViolation(
+            ctx.Principal, ctx.CallerSubjectHash, arguments, JsonSchema);
         if (reason is null)
         {
             return;
@@ -632,7 +634,9 @@ internal sealed partial class AiConfirmFunction : AIFunction
     private void ThrowEntityScopeViolation(ConfirmationTokenEntry entry) =>
         throw new AiSafetyInvariantViolationException(
             AiSafetyErrorCodes.EntityScopeViolation,
-            $"Tool '{_inner.Name}' rejected: caller no longer owns the entity bound to this confirmation token.");
+            _descriptor.EntityScope == EntityScopeRequirement.CallerOwned
+                ? $"Tool '{_inner.Name}' rejected: this confirmation token could not be matched to the verified caller."
+                : $"Tool '{_inner.Name}' rejected: caller no longer owns the entity bound to this confirmation token.");
 
     private object? RejectMissingArgument(Activity? activity, string argName)
     {

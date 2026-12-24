@@ -64,7 +64,29 @@ startup: a preview tool and its confirm tool must declare the same value.
 | `None` | No entity check. Allowed only on `Diagnostic` tools. |
 | `RequiresEntityClaim` | The `entity_id` argument must match an `entity_id` claim on the caller. |
 | `RequiresHouseholdClaim` | The caller must hold a non-empty `household_id` claim. |
-| `CallerOwned` | The tool acts only on the signed-in caller's own records. The caller must be authenticated and have exactly one valid object id (`oid`) that matches the request's caller hash. A call is rejected if any argument, at any nesting level and under any casing or separator, names an entity id, household id, owner or user. Values that cannot be inspected are also rejected. At registration, a tool whose input schema declares such an argument is rejected. At confirm time, a token can be redeemed only by the caller it was issued to, and only if no entity is bound to it. Only the read-only asset tools (§2.2) use this value; an architecture test lists them. |
+| `CallerOwned` | The tool acts only on the signed-in caller's own records. The caller must be authenticated and have exactly one valid object id (`oid`) that matches the request's caller hash. See below. Only the read-only asset tools (§2.2) use this value; tests list them. |
+
+For `CallerOwned`, the boundary is where the owner comes from. After the check,
+the caller's object id is published as a `VerifiedCaller`, and a tool takes the
+owner from that value only. It never reads claims, and it never takes an owner
+from the model. A grant or an administrator role does not widen the scope.
+
+These checks are defense in depth. They do not replace the boundary:
+
+- **Names:** an argument or schema property named like an owner, user, entity,
+  household or caller identity is rejected, at any nesting level. A list of
+  names can never be complete.
+- **Closed schema:** at registration, every object in the input schema must set
+  `additionalProperties: false`, and every value must have a type.
+  `CallerOwnedTool.Create` builds such a schema.
+- **Matching arguments:** a call is rejected if it carries an argument that the
+  schema does not declare, text where an object or array is declared, or text
+  that is itself a JSON object or array.
+- **Confirm:** a token can be redeemed only by the caller it was issued to, and
+  only if no entity is bound to it.
+
+Each `CallerOwned` tool needs its own tests that a caller who holds a grant on
+another person's records, and an administrator, still get only their own records.
 
 Rejections return `AI_ENTITY_SCOPE_VIOLATION`. Logs record only a fixed
 reason code (for example `caller_owned_forbidden_argument`), never argument

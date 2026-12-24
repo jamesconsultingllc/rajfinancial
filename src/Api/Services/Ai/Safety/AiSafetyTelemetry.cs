@@ -166,6 +166,7 @@ internal static class AiSafetyTelemetry
     internal const string ErrorTypeOrphanConfirm = "orphan_confirm";
     internal const string ErrorTypeCallerOwnedSchemaOwnerArgument = "caller_owned_schema_owner_argument";
     internal const string ErrorTypeCallerOwnedSchemaUncheckable = "caller_owned_schema_uncheckable";
+    internal const string ErrorTypeCallerOwnedSchemaOpen = "caller_owned_schema_open";
 
     // Closed set of error.type / reason values emitted when a
     // EntityScopeRequirement.CallerOwned tool is rejected at invocation or
@@ -176,6 +177,9 @@ internal static class AiSafetyTelemetry
     internal const string ErrorTypeCallerSubjectMismatch = "caller_subject_mismatch";
     internal const string ErrorTypeCallerOwnedForbiddenArgument = "caller_owned_forbidden_argument";
     internal const string ErrorTypeCallerOwnedArgumentUncheckable = "caller_owned_argument_uncheckable";
+    internal const string ErrorTypeCallerOwnedArgumentUndeclared = "caller_owned_argument_undeclared";
+    internal const string ErrorTypeCallerOwnedArgumentTypeMismatch = "caller_owned_argument_type_mismatch";
+    internal const string ErrorTypeCallerOwnedArgumentEmbeddedJson = "caller_owned_argument_embedded_json";
     internal const string ErrorTypeCallerOwnedEntityBound = "caller_owned_entity_bound";
 
     /// <summary>
