@@ -72,8 +72,8 @@ Feature: Asset CRUD Operations
     Scenario: Create a new asset with all optional fields
         Given I am authenticated as user "owner@rajfinancial.com" with role "Client"
         When I create an asset with the following details:
-            | Name           | Type       | CurrentValue | PurchasePrice | Description             | Location           | AccountNumber |
-            | Rental Property| RealEstate | 325000       | 280000        | 3BR rental in downtown  | 123 Main St, NY    | PROP-001      |
+            | Name           | Type       | CurrentValue | PurchasePrice | Description             | Location           | InstitutionName |
+            | Rental Property| RealEstate | 325000       | 280000        | 3BR rental in downtown  | 123 Main St, NY    | Test Bank       |
         Then the response status should be 201
         And the response should contain the asset name "Rental Property"
 
@@ -225,3 +225,160 @@ Feature: Asset CRUD Operations
         And user "owner@rajfinancial.com" has assets
         When I send a GET request to "/api/assets?ownerUserId={ownerUserId}"
         Then the response status should be 200
+
+    # =========================================================================
+    # Type details (metadata)
+    # =========================================================================
+
+    Scenario Outline: Type details of a <Type> asset are stored and returned
+        Given I am authenticated as user "owner@rajfinancial.com" with role "Client"
+        When I create a "<Type>" asset with metadata <Metadata>
+        Then the response status should be 201
+        And the response should contain the metadata <Metadata>
+        And the asset detail should contain the metadata <Metadata>
+        And the asset list should contain the metadata <Metadata>
+
+        Examples:
+            | Type                 | Metadata                                                                                                                                                                   |
+            | Vehicle              | {"type":"Vehicle","make":"Test Motors","model":"Sample","year":2024,"licensePlate":"TEST-1"}                                                                               |
+            | RealEstate           | {"type":"RealEstate","address":"1 Test Street","city":"Sampleville","state":"TX","zipCode":"00000","country":"US","propertyType":"SingleFamily","lotSizeAcres":0.25}       |
+            | Investment           | {"type":"Investment","accountType":"Individual","holdings":[{"ticker":"TEST","holdingType":"Stocks","shares":1.5}]}                                                        |
+            | Retirement           | {"type":"Retirement","accountType":"RothIra","employerMatchTiers":[{"matchPercent":100,"onFirst":3}],"vestingPercent":60}                                                  |
+            | BankAccount          | {"type":"BankAccount","bankAccountType":"Savings","apy":4.5,"isJointAccount":false}                                                                                        |
+            | Insurance            | {"type":"Insurance","policyType":"WholeLife","deathBenefit":250000,"premiumFrequency":"SemiAnnually","riders":[{"riderType":"Other","name":"Test rider"}]}                 |
+            | Business             | {"type":"Business","entityType":"Partnership","ownershipPercent":33.3,"registrations":[{"state":"DE","isFormationState":true}]}                                            |
+            | PersonalProperty     | {"type":"PersonalProperty","category":"Jewelry","condition":"Good","serialNumber":"TEST-1"}                                                                                |
+            | Collectible          | {"type":"Collectible","category":"Coins","grade":"MS-70","certificationNumber":"TEST-2"}                                                                                   |
+            | Cryptocurrency       | {"type":"Cryptocurrency","walletType":"HardwareWallet","holdings":[{"coinSymbol":"TST","quantity":0.5}]}                                                                   |
+            | IntellectualProperty | {"type":"IntellectualProperty","ipType":"Patent","filingDate":"2025-03-14T00:00:00Z","status":"Pending"}                                                                   |
+            | Other                | {"type":"Other","category":"Sample","customFields":[{"key":"Shelf","value":"B4"}]}                                                                                         |
+
+    Scenario: Changing the asset type replaces the type details
+        Given I am authenticated as user "owner@rajfinancial.com" with role "Client"
+        And I have created an asset "Sample" of type "Vehicle" worth 1000
+        When I update the asset with this body:
+            """
+            {"name":"Sample","type":"BankAccount","currentValue":1000,"metadata":{"type":"BankAccount","bankAccountType":"Checking"}}
+            """
+        Then the response status should be 200
+        And the asset detail should contain the metadata {"type":"BankAccount","bankAccountType":"Checking"}
+
+    Scenario Outline: Type details that do not fit are refused: <Case>
+        Given I am authenticated as user "owner@rajfinancial.com" with role "Client"
+        When I create a "Vehicle" asset with metadata <Metadata>
+        Then the response status should be 400
+        And the error code should be "VALIDATION_FAILED"
+        And the response should not contain the text "TESTV1N0000123456"
+
+        Examples:
+            | Case                  | Metadata                                                                                     |
+            | another type          | {"type":"BankAccount","bankAccountType":"Savings"}                                           |
+            | unknown type          | {"type":"Spaceship","make":"Test"}                                                           |
+            | missing type          | {"make":"Test","model":"Sample","year":2024}                                                 |
+            | missing required part | {"type":"Vehicle","make":"Test"}                                                             |
+            | VIN in the metadata   | {"type":"Vehicle","make":"Test","model":"Sample","year":2024,"vin":"TESTV1N0000123456"}      |
+            | year out of range     | {"type":"Vehicle","make":"Test","model":"Sample","year":24}                                  |
+
+    # =========================================================================
+    # Protected values
+    # =========================================================================
+
+    @security @A01
+    Scenario Outline: The owner sees only the masked <Field>
+        Given I am authenticated as user "owner@rajfinancial.com" with role "Client"
+        When I create a "<Type>" asset with the <Field> "<Value>"
+        Then the response status should be 201
+        And the <Field> should be shown as "<Masked>"
+        And the response should not contain the text "<Value>"
+        When I request the asset by its ID
+        Then the <Field> should be shown as "<Masked>"
+        And the response should not contain the text "<Value>"
+        When I send a GET request to "/api/assets"
+        Then the <Field> should be shown as "<Masked>"
+        And the response should not contain the text "<Value>"
+
+        Examples:
+            | Type        | Field         | Value             | Masked            |
+            | BankAccount | accountNumber | TEST-0000-1234    | ••••1234          |
+            | Insurance   | accountNumber | TQZX              | ••••              |
+            | BankAccount | routingNumber | 123456780         | ••••6780          |
+            | Business    | ein           | 00-0001234        | ••••1234          |
+            | Vehicle     | vin           | TESTV1N0000123456 | •••••••••••123456 |
+
+    # A local host answers in MemoryPack only with Serialization__PreferMemoryPackInDevelopment=true.
+    @security @A01
+    Scenario: The binary response format carries only the masked value
+        Given I am authenticated as user "owner@rajfinancial.com" with role "Client"
+        When I create a "Vehicle" asset with the vin "TESTV1N0000123456"
+        And I request the asset by its ID in the binary format
+        Then the response status should be 200
+        And the response should contain the text "•••••••••••123456"
+        And the response should not contain the text "TESTV1N0000123456"
+
+    @security @A01 @localJwtOnly
+    Scenario Outline: <Caller> sees only the masked account number of another user
+        Given user "owner@rajfinancial.com" has a bank account with the account number "TEST-0000-1234"
+        And I am authenticated as user "<Email>" with role "<Role>"
+        And I have <Access> to the assets of "owner@rajfinancial.com"
+        When I request that asset by ID
+        Then the response status should be 200
+        And the accountNumber should be shown as "••••1234"
+        And the response should not contain the text "TEST-0000-1234"
+        When I send a GET request to "/api/assets?ownerUserId={ownerUserId}"
+        Then the response status should be 200
+        And the accountNumber should be shown as "••••1234"
+        And the response should not contain the text "TEST-0000-1234"
+
+        Examples:
+            | Caller           | Email                  | Role          | Access            |
+            | A grantee        | other@rajfinancial.com | Client        | a full grant      |
+            | An administrator | admin@rajfinancial.com | Administrator | the role's access |
+
+    @security
+    Scenario: A protected value is kept, replaced and cleared
+        Given I am authenticated as user "owner@rajfinancial.com" with role "Client"
+        When I create a "BankAccount" asset with the accountNumber "TEST-0000-1234"
+        And I update the asset with this body:
+            """
+            {"name":"Sample","type":"BankAccount","currentValue":2000}
+            """
+        Then the response status should be 200
+        And the accountNumber should be shown as "••••1234"
+        When I send the asset detail back as an update
+        Then the response status should be 200
+        And the accountNumber should be shown as "••••1234"
+        And the stored accountNumber should be "TEST-0000-1234"
+        When I update the asset with this body:
+            """
+            {"name":"Sample","type":"BankAccount","currentValue":2000,"sensitive":{"accountNumber":{"op":"replace","value":"TEST-0000-5678"},"routingNumber":{"op":"keep"}}}
+            """
+        Then the response status should be 200
+        And the accountNumber should be shown as "••••5678"
+        And the stored accountNumber should be "TEST-0000-5678"
+        When I update the asset with this body:
+            """
+            {"name":"Sample","type":"BankAccount","currentValue":2000,"sensitive":{"accountNumber":{"op":"clear"}}}
+            """
+        Then the response status should be 200
+        And the accountNumber should have no value
+
+    @security
+    Scenario Outline: A protected value that cannot be stored is refused: <Case>
+        Given I am authenticated as user "owner@rajfinancial.com" with role "Client"
+        When I create a "BankAccount" asset with the accountNumber "TEST-0000-1234"
+        And I update the asset with this body:
+            """
+            {"name":"Sample","type":"BankAccount","currentValue":2000,"sensitive":<Sensitive>}
+            """
+        Then the response status should be 400
+        And the error code should be "VALIDATION_FAILED"
+        And the stored accountNumber should be "TEST-0000-1234"
+
+        Examples:
+            | Case                     | Sensitive                                                     |
+            | masked value             | {"accountNumber":{"op":"replace","value":"••••1234"}}         |
+            | replace without a value  | {"accountNumber":{"op":"replace"}}                            |
+            | value without replace    | {"accountNumber":{"value":"TEST-0000-9999"}}                  |
+            | unknown operation        | {"accountNumber":{"op":"erase"}}                              |
+            | invalid routing number   | {"routingNumber":{"op":"replace","value":"123456789"}}        |
+            | value of another type    | {"vin":{"op":"replace","value":"TESTV1N0000123456"}}          |
