@@ -1,4 +1,4 @@
-import { forwardRef, useId } from "react";
+import { forwardRef, type ReactNode, useId } from "react";
 import { AlertCircle } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { LINK } from "./styles";
@@ -8,11 +8,13 @@ interface FormErrorSummaryProps {
   /** Text for a failure that belongs to no field. */
   message?: string;
   fields: { id: string; message: string }[];
+  /** A way out of the failure. */
+  action?: ReactNode;
 }
 
 /** Takes focus when saving is blocked or fails, and links to each field in error. */
 export const FormErrorSummary = forwardRef<HTMLDivElement, FormErrorSummaryProps>(
-  function FormErrorSummary({ title, message, fields }, ref) {
+  function FormErrorSummary({ title, message, fields, action }, ref) {
     const titleId = useId();
     return (
       <div
@@ -47,6 +49,7 @@ export const FormErrorSummary = forwardRef<HTMLDivElement, FormErrorSummaryProps
                 ))}
               </ul>
             )}
+            {action}
           </div>
         </div>
       </div>

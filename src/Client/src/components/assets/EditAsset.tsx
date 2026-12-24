@@ -24,7 +24,9 @@ export function EditAsset({ id, initialFocus }: { id: string; initialFocus?: str
   const { data: asset, error, refetch } = useAsset(id);
 
   // A stored asset stays on screen if a later refetch fails, so typing is not lost.
-  if (asset) return <LoadedAsset asset={asset} initialFocus={initialFocus} />;
+  if (asset && !isAssetNotFound(error)) {
+    return <LoadedAsset asset={asset} initialFocus={initialFocus} refetch={refetch} />;
+  }
   if (!error) return <Loading />;
   return <Unavailable notFound={isAssetNotFound(error)} onRetry={() => refetch()} />;
 }
@@ -78,7 +80,11 @@ function Unavailable({ notFound, onRetry }: { notFound: boolean; onRetry: () => 
   );
 }
 
-function LoadedAsset({ asset, initialFocus }: { asset: AssetDetailDto; initialFocus?: string }) {
+function LoadedAsset({ asset, initialFocus, refetch }: {
+  asset: AssetDetailDto;
+  initialFocus?: string;
+  refetch: () => Promise<{ data?: AssetDetailDto; isError: boolean }>;
+}) {
   const { t } = useTranslation("assets");
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -88,6 +94,15 @@ function LoadedAsset({ asset, initialFocus }: { asset: AssetDetailDto; initialFo
   const menuButton = useRef<HTMLButtonElement>(null);
   const manageButton = useRef<HTMLButtonElement>(null);
   const wasManaging = useRef(false);
+  // What the form and its delete work from: the asset as opened, until the person asks for the latest.
+  const [opened, setOpened] = useState({ asset, generation: 0 });
+
+  async function loadLatest() {
+    const result = await refetch();
+    if (result.isError || !result.data) return false;
+    setOpened(({ generation }) => ({ asset: result.data!, generation: generation + 1 }));
+    return true;
+  }
 
   // The beneficiary dialog has no trigger of its own to hand focus back to.
   useEffect(() => {
@@ -98,9 +113,11 @@ function LoadedAsset({ asset, initialFocus }: { asset: AssetDetailDto; initialFo
   return (
     <>
       <AssetForm
-        asset={asset}
-        initialType={asset.type}
-        initialFocus={initialFocus}
+        key={opened.generation}
+        asset={opened.asset}
+        initialType={opened.asset.type}
+        initialFocus={opened.generation ? undefined : initialFocus}
+        onLoadLatest={loadLatest}
         headerActions={(allowLeave) => {
           leave.current = allowLeave;
           return (
@@ -133,7 +150,8 @@ function LoadedAsset({ asset, initialFocus }: { asset: AssetDetailDto; initialFo
         }
       />
       <DeleteAssetDialog
-        asset={confirmingDelete ? asset : null}
+        asset={confirmingDelete ? opened.asset : null}
+        onLoadLatest={loadLatest}
         onClose={() => setConfirmingDelete(false)}
         returnFocusTo={menuButton}
         onDeleted={() => {

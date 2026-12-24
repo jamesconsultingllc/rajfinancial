@@ -3,9 +3,9 @@ import { apiClient } from "@/services/api-client";
 import { shouldThrowApiError } from "@/lib/should-throw-api-error";
 import type { AssetDto, AssetDetailDto, CreateAssetRequest, UpdateAssetRequest } from "@/types/assets";
 
-/** For update and delete, once the API requires the version that was read. */
+/** For update and delete: the `version` of the asset as it was read. */
 export interface AssetWriteOptions {
-  ifMatch?: string;
+  version?: string;
 }
 
 const assetPath = (id: string) => `/assets/${encodeURIComponent(id)}`;
@@ -17,7 +17,7 @@ function write<T>(endpoint: string, method: string, data?: unknown, options?: As
     json: true,
     redirectToSignIn: false,
     body: data === undefined ? undefined : JSON.stringify(data),
-    headers: options?.ifMatch ? { "If-Match": options.ifMatch } : undefined,
+    headers: options?.version ? { "If-Match": `"${options.version}"` } : undefined,
   });
 }
 
@@ -86,19 +86,26 @@ export function useCreateAsset() {
 export function useUpdateAsset() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, data }: { id: string; data: UpdateAssetRequest }) => updateAsset(id, data),
+    mutationFn: ({ id, data, version }: { id: string; data: UpdateAssetRequest; version?: string }) =>
+      updateAsset(id, data, { version }),
     throwOnError: false,
     gcTime: 0,
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["assets"] }),
+    onSuccess: (saved) => {
+      // The next change needs the new version, even if the list cannot be read again.
+      qc.setQueriesData({ queryKey: ["assets"] }, (cached: unknown) => Array.isArray(cached)
+        ? cached.map((item: AssetDto) => item.id === saved?.id ? saved : item)
+        : cached);
+      return qc.invalidateQueries({ queryKey: ["assets"] });
+    },
   });
 }
 
 export function useDeleteAsset() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (id: string) => deleteAsset(id),
+    mutationFn: ({ id, version }: { id: string; version?: string }) => deleteAsset(id, { version }),
     throwOnError: false,
-    onSuccess: (_result, id) => {
+    onSuccess: (_result, { id }) => {
       // Otherwise going Forward to its page would show it again from the cache.
       qc.removeQueries({ queryKey: ["assets", id], exact: true });
       return qc.invalidateQueries({ queryKey: ["assets"] });

@@ -1,4 +1,5 @@
-import type { RefObject } from "react";
+import { type RefObject, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { AlertCircle } from "lucide-react";
 import { toast } from "sonner";
@@ -10,13 +11,16 @@ import { Button } from "@/components/ui/button";
 import { useReturnFocus } from "@/hooks/use-return-focus";
 import { useDeleteAsset } from "@/services/asset-service";
 import { cn } from "@/lib/utils";
+import { isAssetStale } from "./asset-form-mapping";
 import { FOCUS, OUTLINE_BUTTON } from "./styles";
 
 /** Confirms and deletes `asset`; open while there is one. */
-export function DeleteAssetDialog({ asset, onClose, onDeleted, returnFocusTo }: {
-  asset: { id: string; name: string } | null;
+export function DeleteAssetDialog({ asset, onClose, onDeleted, onLoadLatest, returnFocusTo }: {
+  asset: { id: string; name: string; version?: string } | null;
   onClose: () => void;
   onDeleted?: () => void;
+  /** Shows the asset as it is now, after it was found to have changed; false if it could not be read. */
+  onLoadLatest?: () => Promise<boolean>;
   /** Where focus goes on closing, when the control that opened the dialog is gone. */
   returnFocusTo?: RefObject<HTMLElement>;
 }) {
@@ -25,15 +29,34 @@ export function DeleteAssetDialog({ asset, onClose, onDeleted, returnFocusTo }: 
   const returnFocus = useReturnFocus(returnFocusTo);
 
   const deleting = deleteAsset.isPending;
+  const stale = isAssetStale(deleteAsset.error);
+  const queryClient = useQueryClient();
+  const [loading, setLoading] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const busy = deleting || loading;
+
+  async function loadLatest() {
+    if (busy) return;
+    setLoading(true);
+    setLoadFailed(false);
+    // Without a reader of its own, the list behind reads the assets again.
+    const loaded = onLoadLatest
+      ? await onLoadLatest()
+      : await queryClient.invalidateQueries({ queryKey: ["assets"] }).then(() => true);
+    setLoading(false);
+    if (loaded) close();
+    else setLoadFailed(true);
+  }
 
   function close() {
+    setLoadFailed(false);
     deleteAsset.reset();
     onClose();
   }
 
   function confirm() {
-    if (!asset || deleting) return;
-    deleteAsset.mutate(asset.id, {
+    if (!asset || busy) return;
+    deleteAsset.mutate({ id: asset.id, version: asset.version }, {
       onSuccess: () => {
         toast.success(t("toast.deleted", { name: asset.name }));
         close();
@@ -44,7 +67,7 @@ export function DeleteAssetDialog({ asset, onClose, onDeleted, returnFocusTo }: 
 
   return (
     // Escape and Cancel both arrive here; a delete already running cannot be taken back.
-    <AlertDialog open={!!asset} onOpenChange={(open) => { if (!open && !deleting) close(); }}>
+    <AlertDialog open={!!asset} onOpenChange={(open) => { if (!open && !busy) close(); }}>
       <AlertDialogContent {...returnFocus}>
         <AlertDialogHeader>
           <AlertDialogTitle>{t("deleteDialog.title")}</AlertDialogTitle>
@@ -58,23 +81,28 @@ export function DeleteAssetDialog({ asset, onClose, onDeleted, returnFocusTo }: 
         {deleteAsset.isError && (
           <p role="alert" className="flex gap-1.5 text-sm font-medium text-foreground">
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-destructive" aria-hidden="true" />
-            {t("deleteDialog.failed", { name: asset?.name })}
+            {t(loadFailed ? "errors.save.reloadFailed" : stale ? "deleteDialog.stale" : "deleteDialog.failed", { name: asset?.name })}
           </p>
         )}
         <AlertDialogFooter>
-          <AlertDialogCancel aria-disabled={deleting || undefined} className={cn(OUTLINE_BUTTON, "aria-disabled:opacity-50")}>
+          <AlertDialogCancel aria-disabled={busy || undefined} className={cn(OUTLINE_BUTTON, "aria-disabled:opacity-50")}>
             {t("deleteDialog.cancel")}
           </AlertDialogCancel>
           <AlertDialogAction asChild>
             <Button
               onClick={(event) => {
                 event.preventDefault();
-                confirm();
+                // Deleting again would send the same old version.
+                if (stale) loadLatest();
+                else confirm();
               }}
-              className={cn("bg-destructive text-destructive-foreground hover:bg-destructive/90 aria-disabled:opacity-50", FOCUS)}
-              aria-disabled={deleting || undefined}
+              className={cn(stale
+                ? "aria-disabled:opacity-50"
+                : "bg-destructive text-destructive-foreground hover:bg-destructive/90 aria-disabled:opacity-50", FOCUS)}
+              aria-disabled={busy || undefined}
             >
-              {t(deleting ? "deleteDialog.deleting" : deleteAsset.isError ? "deleteDialog.retry" : "deleteDialog.confirm")}
+              {t(stale ? "deleteDialog.loadLatest"
+                : deleting ? "deleteDialog.deleting" : deleteAsset.isError ? "deleteDialog.retry" : "deleteDialog.confirm")}
             </Button>
           </AlertDialogAction>
         </AlertDialogFooter>

@@ -28,7 +28,7 @@ vi.mock("@/services/asset-service", async (original) => {
     updateAsset: vi.fn(),
     deleteAsset: vi.fn(),
     getAsset: vi.fn(),
-    useDeleteAsset: () => useMutation({ mutationFn: (id: string) => deleteAsset(id), throwOnError: false }),
+    useDeleteAsset: () => useMutation({ mutationFn: ({ id }: { id: string }) => deleteAsset(id), throwOnError: false }),
     useCreateAsset: () => useMutation({ mutationFn: (data: never) => createAsset(data), throwOnError: false }),
     useUpdateAsset: () => useMutation({
       mutationFn: ({ id, data }: { id: string; data: never }) => updateAsset(id, data), throwOnError: false,
@@ -433,6 +433,16 @@ describe("editing", () => {
 
       await act(async () => fail(new Error("boom")));
       await waitFor(() => expect(keep).not.toHaveAttribute("aria-disabled"));
+    });
+
+    it.each(["••••", "•••••••••••"])("says only that one is saved when the mask %s shows no digits", async (masked) => {
+      vi.mocked(getAsset).mockResolvedValue({
+        ...(savings as object), sensitive: { accountNumber: { hasValue: true, masked } },
+      } as never);
+      await open();
+      expect(account()).toHaveTextContent("A number is saved");
+      expect(account()).not.toHaveTextContent(/Ending in|•/);
+      expect(within(account()).getByRole("button", { name: "Replace" })).toBeInTheDocument();
     });
 
     it("shows the server's objection on the new number and keeps it", async () => {

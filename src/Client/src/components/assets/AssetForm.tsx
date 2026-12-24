@@ -19,6 +19,9 @@ import { ApiError } from "@/types/api";
 import type { AssetDetailDto, AssetType, CreateAssetRequest, SensitiveName } from "@/types/assets";
 import { AssetField, type AssetFieldProps } from "./AssetField";
 import { AssetFormSection } from "./AssetFormSection";
+import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
+import { OUTLINE_BUTTON } from "./styles";
 import { AssetPageHeader } from "./AssetPageHeader";
 import { FormActionBar } from "./FormActionBar";
 import { FormErrorSummary } from "./FormErrorSummary";
@@ -28,7 +31,7 @@ import { fieldId, FormLockContext, useMessage } from "./field-utils";
 import {
   ASSET_TYPES, fieldPath, fieldsFor, isFieldShown, QUIET_PURCHASE_TYPES, TYPE_LAYOUT,
 } from "./asset-form-layout";
-import { describeSaveError, fromAsset, isRequired, removedDetailsType, toRequest } from "./asset-form-mapping";
+import { describeSaveError, fromAsset, isAssetStale, isRequired, removedDetailsType, toRequest } from "./asset-form-mapping";
 import { createAssetFormSchema, type AssetFormValues } from "./asset-form-schema";
 import { DEPRECIATION_TYPES, SENSITIVE_NAMES } from "./type-specific-fields";
 
@@ -44,9 +47,11 @@ interface AssetFormProps {
   /** Menu beside the heading. Receives a way to leave without the warning. */
   headerActions?: (leave: () => void) => ReactNode;
   beneficiaries: ReactNode;
+  /** Replaces the form with the stored asset as it is now; false if it could not be read. */
+  onLoadLatest?: () => Promise<boolean>;
 }
 
-export function AssetForm({ asset: latest, initialType, initialFocus, headerActions, beneficiaries }: AssetFormProps) {
+export function AssetForm({ asset: latest, initialType, initialFocus, headerActions, beneficiaries, onLoadLatest }: AssetFormProps) {
   const { t } = useTranslation("assets");
   const message = useMessage();
   const navigate = useNavigate();
@@ -70,6 +75,8 @@ export function AssetForm({ asset: latest, initialType, initialFocus, headerActi
   const [saving, setSaving] = useState(false);
   const inFlight = useRef(false);
   const [failure, setFailure] = useState<string>();
+  // Saving again would send the same old version; only loading the latest helps.
+  const [stale, setStale] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const summary = useRef<HTMLDivElement>(null);
   const [purchaseOpen, setPurchaseOpen] = useState<boolean>();
@@ -91,7 +98,7 @@ export function AssetForm({ asset: latest, initialType, initialFocus, headerActi
 
   async function save(request: CreateAssetRequest) {
     const run = () => asset
-      ? updateAsset.mutateAsync({ id: asset.id, data: request })
+      ? updateAsset.mutateAsync({ id: asset.id, data: request, version: asset.version })
       : createAsset.mutateAsync(request);
     try {
       return await run();
@@ -107,6 +114,7 @@ export function AssetForm({ asset: latest, initialType, initialFocus, headerActi
     inFlight.current = true;
     setSaving(true);
     setFailure(undefined);
+    setStale(false);
     try {
       const saved = await save(toRequest(valid, asset));
       // Includes queries no page is showing, which would otherwise stay stale.
@@ -121,6 +129,12 @@ export function AssetForm({ asset: latest, initialType, initialFocus, headerActi
         },
       });
     } catch (error) {
+      if (isAssetStale(error)) {
+        setStale(true);
+        setFailure("errors.save.stale");
+        setAttempt((count) => count + 1);
+        return;
+      }
       const problem = describeSaveError(error, valid);
       const onPage = orderedPaths(valid);
       const hidden: string[] = [];
@@ -134,6 +148,17 @@ export function AssetForm({ asset: latest, initialType, initialFocus, headerActi
       inFlight.current = false;
       setSaving(false);
     }
+  }
+
+  const [loadingLatest, setLoadingLatest] = useState(false);
+  async function loadLatest() {
+    if (loadingLatest || !onLoadLatest) return;
+    setLoadingLatest(true);
+    // On success this form is replaced, so there is nothing more to set.
+    if (await onLoadLatest()) return;
+    setLoadingLatest(false);
+    setFailure("errors.save.reloadFailed");
+    setAttempt((count) => count + 1);
   }
 
   function changeType(next: string) {
@@ -233,9 +258,17 @@ export function AssetForm({ asset: latest, initialType, initialFocus, headerActi
         {showSummary && (
           <FormErrorSummary
             ref={summary}
-            title={invalid.length > 0 ? t("errors.summaryTitle", { count: invalid.length }) : t("errors.saveTitle")}
+            title={invalid.length > 0
+              ? t("errors.summaryTitle", { count: invalid.length })
+              : t(stale ? "errors.staleTitle" : "errors.saveTitle")}
             message={failure && message(failure)}
             fields={invalid}
+            action={stale && (
+              <Button type="button" variant="outline" className={cn("mt-3", OUTLINE_BUTTON, "aria-disabled:opacity-50")}
+                aria-disabled={loadingLatest || undefined} onClick={loadLatest}>
+                {t("errors.loadLatest")}
+              </Button>
+            )}
           />
         )}
 

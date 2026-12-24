@@ -60,7 +60,7 @@ describe("asset service", () => {
   });
 
   it("passes a version on when it has one", async () => {
-    await updateAsset("a1", data, { ifMatch: "\"v1\"" });
+    await updateAsset("a1", data, { version: "v1" });
     expect(sent().headers["If-Match"]).toBe("\"v1\"");
   });
 

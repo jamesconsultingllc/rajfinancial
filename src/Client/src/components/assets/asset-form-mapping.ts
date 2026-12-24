@@ -340,6 +340,11 @@ export function describeSaveError(error: unknown, values: AssetFormValues): Save
   return problem;
 }
 
+/** The asset changed after the version that was sent was read. */
+export function isAssetStale(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 412;
+}
+
 export function isAssetNotFound(error: unknown): boolean {
   return error instanceof ApiError && (error.status === 404 || error.code === "ASSET_NOT_FOUND");
 }

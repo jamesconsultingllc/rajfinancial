@@ -50,7 +50,7 @@ function ListStandIn() {
   return (
     <>
       <h1>Assets list</h1>
-      {data?.map(item => <button key={item.id} onClick={() => remove.mutate(item.id)}>Delete {item.name}</button>)}
+      {data?.map(item => <button key={item.id} onClick={() => remove.mutate({ id: item.id })}>Delete {item.name}</button>)}
     </>
   );
 }

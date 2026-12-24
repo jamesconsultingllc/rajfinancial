@@ -59,7 +59,9 @@
     "confirm": "Delete",
     "progress": "Deleting {{name}}...",
     "failed": "\"{{name}}\" was not deleted. Try again, or cancel.",
-    "retry": "Try again"
+    "retry": "Try again",
+    "stale": "\"{{name}}\" changed after you opened it. Load the latest and check it before deleting.",
+    "loadLatest": "Load latest"
   },
   "toast": {
     "deleted": "\"{{name}}\" has been deleted",
@@ -536,13 +538,17 @@
       "signedOut": "The asset was not saved. Sign in again, then save.",
       "server": "The asset was not saved. Try again in a few minutes.",
       "notFound": "The asset was not saved. It no longer exists.",
-      "invalid": "The asset was not saved. {{detail}}"
+      "invalid": "The asset was not saved. {{detail}}",
+      "stale": "It changed after you opened it, possibly through an earlier save of yours. Your entries are still here; loading the latest version replaces them.",
+      "reloadFailed": "The latest version could not be loaded. Try again."
     },
     "server": "{{detail}}",
     "sensitive": {
       "empty": "Enter the new number, or keep the saved one.",
       "masked": "Enter the full number, without dots or asterisks."
-    }
+    },
+    "staleTitle": "This asset has changed",
+    "loadLatest": "Load latest version"
   },
   "sensitive": {
     "endingIn": "Ending in {{suffix}}",

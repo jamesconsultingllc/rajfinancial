@@ -3,7 +3,8 @@ import type { AssetDetailDto, AssetType } from "@/types/assets";
 import { SENSITIVE_FIELDS, SENSITIVE_NAMES, TYPE_SPECIFIC_FIELDS } from "../type-specific-fields";
 import { ASSET_TYPES, fieldsFor, isFieldShown, TYPE_LAYOUT } from "../asset-form-layout";
 import { assetFormSchema, createAssetFormSchema, type AssetFormValues } from "../asset-form-schema";
-import { fromAsset, removedDetailsType, toRequest } from "../asset-form-mapping";
+import { describeSaveError, fromAsset, removedDetailsType, toRequest } from "../asset-form-mapping";
+import { ApiError } from "@/types/api";
 
 function sample(type: AssetType): AssetFormValues {
   const values = fromAsset(undefined, type);
@@ -229,5 +230,43 @@ describe("editing an asset without details", () => {
     const schema = createAssetFormSchema({ type: "Vehicle", metadata: { make: "Ford" } } as never);
     const result = schema.safeParse(values);
     expect(result.success ? [] : result.error.issues.map(i => i.path.join("."))).toEqual(["details.Vehicle.make"]);
+  });
+});
+
+/** An update without `metadata` keeps what is stored, so removing a detail must send the rest. */
+describe("the update contract", () => {
+  const stored = {
+    id: "a1", name: "Flat", type: "RealEstate", currentValue: 1, isDepreciable: false, isDisposed: false,
+    hasBeneficiaries: false, createdAt: "2024-01-01T00:00:00Z", beneficiaries: [],
+    metadata: { type: "RealEstate", city: "Springfield" },
+  } as unknown as AssetDetailDto;
+
+  it("sends the metadata without a detail that was emptied, even the last one", () => {
+    const values = fromAsset(stored, "RealEstate");
+    values.details.RealEstate = { ...values.details.RealEstate, city: "" };
+
+    expect(toRequest(values, stored).metadata).toEqual({ type: "RealEstate" });
+  });
+
+  it("sends protected numbers only inside sensitive", () => {
+    const values = fromAsset(undefined, "BankAccount");
+    for (const name of SENSITIVE_NAMES) values.sensitive[name] = { op: "replace", value: "TEST-12345678" };
+
+    const request = toRequest(values) as unknown as Record<string, unknown>;
+
+    for (const member of ["accountNumber", "policyNumber", "routingNumber", "ein", "vin"]) {
+      expect(request).not.toHaveProperty(member);
+    }
+    expect(request.sensitive).toHaveProperty("accountNumber", { op: "replace", value: "TEST-12345678" });
+  });
+
+  it("shows a refused custom field, which the form does not offer, with the failed save", () => {
+    const error = new ApiError("VALIDATION_FAILED", "x", 400, {
+      "Metadata.CustomFields[0].Value": ["This looks like an account number."],
+    });
+
+    expect(describeSaveError(error, fromAsset(undefined, "Other"))).toEqual({
+      fields: [], failure: "errors.save.invalid|This looks like an account number.",
+    });
   });
 });
