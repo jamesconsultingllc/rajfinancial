@@ -1,4 +1,4 @@
-﻿using System.Text.Json;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 using MemoryPack;
 using RajFinancial.Shared.Contracts.Assets;

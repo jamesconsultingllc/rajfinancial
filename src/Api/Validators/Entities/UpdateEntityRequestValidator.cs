@@ -1,4 +1,4 @@
-﻿using FluentValidation;
+using FluentValidation;
 using RajFinancial.Shared.Contracts.Entities;
 
 namespace RajFinancial.Api.Validators.Entities;

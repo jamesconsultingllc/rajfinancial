@@ -1,4 +1,4 @@
-﻿using System.Linq.Expressions;
+using System.Linq.Expressions;
 using FluentValidation;
 using FluentValidation.Results;
 using RajFinancial.Shared.Contracts.Assets;

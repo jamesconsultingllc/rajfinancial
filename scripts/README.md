@@ -1,4 +1,4 @@
-﻿# RAJ Financial - Scripts
+# RAJ Financial - Scripts
 
 This directory contains all automation scripts for infrastructure provisioning, CI/CD setup, and operational tasks.
 

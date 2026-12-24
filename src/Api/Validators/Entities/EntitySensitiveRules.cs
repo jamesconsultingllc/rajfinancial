@@ -1,4 +1,4 @@
-﻿using System.Text.Json;
+using System.Text.Json;
 using FluentValidation;
 using RajFinancial.Api.Validators.Assets;
 using RajFinancial.Shared.Contracts.Assets;
@@ -17,6 +17,12 @@ internal static class EntitySensitiveRules
     private const string MISPLACED_IN_METADATA =
         "A protected value is not accepted here. Send it as sensitive.ein with the replace operation";
 
+    private static readonly SensitiveChangeErrorCodes ErrorCodes = new(
+        EntityErrorCodes.SensitiveOperationInvalid,
+        EntityErrorCodes.SensitiveValueRequired,
+        EntityErrorCodes.SensitiveValueUnexpected,
+        EntityErrorCodes.SensitiveValueMasked);
+
     public static void AddEntitySensitiveRules<T>(
         this AbstractValidator<T> validator,
         Func<T, BusinessEntityMetadata?> business,
@@ -27,19 +33,19 @@ internal static class EntitySensitiveRules
     {
         validator.RuleFor(x => business(x))
             .Must(metadata => metadata?.RetiredEin is null && !HoldsMisplacedValue(metadata?.UnrecognizedMembers))
-            .WithErrorCode(AssetErrorCodes.SensitiveValueMisplaced)
+            .WithErrorCode(EntityErrorCodes.SensitiveValueMisplaced)
             .WithMessage(MISPLACED_IN_METADATA)
             .OverridePropertyName("Business.Ein");
 
         validator.RuleFor(x => trust(x))
             .Must(metadata => metadata?.RetiredEin is null && !HoldsMisplacedValue(metadata?.UnrecognizedMembers))
-            .WithErrorCode(AssetErrorCodes.SensitiveValueMisplaced)
+            .WithErrorCode(EntityErrorCodes.SensitiveValueMisplaced)
             .WithMessage(MISPLACED_IN_METADATA)
             .OverridePropertyName("Trust.Ein");
 
         validator.RuleFor(x => unrecognized(x))
             .Must(members => !HoldsEin(members))
-            .WithErrorCode(AssetErrorCodes.SensitiveValueMisplaced)
+            .WithErrorCode(EntityErrorCodes.SensitiveValueMisplaced)
             .WithMessage(ProtectedValueDetector.UseEin)
             .OverridePropertyName("Ein");
 
@@ -47,10 +53,10 @@ internal static class EntitySensitiveRules
         // client can send back what it received.
         validator.RuleFor(x => changes(x))
             .Must(block => block?.UnrecognizedMembers is not { Count: > 0 })
-            .WithErrorCode(AssetErrorCodes.SensitiveMemberUnknown)
+            .WithErrorCode(EntityErrorCodes.SensitiveMemberUnknown)
             .WithMessage("The sensitive block accepts only ein")
             .Must(block => block?.Ein?.UnrecognizedMembers?.Keys.All(AssetTypeDetailRules.ResponseMembers.Contains) != false)
-            .WithErrorCode(AssetErrorCodes.SensitiveMemberUnknown)
+            .WithErrorCode(EntityErrorCodes.SensitiveMemberUnknown)
             .WithMessage("A protected value accepts only op and value")
             .OverridePropertyName("Sensitive");
 
@@ -58,7 +64,8 @@ internal static class EntitySensitiveRules
             .SetValidator(new SensitiveFieldChangeValidator(
                 isCreate,
                 SensitiveValueRules.IsEin,
-                AssetErrorCodes.EinInvalid,
+                ErrorCodes,
+                EntityErrorCodes.EinInvalid,
                 "EIN must have the form XX-XXXXXXX",
                 createdKind: "an entity")!)
             .OverridePropertyName("Sensitive.Ein");

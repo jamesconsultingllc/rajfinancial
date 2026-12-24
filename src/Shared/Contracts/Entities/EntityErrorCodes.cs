@@ -39,6 +39,18 @@ public static class EntityErrorCodes
         "ENTITY_TRUST_GRANTOR_CANNOT_HAVE_INCOME_TREATMENT";
 
     // =========================================================================
+    // Protected values
+    // =========================================================================
+
+    public const string SensitiveOperationInvalid = "ENTITY_SENSITIVE_OPERATION_INVALID";
+    public const string SensitiveValueRequired = "ENTITY_SENSITIVE_VALUE_REQUIRED";
+    public const string SensitiveValueUnexpected = "ENTITY_SENSITIVE_VALUE_UNEXPECTED";
+    public const string SensitiveValueMasked = "ENTITY_SENSITIVE_VALUE_MASKED";
+    public const string SensitiveValueMisplaced = "ENTITY_SENSITIVE_VALUE_MISPLACED";
+    public const string SensitiveMemberUnknown = "ENTITY_SENSITIVE_MEMBER_UNKNOWN";
+    public const string EinInvalid = "ENTITY_EIN_INVALID";
+
+    // =========================================================================
     // Business rules
     // =========================================================================
 

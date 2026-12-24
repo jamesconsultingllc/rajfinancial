@@ -1,4 +1,4 @@
-﻿using FluentValidation;
+using FluentValidation;
 using RajFinancial.Shared.Contracts.Entities;
 using RajFinancial.Shared.Entities;
 
