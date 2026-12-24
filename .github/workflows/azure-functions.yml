@@ -51,12 +51,13 @@ permissions:
   # privilege) — every other job in this workflow has no business opening
   # GitHub issues.
 
-# Cancel any in-progress run on the same ref when a new commit is pushed.
-# Saves CI minutes on iterative PR pushes — only the latest commit gets a full build.
-# Push events on protected branches (develop, main) are never cancelled.
+# Serialize releases by target, including manual runs from different refs.
+# A single pending slot would let a later push replace a waiting migration.
+# PRs get independent runs and cancel superseded CI jobs below instead.
 concurrency:
-  group: azure-functions-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: azure-functions-${{ github.event_name == 'pull_request' && github.run_id || inputs.environment || (github.ref == 'refs/heads/main' && 'prod' || 'dev') }}
+  queue: max
+  cancel-in-progress: false
 
 env:
   PROD_FUNCTION_APP: func-rajfinancial-prod
@@ -75,6 +76,9 @@ jobs:
   changes:
     runs-on: ubuntu-latest
     name: Check release paths
+    concurrency: &ci-concurrency
+      group: azure-functions-ci-${{ github.event.pull_request.number || github.run_id }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     permissions:
       contents: read
       pull-requests: read
@@ -109,6 +113,7 @@ jobs:
 
   build:
     needs: changes
+    concurrency: *ci-concurrency
     if: github.event_name != 'push' || needs.changes.outputs.production == 'true' || needs.changes.outputs.api == 'true'
     runs-on: ubuntu-latest
     name: Build and Test

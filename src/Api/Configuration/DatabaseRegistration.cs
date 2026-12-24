@@ -29,8 +29,11 @@ internal static class DatabaseRegistration
         var sqlConnectionString = configuration[SQL_CONNECTION_STRING_KEY]
                                   ?? configuration.GetConnectionString(SQL_CONNECTION_STRING_KEY);
 
-        if (string.IsNullOrEmpty(sqlConnectionString))
+        if (string.IsNullOrWhiteSpace(sqlConnectionString))
         {
+            if (!environment.IsDevelopment())
+                throw new InvalidOperationException($"{SQL_CONNECTION_STRING_KEY} is required outside Development.");
+
             AddInMemoryDatabase(services, environment);
             return services;
         }

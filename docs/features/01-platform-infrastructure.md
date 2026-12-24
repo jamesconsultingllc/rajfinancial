@@ -464,7 +464,7 @@ The table lists the GitHub Actions workflows that build and deploy the web clien
 
 ### Production API release order
 
-For every push to `main` and every manual `prod` run, the build generates a full idempotent SQL script. The release does not depend on a diff against `develop`. Dev still uses changed migration paths.
+For every push to `main` and every manual `prod` run, the build generates a full idempotent SQL script. The release does not depend on a diff against `develop`. Dev still uses changed migration paths. Runs queue by target environment so a new push does not replace a waiting migration. GitHub allows [up to 100 pending runs per group](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency).
 
 1. **Apply infrastructure.** Infra Release Deploy can run in parallel with the build. Before changing SQL, *Migrate Prod DB* checks that the production Function app has the setting names from [the Functions module](../../infra/modules/functions.bicep), including each [production audience](../../infra/parameters/prod.bicepparam) but not the dev-only seed flag.
 2. **Migrate the database.** Run the script even if the release contains no new migrations. EF migration history determines what to apply. A failed, cancelled or skipped migration blocks deployment.
@@ -472,7 +472,7 @@ For every push to `main` and every manual `prod` run, the build generates a full
 
 Each settings check makes up to 12 attempts, 10 seconds apart, with a four-minute step limit. It checks names, not values or the outcome of unrelated infrastructure changes. If settings are missing or cannot be listed, check the production infrastructure run and deployment identity. Finish the infrastructure apply, then run Azure Functions CI/CD from `main` with `prod` selected. Do not bypass the migration job.
 
-`/api/health/live` reports only that the process is running. `/api/health/ready` checks connectivity on every request and returns HTTP 503 for pending migrations without listing them. Each worker reuses a successful schema check for up to 15 seconds. A new worker checks immediately. If readiness fails, check the migration job and database access before retrying. The probe never applies migrations.
+Outside Development, a missing or blank SQL connection string stops startup instead of selecting in-memory storage. `/api/health/live` reports only that the process is running. `/api/health/ready` checks connectivity on every request and returns HTTP 503 for pending migrations without listing them. Each worker reuses a successful schema check for up to 15 seconds. A new worker checks immediately. If readiness fails, check the migration job and database access before retrying. The probe never applies migrations.
 
 ### Static Web Apps deployment
 
