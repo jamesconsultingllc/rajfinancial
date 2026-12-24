@@ -5,6 +5,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using RajFinancial.Api.Services.Ai.Safety;
 using RajFinancial.Api.Tests.Services.Ai.Safety.Synthetic.Fixtures;
 using RajFinancial.Shared.Contracts.Ai;
+using RajFinancial.Api.Tests.Observability;
 
 namespace RajFinancial.Api.Tests.Services.Ai.Safety.Synthetic;
 
@@ -130,6 +131,7 @@ public class EntityScopeEnforcementTests
     private sealed class MeterCapture : IDisposable
     {
         private readonly MeterListener _listener;
+        private readonly TelemetryTestScope _scope = new();
         private readonly List<Measurement> _measurements = [];
         private readonly Lock _gate = new();
 
@@ -147,6 +149,7 @@ public class EntityScopeEnforcementTests
             };
             _listener.SetMeasurementEventCallback<long>((inst, val, tags, _) =>
             {
+                if (!_scope.IsCurrent) return;
                 var dict = new Dictionary<string, object?>(tags.Length, StringComparer.Ordinal);
                 foreach (var t in tags)
                 {

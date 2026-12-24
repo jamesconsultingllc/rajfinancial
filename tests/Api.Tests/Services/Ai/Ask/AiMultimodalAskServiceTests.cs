@@ -15,6 +15,7 @@ using RajFinancial.Api.Services.Ai.Ask;
 using RajFinancial.Api.Services.Ai.Safety;
 using RajFinancial.Api.Tests.Services.Ai.Fakes;
 using RajFinancial.Shared.Contracts.Ai;
+using RajFinancial.Api.Tests.Observability;
 
 namespace RajFinancial.Api.Tests.Services.Ai.Ask;
 
@@ -304,13 +305,15 @@ public class AiMultimodalAskServiceTests
 
     private static ActivityListener CaptureAskSpans(List<Activity> captured)
     {
+        var scope = new TelemetryTestScope();
         var listener = new ActivityListener
         {
             ShouldListenTo = source => source.Name == ObservabilityDomains.Ai,
-            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllData,
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) =>
+                scope.IsCurrent ? ActivitySamplingResult.AllData : ActivitySamplingResult.None,
             ActivityStopped = activity =>
             {
-                if (activity.OperationName == AiAskMultimodalTelemetry.SpanName)
+                if (scope.IsCurrent && activity.OperationName == AiAskMultimodalTelemetry.SpanName)
                 {
                     captured.Add(activity);
                 }

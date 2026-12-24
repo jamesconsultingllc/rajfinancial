@@ -21,4 +21,9 @@ internal static class EnvironmentVariableNames
     ///     a local <c>func start</c>.
     /// </summary>
     internal const string WebsiteSiteName = "WEBSITE_SITE_NAME";
+
+    /// <summary>
+    ///     Generic .NET host environment name. It overrides <c>AZURE_FUNCTIONS_ENVIRONMENT</c> in the worker.
+    /// </summary>
+    internal const string DotnetEnvironment = "DOTNET_ENVIRONMENT";
 }
