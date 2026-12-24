@@ -2,11 +2,15 @@ using System.Net;
 using System.Text.Json;
 using FluentAssertions;
 using Microsoft.Azure.Functions.Worker.Http;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
+using RajFinancial.Api.Data;
 using RajFinancial.Api.Functions;
+using RajFinancial.Api.HealthChecks;
 using RajFinancial.Api.Tests.Middleware;
 
 namespace RajFinancial.Api.Tests.Functions;
@@ -65,6 +69,34 @@ public class HealthCheckFunctionTests
         var response = await function.Ready(request, CancellationToken.None);
 
         response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+    }
+
+    [Theory]
+    [InlineData(nameof(Environments.Production))]
+    [InlineData(nameof(Environments.Development))]
+    public async Task Pending_migrations_return_503_without_names_and_leave_liveness_healthy(string environment)
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddMemoryCache();
+        services.AddDbContext<ApplicationDbContext>(options => options.UseSqlite("Data Source=:memory:"));
+        services.AddHealthChecks()
+            .AddCheck<DatabaseHealthCheck>(HealthCheckNames.Database, tags: [HealthCheckTags.Ready]);
+        await using var provider = services.BuildServiceProvider();
+        var function = new HealthCheckFunction(provider.GetRequiredService<HealthCheckService>(),
+            new TestHostEnvironment(environment), NullLogger<HealthCheckFunction>.Instance);
+
+        var ready = await function.Ready(CreateRequest(), CancellationToken.None);
+        var live = await function.Live(CreateRequest());
+
+        ready.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        var body = await ReadBodyAsync(ready);
+        body.Should().Contain("\"status\":\"unhealthy\"").And.NotContain("__EFMigrationsHistory");
+        await using var scope = provider.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        foreach (var migration in db.Database.GetMigrations())
+            body.Should().NotContain(migration).And.NotContain(migration.Split('_', 2)[1]);
+        live.StatusCode.Should().Be(HttpStatusCode.OK);
     }
 
     [Fact]

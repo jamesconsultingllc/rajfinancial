@@ -1,4 +1,7 @@
+using System.Globalization;
 using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Mime;
 using System.Net.Sockets;
 using System.Text.Json;
 using Microsoft.Extensions.Configuration;
@@ -13,6 +16,8 @@ namespace RajFinancial.IntegrationTests.Support;
 /// </summary>
 public class FunctionsHostFixture
 {
+    internal const string BaseUrlSetting = "FunctionsHost:BaseUrl";
+
     /// <summary>
     ///     Maximum number of characters of an HTTP response body included in diagnostic
     ///     messages when the fixture fails. Keeps failure messages readable without
@@ -25,37 +30,66 @@ public class FunctionsHostFixture
     ///     <c>HealthCheckFunction</c>. Centralised here so tests reference a single
     ///     constant rather than duplicating route literals.
     /// </summary>
-    private const string LivePath = "/api/health/live";
+    internal const string LivePath = "/api/health/live";
 
-    private const string ReadyPath = "/api/health/ready";
+    internal const string ReadyPath = "/api/health/ready";
 
     public FunctionsHostFixture()
-    {
-        Configuration = new ConfigurationBuilder()
+        : this(new ConfigurationBuilder()
             .SetBasePath(AppContext.BaseDirectory)
             .AddJsonFile("appsettings.json", optional: false)
             .AddJsonFile("appsettings.local.json", optional: true)
             .AddEnvironmentVariables()
-            .Build();
+            .Build())
+    {
+    }
 
-        BaseUrl = Configuration["FunctionsHost:BaseUrl"] ?? "http://localhost:7071";
+    internal FunctionsHostFixture(IConfiguration configuration, HttpMessageHandler? handler = null)
+    {
+        Configuration = configuration;
+        BaseUrl = Configuration[BaseUrlSetting] ?? "http://localhost:7071";
+        var address = new Uri(BaseUrl);
+        if (Configuration[AskStubHost.PortSetting] is not null && IsLocalHttps(address))
+        {
+            // The launcher binds IPv4. A separate ::1 listener can own the same port.
+            address = new UriBuilder(address) { Host = IPAddress.Loopback.ToString() }.Uri;
+        }
 
+        var sharedHandler = handler ?? CreateHandler();
+        Client = new HttpClient(sharedHandler) { BaseAddress = address };
+        JsonClient = new HttpClient(sharedHandler, disposeHandler: false)
+        {
+            BaseAddress = address,
+            DefaultRequestHeaders = { Accept = { new MediaTypeWithQualityHeaderValue(MediaTypeNames.Application.Json) } },
+        };
+    }
+
+    private HttpClientHandler CreateHandler()
+    {
         // Accept self-signed certificates issued by Azure Functions Core Tools (func start --useHttps).
         // This is scoped to localhost only — remote endpoints use real certificates.
         var handler = new HttpClientHandler();
-        if (IsLocalhost(BaseUrl))
+        if (IsLocal)
         {
+            handler.AllowAutoRedirect = false;
+            handler.UseProxy = false;
             handler.ServerCertificateCustomValidationCallback =
                 HttpClientHandler.DangerousAcceptAnyServerCertificateValidator;
         }
 
-        Client = new HttpClient(handler) { BaseAddress = new Uri(BaseUrl) };
+        return handler;
     }
 
     /// <summary>
-    /// Pre-configured HttpClient pointing at the Functions host.
+    /// Pre-configured HttpClient pointing at the Functions host. Sends no <c>Accept</c> header, so a
+    /// deployed host answers in MemoryPack. Use <see cref="JsonClient"/> to read responses as JSON.
     /// </summary>
     public HttpClient Client { get; }
+
+    /// <summary>
+    /// Same host as <see cref="Client"/>, but asks for JSON on every request.
+    /// </summary>
+    public HttpClient JsonClient { get; }
 
     /// <summary>
     /// Application configuration (appsettings.json + environment).
@@ -279,6 +313,17 @@ public class FunctionsHostFixture
     /// When true, unsigned test JWTs are accepted. When false, real Entra ROPC tokens are required.
     /// </summary>
     public bool IsLocal => IsLocalhost(BaseUrl);
+
+    internal static bool IsLocalHttps(Uri? address)
+    {
+        if (address is not { IsAbsoluteUri: true, Host: "localhost" or "127.0.0.1", Port: > 0 })
+            return false;
+
+        // Match the launcher before Uri normalizes shortened IPs, omitted ports or dot segments.
+        var origin = string.Create(CultureInfo.InvariantCulture, $"https://{address.Host}:{address.Port}");
+        return address.OriginalString.Equals(origin, StringComparison.OrdinalIgnoreCase)
+            || address.OriginalString.Equals(origin + "/", StringComparison.OrdinalIgnoreCase);
+    }
 
     private static bool IsLocalhost(string url)
     {

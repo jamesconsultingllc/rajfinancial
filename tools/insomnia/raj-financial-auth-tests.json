@@ -1,14 +1,14 @@
 {
   "_type": "export",
   "__export_format": 4,
-  "__export_date": "2025-01-01T00:00:00.000Z",
+  "__export_date": "2026-02-16T00:00:00.000Z",
   "__export_source": "insomnia.desktop.app:v2024.0.0",
   "resources": [
     {
       "_id": "wrk_rajfinancial",
       "_type": "workspace",
-      "name": "RAJ Financial - Auth Tests",
-      "description": "Test endpoints for validating Entra External ID authentication and role-based access control.",
+      "name": "RAJ Financial - API Tests",
+      "description": "Test endpoints for validating Entra External ID authentication, role-based access control, user profiles, and asset CRUD operations.",
       "scope": "collection",
       "parentId": null
     },
@@ -20,7 +20,9 @@
       "data": {
         "authority": "https://rajfinancialdev.ciamlogin.com/rajfinancialdev.onmicrosoft.com",
         "client_id": "2d6a08c7-b142-4d53-a307-9ac75bae75eb",
-        "scopes": "openid profile email offline_access api://rajfinancial-api-dev/user_impersonation"
+        "scopes": "openid profile email offline_access api://rajfinancial-api-dev/user_impersonation",
+        "asset_id": "",
+        "asset_version": ""
       }
     },
     {
@@ -38,7 +40,10 @@
       "method": "GET",
       "url": "{{ _.endpoint }}/auth/public",
       "headers": [
-        { "name": "Accept", "value": "application/json" }
+        {
+          "name": "Accept",
+          "value": "application/json"
+        }
       ],
       "authentication": {},
       "body": {},
@@ -58,7 +63,10 @@
       "method": "GET",
       "url": "{{ _.endpoint }}/auth/me",
       "headers": [
-        { "name": "Accept", "value": "application/json" }
+        {
+          "name": "Accept",
+          "value": "application/json"
+        }
       ],
       "authentication": {
         "type": "oauth2",
@@ -70,7 +78,8 @@
         "redirectUrl": "http://localhost/callback",
         "usePkce": true,
         "pkceMethod": "S256",
-        "tokenPrefix": "Bearer","credentialsInBody": true
+        "tokenPrefix": "Bearer",
+        "credentialsInBody": true
       },
       "body": {},
       "parentId": "fld_auth",
@@ -89,7 +98,10 @@
       "method": "GET",
       "url": "{{ _.endpoint }}/auth/client",
       "headers": [
-        { "name": "Accept", "value": "application/json" }
+        {
+          "name": "Accept",
+          "value": "application/json"
+        }
       ],
       "authentication": {
         "type": "oauth2",
@@ -101,7 +113,8 @@
         "redirectUrl": "http://localhost/callback",
         "usePkce": true,
         "pkceMethod": "S256",
-        "tokenPrefix": "Bearer","credentialsInBody": true
+        "tokenPrefix": "Bearer",
+        "credentialsInBody": true
       },
       "body": {},
       "parentId": "fld_auth",
@@ -120,7 +133,10 @@
       "method": "GET",
       "url": "{{ _.endpoint }}/auth/admin",
       "headers": [
-        { "name": "Accept", "value": "application/json" }
+        {
+          "name": "Accept",
+          "value": "application/json"
+        }
       ],
       "authentication": {
         "type": "oauth2",
@@ -132,7 +148,8 @@
         "redirectUrl": "http://localhost/callback",
         "usePkce": true,
         "pkceMethod": "S256",
-        "tokenPrefix": "Bearer","credentialsInBody": true
+        "tokenPrefix": "Bearer",
+        "credentialsInBody": true
       },
       "body": {},
       "parentId": "fld_auth",
@@ -158,7 +175,10 @@
       "method": "GET",
       "url": "{{ _.endpoint }}/auth/me",
       "headers": [
-        { "name": "Accept", "value": "application/json" }
+        {
+          "name": "Accept",
+          "value": "application/json"
+        }
       ],
       "authentication": {},
       "body": {},
@@ -178,7 +198,10 @@
       "method": "GET",
       "url": "{{ _.endpoint }}/auth/client",
       "headers": [
-        { "name": "Accept", "value": "application/json" }
+        {
+          "name": "Accept",
+          "value": "application/json"
+        }
       ],
       "authentication": {},
       "body": {},
@@ -198,11 +221,596 @@
       "method": "GET",
       "url": "{{ _.endpoint }}/auth/admin",
       "headers": [
-        { "name": "Accept", "value": "application/json" }
+        {
+          "name": "Accept",
+          "value": "application/json"
+        }
       ],
       "authentication": {},
       "body": {},
       "parentId": "fld_no_auth",
+      "settingSendCookies": true,
+      "settingStoreCookies": true,
+      "settingDisableRenderRequestBody": false,
+      "settingEncodeUrl": true,
+      "settingRebuildPath": true,
+      "settingFollowRedirects": "global"
+    },
+    {
+      "_id": "fld_profile",
+      "_type": "request_group",
+      "name": "Profile Endpoints",
+      "description": "User profile endpoints (database-backed, JIT provisioned)",
+      "parentId": "wrk_rajfinancial"
+    },
+    {
+      "_id": "req_profile_me",
+      "_type": "request",
+      "name": "GET /profile/me (My Persisted Profile)",
+      "description": "Returns the authenticated user's database-backed profile created by JIT provisioning.",
+      "method": "GET",
+      "url": "{{ _.endpoint }}/profile/me",
+      "headers": [
+        {
+          "name": "Accept",
+          "value": "application/json"
+        }
+      ],
+      "authentication": {
+        "type": "oauth2",
+        "grantType": "authorization_code",
+        "authorizationUrl": "{{ _.authority }}/oauth2/v2.0/authorize",
+        "accessTokenUrl": "{{ _.authority }}/oauth2/v2.0/token",
+        "clientId": "{{ _.client_id }}",
+        "scope": "{{ _.scopes }}",
+        "redirectUrl": "http://localhost/callback",
+        "usePkce": true,
+        "pkceMethod": "S256",
+        "tokenPrefix": "Bearer",
+        "credentialsInBody": true
+      },
+      "body": {},
+      "parentId": "fld_profile",
+      "settingSendCookies": true,
+      "settingStoreCookies": true,
+      "settingDisableRenderRequestBody": false,
+      "settingEncodeUrl": true,
+      "settingRebuildPath": true,
+      "settingFollowRedirects": "global"
+    },
+    {
+      "_id": "fld_assets",
+      "_type": "request_group",
+      "name": "Asset Endpoints",
+      "description": "CRUD operations for assets. All endpoints require authentication. Authorization uses three-tier access: owner > DataAccessGrant > administrator.",
+      "parentId": "wrk_rajfinancial"
+    },
+    {
+      "_id": "req_assets_list",
+      "_type": "request",
+      "name": "GET /assets (List Assets)",
+      "description": "Retrieves one page of the assets of the authenticated user. Query params: ownerUserId (Guid), type (AssetType enum), disposed (false, true or all), sort (name or -name), limit (1-200, default 50), cursor (nextCursor of the previous page).",
+      "method": "GET",
+      "url": "{{ _.endpoint }}/assets",
+      "headers": [
+        {
+          "name": "Accept",
+          "value": "application/json"
+        }
+      ],
+      "parameters": [],
+      "authentication": {
+        "type": "oauth2",
+        "grantType": "authorization_code",
+        "authorizationUrl": "{{ _.authority }}/oauth2/v2.0/authorize",
+        "accessTokenUrl": "{{ _.authority }}/oauth2/v2.0/token",
+        "clientId": "{{ _.client_id }}",
+        "scope": "{{ _.scopes }}",
+        "redirectUrl": "http://localhost/callback",
+        "usePkce": true,
+        "pkceMethod": "S256",
+        "tokenPrefix": "Bearer",
+        "credentialsInBody": true
+      },
+      "body": {},
+      "parentId": "fld_assets",
+      "settingSendCookies": true,
+      "settingStoreCookies": true,
+      "settingDisableRenderRequestBody": false,
+      "settingEncodeUrl": true,
+      "settingRebuildPath": true,
+      "settingFollowRedirects": "global"
+    },
+    {
+      "_id": "req_assets_list_filtered",
+      "_type": "request",
+      "name": "GET /assets?type=RealEstate (Filtered by Type)",
+      "description": "List assets filtered by type. AssetType: RealEstate=0, Vehicle=1, Investment=2, Retirement=3, BankAccount=4, Insurance=5, Business=6, PersonalProperty=7, Collectible=8, Cryptocurrency=9, IntellectualProperty=10, Other=99.",
+      "method": "GET",
+      "url": "{{ _.endpoint }}/assets?type=RealEstate&disposed=false",
+      "headers": [
+        {
+          "name": "Accept",
+          "value": "application/json"
+        }
+      ],
+      "authentication": {
+        "type": "oauth2",
+        "grantType": "authorization_code",
+        "authorizationUrl": "{{ _.authority }}/oauth2/v2.0/authorize",
+        "accessTokenUrl": "{{ _.authority }}/oauth2/v2.0/token",
+        "clientId": "{{ _.client_id }}",
+        "scope": "{{ _.scopes }}",
+        "redirectUrl": "http://localhost/callback",
+        "usePkce": true,
+        "pkceMethod": "S256",
+        "tokenPrefix": "Bearer",
+        "credentialsInBody": true
+      },
+      "body": {},
+      "parentId": "fld_assets",
+      "settingSendCookies": true,
+      "settingStoreCookies": true,
+      "settingDisableRenderRequestBody": false,
+      "settingEncodeUrl": true,
+      "settingRebuildPath": true,
+      "settingFollowRedirects": "global"
+    },
+    {
+      "_id": "req_assets_summary",
+      "_type": "request",
+      "name": "GET /assets/summary (Counts and Totals)",
+      "description": "Counts and totals of the assets of the authenticated user. Money totals cover active assets only. Query params: ownerUserId (Guid).",
+      "method": "GET",
+      "url": "{{ _.endpoint }}/assets/summary",
+      "headers": [
+        {
+          "name": "Accept",
+          "value": "application/json"
+        }
+      ],
+      "parameters": [],
+      "authentication": {
+        "type": "oauth2",
+        "grantType": "authorization_code",
+        "authorizationUrl": "{{ _.authority }}/oauth2/v2.0/authorize",
+        "accessTokenUrl": "{{ _.authority }}/oauth2/v2.0/token",
+        "clientId": "{{ _.client_id }}",
+        "scope": "{{ _.scopes }}",
+        "redirectUrl": "http://localhost/callback",
+        "usePkce": true,
+        "pkceMethod": "S256",
+        "tokenPrefix": "Bearer",
+        "credentialsInBody": true
+      },
+      "body": {},
+      "parentId": "fld_assets",
+      "settingSendCookies": true,
+      "settingStoreCookies": true,
+      "settingDisableRenderRequestBody": false,
+      "settingEncodeUrl": true,
+      "settingRebuildPath": true,
+      "settingFollowRedirects": "global"
+    },
+    {
+      "_id": "req_assets_get_by_id",
+      "_type": "request",
+      "name": "GET /assets/{id} (Get Asset Detail)",
+      "description": "Retrieves a single asset by ID with full details including depreciation, disposal info, and beneficiary assignments. Returns 404 if not found.",
+      "method": "GET",
+      "url": "{{ _.endpoint }}/assets/{{ _.asset_id }}",
+      "headers": [
+        {
+          "name": "Accept",
+          "value": "application/json"
+        }
+      ],
+      "authentication": {
+        "type": "oauth2",
+        "grantType": "authorization_code",
+        "authorizationUrl": "{{ _.authority }}/oauth2/v2.0/authorize",
+        "accessTokenUrl": "{{ _.authority }}/oauth2/v2.0/token",
+        "clientId": "{{ _.client_id }}",
+        "scope": "{{ _.scopes }}",
+        "redirectUrl": "http://localhost/callback",
+        "usePkce": true,
+        "pkceMethod": "S256",
+        "tokenPrefix": "Bearer",
+        "credentialsInBody": true
+      },
+      "body": {},
+      "parentId": "fld_assets",
+      "settingSendCookies": true,
+      "settingStoreCookies": true,
+      "settingDisableRenderRequestBody": false,
+      "settingEncodeUrl": true,
+      "settingRebuildPath": true,
+      "settingFollowRedirects": "global"
+    },
+    {
+      "_id": "req_assets_depreciation",
+      "_type": "request",
+      "name": "GET /assets/{id}/depreciation (Depreciation Schedule)",
+      "description": "Depreciation of an asset, one row per calendar year. 404 as for the asset detail; 422 when no schedule can be calculated.",
+      "method": "GET",
+      "url": "{{ _.endpoint }}/assets/{{ _.asset_id }}/depreciation",
+      "headers": [
+        {
+          "name": "Accept",
+          "value": "application/json"
+        }
+      ],
+      "authentication": {
+        "type": "oauth2",
+        "grantType": "authorization_code",
+        "authorizationUrl": "{{ _.authority }}/oauth2/v2.0/authorize",
+        "accessTokenUrl": "{{ _.authority }}/oauth2/v2.0/token",
+        "clientId": "{{ _.client_id }}",
+        "scope": "{{ _.scopes }}",
+        "redirectUrl": "http://localhost/callback",
+        "usePkce": true,
+        "pkceMethod": "S256",
+        "tokenPrefix": "Bearer",
+        "credentialsInBody": true
+      },
+      "body": {},
+      "parentId": "fld_assets",
+      "settingSendCookies": true,
+      "settingStoreCookies": true,
+      "settingDisableRenderRequestBody": false,
+      "settingEncodeUrl": true,
+      "settingRebuildPath": true,
+      "settingFollowRedirects": "global"
+    },
+    {
+      "_id": "req_assets_create",
+      "_type": "request",
+      "name": "POST /assets (Create Real Estate)",
+      "description": "Creates a new real estate asset. Required: name, type, currentValue. Optional: purchasePrice, purchaseDate, description, location, sensitive, institutionName, metadata, depreciationMethod, salvageValue, usefulLifeMonths, inServiceDate, marketValue, lastValuationDate. Returns 201 Created.",
+      "method": "POST",
+      "url": "{{ _.endpoint }}/assets",
+      "headers": [
+        {
+          "name": "Content-Type",
+          "value": "application/json"
+        },
+        {
+          "name": "Accept",
+          "value": "application/json"
+        }
+      ],
+      "authentication": {
+        "type": "oauth2",
+        "grantType": "authorization_code",
+        "authorizationUrl": "{{ _.authority }}/oauth2/v2.0/authorize",
+        "accessTokenUrl": "{{ _.authority }}/oauth2/v2.0/token",
+        "clientId": "{{ _.client_id }}",
+        "scope": "{{ _.scopes }}",
+        "redirectUrl": "http://localhost/callback",
+        "usePkce": true,
+        "pkceMethod": "S256",
+        "tokenPrefix": "Bearer",
+        "credentialsInBody": true
+      },
+      "body": {
+        "mimeType": "application/json",
+        "text": "{\n  \"name\": \"Primary Residence\",\n  \"type\": 0,\n  \"currentValue\": 450000.0,\n  \"purchasePrice\": 350000.0,\n  \"purchaseDate\": \"2020-06-15T00:00:00Z\",\n  \"description\": \"4BR/3BA single-family home\",\n  \"location\": \"123 Main St, Springfield, IL\",\n  \"marketValue\": 475000.0,\n  \"lastValuationDate\": \"2025-12-01T00:00:00Z\"\n}"
+      },
+      "parentId": "fld_assets",
+      "settingSendCookies": true,
+      "settingStoreCookies": true,
+      "settingDisableRenderRequestBody": false,
+      "settingEncodeUrl": true,
+      "settingRebuildPath": true,
+      "settingFollowRedirects": "global"
+    },
+    {
+      "_id": "req_assets_create_vehicle",
+      "_type": "request",
+      "name": "POST /assets (Create Vehicle with Depreciation)",
+      "description": "Creates a vehicle asset with straight-line depreciation configured.",
+      "method": "POST",
+      "url": "{{ _.endpoint }}/assets",
+      "headers": [
+        {
+          "name": "Content-Type",
+          "value": "application/json"
+        },
+        {
+          "name": "Accept",
+          "value": "application/json"
+        }
+      ],
+      "authentication": {
+        "type": "oauth2",
+        "grantType": "authorization_code",
+        "authorizationUrl": "{{ _.authority }}/oauth2/v2.0/authorize",
+        "accessTokenUrl": "{{ _.authority }}/oauth2/v2.0/token",
+        "clientId": "{{ _.client_id }}",
+        "scope": "{{ _.scopes }}",
+        "redirectUrl": "http://localhost/callback",
+        "usePkce": true,
+        "pkceMethod": "S256",
+        "tokenPrefix": "Bearer",
+        "credentialsInBody": true
+      },
+      "body": {
+        "mimeType": "application/json",
+        "text": "{\n  \"name\": \"2023 Tesla Model Y\",\n  \"type\": 1,\n  \"currentValue\": 42000.0,\n  \"purchasePrice\": 55000.0,\n  \"purchaseDate\": \"2023-03-01T00:00:00Z\",\n  \"description\": \"Long Range AWD, Blue\",\n  \"depreciationMethod\": 1,\n  \"salvageValue\": 15000.0,\n  \"usefulLifeMonths\": 84,\n  \"inServiceDate\": \"2023-03-15T00:00:00Z\"\n}"
+      },
+      "parentId": "fld_assets",
+      "settingSendCookies": true,
+      "settingStoreCookies": true,
+      "settingDisableRenderRequestBody": false,
+      "settingEncodeUrl": true,
+      "settingRebuildPath": true,
+      "settingFollowRedirects": "global"
+    },
+    {
+      "_id": "req_assets_create_investment",
+      "_type": "request",
+      "name": "POST /assets (Create Investment Account)",
+      "description": "Creates an investment/brokerage account asset.",
+      "method": "POST",
+      "url": "{{ _.endpoint }}/assets",
+      "headers": [
+        {
+          "name": "Content-Type",
+          "value": "application/json"
+        },
+        {
+          "name": "Accept",
+          "value": "application/json"
+        }
+      ],
+      "authentication": {
+        "type": "oauth2",
+        "grantType": "authorization_code",
+        "authorizationUrl": "{{ _.authority }}/oauth2/v2.0/authorize",
+        "accessTokenUrl": "{{ _.authority }}/oauth2/v2.0/token",
+        "clientId": "{{ _.client_id }}",
+        "scope": "{{ _.scopes }}",
+        "redirectUrl": "http://localhost/callback",
+        "usePkce": true,
+        "pkceMethod": "S256",
+        "tokenPrefix": "Bearer",
+        "credentialsInBody": true
+      },
+      "body": {
+        "mimeType": "application/json",
+        "text": "{\n  \"name\": \"Fidelity Brokerage\",\n  \"type\": 2,\n  \"currentValue\": 125000.0,\n  \"sensitive\": {\n    \"accountNumber\": {\n      \"op\": \"replace\",\n      \"value\": \"TEST-0000-1234\"\n    }\n  },\n  \"institutionName\": \"Fidelity Investments\",\n  \"description\": \"Individual taxable brokerage account\",\n  \"marketValue\": 125000.0,\n  \"lastValuationDate\": \"2026-02-01T00:00:00Z\"\n}"
+      },
+      "parentId": "fld_assets",
+      "settingSendCookies": true,
+      "settingStoreCookies": true,
+      "settingDisableRenderRequestBody": false,
+      "settingEncodeUrl": true,
+      "settingRebuildPath": true,
+      "settingFollowRedirects": "global"
+    },
+    {
+      "_id": "req_assets_update",
+      "_type": "request",
+      "name": "PUT /assets/{id} (Update Asset)",
+      "description": "Updates an existing asset. All fields required for full update. Set asset_id and asset_version (the version field of the last response) in environment first. Returns 200 OK, 404, 412 for an old version or 428 without one.",
+      "method": "PUT",
+      "url": "{{ _.endpoint }}/assets/{{ _.asset_id }}",
+      "headers": [
+        {
+          "name": "Content-Type",
+          "value": "application/json"
+        },
+        {
+          "name": "Accept",
+          "value": "application/json"
+        },
+        {
+          "name": "If-Match",
+          "value": "\"{{ _.asset_version }}\""
+        }
+      ],
+      "authentication": {
+        "type": "oauth2",
+        "grantType": "authorization_code",
+        "authorizationUrl": "{{ _.authority }}/oauth2/v2.0/authorize",
+        "accessTokenUrl": "{{ _.authority }}/oauth2/v2.0/token",
+        "clientId": "{{ _.client_id }}",
+        "scope": "{{ _.scopes }}",
+        "redirectUrl": "http://localhost/callback",
+        "usePkce": true,
+        "pkceMethod": "S256",
+        "tokenPrefix": "Bearer",
+        "credentialsInBody": true
+      },
+      "body": {
+        "mimeType": "application/json",
+        "text": "{\n  \"name\": \"Primary Residence (Updated)\",\n  \"type\": 0,\n  \"currentValue\": 475000.0,\n  \"purchasePrice\": 350000.0,\n  \"purchaseDate\": \"2020-06-15T00:00:00Z\",\n  \"description\": \"4BR/3BA single-family home - renovated kitchen 2025\",\n  \"location\": \"123 Main St, Springfield, IL\",\n  \"marketValue\": 490000.0,\n  \"lastValuationDate\": \"2026-02-01T00:00:00Z\"\n}"
+      },
+      "parentId": "fld_assets",
+      "settingSendCookies": true,
+      "settingStoreCookies": true,
+      "settingDisableRenderRequestBody": false,
+      "settingEncodeUrl": true,
+      "settingRebuildPath": true,
+      "settingFollowRedirects": "global"
+    },
+    {
+      "_id": "req_assets_delete",
+      "_type": "request",
+      "name": "DELETE /assets/{id} (Delete Asset)",
+      "description": "Deletes an asset by ID. Beneficiary assignments removed first, then hard-deleted. Set asset_id and asset_version (the version field of the last response) in environment first. Returns 204 No Content, 404, 412 for an old version or 428 without one.",
+      "method": "DELETE",
+      "url": "{{ _.endpoint }}/assets/{{ _.asset_id }}",
+      "headers": [
+        {
+          "name": "Accept",
+          "value": "application/json"
+        },
+        {
+          "name": "If-Match",
+          "value": "\"{{ _.asset_version }}\""
+        }
+      ],
+      "authentication": {
+        "type": "oauth2",
+        "grantType": "authorization_code",
+        "authorizationUrl": "{{ _.authority }}/oauth2/v2.0/authorize",
+        "accessTokenUrl": "{{ _.authority }}/oauth2/v2.0/token",
+        "clientId": "{{ _.client_id }}",
+        "scope": "{{ _.scopes }}",
+        "redirectUrl": "http://localhost/callback",
+        "usePkce": true,
+        "pkceMethod": "S256",
+        "tokenPrefix": "Bearer",
+        "credentialsInBody": true
+      },
+      "body": {},
+      "parentId": "fld_assets",
+      "settingSendCookies": true,
+      "settingStoreCookies": true,
+      "settingDisableRenderRequestBody": false,
+      "settingEncodeUrl": true,
+      "settingRebuildPath": true,
+      "settingFollowRedirects": "global"
+    },
+    {
+      "_id": "req_assets_dispose",
+      "_type": "request",
+      "name": "POST /assets/{id}/dispose (Dispose of Asset)",
+      "description": "Marks an asset as disposed. disposalPrice and disposalNotes are optional. Set asset_id and asset_version (the version field of the last response) in environment first. Returns 200 OK, 404, 409 when the asset is already disposed, 412 for an old version or 428 without one.",
+      "method": "POST",
+      "url": "{{ _.endpoint }}/assets/{{ _.asset_id }}/dispose",
+      "headers": [
+        {
+          "name": "Content-Type",
+          "value": "application/json"
+        },
+        {
+          "name": "Accept",
+          "value": "application/json"
+        },
+        {
+          "name": "If-Match",
+          "value": "\"{{ _.asset_version }}\""
+        }
+      ],
+      "authentication": {
+        "type": "oauth2",
+        "grantType": "authorization_code",
+        "authorizationUrl": "{{ _.authority }}/oauth2/v2.0/authorize",
+        "accessTokenUrl": "{{ _.authority }}/oauth2/v2.0/token",
+        "clientId": "{{ _.client_id }}",
+        "scope": "{{ _.scopes }}",
+        "redirectUrl": "http://localhost/callback",
+        "usePkce": true,
+        "pkceMethod": "S256",
+        "tokenPrefix": "Bearer",
+        "credentialsInBody": true
+      },
+      "body": {
+        "mimeType": "application/json",
+        "text": "{\n  \"disposalDate\": \"2026-02-01T00:00:00Z\",\n  \"disposalPrice\": 25000.0,\n  \"disposalNotes\": \"Sold\"\n}"
+      },
+      "parentId": "fld_assets",
+      "settingSendCookies": true,
+      "settingStoreCookies": true,
+      "settingDisableRenderRequestBody": false,
+      "settingEncodeUrl": true,
+      "settingRebuildPath": true,
+      "settingFollowRedirects": "global"
+    },
+    {
+      "_id": "req_assets_restore",
+      "_type": "request",
+      "name": "POST /assets/{id}/restore (Restore Asset)",
+      "description": "Makes a disposed asset active again and removes the details of the disposal. Set asset_id and asset_version (the version field of the last response) in environment first. Returns 200 OK, 404, 409 when the asset is not disposed, 412 for an old version or 428 without one.",
+      "method": "POST",
+      "url": "{{ _.endpoint }}/assets/{{ _.asset_id }}/restore",
+      "headers": [
+        {
+          "name": "Accept",
+          "value": "application/json"
+        },
+        {
+          "name": "If-Match",
+          "value": "\"{{ _.asset_version }}\""
+        }
+      ],
+      "authentication": {
+        "type": "oauth2",
+        "grantType": "authorization_code",
+        "authorizationUrl": "{{ _.authority }}/oauth2/v2.0/authorize",
+        "accessTokenUrl": "{{ _.authority }}/oauth2/v2.0/token",
+        "clientId": "{{ _.client_id }}",
+        "scope": "{{ _.scopes }}",
+        "redirectUrl": "http://localhost/callback",
+        "usePkce": true,
+        "pkceMethod": "S256",
+        "tokenPrefix": "Bearer",
+        "credentialsInBody": true
+      },
+      "body": {},
+      "parentId": "fld_assets",
+      "settingSendCookies": true,
+      "settingStoreCookies": true,
+      "settingDisableRenderRequestBody": false,
+      "settingEncodeUrl": true,
+      "settingRebuildPath": true,
+      "settingFollowRedirects": "global"
+    },
+    {
+      "_id": "fld_assets_no_auth",
+      "_type": "request_group",
+      "name": "Asset Endpoints Without Auth (Expect 401)",
+      "description": "Asset endpoints without tokens - verify they return 401",
+      "parentId": "wrk_rajfinancial"
+    },
+    {
+      "_id": "req_assets_list_noauth",
+      "_type": "request",
+      "name": "GET /assets (No Token -> 401)",
+      "description": "Expect 401 Unauthorized response.",
+      "method": "GET",
+      "url": "{{ _.endpoint }}/assets",
+      "headers": [
+        {
+          "name": "Accept",
+          "value": "application/json"
+        }
+      ],
+      "authentication": {},
+      "body": {},
+      "parentId": "fld_assets_no_auth",
+      "settingSendCookies": true,
+      "settingStoreCookies": true,
+      "settingDisableRenderRequestBody": false,
+      "settingEncodeUrl": true,
+      "settingRebuildPath": true,
+      "settingFollowRedirects": "global"
+    },
+    {
+      "_id": "req_assets_create_noauth",
+      "_type": "request",
+      "name": "POST /assets (No Token -> 401)",
+      "description": "Expect 401 Unauthorized response.",
+      "method": "POST",
+      "url": "{{ _.endpoint }}/assets",
+      "headers": [
+        {
+          "name": "Content-Type",
+          "value": "application/json"
+        },
+        {
+          "name": "Accept",
+          "value": "application/json"
+        }
+      ],
+      "authentication": {},
+      "body": {
+        "mimeType": "application/json",
+        "text": "{\n  \"name\": \"Test\",\n  \"type\": 0,\n  \"currentValue\": 100.0\n}"
+      },
+      "parentId": "fld_assets_no_auth",
       "settingSendCookies": true,
       "settingStoreCookies": true,
       "settingDisableRenderRequestBody": false,

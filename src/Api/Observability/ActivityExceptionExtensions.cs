@@ -9,31 +9,70 @@
 //     to HTTP responses by ExceptionMiddleware, not server failures.
 //   - 5xx-class / unexpected exceptions mark the span as Error and record
 //     the exception event so traces surface in error-rate telemetry.
-//   - OperationCanceledException (cooperative cancellation) is neither
-//     recorded nor flagged as an error.
+//   - A cancellation by the caller is neither recorded nor flagged as an error.
+//     Layers that pass the caller's token get any other OperationCanceledException
+//     (an HttpClient timeout, an internal token) recorded as a server error.
+//     Without a token every OperationCanceledException counts as a cancellation
+//     (ADR 0003, amended).
 // ============================================================================
 
 using System.Diagnostics;
+using RajFinancial.Api.Middleware;
 using RajFinancial.Api.Middleware.Exception;
 
 namespace RajFinancial.Api.Observability;
 
 internal static class ActivityExceptionExtensions
 {
+    private const string ERROR_RESPONSE_NOT_SENT = "The error response was not sent as intended.";
+
     /// <summary>
     ///     Records <paramref name="ex" /> on <paramref name="activity" />
-    ///     following W3C/OTel HTTP span conventions.
+    ///     following W3C/OTel HTTP span conventions. The span gets its type, error code and stack
+    ///     frames, never a message (see <see cref="RedactedException" />).
     /// </summary>
-    public static void RecordExceptionOutcome(this Activity activity, Exception ex)
+    /// <param name="activity">The span for the failing operation.</param>
+    /// <param name="ex">The exception used to classify the outcome.</param>
+    /// <param name="callerToken">
+    ///     The token whose cancellation means the caller gave up (for <c>ExceptionMiddleware</c>, the
+    ///     invocation's). When supplied, an <see cref="OperationCanceledException" /> is left off the
+    ///     span only if this token is cancelled; otherwise it is a timeout and is recorded as a server
+    ///     error. When omitted, every <see cref="OperationCanceledException" /> is left off the span.
+    /// </param>
+    public static void RecordExceptionOutcome(this Activity activity, Exception ex,
+        CancellationToken? callerToken = null)
     {
-        if (ex is OperationCanceledException)
+        if (ex is OperationCanceledException && callerToken?.IsCancellationRequested != false)
             return;
 
-        activity.AddException(ex);
+        activity.AddRedactedException(ex);
 
         if (ExceptionClassification.IsHandledClientException(ex))
             return;
 
-        activity.SetStatus(ActivityStatusCode.Error);
+        activity.SetStatus(ActivityStatusCode.Error, ex.GetType().Name);
     }
+
+    /// <summary>
+    ///     Marks <paramref name="activity" /> as an error because the client did not get the error
+    ///     response chosen for an exception, whatever that exception was. Unlike
+    ///     <see cref="RecordExceptionOutcome" /> it classifies nothing: a cancelled or rejected write
+    ///     is still a response that was not delivered.
+    /// </summary>
+    /// <param name="activity">The invocation's span.</param>
+    /// <param name="writeFailure">
+    ///     Why the response was not written, recorded without its message, which can carry response
+    ///     or connection detail. Null when no write was attempted.
+    /// </param>
+    public static void RecordErrorResponseFailure(this Activity activity, Exception? writeFailure)
+    {
+        if (writeFailure is not null)
+            activity.AddRedactedException(writeFailure);
+
+        activity.SetStatus(ActivityStatusCode.Error, ERROR_RESPONSE_NOT_SENT);
+    }
+
+    // Built here and added as an event, so it does not depend on the listener behind AddException.
+    private static void AddRedactedException(this Activity activity, Exception ex) =>
+        activity.AddEvent(new ActivityEvent(ExceptionEvents.Name, tags: new ActivityTagsCollection(ExceptionEvents.Tags(ex))));
 }

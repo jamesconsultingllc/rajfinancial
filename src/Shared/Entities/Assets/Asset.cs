@@ -76,9 +76,29 @@ public class Asset
     public string? Location { get; set; }
 
     /// <summary>
-    ///     Account or policy number associated with the asset.
+    ///     The protected values of the asset (account or policy number, routing number, EIN, VIN) in
+    ///     their stored form. Written only by the asset service, never returned and never logged.
+    ///     The values are not yet encrypted at rest by the application.
     /// </summary>
-    public string? AccountNumber { get; set; }
+    public string? ProtectedValues { get; set; }
+
+    /// <summary>
+    ///     The visible suffix of each protected value as JSON. Responses are built from this column, so
+    ///     reading an asset does not need <see cref="ProtectedValues"/>.
+    /// </summary>
+    public string? ProtectedValueSuffixes { get; set; }
+
+    /// <summary>
+    ///     The account number as stored before <see cref="ProtectedValues"/> existed. Kept so that no
+    ///     value is lost; nothing reads it, and it is emptied when the account number is replaced or
+    ///     cleared. A later migration removes the column.
+    /// </summary>
+    public string? LegacyAccountNumber { get; set; }
+
+    /// <summary>
+    ///     The metadata record for <see cref="Type"/> as JSON. Never contains a protected value.
+    /// </summary>
+    public string? MetadataJson { get; set; }
 
     /// <summary>
     ///     Financial institution holding the asset (bank, brokerage, insurer).
@@ -140,4 +160,10 @@ public class Asset
     ///     Null if never updated after initial creation.
     /// </summary>
     public DateTimeOffset? UpdatedAt { get; set; }
+
+    /// <summary>
+    ///     Version of the row. The database sets it on every insert and update; a save fails when the
+    ///     row has changed since it was read.
+    /// </summary>
+    public byte[] RowVersion { get; set; } = [];
 }

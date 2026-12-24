@@ -11,7 +11,7 @@
 When a symptom is reported, go in this order. **Stop at the first step that gives you the answer.**
 
 1. **Application Insights — Failures & Performance blades.** Application Map shows which component is slow/erroring. KQL + sample traces usually resolve it.
-2. **Live Metrics (App Insights).** Real-time CPU, memory, dependency calls, failures. Useful when lag between event and KQL ingestion hurts.
+2. **Not Live Metrics.** It is off for the worker, because its stream does not follow our rules for error text (see [ADR 0003](adr/0003-layered-exception-recording.md)). Do not turn it back on during an incident. Use alerts and KQL, which lag by a few minutes, or go on with the next steps, which are immediate.
 3. **`/api/health/ready`** on the affected instance — returns 503 with a JSON payload showing the overall status (per-check detail is Development-only; Production returns overall status + duration only to avoid leaking internal dependency names).
 4. **`dotnet-counters`** — 10-second attach, see runtime counters (CPU, GC, thread pool, our domain counters). No redeploy.
 5. **`dotnet-trace`** — 30-second attach, capture EventPipe trace for deep analysis in PerfView / Speedscope. No redeploy.
@@ -50,7 +50,7 @@ The Functions API is instrumented per AGENTS.md §Observability. Seven domains r
 | Authorization | `RajFinancial.Api.Authorization` | 7000–7999 |
 | Testing / diagnostics | _(no OTel source/meter — EventId range only)_ | 9000–9999 |
 
-All emit to Application Insights via OpenTelemetry (`Azure.Monitor.OpenTelemetry.Exporter` + `Microsoft.Azure.Functions.Worker.OpenTelemetry`). Local dev writes to `logs/rajfinancial-{Date}.log` instead.
+All emit to Application Insights via OpenTelemetry (`Azure.Monitor.OpenTelemetry.Exporter` + `Microsoft.Azure.Functions.Worker.OpenTelemetry`). In Development, run the worker from a checkout containing `src/RajFinancial.sln`. It writes to the gitignored `logs/rajfinancial-YYYY-MM-DD.log` at the checkout root, outside the Functions watch directory. The date follows local time. NReco rolls up to seven 10 MiB files per date; it does not remove earlier dates.
 
 ---
 
@@ -62,7 +62,7 @@ All emit to Application Insights via OpenTelemetry (`Azure.Monitor.OpenTelemetry
 | `GET /api/health/ready` | App can serve traffic: DB reachable + config loaded + dependencies up. | Azure Front Door / load balancer probe | 200 `{"status":"healthy","totalDuration":…}`; **503** `{"status":"unhealthy","totalDuration":…}` if any check fails |
 
 **On 503 from `/api/health/ready`:**
-- The response body is intentionally minimal in Production — only `status` and `totalDuration`. Per-check detail (`checks[]` with each check's name, status, description, duration) is included **only when `ASPNETCORE_ENVIRONMENT=Development`** (see `src/Api/Functions/HealthCheckFunction.cs`). In Production, the `RajFinancial.Health.Readiness` warning (EventId 9901) logs the overall status only — **it does not name the failing check**. To identify the failing check use the per-check logs: `Database health check failed` (EventId 9900) and `Configuration validation failed` (EventId 9902) in Application Insights `traces`.
+- The response body is intentionally minimal in Production — only `status` and `totalDuration`. Per-check detail (`checks[]` with each check's name, status, description, duration) is included **only when the host environment is `Development`** (see `src/Api/Functions/HealthCheckFunction.cs`; `ASPNETCORE_ENVIRONMENT` is ignored). In Production, the `RajFinancial.Health.Readiness` warning (EventId 9901) logs the overall status only — **it does not name the failing check**. To identify the failing check use the per-check logs: `Database health check failed` (EventId 9900) and `Configuration validation failed` (EventId 9902) in Application Insights `traces`.
 - `database` failure → Azure SQL connection broken (check firewall, connection string, SQL server health).
 - `config` failure → `EntraExternalId` or `AppRoles` section missing/placeholder, or `APPLICATIONINSIGHTS_CONNECTION_STRING` unset outside Development.
 
@@ -125,12 +125,31 @@ customMetrics
 ```
 
 ### Middleware exception rate
+Every middleware an exception passes through can add its own count to `middleware.exceptions.count`, told apart by the `middleware` tag. Without a filter on that tag, one failure is counted several times. `ExceptionMiddleware` is the outermost and counts each exception that reaches it once, so these queries read only its count.
+
+Its `http.status_code` tag is the status the client was sent, not the one the exception maps to: if a 404 body could not be written and the fallback went out, it says 500. The tag is missing for non-HTTP invocations, for cancellations, when the request could not be read (EventId 5013), and when every write failed before the response started (EventId 5011). For HTTP calls without the tag, look up what the host answered in `requests`.
+
+It also counts cancelled invocations (client disconnect, host shutdown), tagged `middleware.outcome=cancelled`. They are not errors, so leave them out of an exception rate. The inner middleware (validation, content negotiation, user profile provisioning) count the same cancellation without that tag, so the outcome filter alone does not remove it:
 ```kql
 customMetrics
 | where timestamp > ago(1h) and name == "middleware.exceptions.count"
+| where tostring(customDimensions["middleware"]) == "ExceptionMiddleware"
+| where tostring(customDimensions["middleware.outcome"]) != "cancelled"
 | summarize total=sum(value) by bin(timestamp, 1m)
 | render timechart
 ```
+
+To see cancellations next to exceptions:
+```kql
+customMetrics
+| where timestamp > ago(1h) and name == "middleware.exceptions.count"
+| where tostring(customDimensions["middleware"]) == "ExceptionMiddleware"
+| extend outcome = iff(tostring(customDimensions["middleware.outcome"]) == "cancelled", "cancelled", "exception")
+| summarize total=sum(value) by bin(timestamp, 1m), outcome
+| render timechart
+```
+
+Both queries leave out the non-critical provisioning failures that `UserProfileProvisioningMiddleware` logs and swallows so the request can continue: they never reach `ExceptionMiddleware`. To see those, look for EventId 5200 (5100 before AB#676) from `UserProfileProvisioningMiddleware` in `exceptions`; see [Log EventId lookup](#log-eventid-lookup-which-domain).
 
 ### Trace waterfall for a single operation
 Given an `operation_Id` from a failed request:
@@ -157,6 +176,30 @@ Given EventId 3107 in a log entry, that's **Entities** (3000–3999 range). Conf
 traces
 | where timestamp > ago(24h) and customDimensions["EventId"] == "3107"
 | project timestamp, message, severityLevel, cloud_RoleName, customDimensions
+```
+
+**Renumbered Middleware EventIds (AB#676).** EventId 5100 used to be shared by rate-limit rejections and profile-provisioning failures, and `SerializationFactory` used 5101–5106. Existing logs retain their original IDs. For Application Insights queries spanning the change, filter on the logger category (`customDimensions["CategoryName"]`) as well as the EventId:
+
+| Logger category | Old EventId | New EventId | Where to look |
+|---|---|---|---|
+| `RajFinancial.Api.Middleware.UserProfileProvisioningMiddleware` | 5100 | 5200 | `exceptions` (the log carries an exception) |
+| `RajFinancial.Api.Middleware.Content.SerializationFactory` | 5101 | 5511 | JSON is the default in `Development`, even for MemoryPack requests. Every other environment, including an unset one, defaults to MemoryPack and does not emit 5511. Look for `Development environment: using JSON serialization` in local `logs/` on a Development worker, otherwise in `traces` if Debug is exported. |
+| `RajFinancial.Api.Middleware.Content.SerializationFactory` | 5102–5105 | 5512–5515 (same order) | Serialization and deserialization: local `logs/` in `Development`, otherwise `traces` if Debug is exported. |
+| `RajFinancial.Api.Middleware.Content.SerializationFactory` | 5106 | 5516 | MemoryPack selection requires explicit `Development`, `Serialization:PreferMemoryPackInDevelopment` set to `true`, no App Service site name and a request for MemoryPack without JSON. Check local `logs/` on a Development worker, otherwise `traces` if Debug is exported. |
+
+The lookup uses `Azure.Monitor.OpenTelemetry.Exporter` 1.4.0 (`src/Api/RajFinancial.Api.csproj`), not a deployed schema check. It records `CategoryName`, `EventId` and `EventName` in `customDimensions` on `traces` and `exceptions`. After an upgrade, check the package's local `CHANGELOG.md` for category mapping and exception routing.
+
+A `Development` worker writes to the checkout's `logs/` directory instead of registering the Azure Monitor exporter. This refers to the worker environment, not the deployed dev app or the Functions host's own telemetry. Staging and Production filters admit Warning events 5100 and 5200 but suppress Debug by default. Check for overrides such as `Logging__LogLevel__RajFinancial`.
+
+Outside `Development` (deployed `Dev`, `Production`, unset or any other value), the serializer emits neither 5511 nor 5516.
+
+Rate-limit EventIds (5100–5104, 5110–5112, 5150–5152) did not change. The following query shows requests rejected for exceeding the quota (5100). It excludes requests rejected because the store was unavailable (5101):
+```kql
+traces
+| where timestamp > ago(30d) and customDimensions["EventId"] == "5100"
+| where customDimensions["CategoryName"] == "RajFinancial.Api.Middleware.RateLimit.RateLimitMiddleware"
+| project timestamp, severityLevel, EventId = tostring(customDimensions["EventId"]),
+    EventName = tostring(customDimensions["EventName"]), operation_Id
 ```
 
 ---

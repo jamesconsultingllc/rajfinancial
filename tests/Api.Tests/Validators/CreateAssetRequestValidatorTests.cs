@@ -42,7 +42,7 @@ public class CreateAssetRequestValidatorTests
             PurchaseDate = DateTime.UtcNow.AddYears(-2),
             Description = "Rental property in Austin",
             Location = "123 Main St, Austin TX",
-            AccountNumber = "PROP-001",
+            Sensitive = new AssetSensitiveChanges { AccountNumber = new SensitiveFieldChange { Op = SensitiveFieldOperation.Replace, Value = "PROP-001" } },
             InstitutionName = "First National Bank",
             DepreciationMethod = DepreciationMethod.StraightLine,
             SalvageValue = 50000,
@@ -117,21 +117,6 @@ public class CreateAssetRequestValidatorTests
 
         var result = validator.TestValidate(request);
         result.ShouldHaveValidationErrorFor(x => x.Location);
-    }
-
-    [Fact]
-    public void Validate_AccountNumberExceeds100_Fails()
-    {
-        var request = new CreateAssetRequest
-        {
-            Name = "Test",
-            Type = AssetType.BankAccount,
-            CurrentValue = 100,
-            AccountNumber = new string('A', 101)
-        };
-
-        var result = validator.TestValidate(request);
-        result.ShouldHaveValidationErrorFor(x => x.AccountNumber);
     }
 
     [Fact]

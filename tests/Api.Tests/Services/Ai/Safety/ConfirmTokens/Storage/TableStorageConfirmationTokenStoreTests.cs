@@ -9,6 +9,7 @@ using RajFinancial.Api.Configuration;
 using RajFinancial.Api.Services.Ai.Safety;
 using RajFinancial.Api.Services.Ai.Safety.ConfirmTokens.Storage;
 using RajFinancial.Shared.Contracts.Ai;
+using RajFinancial.Api.Tests.Observability;
 
 namespace RajFinancial.Api.Tests.Services.Ai.Safety.ConfirmTokens.Storage;
 
@@ -111,16 +112,24 @@ public sealed class TableStorageConfirmationTokenStoreTests
 
     private static async Task<Activity?> CaptureIssueActivityAsync(Func<Task> action)
     {
+        var scope = new TelemetryTestScope();
         Activity? captured = null;
         using var listener = new ActivityListener
         {
             ShouldListenTo = source => source.Name == ObservabilityDomains.Ai,
-            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
-            ActivityStopped = activity => captured = activity,
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) =>
+                scope.IsCurrent
+                    ? ActivitySamplingResult.AllDataAndRecorded
+                    : ActivitySamplingResult.None,
+            ActivityStopped = activity =>
+            {
+                if (scope.IsCurrent)
+                    captured = activity;
+            },
         };
         ActivitySource.AddActivityListener(listener);
 
-        using (AiSafetyTelemetry.ActivitySource.StartActivity("Ai.Safety.IssueToken.Test"))
+        using (AiSafetyTelemetry.ActivitySource!.StartActivity("Ai.Safety.IssueToken.Test"))
         {
             await action();
         }

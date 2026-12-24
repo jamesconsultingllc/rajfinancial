@@ -4,6 +4,7 @@ using System.Text.Json;
 using FluentAssertions;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using RajFinancial.Api.Services.Ai;
@@ -28,6 +29,7 @@ namespace RajFinancial.Api.Tests.Services.Ai;
 /// (<c>SafetyAIFunction</c> → <c>arguments.Services.GetRequiredService&lt;IAiRequestContextAccessor&gt;()</c>)
 /// is silently broken in production.
 /// </summary>
+[Collection(AiTestCollections.ToolTelemetry)]
 public sealed class ChatClientFactoryFunctionInvokerTests
 {
     private static AiOptions Options() => new()
@@ -91,34 +93,8 @@ public sealed class ChatClientFactoryFunctionInvokerTests
             principal, "hash-1", RequestActivity: null, RequestScope: scope.ServiceProvider);
 
         var probe = new ProbeFunction();
-        var registryDescriptor = new AiToolDescriptor(
-            AiToolScopes.Diagnostics,
-            "probe",
-            _ => probe,
-            AiToolKind.Diagnostic,
-            EntityScopeRequirement.None);
-        var registry = new AiToolRegistry(
-            [registryDescriptor],
-            new ServiceCollection().BuildServiceProvider(),
-            Redactor(),
-            NullLogger<SafetyAIFunction>.Instance,
-            Moq.Mock.Of<RajFinancial.Api.Services.Ai.Safety.ConfirmTokens.IConfirmationTokenStore>(),
-            NullLogger<AiConfirmFunction>.Instance,
-            NullLogger<AiToolRegistry>.Instance);
-
         var scripted = new ScriptedToolCallClient("probe");
-        var options = Options();
-        var capabilities = new AiProviderCapabilities(new TestOptionsMonitor(options));
-
-        var factory = new ChatClientFactory(
-            Microsoft.Extensions.Options.Options.Create(options),
-            new TestOptionsMonitor(options),
-            [new FakeChatClientProvider(AiProviderId.Anthropic, _ => scripted)],
-            registry,
-            capabilities,
-            accessor,
-            NullLoggerFactory.Instance,
-            NullLogger<ChatClientFactory>.Instance);
+        var (factory, registry) = Factory(accessor, probe, scripted);
 
         var client = factory.GetClient();
 
@@ -134,6 +110,161 @@ public sealed class ChatClientFactoryFunctionInvokerTests
         accessor.Current = null;
     }
 
+    [Fact]
+    public async Task A_model_that_keeps_calling_tools_is_stopped_after_a_few_rounds()
+    {
+        var accessor = new AiRequestContextAccessor();
+        var probe = new ProbeFunction();
+        var scripted = new ScriptedToolCallClient("probe", toolCallTurns: int.MaxValue);
+        var (factory, registry) = Factory(accessor, probe, scripted);
+
+        await factory.GetClient().GetResponseAsync(
+            [new ChatMessage(ChatRole.User, "go")],
+            new ChatOptions { Tools = [.. registry.GetAll()] });
+
+        ChatClientFactory.MAX_TOOL_ROUNDS_PER_REQUEST.Should().Be(5);
+        probe.Invocations.Should().Be(ChatClientFactory.MAX_TOOL_ROUNDS_PER_REQUEST);
+        scripted.Turns.Should().Be(ChatClientFactory.MAX_TOOL_ROUNDS_PER_REQUEST + 1);
+    }
+
+    [Fact]
+    public async Task Calls_above_the_limit_of_one_round_are_answered_without_running_the_tool()
+    {
+        var accessor = new AiRequestContextAccessor();
+        var probe = new ProbeFunction();
+        var scripted = new ScriptedToolCallClient("probe", callsPerTurn: 6);
+        var (factory, registry) = Factory(accessor, probe, scripted);
+
+        await factory.GetClient().GetResponseAsync(
+            [new ChatMessage(ChatRole.User, "go")],
+            new ChatOptions { Tools = [.. registry.GetAll()] });
+
+        probe.Invocations.Should().Be(3);
+        scripted.Results.Select(r => r.CallId).Should().Equal("c1-0", "c1-1", "c1-2", "c1-3", "c1-4", "c1-5");
+        scripted.Results.Skip(3).Select(r => r.Result?.ToString()).Should().AllBe(
+            "Not run: too many tool calls at once. Call at most 3 tools at a time.");
+    }
+
+    [Fact]
+    public async Task The_limit_of_calls_applies_to_each_round_anew()
+    {
+        var accessor = new AiRequestContextAccessor();
+        var probe = new ProbeFunction();
+        var scripted = new ScriptedToolCallClient("probe", toolCallTurns: int.MaxValue, callsPerTurn: 6);
+        var (factory, registry) = Factory(accessor, probe, scripted);
+
+        await factory.GetClient().GetResponseAsync(
+            [new ChatMessage(ChatRole.User, "go")],
+            new ChatOptions { Tools = [.. registry.GetAll()] });
+
+        probe.Invocations.Should().Be(3 * ChatClientFactory.MAX_TOOL_ROUNDS_PER_REQUEST);
+    }
+
+    [Fact]
+    public async Task Refused_calls_are_logged_once_for_each_round()
+    {
+        var logger = new RecordingLogger();
+        var scripted = new ScriptedToolCallClient("probe", toolCallTurns: 2, callsPerTurn: 6);
+        var (factory, registry) = Factory(new AiRequestContextAccessor(), new ProbeFunction(), scripted, logger);
+
+        await factory.GetClient().GetResponseAsync(
+            [new ChatMessage(ChatRole.User, "go")],
+            new ChatOptions { Tools = [.. registry.GetAll()] });
+
+        logger.Events.Count(id => id == 8012).Should().Be(2);
+        scripted.Results.Should().HaveCount(12, "every call gets an answer");
+    }
+
+    // The library answers an unknown name itself; the call still has its place among the others.
+    [Fact]
+    public async Task A_streamed_answer_keeps_the_limit_and_an_unknown_name_takes_a_position()
+    {
+        var probe = new ProbeFunction();
+        var scripted = new ScriptedToolCallClient("probe", names: ["probe", "no_such_tool", "probe", "probe", "probe"]);
+        var (factory, registry) = Factory(new AiRequestContextAccessor(), probe, scripted);
+
+        // The whole pipeline refuses to stream, so this asks the configured tool loop inside it.
+        var loop = factory.GetClient().GetService<FunctionInvokingChatClient>()!;
+        await foreach (var _ in loop.GetStreamingResponseAsync(
+            [new ChatMessage(ChatRole.User, "go")],
+            new ChatOptions { Tools = [.. registry.GetAll()] }))
+        {
+            // Reading the stream is what runs the rounds.
+        }
+
+        probe.Invocations.Should().Be(2);
+        scripted.Results.Select(r => r.CallId).Should().Equal("c1-0", "c1-1", "c1-2", "c1-3", "c1-4");
+        scripted.Results.Skip(3).Select(r => r.Result?.ToString()).Should().AllBe(
+            "Not run: too many tool calls at once. Call at most 3 tools at a time.");
+    }
+
+    // The limit relies on this numbering, which the library's documentation does not spell out.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task The_library_numbers_the_calls_of_a_round_from_zero_in_the_order_asked(bool concurrent)
+    {
+        var seen = new System.Collections.Concurrent.ConcurrentDictionary<string, int>();
+        var probe = new ProbeFunction();
+        using var client = new FunctionInvokingChatClient(new ScriptedToolCallClient("probe", callsPerTurn: 6))
+        {
+            AllowConcurrentInvocation = concurrent,
+            FunctionInvoker = (context, _) =>
+            {
+                seen[context.CallContent.CallId] = context.FunctionCallIndex;
+                return ValueTask.FromResult<object?>("ok");
+            },
+        };
+
+        await client.GetResponseAsync([new ChatMessage(ChatRole.User, "go")], new ChatOptions { Tools = [probe] });
+
+        seen.OrderBy(call => call.Key, StringComparer.Ordinal).Select(call => call.Value)
+            .Should().Equal(0, 1, 2, 3, 4, 5);
+    }
+
+    private static (ChatClientFactory Factory, AiToolRegistry Registry) Factory(
+        AiRequestContextAccessor accessor, AIFunction tool, IChatClient provider,
+        ILogger<ChatClientFactory>? logger = null)
+    {
+        var descriptor = new AiToolDescriptor(
+            AiToolScopes.Diagnostics,
+            tool.Name,
+            _ => tool,
+            AiToolKind.Diagnostic,
+            EntityScopeRequirement.None);
+        var registry = new AiToolRegistry(
+            [descriptor],
+            new ServiceCollection().BuildServiceProvider(),
+            Redactor(),
+            NullLogger<SafetyAIFunction>.Instance,
+            Moq.Mock.Of<RajFinancial.Api.Services.Ai.Safety.ConfirmTokens.IConfirmationTokenStore>(),
+            NullLogger<AiConfirmFunction>.Instance,
+            NullLogger<AiToolRegistry>.Instance);
+
+        var options = Options();
+        var factory = new ChatClientFactory(
+            Microsoft.Extensions.Options.Options.Create(options),
+            new TestOptionsMonitor(options),
+            [new FakeChatClientProvider(AiProviderId.Anthropic, _ => provider)],
+            registry,
+            new AiProviderCapabilities(new TestOptionsMonitor(options)),
+            accessor,
+            NullLoggerFactory.Instance,
+            logger ?? NullLogger<ChatClientFactory>.Instance);
+
+        return (factory, registry);
+    }
+
+    private sealed class RecordingLogger : ILogger<ChatClientFactory>
+    {
+        public System.Collections.Concurrent.ConcurrentQueue<int> Events { get; } = new();
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter) => Events.Enqueue(eventId.Id);
+    }
+
     private sealed class RequestMarker
     {
         public string Tag { get; set; } = "default";
@@ -143,6 +274,7 @@ public sealed class ChatClientFactoryFunctionInvokerTests
     {
         public IServiceProvider? SeenServices;
         public string? ResolvedTag;
+        public int Invocations;
         public override string Name => "probe";
         private static readonly JsonElement CachedSchema = ParseSchema();
         private static JsonElement ParseSchema()
@@ -154,15 +286,21 @@ public sealed class ChatClientFactoryFunctionInvokerTests
 
         protected override ValueTask<object?> InvokeCoreAsync(AIFunctionArguments arguments, CancellationToken cancellationToken)
         {
+            Invocations++;
             SeenServices = arguments.Services;
             ResolvedTag = arguments.Services?.GetService<RequestMarker>()?.Tag;
             return new ValueTask<object?>("ok");
         }
     }
 
-    private sealed class ScriptedToolCallClient(string toolName) : IChatClient
+    private sealed class ScriptedToolCallClient(string toolName, int toolCallTurns = 1, int callsPerTurn = 1, string[]? names = null) : IChatClient
     {
         private int _turn;
+
+        public int Turns => _turn;
+
+        /// <summary>The tool results sent back to the model by its latest turn.</summary>
+        public IReadOnlyList<FunctionResultContent> Results { get; private set; } = [];
 
         public Task<ChatResponse> GetResponseAsync(
             IEnumerable<ChatMessage> messages,
@@ -170,10 +308,14 @@ public sealed class ChatClientFactoryFunctionInvokerTests
             CancellationToken cancellationToken = default)
         {
             _turn++;
-            if (_turn == 1)
+            Results = [.. messages.SelectMany(m => m.Contents).OfType<FunctionResultContent>()];
+            // Like a provider, it can call a tool only while it is offered one.
+            if (_turn <= toolCallTurns && options?.Tools is { Count: > 0 })
             {
-                var call = new FunctionCallContent("c1", toolName, new Dictionary<string, object?>());
-                return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, [call]))
+                var asked = names ?? [.. Enumerable.Repeat(toolName, callsPerTurn)];
+                List<AIContent> calls = [.. asked.Select((name, i) =>
+                    new FunctionCallContent($"c{_turn}-{i}", name, new Dictionary<string, object?>()))];
+                return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, calls))
                 {
                     FinishReason = ChatFinishReason.ToolCalls,
                 });
@@ -189,8 +331,11 @@ public sealed class ChatClientFactoryFunctionInvokerTests
             ChatOptions? options = null,
             [EnumeratorCancellation] CancellationToken cancellationToken = default)
         {
-            await Task.Yield();
-            yield return new ChatResponseUpdate();
+            var response = await GetResponseAsync(messages, options, cancellationToken);
+            foreach (var update in response.ToChatResponseUpdates())
+            {
+                yield return update;
+            }
         }
 
         public object? GetService(Type serviceType, object? serviceKey = null) => null;

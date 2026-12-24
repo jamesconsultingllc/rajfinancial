@@ -17,47 +17,47 @@ public class DepreciationCalculatorTests
     // =========================================================================
 
     [Fact]
-    public void Calculate_MethodNone_ReturnsZero()
+    public void Calculate_MethodNone_ReturnsNull()
     {
         var asset = CreateAsset(DepreciationMethod.None);
         var result = DepreciationCalculator.Calculate(asset, AsOf);
-        result.Should().Be(DepreciationResult.Zero);
+        result.Should().BeNull();
     }
 
     [Fact]
-    public void Calculate_NullPurchasePrice_ReturnsZero()
+    public void Calculate_NullPurchasePrice_ReturnsNull()
     {
         var asset = CreateAsset(DepreciationMethod.StraightLine, purchasePrice: null);
         var result = DepreciationCalculator.Calculate(asset, AsOf);
-        result.Should().Be(DepreciationResult.Zero);
+        result.Should().BeNull();
     }
 
     [Fact]
-    public void Calculate_ZeroPurchasePrice_ReturnsZero()
+    public void Calculate_ZeroPurchasePrice_ReturnsNull()
     {
         var asset = CreateAsset(DepreciationMethod.StraightLine, purchasePrice: 0);
         var result = DepreciationCalculator.Calculate(asset, AsOf);
-        result.Should().Be(DepreciationResult.Zero);
+        result.Should().BeNull();
     }
 
     [Fact]
-    public void Calculate_NullUsefulLife_ReturnsZero()
+    public void Calculate_NullUsefulLife_ReturnsNull()
     {
         var asset = CreateAsset(DepreciationMethod.StraightLine, usefulLifeMonths: null);
         var result = DepreciationCalculator.Calculate(asset, AsOf);
-        result.Should().Be(DepreciationResult.Zero);
+        result.Should().BeNull();
     }
 
     [Fact]
-    public void Calculate_ZeroUsefulLife_ReturnsZero()
+    public void Calculate_ZeroUsefulLife_ReturnsNull()
     {
         var asset = CreateAsset(DepreciationMethod.StraightLine, usefulLifeMonths: 0);
         var result = DepreciationCalculator.Calculate(asset, AsOf);
-        result.Should().Be(DepreciationResult.Zero);
+        result.Should().BeNull();
     }
 
     [Fact]
-    public void Calculate_NullInServiceDateAndNullPurchaseDate_ReturnsZero()
+    public void Calculate_NullInServiceDateAndNullPurchaseDate_ReturnsNull()
     {
         var asset = new DepreciableAsset
         {
@@ -74,15 +74,15 @@ public class DepreciationCalculatorTests
             UsefulLifeMonths = 60
         };
         var result = DepreciationCalculator.Calculate(asset, AsOf);
-        result.Should().Be(DepreciationResult.Zero);
+        result.Should().BeNull();
     }
 
     [Fact]
-    public void Calculate_SalvageValueExceedsPurchasePrice_ReturnsZero()
+    public void Calculate_SalvageValueExceedsPurchasePrice_ReturnsNull()
     {
         var asset = CreateAsset(DepreciationMethod.StraightLine, purchasePrice: 1000, salvageValue: 1500);
         var result = DepreciationCalculator.Calculate(asset, AsOf);
-        result.Should().Be(DepreciationResult.Zero);
+        result.Should().BeNull();
     }
 
     [Fact]
@@ -91,7 +91,7 @@ public class DepreciationCalculatorTests
         var asset = CreateAsset(DepreciationMethod.StraightLine,
             inServiceDate: new DateTimeOffset(2027, 1, 1, 0, 0, 0, TimeSpan.Zero));
 
-        var result = DepreciationCalculator.Calculate(asset, AsOf);
+        var result = DepreciationCalculator.Calculate(asset, AsOf)!;
 
         result.AccumulatedDepreciation.Should().Be(0m);
         result.BookValue.Should().Be(10000m);
@@ -105,7 +105,7 @@ public class DepreciationCalculatorTests
         var asset = CreateAsset(DepreciationMethod.StraightLine,
             inServiceDate: null, purchaseDate: purchaseDate);
 
-        var result = DepreciationCalculator.Calculate(asset, AsOf);
+        var result = DepreciationCalculator.Calculate(asset, AsOf)!;
 
         // 12 months elapsed, should have some depreciation
         result.AccumulatedDepreciation.Should().BeGreaterThan(0);
@@ -123,7 +123,7 @@ public class DepreciationCalculatorTests
             purchasePrice: 10000, salvageValue: 1000, usefulLifeMonths: 60,
             inServiceDate: new DateTimeOffset(2025, 1, 1, 0, 0, 0, TimeSpan.Zero));
 
-        var result = DepreciationCalculator.Calculate(asset, AsOf);
+        var result = DepreciationCalculator.Calculate(asset, AsOf)!;
 
         // Monthly: (10000 - 1000) / 60 = 150
         result.MonthlyDepreciation.Should().Be(150m);
@@ -143,7 +143,7 @@ public class DepreciationCalculatorTests
             purchasePrice: 10000, salvageValue: 1000, usefulLifeMonths: 60,
             inServiceDate: new DateTimeOffset(2016, 1, 1, 0, 0, 0, TimeSpan.Zero));
 
-        var result = DepreciationCalculator.Calculate(asset, AsOf);
+        var result = DepreciationCalculator.Calculate(asset, AsOf)!;
 
         result.BookValue.Should().Be(1000m); // salvage value floor
         result.DepreciationPercentComplete.Should().Be(1.0m);
@@ -156,7 +156,7 @@ public class DepreciationCalculatorTests
             purchasePrice: 6000, salvageValue: null, usefulLifeMonths: 60,
             inServiceDate: new DateTimeOffset(2025, 1, 1, 0, 0, 0, TimeSpan.Zero));
 
-        var result = DepreciationCalculator.Calculate(asset, AsOf);
+        var result = DepreciationCalculator.Calculate(asset, AsOf)!;
 
         // Monthly: 6000 / 60 = 100
         result.MonthlyDepreciation.Should().Be(100m);
@@ -167,32 +167,89 @@ public class DepreciationCalculatorTests
     // =========================================================================
 
     [Fact]
-    public void DecliningBalance_FirstMonth_CorrectCalculation()
+    public void DecliningBalance_books_twice_the_straight_line_rate_in_the_first_month()
     {
-        // $10,000 asset, $1,000 salvage, 60 months, 1 month elapsed
         var asset = CreateAsset(DepreciationMethod.DecliningBalance,
-            purchasePrice: 10000, salvageValue: 1000, usefulLifeMonths: 60,
             inServiceDate: new DateTimeOffset(2025, 12, 1, 0, 0, 0, TimeSpan.Zero));
 
-        var result = DepreciationCalculator.Calculate(asset, AsOf);
+        var result = DepreciationCalculator.Calculate(asset, AsOf)!;
 
-        // Rate = 2/60 = 0.0333..., first month = 10000 * 0.0333 = 333.33
-        result.AccumulatedDepreciation.Should().BeGreaterThan(0);
-        result.BookValue.Should().BeLessThan(10000m);
-        result.BookValue.Should().BeGreaterThanOrEqualTo(1000m);
+        result.AccumulatedDepreciation.Should().Be(333.33m);
+        result.BookValue.Should().Be(9_666.67m);
+        result.MonthlyDepreciation.Should().Be(333.33m);
     }
 
-    [Fact]
-    public void DecliningBalance_DoesNotGoBelowSalvageValue()
+    [Theory]
+    [InlineData(2025, 1, 900, 300, 300)]
+    [InlineData(2025, 2, 1_050, 150, 150)]
+    [InlineData(2025, 3, 1_200, 0, 0)]
+    public void DecliningBalance_reports_the_last_month_booked_until_fully_depreciated(
+        int year, int month, int accumulated, int book, int monthly)
     {
-        // Long elapsed time — should stop at salvage
-        var asset = CreateAsset(DepreciationMethod.DecliningBalance,
-            purchasePrice: 10000, salvageValue: 2000, usefulLifeMonths: 60,
-            inServiceDate: new DateTimeOffset(2016, 1, 1, 0, 0, 0, TimeSpan.Zero));
+        var asset = CreateAsset(DepreciationMethod.DecliningBalance, purchasePrice: 1_200, salvageValue: 0,
+            usefulLifeMonths: 4, inServiceDate: new DateTimeOffset(2024, 11, 1, 0, 0, 0, TimeSpan.Zero));
 
-        var result = DepreciationCalculator.Calculate(asset, AsOf);
+        var result = DepreciationCalculator.Calculate(
+            asset, new DateTimeOffset(year, month, 1, 0, 0, 0, TimeSpan.Zero))!;
 
-        result.BookValue.Should().BeGreaterThanOrEqualTo(2000m);
+        result.AccumulatedDepreciation.Should().Be(accumulated);
+        result.BookValue.Should().Be(book);
+        result.MonthlyDepreciation.Should().Be(monthly);
+    }
+
+    // 1,000 x 2/6 = 333.333..., then 222.222...: the running totals are 333.33 and 555.56.
+    [Fact]
+    public void DecliningBalance_reports_the_monthly_amount_that_the_running_total_moved_by()
+    {
+        var asset = CreateAsset(DepreciationMethod.DecliningBalance, purchasePrice: 1_000, salvageValue: 0,
+            usefulLifeMonths: 6, inServiceDate: new DateTimeOffset(2025, 1, 1, 0, 0, 0, TimeSpan.Zero));
+
+        var first = DepreciationCalculator.Calculate(asset, new DateTimeOffset(2025, 2, 1, 0, 0, 0, TimeSpan.Zero))!;
+        var second = DepreciationCalculator.Calculate(asset, new DateTimeOffset(2025, 3, 1, 0, 0, 0, TimeSpan.Zero))!;
+
+        first.AccumulatedDepreciation.Should().Be(333.33m);
+        second.AccumulatedDepreciation.Should().Be(555.56m);
+        second.MonthlyDepreciation.Should().Be(222.23m);
+    }
+
+    // The salvage value is reached in the second of four months.
+    [Fact]
+    public void DecliningBalance_reports_no_amount_once_the_salvage_value_is_reached()
+    {
+        var asset = CreateAsset(DepreciationMethod.DecliningBalance, purchasePrice: 1_000, salvageValue: 400,
+            usefulLifeMonths: 4, inServiceDate: new DateTimeOffset(2025, 1, 1, 0, 0, 0, TimeSpan.Zero));
+
+        var result = DepreciationCalculator.Calculate(asset, new DateTimeOffset(2025, 3, 1, 0, 0, 0, TimeSpan.Zero))!;
+
+        result.BookValue.Should().Be(400m);
+        result.MonthlyDepreciation.Should().Be(0m);
+    }
+
+    [Theory]
+    [InlineData(DepreciationMethod.StraightLine)]
+    [InlineData(DepreciationMethod.DecliningBalance)]
+    public void A_fully_depreciated_asset_has_no_monthly_amount(DepreciationMethod method)
+    {
+        var asset = CreateAsset(method, inServiceDate: new DateTimeOffset(2016, 1, 1, 0, 0, 0, TimeSpan.Zero));
+
+        var result = DepreciationCalculator.Calculate(asset, AsOf)!;
+
+        result.BookValue.Should().Be(1_000m);
+        result.MonthlyDepreciation.Should().Be(0m);
+    }
+
+    [Theory]
+    [InlineData(DepreciationMethod.StraightLine, 150)]
+    [InlineData(DepreciationMethod.DecliningBalance, 0)]
+    public void Before_a_month_is_booked_only_straight_line_has_a_monthly_amount(
+        DepreciationMethod method, int monthly)
+    {
+        var asset = CreateAsset(method, inServiceDate: AsOf);
+
+        var result = DepreciationCalculator.Calculate(asset, AsOf)!;
+
+        result.AccumulatedDepreciation.Should().Be(0m);
+        result.MonthlyDepreciation.Should().Be(monthly);
     }
 
     // =========================================================================
@@ -200,46 +257,11 @@ public class DepreciationCalculatorTests
     // =========================================================================
 
     [Fact]
-    public void Macrs_BasicCalculation_DepreciatesToZero()
+    public void Macrs_is_not_calculated_without_the_tax_tables()
     {
-        // MACRS has no salvage value — depreciates fully
-        var asset = CreateAsset(DepreciationMethod.Macrs,
-            purchasePrice: 10000, salvageValue: 0, usefulLifeMonths: 60,
-            inServiceDate: new DateTimeOffset(2016, 1, 1, 0, 0, 0, TimeSpan.Zero));
+        var result = DepreciationCalculator.Calculate(CreateAsset(DepreciationMethod.Macrs), AsOf);
 
-        var result = DepreciationCalculator.Calculate(asset, AsOf);
-
-        result.BookValue.Should().BeGreaterThanOrEqualTo(0m);
-        result.AccumulatedDepreciation.Should().BeGreaterThan(0);
-    }
-
-    [Fact]
-    public void Macrs_PartialPeriod_HasAccumulation()
-    {
-        var asset = CreateAsset(DepreciationMethod.Macrs,
-            purchasePrice: 50000, salvageValue: 0, usefulLifeMonths: 60,
-            inServiceDate: new DateTimeOffset(2025, 7, 1, 0, 0, 0, TimeSpan.Zero));
-
-        var result = DepreciationCalculator.Calculate(asset, AsOf);
-
-        result.AccumulatedDepreciation.Should().BeGreaterThan(0);
-        result.BookValue.Should().BeLessThan(50000m);
-        result.MonthlyDepreciation.Should().BeGreaterThan(0);
-    }
-
-    // =========================================================================
-    // DepreciationResult.Zero
-    // =========================================================================
-
-    [Fact]
-    public void Zero_AllFieldsAreZero()
-    {
-        var zero = DepreciationResult.Zero;
-
-        zero.AccumulatedDepreciation.Should().Be(0m);
-        zero.BookValue.Should().Be(0m);
-        zero.MonthlyDepreciation.Should().Be(0m);
-        zero.DepreciationPercentComplete.Should().Be(0m);
+        result.Should().BeNull();
     }
 
     // =========================================================================

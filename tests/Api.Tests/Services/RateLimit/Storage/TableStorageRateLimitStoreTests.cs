@@ -7,6 +7,7 @@ using Microsoft.Extensions.Options;
 using Moq;
 using RajFinancial.Api.Services.RateLimit;
 using RajFinancial.Api.Services.RateLimit.Storage;
+using RajFinancial.Api.Tests.Observability;
 
 namespace RajFinancial.Api.Tests.Services.RateLimit.Storage;
 
@@ -55,14 +56,19 @@ public sealed class TableStorageRateLimitStoreTests
 
     private static async Task<Activity?> CaptureStoreActivityAsync(Func<Task<RateLimitDecision>> action)
     {
+        var scope = new TelemetryTestScope();
         Activity? captured = null;
         using var listener = new ActivityListener
         {
             ShouldListenTo = source => source.Name == RateLimitTelemetry.SourceName,
-            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) =>
+                scope.IsCurrent
+                    ? ActivitySamplingResult.AllDataAndRecorded
+                    : ActivitySamplingResult.None,
             ActivityStopped = activity =>
             {
-                if (activity.OperationName == RateLimitTelemetry.ActivityStoreTryConsume)
+                if (scope.IsCurrent
+                    && activity.OperationName == RateLimitTelemetry.ActivityStoreTryConsume)
                     captured = activity;
             },
         };

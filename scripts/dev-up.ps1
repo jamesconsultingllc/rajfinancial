@@ -274,7 +274,7 @@ try {
     # and `dotnet tool install/update --version` requires an exact NuGet
     # version (no floating ranges) to be reproducible across contributors.
     # Update this when the EF Core packages in the csproj are bumped.
-    $requiredDotnetEfVersion = '10.0.2'
+    $requiredDotnetEfVersion = '10.0.16'
 
     function Get-DotnetEfVersion {
         $output = & dotnet ef --version 2>$null
@@ -294,7 +294,7 @@ try {
         & dotnet tool install -g dotnet-ef --version $requiredDotnetEfVersion *>&1 | Out-Host
     } elseif ($ef.Version -ne $requiredDotnetEfVersion) {
         # Compare full version, not just the major. Pinning is only meaningful
-        # if 10.0.0/10.0.1 also get bumped to 10.0.2.
+        # if an older 10.0.x is also updated to the pinned one.
         Write-Host "==> dotnet-ef $($ef.Version) detected; updating to $requiredDotnetEfVersion to match EF Core runtime..." -ForegroundColor Yellow
         & dotnet tool update -g dotnet-ef --version $requiredDotnetEfVersion *>&1 | Out-Host
     }
@@ -351,9 +351,10 @@ Write-Host @"
 ✅ Local dev stack is ready.
 
 Next steps:
-  - Start API:    cd src/Api; func start --useHttps
+  - Start API:    cd src/Api; func start --useHttps (for regular development)
   - Start client: cd src/Client; npm run dev
-  - Run tests:    dotnet test tests/IntegrationTests
+  - Integration:  node tests/IntegrationTests/Support/ask-chat-stub.cjs (instead of a separate API host)
+                  In the test terminal, run the printed RAJFIN_ASK_STUB_PORT assignment, then dotnet test tests/IntegrationTests
 
 To stop:           pwsh ./scripts/dev-down.ps1
 To reset volumes:  pwsh ./scripts/dev-down.ps1 -Volumes

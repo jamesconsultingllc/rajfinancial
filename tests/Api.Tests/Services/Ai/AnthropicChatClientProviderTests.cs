@@ -6,6 +6,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using RajFinancial.Api.Configuration;
 using RajFinancial.Api.Services.Ai.Providers;
 using RajFinancial.Shared.Contracts.Ai;
+using RajFinancial.Api.Tests.Observability;
 
 namespace RajFinancial.Api.Tests.Services.Ai;
 
@@ -242,12 +243,18 @@ public class AnthropicChatClientProviderTests
             capturing,
             new AiProviderOptions { Model = "claude-sonnet-4-5", ApiKeyEnvVar = TestEnvVar });
 
+        var scope = new TelemetryTestScope();
         var captured = new List<Activity>();
         using var listener = new ActivityListener
         {
             ShouldListenTo = src => src.Name == ObservabilityDomains.Ai,
-            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllData,
-            ActivityStopped = captured.Add,
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) =>
+                scope.IsCurrent ? ActivitySamplingResult.AllData : ActivitySamplingResult.None,
+            ActivityStopped = activity =>
+            {
+                if (scope.IsCurrent)
+                    captured.Add(activity);
+            },
         };
         ActivitySource.AddActivityListener(listener);
 

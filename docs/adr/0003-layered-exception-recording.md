@@ -44,6 +44,35 @@ The recording is intentionally duplicated — service, function, authorization m
 
 Direct calls to `activity.SetStatus(...)`, `activity.RecordException(...)`, or `activity.AddException(...)` outside this helper are **not allowed** in call sites. All recording is routed through `RecordExceptionOutcome` so the classification rule lives in one place.
 
+## Amendment — 2026-12-21: only a cancelled invocation is left off the span (AB#1234)
+
+The rule above treated every `OperationCanceledException` as cooperative cancellation. Since AB#1234, `ExceptionMiddleware` rethrows an `OperationCanceledException` only when the invocation's own token (`FunctionContext.CancellationToken`) is cancelled. Any other one, such as an `HttpClient` timeout or a cancelled internal token, is answered with a generic 500. A 500 recorded as a silent success on the Functions Invoke span would hide real server failures from error-rate telemetry.
+
+So `RecordExceptionOutcome` takes an optional `callerToken`. When it is given, an `OperationCanceledException` is left off the span only if that token is cancelled. Call sites pass it by name:
+
+- `ExceptionMiddleware` reads `context.CancellationToken.IsCancellationRequested` once, when it catches the exception, and uses that one value for the span, the log level and the response. It passes the value on as `callerToken: new CancellationToken(invocationCancelled)`, a snapshot, so the live token is not read again. On the outer Invoke span, an `OperationCanceledException` is skipped only when the invocation was cancelled. Otherwise it is recorded and sets the status to `Error`, like any other 5xx.
+- The multimodal Ask service passes its caller's token.
+- The other service, function and authorization spans pass no `callerToken`, so every `OperationCanceledException` is still treated as a cancellation there. Functions hold the `FunctionContext` and could pass its token, but do not yet. Their spans can therefore still show a timeout as unrecorded; the Invoke span and the 500 response are authoritative.
+- `ExceptionMiddleware` records the exception on the Invoke span first, but counts it and tags the status only after it has tried to answer, so `http.status_code` is the status sent, not the one intended:
+  - The chosen response was sent: its status. The span follows the classification rule above, so a 404 is not an error.
+  - The chosen response could not be written and the fallback body went out: 500.
+  - Nothing could be sent because the response had already started: the status already on the wire. The exception is rethrown.
+  - Every write failed before the response started: no status. The exception is rethrown and the host answers, normally with a 500, but the middleware cannot see that. The host's own request telemetry has it.
+- In every case but the first, the Invoke span is `Error` even for a handled client exception, because the client did not get the response chosen for it. `RecordErrorResponseFailure`, next to `RecordExceptionOutcome`, sets that and adds the write failure as a second `exception` event, redacted like every other.
+- When the invocation is cancelled, `ExceptionMiddleware` tags its own `Middleware.Exception` span `middleware.outcome=cancelled`, logs at Debug, and counts it on `middleware.exceptions.count` with `middleware.outcome=cancelled` (and no `http.status_code`), so cancellations stay visible and an error count can filter them out.
+- Any cancellation token used in the API must be linked to `FunctionContext.CancellationToken` (for example with `CancellationTokenSource.CreateLinkedTokenSource`), or its cancellation is classified as a server error and answered with a 500.
+
+## Amendment — 2026-12-24: no exception text in telemetry (AB#1320)
+
+Spans and logs get an exception's type, a stable error code and its stack frames, never its message or data. The `redactDetails` argument is gone because this is no longer a choice.
+
+- A span's `exception` event carries `exception.type`, `exception.stacktrace` and an `exception.message` holding only the type and code, and no other tag. The Azure Monitor exporter drops an event without a message. A span cannot have an event removed or replaced, so the event has to be right when it is added:
+  - `RecordExceptionOutcome` builds it that way and adds it with `AddEvent`.
+  - For libraries, `SpanTextRedactionProcessor` registers an `ActivityListener` for every source, with an `ExceptionRecorder` and no sampling callback. It rewrites what `Activity.AddException` is about to store, so their events keep redacted frames. The listener causes no activity to be made and is disposed with the tracer provider.
+  - A span that ends with an `exception` event of any other shape, which a library can add with `AddEvent`, is not exported: its `Recorded` flag is cleared. Dropped spans are counted in `telemetry.spans.dropped.count`, and each source is logged once, for a bounded number of sources.
+  - Clearing `Recorded` hides a span from the exporters, not from a processor that ignores the flag. The Azure Monitor live metrics processor ignores it (checked in exporter 1.4.0), so the worker turns live metrics off.
+- A logged exception is replaced by a wrapper before any sink sees it. The Azure Monitor exporter maps that object, not its text, so in Application Insights every logged exception has the wrapper's type, no parsed stack and one shared problem ID. The original type and the redacted stack are in the custom dimensions `exception.type` and `exception.stacktrace`; group and search on those. The exporter cuts a long value short.
+
 ## Alternatives considered
 
 ### A. Record once, in `ExceptionMiddleware` only

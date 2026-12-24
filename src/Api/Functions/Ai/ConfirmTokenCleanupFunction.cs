@@ -37,7 +37,7 @@ internal sealed partial class ConfirmTokenCleanupFunction(
 
         var olderThan = timeProvider.GetUtcNow() - confirm.CleanupRetention;
         var stopwatch = Stopwatch.StartNew();
-        using var activity = AiSafetyTelemetry.StartConfirmTokenCleanup();
+        using var span = AiSafetyTelemetry.StartConfirmTokenCleanup(logger, out var activity);
         activity?.SetTag(AiSafetyTelemetry.TagConfirmCleanupOlderThan, olderThan.ToString("O"));
 
         long deleted;
@@ -52,7 +52,7 @@ internal sealed partial class ConfirmTokenCleanupFunction(
         catch (Exception ex)
         {
             stopwatch.Stop();
-            AiSafetyTelemetry.RecordConfirmCleanupDuration(stopwatch.Elapsed.TotalMilliseconds);
+            AiSafetyTelemetry.RecordConfirmCleanupDuration(logger, stopwatch.Elapsed.TotalMilliseconds);
             activity?.SetTag(AiSafetyTelemetry.TagErrorType, ex.GetType().Name);
             activity?.SetStatus(ActivityStatusCode.Error);
             LogCleanupFailed(ex);
@@ -60,8 +60,8 @@ internal sealed partial class ConfirmTokenCleanupFunction(
         }
 
         stopwatch.Stop();
-        AiSafetyTelemetry.RecordConfirmCleanupDuration(stopwatch.Elapsed.TotalMilliseconds);
-        AiSafetyTelemetry.RecordConfirmCleanupRowsDeleted(deleted);
+        AiSafetyTelemetry.RecordConfirmCleanupDuration(logger, stopwatch.Elapsed.TotalMilliseconds);
+        AiSafetyTelemetry.RecordConfirmCleanupRowsDeleted(logger, deleted);
         activity?.SetTag(AiSafetyTelemetry.TagConfirmCleanupRowsDeleted, deleted);
         LogCleanupCompleted(deleted, stopwatch.Elapsed.TotalMilliseconds);
     }

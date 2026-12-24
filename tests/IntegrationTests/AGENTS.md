@@ -120,8 +120,9 @@ dotnet test tests/IntegrationTests --filter "Tag=security"
 dotnet test tests/IntegrationTests --filter "Tag=smoke"
 ```
 
-For local runs, start the Functions host first (`scripts/dev-up.ps1` then
-`func start --csharp` from `src/Api`). For deployed dev runs, see
+For local runs, use `scripts/dev-up.ps1` then `node tests/IntegrationTests/Support/ask-chat-stub.cjs`
+from the repository root to start the HTTPS Functions host and loopback chat stub. Set
+`RAJFIN_ASK_STUB_PORT` in the test shell as printed by the launcher. For deployed dev runs, see
 [`README.md`](README.md) for ROPC config.
 
 After every run, `LivingDoc.html` lands in

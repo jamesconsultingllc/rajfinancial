@@ -20,6 +20,10 @@ export default defineConfig(({ mode }) => ({
     },
   },
   plugins: [react(), basicSsl()],
+  build: {
+    // Not the default "assets": /assets is a page. staticwebapp.config.json excludes this folder from the fallback.
+    assetsDir: "static",
+  },
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "./src"),
@@ -30,5 +34,9 @@ export default defineConfig(({ mode }) => ({
     environment: "jsdom",
     setupFiles: "./src/test/setup.ts",
     css: true,
+    coverage: {
+      include: ["src/**/*.{ts,tsx}"],
+      exclude: ["src/**/__tests__/**", "src/**/*.test.{ts,tsx}", "src/test/**", "src/generated/**", "src/**/*.d.ts"],
+    },
   },
 }));

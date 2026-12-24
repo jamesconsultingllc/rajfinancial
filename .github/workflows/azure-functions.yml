@@ -12,16 +12,11 @@ on:
           - dev
           - prod
   push:
+    # GitHub applies push.paths to every branch. Filter develop in the
+    # changes job instead so even a docs-only main release runs migrations.
     branches:
       - main
       - develop
-    paths:
-      - 'src/Api/**'
-      - 'src/Shared/**'
-      - 'tests/Api.Tests/**'
-      - 'tests/IntegrationTests/**'
-      - '.github/workflows/azure-functions.yml'
-      - '.github/actions/functions-warmup/**'
   pull_request:
     branches:
       - main
@@ -33,45 +28,138 @@ on:
       - 'tests/IntegrationTests/**'
       - '.github/workflows/azure-functions.yml'
       - '.github/actions/functions-warmup/**'
+      - '.github/actions/check-production-settings/**'
+      - 'infra/modules/functions.bicep'
+      - 'infra/parameters/prod.bicepparam'
+      # PR-only: changes to the notify script get its tests in the build job,
+      # but on their own must not start a post-merge migrate/deploy run.
+      - '.github/scripts/notify-ci-failure.cjs'
+      - '.github/scripts/notify-ci-failure.tests.cjs'
+      # PR-only: architecture-test changes must run those tests, but on their
+      # own must not start a post-merge migrate/deploy run.
+      - 'tests/Architecture.Tests/**'
+      # PR-only: identifier copies that the architecture tests compare with the parameter files,
+      # and the scripts that tests/Api.Tests runs against a fake Azure CLI.
+      - 'infra/parameters/dev.bicepparam'
+      - 'scripts/**'
+      # PR-only: routes.json, allowlist and fixture changes must run the
+      # MemoryPack viewer tripwire/fixture tests (tests/Api.Tests), but a
+      # tool-only change must not start a post-merge migrate/deploy run.
+      - 'tools/insomnia/**'
 
 permissions:
   id-token: write
   contents: read
-  # dorny/paths-filter calls GET /repos/{owner}/{repo}/pulls/{pr}/files on PR
-  # events. After the public→private repo flip, the default GITHUB_TOKEN no
-  # longer grants pull-requests:read implicitly, so this must be declared.
   pull-requests: read
   # NOTE: 'issues: write' lives on the notify-failure job only (least
   # privilege) — every other job in this workflow has no business opening
   # GitHub issues.
 
-# Cancel any in-progress run on the same ref when a new commit is pushed.
-# Saves CI minutes on iterative PR pushes — only the latest commit gets a full build.
-# Push events on protected branches (develop, main) are never cancelled.
+# Serialize releases by target, including manual runs from different refs.
+# A single pending slot would let a later push replace a waiting migration.
+# PRs get independent runs and cancel superseded CI jobs below instead.
 concurrency:
-  group: azure-functions-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: azure-functions-${{ github.event_name == 'pull_request' && github.run_id || inputs.environment || (github.ref == 'refs/heads/main' && 'prod' || 'dev') }}
+  queue: max
+  cancel-in-progress: false
 
 env:
+  PROD_FUNCTION_APP: func-rajfinancial-prod
+  PRODUCTION_RELEASE: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.environment == 'prod') }}
   DOTNET_VERSION: '10.0.x'
+  # dotnet-ef must equal the Microsoft.EntityFrameworkCore.Design version in the
+  # API project (keep scripts/dev-up.ps1 in step); the build job fails if they drift.
+  DOTNET_EF_VERSION: '10.0.16'
   API_PROJECT_PATH: 'src/Api/RajFinancial.Api.csproj'
   SHARED_PROJECT_PATH: 'src/Shared/RajFinancial.Shared.csproj'
   UNIT_TEST_PROJECT: 'tests/Api.Tests/RajFinancial.Api.Tests.csproj'
+  ARCHITECTURE_TEST_PROJECT: 'tests/Architecture.Tests/RajFinancial.Architecture.Tests.csproj'
   INTEGRATION_TEST_PROJECT: 'tests/IntegrationTests/RajFinancial.IntegrationTests.csproj'
 
 jobs:
-  build:
-    runs-on: [self-hosted, Linux, X64]
-    name: Build and Test
+  changes:
+    runs-on: ubuntu-latest
+    name: Check release paths
+    concurrency: &ci-concurrency
+      group: azure-functions-ci-${{ github.event.pull_request.number || github.run_id }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    permissions:
+      contents: read
+      pull-requests: read
     outputs:
-      migrations_changed: ${{ steps.changes.outputs.migrations }}
+      api: ${{ steps.paths.outputs.api }}
+      migrations: ${{ steps.paths.outputs.migrations }}
+      production: ${{ env.PRODUCTION_RELEASE }}
+    steps:
+      # Release merges can have an empty diff against the default branch.
+      - name: Use all migrations for production
+        if: env.PRODUCTION_RELEASE == 'true'
+        run: echo 'Production uses the full idempotent script, regardless of changed paths.'
+
+      - uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
+        if: env.PRODUCTION_RELEASE != 'true'
+
+      - name: Check dev and pull request paths
+        if: env.PRODUCTION_RELEASE != 'true'
+        uses: dorny/paths-filter@fbd0ab8f3e69293af611ebaee6363fc25e6d187d # v4.0.1
+        id: paths
+        with:
+          filters: |
+            api:
+              - 'src/Api/**'
+              - 'src/Shared/**'
+              - 'tests/Api.Tests/**'
+              - 'tests/IntegrationTests/**'
+              - '.github/workflows/azure-functions.yml'
+              - '.github/actions/functions-warmup/**'
+            migrations:
+              - 'src/Api/Data/Migrations/**'
+
+  build:
+    needs: changes
+    concurrency: *ci-concurrency
+    if: github.event_name != 'push' || needs.changes.outputs.production == 'true' || needs.changes.outputs.api == 'true'
+    runs-on: ubuntu-latest
+    name: Build and Test
+    permissions:
+      contents: read
+    env:
+      GENERATE_MIGRATIONS: ${{ needs.changes.outputs.production == 'true' || needs.changes.outputs.migrations == 'true' }}
+    outputs:
+      migrations_changed: ${{ needs.changes.outputs.migrations }}
+      development: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/develop') || (github.event_name == 'workflow_dispatch' && inputs.environment == 'dev') }}
     steps:
       - uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
+
+      # The notify-failure module only runs after a real post-merge failure, so
+      # its tests gate every build. Node 22 is the version this runner pool
+      # already provisions for the SWA workflow; node may not be on PATH.
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+
+      - name: Test CI-failure notify script
+        run: node --test .github/scripts/notify-ci-failure.tests.cjs
+
+      - name: Verify production setting names can be derived from Bicep
+        shell: pwsh
+        run: ./.github/actions/check-production-settings/required-names.ps1 | Out-Null
 
       - name: Setup .NET
         uses: actions/setup-dotnet@2016bd2012dba4e32de620c46fe006a3ac9f0602 # v5.0.1
         with:
           dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      # Reads the evaluated PackageReference, so comments or formatting in the
+      # project file cannot hide a mismatch.
+      - name: Check dotnet-ef version matches EF Core
+        run: |
+          refs="$RUNNER_TEMP/package-references.json"
+          dotnet msbuild "$API_PROJECT_PATH" -getItem:PackageReference -p:Configuration=Release -getResultOutputFile:"$refs"
+          design=$(node -e "const { Items } = JSON.parse(require('fs').readFileSync(process.argv[1], 'utf8')); console.log(Items.PackageReference.filter((i) => i.Identity === 'Microsoft.EntityFrameworkCore.Design').map((i) => i.Version).join(' '))" "$refs")
+          [ "$design" = "$DOTNET_EF_VERSION" ] \
+            || { echo "::error file=$API_PROJECT_PATH::DOTNET_EF_VERSION ($DOTNET_EF_VERSION) must match the Microsoft.EntityFrameworkCore.Design version in $API_PROJECT_PATH (found: ${design:-none})."; exit 1; }
 
       - name: Cache NuGet packages
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
@@ -90,30 +178,40 @@ jobs:
       - name: Run unit tests
         run: dotnet test ${{ env.UNIT_TEST_PROJECT }} --configuration Release --verbosity normal
 
-      - name: Check for migration changes
-        uses: dorny/paths-filter@fbd0ab8f3e69293af611ebaee6363fc25e6d187d # v4.0.1
-        id: changes
-        with:
-          filters: |
-            migrations:
-              - 'src/Api/Data/Migrations/**'
+      # Layering, telemetry, AI-safety and error-message invariants over src/Api.
+      - name: Run architecture tests
+        run: dotnet test ${{ env.ARCHITECTURE_TEST_PROJECT }} --configuration Release --verbosity normal
 
+      # Decodes every checked-in MemoryPack fixture through the Insomnia viewer
+      # bundle built from the generated TypeScript codecs. npm test rebuilds
+      # src/Shared (regenerating the codecs) and the bundle first.
+      - name: Test MemoryPack viewer decoding
+        working-directory: tools/insomnia/memorypack-viewer
+        run: |
+          npm ci --no-audit --no-fund
+          npm test
+
+      # Pinned, job-scoped install called by its full path: RUNNER_TEMP is emptied
+      # for every job, so this neither relies on PATH nor leaves a global tool on
+      # the self-hosted runner (a stale global dotnet-ef is ignored).
       - name: Install EF Core tools
-        if: steps.changes.outputs.migrations == 'true'
-        run: dotnet tool install --global dotnet-ef
+        if: env.GENERATE_MIGRATIONS == 'true'
+        run: dotnet tool install dotnet-ef --version "$DOTNET_EF_VERSION" --tool-path "$RUNNER_TEMP/dotnet-tools"
 
       - name: Generate idempotent migration script
-        if: steps.changes.outputs.migrations == 'true'
-        run: dotnet ef migrations script --idempotent --project ${{ env.API_PROJECT_PATH }} --configuration Release --no-build --output migrations.sql
+        if: env.GENERATE_MIGRATIONS == 'true'
+        run: |
+          "$RUNNER_TEMP/dotnet-tools/dotnet-ef" migrations script --idempotent --project "$API_PROJECT_PATH" --configuration Release --no-build --output migrations.sql
 
       # Artifacts are only consumed by the migrate/deploy jobs, which never run on
       # pull requests: skip the uploads there to save artifact storage.
       - name: Upload migration script
-        if: steps.changes.outputs.migrations == 'true' && github.event_name != 'pull_request'
+        if: env.GENERATE_MIGRATIONS == 'true' && github.event_name != 'pull_request'
         uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
         with:
           name: ef-migration-script
           path: migrations.sql
+          if-no-files-found: error
           retention-days: 30
 
       - name: Publish
@@ -129,8 +227,9 @@ jobs:
           include-hidden-files: true
 
   migrate-dev:
-    if: (github.ref == 'refs/heads/develop' || (github.event_name == 'workflow_dispatch' && github.event.inputs.environment == 'dev')) && needs.build.outputs.migrations_changed == 'true'
-    runs-on: [self-hosted, Linux, X64]
+    if: needs.build.outputs.development == 'true' && needs.build.outputs.migrations_changed == 'true'
+    # Windows, not Linux: standard Linux runners may run on AWS, and the Azure SQL firewall admits only Azure IPs. See AGENTS.md#ci-runners.
+    runs-on: windows-latest
     name: Migrate Dev DB
     needs: build
     environment: development
@@ -154,6 +253,12 @@ jobs:
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
+      # azure/login's OIDC assertion is short-lived and az can't renew it. Fetch the SQL token
+      # now; az caches it, so later SQL token requests reuse it instead of failing with AADSTS700024.
+      # Keep the trailing slash: the cached token only matches requests for the same resource.
+      - name: Prefetch Azure SQL access token
+        run: az account get-access-token --resource https://database.windows.net/ --output none
+
       - name: Apply migration to dev database
         uses: ./.github/actions/apply-sql-migration
         with:
@@ -161,10 +266,10 @@ jobs:
           database: rajfinancial
 
   deploy-dev:
-    runs-on: [self-hosted, Linux, X64]
+    runs-on: ubuntu-latest
     name: Deploy to Dev
     needs: [build, migrate-dev]
-    if: ${{ always() && (github.ref == 'refs/heads/develop' || (github.event_name == 'workflow_dispatch' && github.event.inputs.environment == 'dev')) && needs.build.result == 'success' && (needs.migrate-dev.result == 'success' || needs.migrate-dev.result == 'skipped') }}
+    if: ${{ always() && needs.build.outputs.development == 'true' && needs.build.result == 'success' && (needs.migrate-dev.result == 'success' || needs.migrate-dev.result == 'skipped') }}
     environment: development
     steps:
       # Required so the local composite action at .github/actions/functions-warmup
@@ -206,8 +311,11 @@ jobs:
   # so the report is viewable even when scenarios fail. Requires secrets configured at the
   # repo or environment level: TEST_*_EMAIL, TEST_*_PASSWORD, SQL_CONNECTION_STRING, ENTRA_*.
   integration-test-dev:
-    if: ${{ needs.deploy-dev.result == 'success' }}
-    runs-on: [self-hosted, Linux, X64]
+    # Without a status function GitHub adds success(), which is false whenever migrate-dev was skipped
+    # (no migration changed), so these tests would not run after most deploys.
+    if: ${{ !cancelled() && needs.deploy-dev.result == 'success' }}
+    # Windows, not Linux: standard Linux runners may run on AWS, and the Azure SQL firewall admits only Azure IPs. See AGENTS.md#ci-runners.
+    runs-on: windows-latest
     name: Integration Tests (Dev)
     needs: deploy-dev
     environment: development
@@ -228,6 +336,7 @@ jobs:
             nuget-${{ runner.os }}-
 
       - name: Mask sensitive environment variables
+        shell: bash
         run: |
           echo "::add-mask::${{ secrets.TEST_ADMINISTRATOR_PASSWORD }}"
           echo "::add-mask::${{ secrets.TEST_ADVISOR_PASSWORD }}"
@@ -255,6 +364,12 @@ jobs:
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      # azure/login's OIDC assertion is short-lived and az can't renew it. Fetch the SQL token
+      # now; az caches it, so later SQL token requests reuse it instead of failing with AADSTS700024.
+      # Keep the trailing slash: the cached token only matches requests for the same resource.
+      - name: Prefetch Azure SQL access token
+        run: az account get-access-token --resource https://database.windows.net/ --output none
 
       - name: Run integration tests against dev
         id: integration_tests
@@ -311,18 +426,22 @@ jobs:
           exit 1
 
   migrate-prod:
-    if: (github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && github.event.inputs.environment == 'prod')) && needs.build.outputs.migrations_changed == 'true'
-    runs-on: [self-hosted, Linux, X64]
+    if: needs.changes.outputs.production == 'true'
+    # Windows, not Linux: standard Linux runners may run on AWS, and the Azure SQL firewall admits only Azure IPs. See AGENTS.md#ci-runners.
+    runs-on: windows-latest
     name: Migrate Prod DB
-    needs: build
+    needs: [changes, build]
     environment: production
     steps:
-      - name: Checkout (composite actions only)
+      - name: Checkout actions and production settings contract
         uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
         with:
           sparse-checkout: |
             .github/actions
+            infra/modules/functions.bicep
+            infra/parameters/prod.bicepparam
           sparse-checkout-cone-mode: false
+          persist-credentials: false
 
       - name: Download migration script
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
@@ -336,6 +455,18 @@ jobs:
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
+      # azure/login's OIDC assertion is short-lived and az can't renew it. Fetch the SQL token
+      # now; az caches it, so later SQL token requests reuse it instead of failing with AADSTS700024.
+      # Keep the trailing slash: the cached token only matches requests for the same resource.
+      - name: Prefetch Azure SQL access token
+        run: az account get-access-token --resource https://database.windows.net/ --output none
+
+      - name: Require production settings before migration
+        uses: ./.github/actions/check-production-settings
+        timeout-minutes: 4
+        with:
+          app-name: ${{ env.PROD_FUNCTION_APP }}
+
       - name: Apply migration to prod database
         uses: ./.github/actions/apply-sql-migration
         with:
@@ -343,20 +474,21 @@ jobs:
           database: rajfinancial
 
   deploy-prod:
-    runs-on: [self-hosted, Linux, X64]
+    runs-on: ubuntu-latest
     name: Deploy to Prod
     needs: [build, migrate-prod]
-    if: ${{ always() && (github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && github.event.inputs.environment == 'prod')) && needs.build.result == 'success' && (needs.migrate-prod.result == 'success' || needs.migrate-prod.result == 'skipped') }}
+    if: needs.build.result == 'success' && needs.migrate-prod.result == 'success'
     environment: production
     steps:
-      # Required so the local composite action at .github/actions/functions-warmup
-      # is on disk. Sparse-checkout limits this to just the actions tree.
-      - name: Checkout (composite actions only)
+      - name: Checkout actions and production settings contract
         uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
         with:
           sparse-checkout: |
             .github/actions
+            infra/modules/functions.bicep
+            infra/parameters/prod.bicepparam
           sparse-checkout-cone-mode: false
+          persist-credentials: false
 
       - name: Download artifact
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
@@ -371,22 +503,28 @@ jobs:
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
+      - name: Require production settings before deployment
+        uses: ./.github/actions/check-production-settings
+        timeout-minutes: 4
+        with:
+          app-name: ${{ env.PROD_FUNCTION_APP }}
+
       - name: Deploy to Azure Functions
         uses: Azure/functions-action@0bd707f87c0b6385742bab336c74e1afc61f6369 # v1
         with:
-          app-name: func-rajfinancial-prod
+          app-name: ${{ env.PROD_FUNCTION_APP }}
           package: ./publish
           respect-funcignore: true
 
       - name: Health check and warmup
         uses: ./.github/actions/functions-warmup
         with:
-          base-url: https://func-rajfinancial-prod.azurewebsites.net
+          base-url: https://${{ env.PROD_FUNCTION_APP }}.azurewebsites.net
 
   # TODO: Re-enable once CIAM tenant secrets and test user credentials are stable
   # integration-test-prod:
   #   if: ${{ needs.deploy-prod.result == 'success' }}
-  #   runs-on: [self-hosted, Linux, X64]
+  #   runs-on: windows-latest
   #   name: Integration Tests (Prod)
   #   needs: deploy-prod
   #   environment: production
@@ -405,7 +543,10 @@ jobs:
   #         tenant-id: ${{ secrets.AZURE_TENANT_ID }}
   #         subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
   #
+  #     # Prod integration tests must not connect to Azure SQL; don't prefetch a prod SQL token.
+  #
   #     - name: Mask sensitive environment variables
+  #       shell: bash
   #       run: |
   #         echo "::add-mask::${{ secrets.TEST_ADMINISTRATOR_PASSWORD }}"
   #         echo "::add-mask::${{ secrets.TEST_ADVISOR_PASSWORD }}"
@@ -431,13 +572,14 @@ jobs:
     # Prevents silent CI breakage like the 10-day Foundry deploy outage in May 2026 (#142):
     # build/migrate/deploy were dying with no one noticing because there was no notification.
     name: Notify on failure
-    runs-on: [self-hosted, Linux, X64]
-    needs: [build, migrate-dev, deploy-dev, integration-test-dev, migrate-prod, deploy-prod]
+    runs-on: ubuntu-latest
+    needs: [changes, build, migrate-dev, deploy-dev, integration-test-dev, migrate-prod, deploy-prod]
     if: |
       always() &&
       github.event_name == 'push' &&
       (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main') &&
-      (needs.build.result == 'failure' ||
+      (needs.changes.result == 'failure' ||
+       needs.build.result == 'failure' ||
        needs.migrate-dev.result == 'failure' ||
        needs.deploy-dev.result == 'failure' ||
        needs.integration-test-dev.result == 'failure' ||
@@ -455,99 +597,30 @@ jobs:
       group: ci-failure-${{ github.ref }}
       cancel-in-progress: false
     steps:
+      # The runner has no gh CLI, so the issue is filed through github-script
+      # (bundled Node, GITHUB_TOKEN) by a tested module from this checkout.
+      - name: Checkout notify script
+        uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
+        with:
+          sparse-checkout: |
+            .github/scripts
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
       - name: Open or update CI-failure issue
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           BRANCH: ${{ github.ref_name }}
           COMMIT: ${{ github.sha }}
+          CHANGES: ${{ needs.changes.result }}
           BUILD: ${{ needs.build.result }}
           MIGRATE_DEV: ${{ needs.migrate-dev.result }}
           DEPLOY_DEV: ${{ needs.deploy-dev.result }}
           INTEGRATION_DEV: ${{ needs.integration-test-dev.result }}
           MIGRATE_PROD: ${{ needs.migrate-prod.result }}
           DEPLOY_PROD: ${{ needs.deploy-prod.result }}
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          # Build a per-job status table for the issue body.
-          fmt() {
-            local r="$1"
-            case "$r" in
-              success)   echo ":white_check_mark: success" ;;
-              failure)   echo ":x: **failure**" ;;
-              cancelled) echo ":no_entry: cancelled" ;;
-              skipped)   echo ":fast_forward: skipped" ;;
-              "")        echo "—" ;;
-              *)         echo "$r" ;;
-            esac
-          }
-
-          title="CI failure on ${BRANCH} — run ${{ github.run_number }}"
-          body=$(cat <<MD
-          A post-merge **azure-functions** workflow run on \`${BRANCH}\` failed.
-
-          - **Run:** ${RUN_URL}
-          - **Commit:** \`${COMMIT}\`
-          - **Triggered by:** @${{ github.actor }}
-
-          ## Job results
-
-          | Job | Result |
-          |---|---|
-          | Build and Test | $(fmt "${BUILD}") |
-          | Migrate Dev DB | $(fmt "${MIGRATE_DEV}") |
-          | Deploy to Dev | $(fmt "${DEPLOY_DEV}") |
-          | Integration Tests (Dev) | $(fmt "${INTEGRATION_DEV}") |
-          | Migrate Prod DB | $(fmt "${MIGRATE_PROD}") |
-          | Deploy to Prod | $(fmt "${DEPLOY_PROD}") |
-
-          See the workflow run logs for the failing step's output.
-
-          ---
-          *This issue was opened automatically by the \`notify-failure\` job. Close it once the
-          underlying failure is resolved. If multiple runs fail in a row, this job will leave a
-          comment on the existing open issue instead of opening a new one.*
-          MD
-          )
-
-          # Ensure the ci-failure label exists. 'gh issue create --label X'
-          # hard-fails when X doesn't exist yet, which would defeat this
-          # whole job on a fresh repo. 'gh label create' returns non-zero
-          # when the label already exists, so we silence its output and
-          # ignore the exit code — followed by 'gh label list' to confirm
-          # the label is present (real failures still surface there).
-          gh label create ci-failure \
-            --repo "${{ github.repository }}" \
-            --color B60205 \
-            --description "Automated alert from notify-failure job; close when underlying CI failure is resolved." \
-            >/dev/null 2>&1 || true
-          # Exact-match the label name via JSON output to avoid false positives
-          # from prefix matches (e.g., a future "ci-failure-archived" would
-          # incorrectly satisfy 'grep ^ci-failure').
-          gh label list --repo "${{ github.repository }}" --search ci-failure --json name -q '.[].name' \
-            | grep -Fxq ci-failure \
-            || { echo "::error::Could not create or find the 'ci-failure' label; aborting."; exit 1; }
-
-          # If an open issue with the ci-failure label exists, comment on it; otherwise open a new one.
-          # This keeps the issue list clean when the same break recurs across multiple pushes.
-          existing=$(gh issue list \
-            --repo "${{ github.repository }}" \
-            --label ci-failure \
-            --state open \
-            --limit 1 \
-            --json number \
-            -q '.[0].number // empty')
-
-          if [ -n "$existing" ]; then
-            echo "Existing ci-failure issue #$existing open — adding a comment"
-            gh issue comment "$existing" --repo "${{ github.repository }}" --body "$body"
-          else
-            echo "No existing ci-failure issue — opening a new one"
-            gh issue create \
-              --repo "${{ github.repository }}" \
-              --title "$title" \
-              --label ci-failure \
-              --body "$body"
-          fi
+        with:
+          script: |
+            const notify = require('./.github/scripts/notify-ci-failure.cjs');
+            await notify({ github, context, core, env: process.env });

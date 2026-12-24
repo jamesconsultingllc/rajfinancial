@@ -20,8 +20,8 @@ namespace RajFinancial.Api.Functions;
 ///             valid Entra token containing the <c>Administrator</c> app-role
 ///             (401 if unauthenticated, 403 if authenticated without role).</item>
 ///         <item><see cref="ContactResolverRegistration.ShouldUseSeedableResolver"/>
-///             throws at startup when the host runs in Production, so the seedable
-///             resolver is never even constructed there.</item>
+///             throws at startup unless the host runs in Development or Dev, so the seedable
+///             resolver is never even constructed elsewhere.</item>
 ///     </list>
 ///     Together these mean a public dev Function App with the flag set still
 ///     refuses anonymous callers — only callers holding an Administrator token
@@ -38,6 +38,9 @@ public partial class TestingFunctions(
     ILogger<TestingFunctions> logger,
     IContactResolver contactResolver)
 {
+    private const string INVALID_JSON_MESSAGE = "Invalid JSON.";
+    private const string BAD_SEED_PAYLOAD_MESSAGE = "Bad seed payload: contactId and userId must be non-empty GUIDs.";
+
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNameCaseInsensitive = true,
@@ -83,15 +86,16 @@ public partial class TestingFunctions(
         {
             LogInvalidSeedJson(ex);
             var errResp = req.CreateResponse(HttpStatusCode.BadRequest);
-            await errResp.WriteStringAsync($"Invalid JSON: {ex.Message}");
+            // The JsonException is logged above; its message never goes to the caller.
+            await errResp.WriteStringAsync(INVALID_JSON_MESSAGE);
             return errResp;
         }
 
         if (payload is null || payload.ContactId == Guid.Empty || payload.UserId == Guid.Empty)
         {
             var errResp = req.CreateResponse(HttpStatusCode.BadRequest);
-            await errResp.WriteStringAsync(
-                $"Bad seed payload. Parsed ContactId={payload?.ContactId}, UserId={payload?.UserId}. RawBody={bodyText}");
+            // The request body is never echoed back.
+            await errResp.WriteStringAsync(BAD_SEED_PAYLOAD_MESSAGE);
             return errResp;
         }
 

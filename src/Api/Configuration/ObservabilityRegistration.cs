@@ -2,7 +2,10 @@ using Azure.Monitor.OpenTelemetry.Exporter;
 using Microsoft.Azure.Functions.Worker.OpenTelemetry;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using NReco.Logging.File;
 using OpenTelemetry.Metrics;
 using OpenTelemetry.Trace;
@@ -54,20 +57,42 @@ internal static class ObservabilityRegistration
         // ActivitySource-emitted activity starts. Idempotent.
         CrossCuttingActivityEnricher.Register();
 
+        // The OpenAI SDK's own tracing records exception messages. The switch wins over the
+        // OPENAI_EXPERIMENTAL_ENABLE_OPEN_TELEMETRY environment variable.
+        AppContext.SetSwitch("OpenAI.Experimental.EnableOpenTelemetry", false);
+
         ConfigureFileLogging(services, env);
         ConfigureOpenTelemetry(services, env, configuration);
+        RedactLoggedExceptions(services);
         return services;
+    }
+
+    // Replaces the factory every ILogger comes from, so no log call has to remember to redact.
+    private static void RedactLoggedExceptions(IServiceCollection services)
+    {
+        services.AddLogging();
+        services.Replace(ServiceDescriptor.Singleton<ILoggerFactory>(provider => new RedactingLoggerFactory(
+            new LoggerFactory(
+                provider.GetServices<ILoggerProvider>(),
+                provider.GetRequiredService<IOptionsMonitor<LoggerFilterOptions>>(),
+                provider.GetService<IOptions<LoggerFactoryOptions>>(),
+                provider.GetService<IExternalScopeProvider>()))));
     }
 
     private static void ConfigureFileLogging(IServiceCollection services, IHostEnvironment env)
     {
-        if (!env.IsDevelopment())
+        var directory = DevelopmentLogPath.ResolveDirectory(env, File.Exists);
+        if (directory is null)
             return;
 
         services.AddLogging(logging =>
         {
-            logging.AddFile(ObservabilityConstants.FileLogPathTemplate, options =>
+            string CurrentPath() => DevelopmentLogPath.ForDate(directory, DateTime.Now);
+
+            logging.AddFile(CurrentPath(), options =>
             {
+                // NReco evaluates this on each write, including after local midnight.
+                options.FormatLogFileName = _ => CurrentPath();
                 options.MaxRollingFiles = ObservabilityConstants.MaxRollingFiles;
                 options.FileSizeLimitBytes = ObservabilityConstants.FileSizeLimitBytes;
             });
@@ -84,6 +109,9 @@ internal static class ObservabilityRegistration
         otelBuilder.WithTracing(tracing =>
         {
             tracing
+                // First, so every exporter sees the span after it.
+                .AddProcessor(provider => new SpanTextRedactionProcessor(
+                    provider.GetRequiredService<ILogger<SpanTextRedactionProcessor>>()))
                 .AddHttpClientInstrumentation()
                 .AddEntityFrameworkCoreInstrumentation()
                 .AddSource(DomainSources);
@@ -133,7 +161,8 @@ internal static class ObservabilityRegistration
                     "(Azure) or the environment before starting the host.");
             }
 
-            otelBuilder.UseAzureMonitorExporter();
+            // Live metrics reads every ended span, also one the redaction processor holds back.
+            otelBuilder.UseAzureMonitorExporter(options => options.EnableLiveMetrics = false);
         }
     }
 }

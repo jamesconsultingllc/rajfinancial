@@ -108,6 +108,10 @@ UI Component → API Client / Hook → API Endpoint → Service Layer → Data A
 ✅ Include verification steps that confirm success
 ```
 
+### CI Runners
+
+While the repository is public, every GitHub Actions job runs on standard GitHub-hosted runners, including builds, PR checks, migrations, deployments and infrastructure releases. Jobs that connect directly to Azure SQL (migrations and integration tests) use `windows-latest`, because [GitHub can place standard Linux runners on AWS](https://docs.github.com/en/actions/concepts/runners/github-hosted-runners#cloud-hosts-used-by-github-hosted-runners), while standard Windows runners stay on Azure, and the SQL firewall's Azure-services rule in `infra/modules/sql.bicep` admits only Azure addresses. That rule controls reachability, not access: it admits any Azure-hosted client, and access is controlled by Entra-only authentication and database permissions. If SQL networking changes, or these jobs fail with SQL error 40615 (client IP address not allowed), revisit this split. All other jobs use `ubuntu-latest`. Do not add self-hosted runners, and do not keep any registered to this repository or shared with it through an organization runner group: in a public repository, pull requests from forks can run code on them. They may return only if the owner makes the repository private again, because the Actions budget for the private repository was the reason for [#150](https://github.com/jamesconsultingllc/rajfinancial/pull/150). Even then, keep PR code off persistent runners. This is a documented policy: do not add repository-visibility checks or runner-switching logic to workflows.
+
 ---
 
 ## Workflow: Plan Before Coding
@@ -213,8 +217,31 @@ Write failing test -> Write minimum code to pass -> Refactor
 - **90% minimum** code coverage for all new code
 - Unit tests for ALL business logic
 - Integration tests for ALL API endpoints
+- E2E tests for ALL user flows
 - Security tests for EVERY endpoint
 - Accessibility tests for EVERY UI component
+
+---
+
+## Integration and E2E tests
+
+Unit tests alone don't make a feature complete here. Which suites a change needs:
+
+| Suite | Required when | How to run | Where it runs |
+|---|---|---|---|
+| API integration (`tests/IntegrationTests/`) | Any new or changed endpoint, authorization rule, validation, error response, middleware, migration or storage access | Local Functions host: `dotnet test tests/IntegrationTests`. Dev: add `--filter "Category!=localJwtOnly"`, which leaves out the scenarios that only a local host can run, so run those locally too. Setup is in `tests/IntegrationTests/README.md` | CI, against Dev after every successful dev deployment |
+| E2E (`tests/e2e/`) | Any new or changed page, navigation, sign-in or other user flow. Each flow needs its happy path, its main error, and an `@accessibility` scenario | `cd tests/e2e && npm test`, with the app running | By hand. The CI job is switched off until the test sign-in accounts are stable |
+
+### When work is Done
+
+- A work item is Done only when every suite its change needs, from the table above, has run and passed
+  on the final code. Link the run, or paste the result, in the work item.
+- A skipped, cancelled or missing run is not a pass. Check that the job really ran.
+- If a suite can't run yet, leave the work item open, say why in it, and link the work item that
+  will fix the suite. Only the owner can accept the gap, and that decision is recorded in the item.
+- Never skip, weaken or delete a scenario to get a green run. A flaky scenario gets its own work item.
+- A change that doesn't alter behavior, such as docs or a refactor, needs no new scenarios, but the
+  existing suites must still pass.
 
 ---
 
@@ -243,59 +270,60 @@ For every feature, follow this exact sequence:
 | Component | Technology | Version |
 |-----------|-----------|---------|
 | **API Runtime** | .NET (Isolated Worker) | net10.0 |
-| **Client Runtime** | React + TypeScript + Vite | React 18.3, Vite 5.4 |
+| **Client Runtime** | React + TypeScript + Vite | React 18.3, Vite 6.4 |
 | **Shared Library** | .NET Class Library | net9.0 / net10.0 (multi-target) |
 | **Hosting** | Azure Static Web Apps | v4 Functions |
-| **Database** | SQL Server via EF Core | 10.0.2 |
-| **Auth (API)** | Azure AD / MSAL | Azure.Identity 1.17.1 |
+| **Database** | SQL Server via EF Core | 10.0.16 |
+| **Auth (API)** | Azure AD / MSAL | Azure.Identity 1.21.0 |
 | **Auth (Client)** | MSAL React | @azure/msal-react 2.x |
-| **Identity** | Microsoft Graph | 5.101.0 |
+| **Identity** | Microsoft Graph | 5.105.0 |
 
 ### Key NuGet Packages
 
 **API (`src/Api`):**
-- `Microsoft.Azure.Functions.Worker` 2.51.0 - Isolated worker model
-- `Microsoft.Azure.Functions.Worker.Extensions.Http.AspNetCore` 2.1.0 - HTTP triggers with ASP.NET Core integration
-- `Microsoft.EntityFrameworkCore.SqlServer` 10.0.2 - SQL Server provider
-- `Microsoft.EntityFrameworkCore.InMemory` 10.0.2 - In-memory provider (testing)
-- `FluentValidation` 12.1.1 - Request validation
-- `MemoryPack` 1.21.4 - High-performance binary serialization
-- `Azure.Identity` 1.17.1 - Azure AD authentication
-- `Microsoft.Graph` 5.101.0 - Microsoft Graph API
+- `Microsoft.Azure.Functions.Worker` 2.52.0 - Isolated worker model
+- `Microsoft.Azure.Functions.Worker.Extensions.Http.AspNetCore` 2.1.1 - HTTP triggers with ASP.NET Core integration
+- `Microsoft.EntityFrameworkCore.SqlServer` 10.0.16 - SQL Server provider
+- `Microsoft.EntityFrameworkCore.InMemory` 10.0.16 - In-memory provider (testing)
+- `FluentValidation` 12.2.0 - Request validation
+- `MemoryPack` 1.22.0 - High-performance binary serialization
+- `Azure.Identity` 1.21.0 - Azure AD authentication
+- `Microsoft.Graph` 5.105.0 - Microsoft Graph API
 - `Microsoft.ApplicationInsights.WorkerService` 3.0.0 - Telemetry
 
 **Client (`src/Client` - React/TypeScript):**
 - `react` 18.3.1 + `react-dom` - React framework
-- `vite` 5.4.19 - Build tool and dev server
-- `typescript` 5.8.3 - Type safety
+- `vite` 6.4.6 - Build tool and dev server
+- `typescript` 5.9.3 - Type safety
 - `@azure/msal-react` 2.x + `@azure/msal-browser` 3.x - Azure AD authentication
-- `@tanstack/react-query` 5.83.0 - Server state management
-- `react-router-dom` 6.30.1 - Client-side routing
-- `tailwindcss` 3.4.17 - Utility-first CSS
+- `@tanstack/react-query` 5.108.9 - Server state management
+- `react-router-dom` 7.18.8 - Client-side routing
+- `tailwindcss` 3.4.19 - Utility-first CSS
 - Radix UI primitives - Accessible UI components
-- `react-hook-form` 7.61.1 + `zod` 3.25.76 - Form handling and validation
+- `react-hook-form` 7.94.0 + `zod` 4.6.7 - Form handling and validation
 - `recharts` 2.15.4 - Data visualization
 - `lucide-react` 0.462.0 - Icons
 - `date-fns` 3.6.0 - Date utilities
 
 **Client Testing:**
-- `vitest` 3.2.4 - Test runner (Vite-native)
-- `@testing-library/react` 16.3.0 - React component testing
-- `@testing-library/jest-dom` 6.6.3 - DOM matchers
-- `@testing-library/user-event` 14.6.1 - User interaction simulation
-- `jsdom` 26.1.0 - DOM environment for tests
+- `vitest` 4.1.12 - Test runner (Vite-native)
+- `@testing-library/react` 16.3.3 - React component testing
+- `@testing-library/jest-dom` 6.9.1 - DOM matchers
+- `@testing-library/user-event` 14.6.15 - User interaction simulation
+- `jsdom` 27.4.0 - DOM environment for tests
+- `jest-axe` 11.0.0 - axe accessibility assertions on rendered components (dev-only)
 
 **Testing (.NET — `tests/Api.Tests/` + `tests/IntegrationTests/`):**
 - `xunit` 2.9.3 + `xunit.runner.visualstudio` - Unit test framework
-- `Reqnroll` 3.3.0 + `Reqnroll.xUnit` - BDD/Gherkin API integration tests
-- `FluentAssertions` 8.8.0 - Assertion library
+- `Reqnroll` 3.3.4 + `Reqnroll.xUnit` - BDD/Gherkin API integration tests
+- `FluentAssertions` 8.12.1 - Assertion library
 - `Moq` 4.20.72 - Mocking framework
 - `coverlet.collector` 6.0.4 - Code coverage
 - `MailKit` 4.14.1 - Email testing
 
 **Testing (E2E — `tests/e2e/`):**
-- `@cucumber/cucumber` 11.2.0 - Cucumber.js BDD framework (Gherkin features)
-- `@playwright/test` 1.52.0 - Browser automation (Chromium, Firefox, WebKit)
+- `@cucumber/cucumber` 11.3.0 - Cucumber.js BDD framework (Gherkin features)
+- `@playwright/test` 1.58.2 - Browser automation (Chromium, Firefox, WebKit)
 - TypeScript step definitions with `ts-node`
 - Pre-authenticated storage states for Entra login (avoids per-scenario login)
 - Screenshot on failure, HTML + JSON reports
@@ -457,17 +485,18 @@ Scoped suppressions apply to `tests/**`, EF migrations, generated code, and `Pro
 
 **Every PR MUST go through Copilot review and reach zero unresolved comments before merge.**
 
+Before opening a PR (including drafts), complete the [local publishing gates](docs/TEAM.md#workflow-and-conflict-resolution), including independent review and, where the Copilot CLI is available, a `CLEAN` local `review.cjs pr` report against the real base and exact head SHA. Hosted checks do not replace the local test gate.
+
 ### Required Loop
 
 1. **Open the PR** targeting `develop` (or `main` for release/hotfix per GitFlow).
 2. **Request a Copilot review immediately** — `gh pr edit <num> --add-reviewer @copilot` or use the GitHub UI ("Request review" → Copilot). Do not wait for human review first.
-   > **Paused until January 2027:** the Copilot review budget is used up, so do not request Copilot reviews. The gate meanwhile is a rubber-duck review by an independent, fresh reviewer subagent (diff, work item and repo rules, not the author's conclusions), with its rounds recorded in a "Review" section of the PR body.
-3. **Watch for review comments.** Poll with `gh pr view <num> --json reviews,comments` or wait for notifications. Copilot's review typically lands within a few minutes.
+3. **Verify completion.** Compare the submitted GitHub Copilot review's commit with the current `headRefOid` using `gh pr view <num> --json headRefOid,reviews,comments`. A request, an unavailable or skipped review, or a review of an earlier SHA does not clear the gate.
 4. **Address every comment.** For each finding:
    - If valid: fix the code, push the commit, and **resolve** the conversation thread.
    - If invalid or out-of-scope: reply with a brief justification, then resolve the thread.
    - Never leave a comment unresolved without an explicit reply.
-5. **Re-request Copilot review** after pushing fixes — `gh pr edit <num> --add-reviewer @copilot` again triggers a fresh pass on the latest commit. (Paused until January 2027, see above.)
+5. **Re-request Copilot review after every push** to the PR, even if the previous head was clean.
 6. **Iterate steps 3–5 until Copilot's review returns zero new comments** on the latest commit. A clean pass is the merge gate.
 
 ### Rules
@@ -649,7 +678,7 @@ tests/                             # .NET + E2E tests
 dotnet test tests/Api.Tests                      # API unit tests only
 dotnet test tests/Api.Tests --filter "FullyQualifiedName~EntityService"  # Specific service
 
-# .NET BDD integration tests (requires func start running)
+# .NET BDD integration tests (use the local Ask launcher and printed port assignment below)
 dotnet test tests/IntegrationTests               # All integration scenarios
 dotnet test tests/IntegrationTests --filter "Tag=entities"  # Entity scenarios only
 dotnet test tests/IntegrationTests --filter "Tag=security"  # Security scenarios only
@@ -835,7 +864,9 @@ Standard codes: `AUTH_REQUIRED`, `AUTH_FORBIDDEN`, `RESOURCE_NOT_FOUND`, `VALIDA
 | `403` | Authenticated but insufficient permissions |
 | `404` | Resource not found |
 | `409` | Conflict (duplicate, concurrent modification) |
+| `412` | `If-Match` names a version that is no longer current |
 | `422` | Business logic validation failure |
+| `428` | A change without the required `If-Match` header |
 | `429` | Rate limited |
 | `500` | Unexpected server error |
 
@@ -873,7 +904,7 @@ Standard codes: `AUTH_REQUIRED`, `AUTH_FORBIDDEN`, `RESOURCE_NOT_FOUND`, `VALIDA
 **OpenTelemetry is the instrumentation API. Application Insights is the backend.** They are **not alternatives**; we use both.
 
 - **Instrument with OpenTelemetry** (`OpenTelemetry.Extensions.Hosting`, `OpenTelemetry.Instrumentation.*`). Vendor-neutral, standard semantic conventions, auto-instruments EF Core / HttpClient / Azure SDK.
-- **Export to Application Insights** via `Azure.Monitor.OpenTelemetry.Exporter` paired with `Microsoft.Azure.Functions.Worker.OpenTelemetry` (the Functions isolated worker correlation package). Do **not** use `Azure.Monitor.OpenTelemetry.AspNetCore` — the isolated worker doesn't run an ASP.NET Core server, and the AspNetCore meta-package adds instrumentation that never fires. Gives us KQL, Application Map, Live Metrics, alerting.
+- **Export to Application Insights** via `Azure.Monitor.OpenTelemetry.Exporter` paired with `Microsoft.Azure.Functions.Worker.OpenTelemetry` (the Functions isolated worker correlation package). Do **not** use `Azure.Monitor.OpenTelemetry.AspNetCore` — the isolated worker doesn't run an ASP.NET Core server, and the AspNetCore meta-package adds instrumentation that never fires. Gives us KQL, Application Map, alerting. Live Metrics is off for the worker (ADR 0003).
 - **Set `"telemetryMode": "OpenTelemetry"` in `host.json`.** Without this, the Functions host emits telemetry through the legacy Application Insights pipeline and host↔worker correlation breaks. The `logging.applicationInsights` block is ignored in this mode and should be removed.
 - **Never use the classic `TelemetryClient` / `TrackDependency()` API** — it's maintenance mode. Microsoft's direction is OpenTelemetry-first.
 
@@ -901,6 +932,8 @@ Every new service, middleware, function group, or domain module must:
 | Authorization | `RajFinancial.Api.Authorization` | `7000–7999` |
 | AI | `RajFinancial.Api.Ai` | `8000–8999` |
 | Testing / diagnostics | `RajFinancial.Api.Testing` | `9000–9999` |
+
+Within the Middleware range, EventIds `5100–5199` are reserved for rate-limit logging in the `RajFinancial.Api.Middleware.RateLimit`, `RajFinancial.Api.Services.RateLimit` and `RajFinancial.Api.Functions.RateLimit` namespaces, and each EventId in that block belongs to one log method (AB#676; enforced by `tests/Architecture.Tests/MiddlewareEventIdInvariantsTests.cs`).
 
 ### Business Counters: Centralized Interceptor Only
 
@@ -1037,7 +1070,7 @@ Reviewers **MUST** block PRs that:
 | Context | Format | Library |
 |---------|--------|---------|
 | Public APIs (browser clients) | JSON | System.Text.Json |
-| Internal APIs (React client) | MemoryPack | MemoryPack 1.21.4 |
+| Internal APIs (React client) | MemoryPack | MemoryPack 1.22.0 |
 | Content negotiation | `Accept` header | `ContentNegotiationMiddleware` |
 
 - **MemoryPack is the primary serialization format** — JSON exists only for development convenience and browser compatibility
@@ -1208,11 +1241,10 @@ gh pr edit <PR#> --add-reviewer @copilot  # Re-request Copilot review on a PR
 
 ## Copilot CLI Plugins
 
-This repo standardizes on the following Microsoft-authored plugins from the
-[`awesome-copilot`](https://github.com/github/awesome-copilot) marketplace
-(included with Copilot CLI by default). Plugin contents are **not** vendored
-into this repo — each contributor (and the Copilot cloud agent, via
-`.github/workflows/copilot-setup-steps.yml`) installs them at the user level.
+The [cloud setup workflow](.github/workflows/copilot-setup-steps.yml) requests these plugins from
+[`awesome-copilot`](https://github.com/github/awesome-copilot) unless noted. This does not
+guarantee installation or enablement on any host. Use the [team skill map](docs/TEAM.md#copilot-skill-routing)
+to check availability and choose a skill or fallback.
 
 | Plugin | Purpose |
 |--------|---------|
@@ -1221,9 +1253,9 @@ into this repo — each contributor (and the Copilot cloud agent, via
 | `azure` | Azure MCP / Functions / infra skills |
 | `modernize-dotnet` | .NET modernization workflows |
 | `microsoft-docs` | Microsoft Learn docs lookup |
-| `advanced-security` (from `copilot-plugins`) | Local pre-commit secret scanning |
+| `advanced-security` (from `copilot-plugins`) | Secret scanning via GitHub MCP, not an automatic Git hook |
 
-One-time local install (idempotent; safe to re-run if a transient network error occurs):
+Optional local setup for a contributor who has reviewed and approved these plugins (not an agent setup step):
 
 ```bash
 for plugin in dotnet dotnet-diag azure modernize-dotnet microsoft-docs; do
@@ -1252,7 +1284,7 @@ Hooks run automatically on every AI file edit. They are Node.js scripts in `.cla
 
 ### Skills (Claude Code slash commands + Copilot workflows)
 
-Skills are defined in `.claude/skills/`. Claude Code users invoke them as `/skill-name`. Copilot users ask for the same workflow by name — Copilot follows the same procedure documented below.
+The two procedures below are manual only. On explicit request, use the host's manual command if available or follow the corresponding `.claude/skills/` file. Do not auto-invoke them.
 
 #### `/gen-migration` — Generate EF Core Migration
 
@@ -1366,11 +1398,11 @@ Required sequence on the branch you're about to commit/merge:
    ```
    Required: 0 failures across both projects.
 
-3. **Start the Functions host over HTTPS** (in a second shell, leave running). HTTPS is required because `tests/IntegrationTests` defaults its base URL to `https://localhost:7071`:
+3. **Start the Functions host over HTTPS** (in a second shell, leave running). The [local test launcher](tests/IntegrationTests/README.md#running-locally) runs `func start --useHttps --address 127.0.0.1` in `src/Api` on port 7071 with a loopback chat stub for text-only Ask. For a custom port, set the same `FunctionsHost__BaseUrl` in **both** shells before starting either:
    ```bash
-   cd src/Api && func start --useHttps
+   node tests/IntegrationTests/Support/ask-chat-stub.cjs
    ```
-   Wait for `Host lock lease acquired` and confirm `curl -k https://localhost:7071/api/health/live` returns 200.
+   Wait for `Host lock lease acquired`, run the printed `RAJFIN_ASK_STUB_PORT` assignment in the test shell, and confirm `curl -ik --noproxy 127.0.0.1 https://127.0.0.1:7071/api/health/live` shows `200` (use your custom port if you set one).
 
 4. **Run BDD integration tests against the live host:**
    ```bash

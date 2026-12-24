@@ -50,6 +50,77 @@
 | **LLM09** | Misinformation | Citation validator + provider capability matrix together force grounded numerics; non-numeric prose is *not* validated (documented limitation) | Same as LLM05 |
 | **LLM10** | Unbounded Consumption | Per-user rate limiter (Azure Table Storage backed) on `/api/ai/ask` and all future AI endpoints; `[RateLimitPolicy(AiToolCalling)]` enforced by architecture test | `src/Api/Middleware/RateLimit/RateLimitMiddleware.cs`; `src/Api/Functions/Ai/AiAskFunction.cs:70`; `tests/Architecture.Tests/AiSafetyArchitectureTests.cs::All_Ai_functions_must_carry_AiToolCalling_RateLimitPolicy` |
 
+### 2.1 Tool entity-scope requirements
+
+Every registered AI tool declares an `EntityScopeRequirement`
+(`src/Api/Services/Ai/Safety/EntityScopeRequirement.cs`). `SafetyAIFunction`
+checks it on every invocation, and `AiConfirmFunction` checks it again when a
+confirmation token is redeemed. `AiToolRegistry` validates the declarations at
+startup: a preview tool and its confirm tool must declare the same value. It also refuses a tool name that the
+provider would not accept (anything but 1 to 64 letters, digits, underscores or
+dashes).
+
+| Value | Requirement |
+|-------|-------------|
+| `Unknown` | Default value. The registry rejects it at startup. |
+| `None` | No entity check. Allowed only on `Diagnostic` tools. |
+| `RequiresEntityClaim` | The `entity_id` argument must match an `entity_id` claim on the caller. |
+| `RequiresHouseholdClaim` | The caller must hold a non-empty `household_id` claim. |
+| `CallerOwned` | The tool acts only on the signed-in caller's own records. The caller must be authenticated and have exactly one valid object id (`oid`) that matches the request's caller hash. See below. Only the read-only asset tools (§2.2) use this value; tests list them. |
+
+For `CallerOwned`, the boundary is where the owner comes from. After the check,
+the caller's object id is published as a `VerifiedCaller`, and a tool takes the
+owner from that value only. It never reads claims, and it never takes an owner
+from the model. The registry refuses a tool that does not take a
+`VerifiedCaller`. A grant or an administrator role does not widen the scope.
+
+These checks are defense in depth. They do not replace the boundary:
+
+- **Names:** an argument or schema property named like an owner, another person
+  or group (for example user, household, member or tenant) or a caller identity
+  is rejected, at any nesting level. A list of
+  names can never be complete.
+- **Closed schema:** at registration, every object in the input schema must set
+  `additionalProperties: false`, and every value must have a type.
+  `CallerOwnedTool.Create` builds such a schema.
+- **Matching arguments:** a call is rejected if it carries an argument that the
+  schema does not declare, text where an object or array is declared, or text
+  that is itself a JSON object or array.
+- **Confirm:** a token can be redeemed only by the caller it was issued to, and
+  only if no entity is bound to it.
+
+Each `CallerOwned` tool needs its own tests that a caller who holds a grant on
+another person's records, and an administrator, still get only their own records.
+
+Rejections return `AI_ENTITY_SCOPE_VIOLATION` with a fixed message that does
+not say why. The reason is one of a fixed set of codes (for example
+`caller_owned_forbidden_argument`), never an argument name or value. It is kept
+internal: it is in the log, in the `error.type` tag of the safety counters and
+in the exception's `ReasonCode`, and not in the response, the answer to the
+model or a span. Evidence: `tests/Api.Tests/Services/Ai/Safety/CallerOwnedScopeTests.cs`;
+`tests/Architecture.Tests/AiSafetyArchitectureTests.cs::Production_code_names_CallerOwned_only_in_reviewed_files`
+and `tests/Architecture.Tests/AssetAiToolsArchitectureTests.cs`.
+
+### 2.2 Read-only asset tools (off by default)
+
+`assets_list` and `assets_summary` are registered only when
+`Ai:Tools:Assets:Enabled` is `true`; it is off by default, and no asset tool is
+registered without it. The Ask endpoint does not offer tools to the model.
+
+| Control | Implementation |
+|---------|----------------|
+| Own records only | `CallerOwned`; the owner is the caller's `oid` from the request context. Grants and the administrator role widen nothing. No tool takes a record ID. |
+| Data minimization (LLM02) | Allow-listed projection: opaque reference, type, value, dates, counts. No names, descriptions, addresses, notes, institutions, identifiers (masked or not) or custom fields. A unit test pins every returned property. |
+| Bounded results (LLM10) | 25 assets per page; fixed-size items with no free text. |
+| Bounded work (LLM10) | The database orders (by value, then reference, never by name), pages and adds up; a list reads one page of the columns it returns, and no name, text, metadata or protected column. |
+| Bounded tool rounds (LLM10) | At most 5 rounds of tool calls for one chat request; then the model is offered no tools and has to answer. Of the calls in one answer of the model at most 3 run; each further one is answered without running it. This applies to every tool, in `ChatClientFactory`. |
+| Unambiguous tool names | A tool name is unique across all scopes, ignoring case; the registry rejects a second use. |
+| No excessive agency (LLM06) | Read only; no write tool. |
+
+Evidence: `src/Api/Services/Ai/Tools/Assets/`;
+`src/Api/Services/AssetService/AssetValueReader.cs`;
+`tests/Api.Tests/Services/Ai/Tools/Assets/AssetAiToolsTests.cs`.
+
 ---
 
 ## 3. NIST AI RMF + GenAI Profile — control matrix
@@ -121,7 +192,7 @@ answers qualify.
 |-----------------|----------------|----------|
 | **Model documentation** | Provider matrix, this document, plan files in `docs/plans/` | This file; `docs/plans/` |
 | **Independent validation** | Architecture tests run independently of feature code; AI BDD coverage is a planned GAP (no `tests/IntegrationTests/Features/Ai/` scenarios exist yet — current AI coverage is xUnit + architecture tests) | `tests/Architecture.Tests/AiSafetyArchitectureTests.cs`; AI BDD scenarios planned (see §10) |
-| **Ongoing monitoring** | LoggerMessage EventIds for citation-validation rejection (`8101`), provider-capability rejection (`8102`), entity-scope violation (`8103`), streaming-rejected fail-closed (`8108`); rate-limit denial (`5101`); OTEL → Application Insights | `src/Api/Services/Ai/Citation/CitationValidatingChatClient.Logging.cs`; `src/Api/Services/Ai/Safety/AiSafetyTelemetry.cs`; `src/Api/Services/Ai/Safety/CapabilityEnforcingChatClient.Logging.cs` |
+| **Ongoing monitoring** | LoggerMessage EventIds for citation-validation rejection (`8101`), provider-capability rejection (`8102`), entity-scope violation (`8103`), streaming-rejected fail-closed (`8108`); over-quota rate-limit rejection (`5100`) and store-unavailable fail-closed rejection (`5101`); OTEL → Application Insights | `src/Api/Services/Ai/Citation/CitationValidatingChatClient.Logging.cs`; `src/Api/Services/Ai/Safety/AiSafetyTelemetry.cs`; `src/Api/Services/Ai/Safety/CapabilityEnforcingChatClient.Logging.cs`; `src/Api/Middleware/RateLimit/RateLimitMiddleware.Logging.cs` |
 | **Outcomes analysis** | Citation rejection counter is the canary; failure-rate alert — **GAP**, alert rule not yet authored | Planned post-PR-D |
 | **Challenger testing** | Synthetic AC7 attacker-style suite — **GAP, scheduled for PR-D** | Planned PR-D |
 | **Model inventory** | `AiProviderId` enum + capability matrix is the canonical inventory | `src/Shared/Contracts/Ai/AiProviderId.cs` |

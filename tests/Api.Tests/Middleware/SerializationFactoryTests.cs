@@ -4,6 +4,7 @@ using MemoryPack;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using Moq;
+using RajFinancial.Api.Configuration;
 using RajFinancial.Api.Middleware.Content;
 
 namespace RajFinancial.Api.Tests.Middleware;
@@ -16,32 +17,136 @@ public partial class SerializationFactoryTests
 {
     private readonly Mock<ILogger<SerializationFactory>> loggerMock = new();
 
-    private SerializationFactory CreateFactory(string environment = "Development", bool useMemoryPackInProduction = true)
+    private const string MEMORYPACK_ONLY = "application/x-memorypack";
+    private const string JSON_ONLY = "application/json";
+    private const string MEMORYPACK_THEN_JSON = "application/x-memorypack, application/json;q=0.9";
+    private const string ANY_TYPE = "*/*";
+    private const string JSON_THEN_MEMORYPACK = "application/json, application/x-memorypack";
+
+    /// <summary>
+    /// Builds a factory from in-memory configuration. Pass <c>environment: null</c> for a host
+    /// with no environment name, and leave <paramref name="preferMemoryPackInDevelopment"/>
+    /// null to leave the Development switch unset.
+    /// </summary>
+    private SerializationFactory CreateFactory(
+        string? environment = "Development",
+        bool useMemoryPackInProduction = true,
+        bool? preferMemoryPackInDevelopment = null,
+        string? websiteSiteName = null)
     {
         var configData = new Dictionary<string, string?>
         {
-            { "AZURE_FUNCTIONS_ENVIRONMENT", environment },
-            { "Serialization:UseMemoryPackInProduction", useMemoryPackInProduction.ToString() }
+            { ConfigurationKeys.SerializationUseMemoryPackInProduction, useMemoryPackInProduction.ToString() }
         };
+
+        if (preferMemoryPackInDevelopment is { } prefer)
+        {
+            configData[ConfigurationKeys.SerializationPreferMemoryPackInDevelopment] = prefer.ToString();
+        }
+
+        if (websiteSiteName is not null)
+        {
+            configData[EnvironmentVariableNames.WebsiteSiteName] = websiteSiteName;
+        }
 
         var configuration = new ConfigurationBuilder()
             .AddInMemoryCollection(configData)
             .Build();
 
-        return new SerializationFactory(configuration, loggerMock.Object);
+        return new SerializationFactory(configuration, TestHost.Named(environment ?? string.Empty), loggerMock.Object);
     }
 
-    [Fact]
-    public void GetPreferredContentType_InDevelopment_AlwaysReturnsJson()
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData(JSON_ONLY)]
+    [InlineData(MEMORYPACK_ONLY)]
+    [InlineData(MEMORYPACK_THEN_JSON)]
+    [InlineData(ANY_TYPE)]
+    public void GetPreferredContentType_InDevelopment_WhenSwitchUnset_AlwaysReturnsJson(string? accept)
     {
-        // Arrange
         var factory = CreateFactory();
 
-        // Act & Assert - should return JSON regardless of Accept header
-        factory.GetPreferredContentType(null).Should().Be(SerializationFactory.JsonContentType);
-        factory.GetPreferredContentType("application/json").Should().Be(SerializationFactory.JsonContentType);
-        factory.GetPreferredContentType("application/x-memorypack").Should().Be(SerializationFactory.JsonContentType);
-        factory.GetPreferredContentType("*/*").Should().Be(SerializationFactory.JsonContentType);
+        factory.GetPreferredContentType(accept).Should().Be(SerializationFactory.JsonContentType);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(JSON_ONLY)]
+    [InlineData(MEMORYPACK_ONLY)]
+    [InlineData(MEMORYPACK_THEN_JSON)]
+    [InlineData(ANY_TYPE)]
+    public void GetPreferredContentType_InDevelopment_WhenSwitchFalse_AlwaysReturnsJson(string? accept)
+    {
+        var factory = CreateFactory(preferMemoryPackInDevelopment: false);
+
+        factory.GetPreferredContentType(accept).Should().Be(SerializationFactory.JsonContentType);
+    }
+
+    [Theory]
+    [InlineData("Development", MEMORYPACK_ONLY)]
+    [InlineData("Development", "APPLICATION/X-MEMORYPACK")]
+    [InlineData("development", MEMORYPACK_ONLY)]
+    [InlineData("DEVELOPMENT", MEMORYPACK_ONLY)]
+    public void GetPreferredContentType_InDevelopment_WhenSwitchTrue_AndOnlyMemoryPackAccepted_ReturnsMemoryPack(
+        string environment, string accept)
+    {
+        var factory = CreateFactory(environment, preferMemoryPackInDevelopment: true);
+
+        factory.GetPreferredContentType(accept).Should().Be(SerializationFactory.MemoryPackContentType);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData(JSON_ONLY)]
+    [InlineData(MEMORYPACK_THEN_JSON)]
+    [InlineData(JSON_THEN_MEMORYPACK)]
+    [InlineData(ANY_TYPE)]
+    public void GetPreferredContentType_InDevelopment_WhenSwitchTrue_AndAcceptNotMemoryPackOnly_ReturnsJson(string? accept)
+    {
+        var factory = CreateFactory(preferMemoryPackInDevelopment: true);
+
+        factory.GetPreferredContentType(accept).Should().Be(SerializationFactory.JsonContentType);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData(" ")]
+    [InlineData("Dev")]
+    [InlineData("Develop")]
+    [InlineData("Test")]
+    [InlineData("Production")]
+    public void GetPreferredContentType_WhenEnvironmentUnsetOrNotDevelopment_BehavesAsProduction(string? environment)
+    {
+        var factory = CreateFactory(environment);
+
+        factory.GetPreferredContentType(null).Should().Be(SerializationFactory.MemoryPackContentType);
+        factory.GetPreferredContentType(MEMORYPACK_ONLY).Should().Be(SerializationFactory.MemoryPackContentType);
+        factory.GetPreferredContentType(JSON_ONLY).Should().Be(SerializationFactory.JsonContentType);
+    }
+
+    [Theory]
+    [InlineData("development")]
+    [InlineData("DEVELOPMENT")]
+    public void GetPreferredContentType_DevelopmentNameIgnoresCase(string environment)
+    {
+        var factory = CreateFactory(environment);
+
+        factory.GetPreferredContentType(MEMORYPACK_ONLY).Should().Be(SerializationFactory.JsonContentType);
+    }
+
+    [Theory]
+    [InlineData("Development")]
+    public void GetPreferredContentType_OnAppService_WhenSwitchTrue_IgnoresSwitchAndReturnsJson(string? environment)
+    {
+        var factory = CreateFactory(
+            environment,
+            preferMemoryPackInDevelopment: true,
+            websiteSiteName: "func-rajfinancial-dev");
+
+        factory.GetPreferredContentType(MEMORYPACK_ONLY).Should().Be(SerializationFactory.JsonContentType);
     }
 
     [Fact]
@@ -94,6 +199,48 @@ public partial class SerializationFactoryTests
 
         // Assert
         result.Should().Be(SerializationFactory.JsonContentType);
+    }
+
+    [Theory]
+    [InlineData(null, null)]
+    [InlineData("", null)]
+    [InlineData(JSON_ONLY, null)]
+    [InlineData(MEMORYPACK_ONLY, null)]
+    [InlineData(MEMORYPACK_THEN_JSON, null)]
+    [InlineData(ANY_TYPE, null)]
+    [InlineData(MEMORYPACK_ONLY, true)]
+    [InlineData(null, true)]
+    [InlineData(MEMORYPACK_ONLY, false)]
+    public void GetPreferredContentType_InProduction_WhenMemoryPackDisabled_ReturnsJsonForEveryAccept(
+        string? accept, bool? preferMemoryPackInDevelopment)
+    {
+        var factory = CreateFactory(
+            "Production",
+            useMemoryPackInProduction: false,
+            preferMemoryPackInDevelopment: preferMemoryPackInDevelopment);
+
+        factory.GetPreferredContentType(accept).Should().Be(SerializationFactory.JsonContentType);
+    }
+
+    [Theory]
+    [InlineData("Production", null, SerializationFactory.MemoryPackContentType)]
+    [InlineData("Production", JSON_ONLY, SerializationFactory.JsonContentType)]
+    [InlineData("Production", MEMORYPACK_THEN_JSON, SerializationFactory.MemoryPackContentType)]
+    [InlineData("Production", JSON_THEN_MEMORYPACK, SerializationFactory.MemoryPackContentType)]
+    [InlineData("Production", MEMORYPACK_ONLY, SerializationFactory.MemoryPackContentType)]
+    [InlineData("Production", "", SerializationFactory.MemoryPackContentType)]
+    [InlineData("Production", ANY_TYPE, SerializationFactory.MemoryPackContentType)]
+    [InlineData("Production", "application/json;q=0.5", SerializationFactory.JsonContentType)]
+    [InlineData("Staging", null, SerializationFactory.MemoryPackContentType)]
+    [InlineData("Staging", JSON_ONLY, SerializationFactory.JsonContentType)]
+    public void GetPreferredContentType_OutsideDevelopment_IgnoresDevelopmentSwitch(
+        string environment, string? accept, string expected)
+    {
+        var withSwitch = CreateFactory(environment, preferMemoryPackInDevelopment: true);
+        var withoutSwitch = CreateFactory(environment);
+
+        withSwitch.GetPreferredContentType(accept).Should().Be(expected);
+        withoutSwitch.GetPreferredContentType(accept).Should().Be(expected);
     }
 
     [Fact]

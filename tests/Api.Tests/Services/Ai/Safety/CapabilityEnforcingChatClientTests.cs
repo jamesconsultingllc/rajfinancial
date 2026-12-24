@@ -12,6 +12,7 @@ using RajFinancial.Api.Services.Ai.Abstractions;
 using RajFinancial.Api.Services.Ai.Safety;
 using RajFinancial.Api.Tests.Services.Ai.Fakes;
 using RajFinancial.Shared.Contracts.Ai;
+using RajFinancial.Api.Tests.Observability;
 
 namespace RajFinancial.Api.Tests.Services.Ai.Safety;
 
@@ -31,7 +32,7 @@ namespace RajFinancial.Api.Tests.Services.Ai.Safety;
 ///   11. Ctor guard [Theory] for null/empty/whitespace configuredDefaultModel
 ///   12. DI smoke test through AddRajFinancialAi(...)
 /// </summary>
-[Collection("AiToolTelemetry")]
+[Collection(AiTestCollections.ToolTelemetry)]
 public class CapabilityEnforcingChatClientTests
 {
     // ---- Test doubles ----
@@ -107,6 +108,7 @@ public class CapabilityEnforcingChatClientTests
     private sealed class CapturingMeterListener : IDisposable
     {
         private readonly MeterListener _listener;
+        private readonly TelemetryTestScope _scope = new();
         public List<(string Name, long Value, KeyValuePair<string, object?>[] Tags)> Counters { get; } = [];
 
         public CapturingMeterListener()
@@ -122,7 +124,10 @@ public class CapabilityEnforcingChatClientTests
                 },
             };
             _listener.SetMeasurementEventCallback<long>((inst, val, tags, _) =>
-                Counters.Add((inst.Name, val, tags.ToArray())));
+            {
+                if (_scope.IsCurrent)
+                    Counters.Add((inst.Name, val, tags.ToArray()));
+            });
             _listener.Start();
         }
 
@@ -174,7 +179,7 @@ public class CapabilityEnforcingChatClientTests
             logger ?? NullLogger<CapabilityEnforcingChatClient>.Instance);
 
     private static AIFunction Tool() =>
-        AIFunctionFactory.Create(() => "ok", name: "test.tool");
+        AIFunctionFactory.Create(() => "ok", name: "test_tool");
 
     private static ChatOptions OptionsWithTools(ChatToolMode? mode = null, string? modelId = null) =>
         new()
@@ -279,10 +284,16 @@ public class CapabilityEnforcingChatClientTests
         ex.Which.ErrorCode.Should().Be(AiSafetyErrorCodes.ProviderLacksStructuredOutput);
         inner.GetResponseCallCount.Should().Be(0);
 
+        // The 422 body carries the message: no provider, model or capability-mode names (SEC-001).
+        ex.Which.Message.Should().Be(AiSafetyClientMessages.ProviderLacksStructuredOutput);
+        ex.Which.Message.Should().NotContain(nameof(AiProviderId.Anthropic))
+            .And.NotContain("claude-sonnet")
+            .And.NotContain(nameof(AiStructuredOutputMode.UnavailableForToolCalling));
+
         // BOTH counters fire on rejection: ProviderCapabilityRejected (AC2 dashboard)
         // + BypassAttempt (AC8 catch-all). Names sourced from AiSafetyTelemetry.
-        var rejectedCounter = AiSafetyTelemetry.ProviderCapabilityRejected.Name;
-        var bypassCounter = AiSafetyTelemetry.BypassAttempt.Name;
+        var rejectedCounter = AiSafetyTelemetry.ProviderCapabilityRejected!.Name;
+        var bypassCounter = AiSafetyTelemetry.BypassAttempt!.Name;
 
         // Filter by decorator-specific tags. BypassAttempt is also fired by
         // SafetyAIFunction in parallel test classes; isolate by the
@@ -314,13 +325,15 @@ public class CapabilityEnforcingChatClientTests
     public async Task GetResponseAsync_starts_CapabilityCheck_activity_on_reject_and_allow()
     {
         var captured = new List<Activity>();
+        var scope = new TelemetryTestScope();
         using var listener = new ActivityListener
         {
             ShouldListenTo = source => source.Name == "RajFinancial.Api.Ai",
-            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllData,
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) =>
+                scope.IsCurrent ? ActivitySamplingResult.AllData : ActivitySamplingResult.None,
             ActivityStopped = activity =>
             {
-                if (activity.OperationName == AiSafetyTelemetry.SpanCapabilityCheck)
+                if (scope.IsCurrent && activity.OperationName == AiSafetyTelemetry.SpanCapabilityCheck)
                 {
                     captured.Add(activity);
                 }
@@ -431,7 +444,7 @@ public class CapabilityEnforcingChatClientTests
         var toolInvocationCount = 0;
         AIFunction throwingTool = AIFunctionFactory.Create(
             () => { toolInvocationCount++; throw new InvalidOperationException("tool MUST NOT be invoked"); },
-            name: "should.not.run");
+            name: "should_not_run");
 
         var pipeline = new ChatClientBuilder(inner)
             .Use(c => new CapabilityEnforcingChatClient(

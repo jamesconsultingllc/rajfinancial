@@ -12,6 +12,7 @@ using RajFinancial.Api.Services.Ai.Safety.ConfirmTokens;
 using RajFinancial.Api.Services.Ai.Telemetry;
 using RajFinancial.Api.Services.Ai.Tools;
 using Xunit;
+using RajFinancial.Api.Tests.Observability;
 
 namespace RajFinancial.Api.Tests.Services.Ai.Tools;
 
@@ -27,7 +28,7 @@ namespace RajFinancial.Api.Tests.Services.Ai.Tools;
 /// is an alias for <see cref="AiToolTelemetry.Meter"/> and parallel MeterListener
 /// subscriptions would observe each other's measurements.
 /// </summary>
-[Collection("AiToolTelemetry")]
+[Collection(AiTestCollections.ToolTelemetry)]
 public class AiToolRegistryRegistrationLoggingTests
 {
     private const string CounterName = "ai.safety.registration_violation.count";
@@ -127,6 +128,26 @@ public class AiToolRegistryRegistrationLoggingTests
             AiSafetyTelemetry.ErrorTypeDuplicateRegistration,
             AiToolScopes.Diagnostics,
             "dup");
+    }
+
+    [Fact]
+    public void An_invalid_tool_name_logs_and_counts()
+    {
+        using var scope = new CaptureScope();
+        var logger = scope.Logger;
+        var meter = scope.Meter;
+        var d = new AiToolDescriptor(
+            AiToolScopes.Diagnostics, "dotted.name", _ => MakeTool("dotted.name"),
+            AiToolKind.Diagnostic, EntityScopeRequirement.None);
+
+        FluentActions.Invoking(() => Build(logger, d))
+            .Should().Throw<InvalidOperationException>();
+
+        AssertViolation(
+            meter, logger,
+            AiSafetyTelemetry.InvariantRegistrationMetadata,
+            AiSafetyTelemetry.ErrorTypeToolNameInvalid,
+            AiToolScopes.Diagnostics, "dotted.name");
     }
 
     [Fact]
@@ -447,6 +468,7 @@ public class AiToolRegistryRegistrationLoggingTests
     private sealed class CapturingMeterListener : IDisposable
     {
         private readonly MeterListener _listener;
+        private readonly TelemetryTestScope _scope = new();
         public List<(string Name, long Value, IReadOnlyList<KeyValuePair<string, object?>> Tags)> Counters { get; } = [];
 
         public CapturingMeterListener()
@@ -462,7 +484,10 @@ public class AiToolRegistryRegistrationLoggingTests
                 },
             };
             _listener.SetMeasurementEventCallback<long>((inst, val, tags, _) =>
-                Counters.Add((inst.Name, val, tags.ToArray())));
+            {
+                if (_scope.IsCurrent)
+                    Counters.Add((inst.Name, val, tags.ToArray()));
+            });
             _listener.Start();
         }
 

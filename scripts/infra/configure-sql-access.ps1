@@ -14,8 +14,8 @@
 #   .\configure-sql-access.ps1 -Environment prod
 #
 # Prerequisites:
-#   - Azure CLI logged in
-#   - sqlcmd utility installed (comes with SQL Server tools)
+#   - Azure CLI logged in, with the environment's subscription (azure-subscription.ps1) current
+#   - The Go sqlcmd (https://aka.ms/go-sqlcmd); the older ODBC sqlcmd is refused
 #   - You must be a SQL Admin (in the Entra admin group)
 # ============================================================================
 
@@ -48,6 +48,8 @@ $config = @{
 }
 
 $envConfig = $config[$Environment]
+. (Join-Path $PSScriptRoot "azure-subscription.ps1")
+$subscription = Get-AzureSubscription -Environment $Environment
 
 Write-Host ""
 Write-Host "╔════════════════════════════════════════════════════════════════╗" -ForegroundColor Cyan
@@ -55,6 +57,21 @@ Write-Host "║  RAJ Financial - Configure SQL Managed Identity Access         �
 Write-Host "║  Environment: $Environment                                              ║" -ForegroundColor Cyan
 Write-Host "╚════════════════════════════════════════════════════════════════╝" -ForegroundColor Cyan
 Write-Host ""
+
+# Before anything is installed or looked up. sqlcmd signs in with this account too.
+Assert-AzureSubscription -Expected $subscription
+
+# ============================================================================
+# Check for sqlcmd, before anything else is done
+# ============================================================================
+
+if (-not (Get-Command sqlcmd -ErrorAction SilentlyContinue) -and (Get-Command winget -ErrorAction SilentlyContinue)) {
+    Write-Host "sqlcmd not found. Installing with winget..." -ForegroundColor Yellow
+    winget install Microsoft.Sqlcmd
+    $env:Path = [System.Environment]::GetEnvironmentVariable("Path","Machine") + ";" + [System.Environment]::GetEnvironmentVariable("Path","User")
+}
+. (Join-Path $PSScriptRoot "sqlcmd-check.ps1")
+Assert-GoSqlcmd
 
 # ============================================================================
 # Get SQL Server FQDN
@@ -65,6 +82,7 @@ Write-Host "→ Getting SQL Server details..." -ForegroundColor Yellow
 $sqlServer = az sql server show `
     --resource-group $envConfig.ResourceGroup `
     --name $envConfig.SqlServer `
+    --subscription $subscription.Id `
     --output json 2>$null | ConvertFrom-Json
 
 if (-not $sqlServer) {
@@ -74,46 +92,6 @@ if (-not $sqlServer) {
 
 $sqlFqdn = $sqlServer.fullyQualifiedDomainName
 Write-Host "  SQL Server: $sqlFqdn" -ForegroundColor Gray
-
-# ============================================================================
-# Get Access Token for SQL
-# ============================================================================
-
-Write-Host "→ Getting access token for SQL..." -ForegroundColor Yellow
-
-$token = az account get-access-token `
-    --resource "https://database.windows.net/" `
-    --query accessToken `
-    --output tsv
-
-if (-not $token) {
-    Write-Error "Failed to get access token. Ensure you're logged in with an account that has SQL Admin access."
-    exit 1
-}
-
-Write-Host "  ✓ Access token obtained" -ForegroundColor Green
-
-# ============================================================================
-# Check for sqlcmd
-# ============================================================================
-
-$sqlcmd = Get-Command sqlcmd -ErrorAction SilentlyContinue
-
-if (-not $sqlcmd) {
-    Write-Host ""
-    Write-Host "⚠ sqlcmd not found. Installing via winget..." -ForegroundColor Yellow
-    winget install Microsoft.SqlServer.SqlCmd
-    
-    # Refresh PATH
-    $env:Path = [System.Environment]::GetEnvironmentVariable("Path","Machine") + ";" + [System.Environment]::GetEnvironmentVariable("Path","User")
-    
-    $sqlcmd = Get-Command sqlcmd -ErrorAction SilentlyContinue
-    if (-not $sqlcmd) {
-        Write-Error "sqlcmd still not found. Please install manually and try again."
-        Write-Host "  Download: https://aka.ms/sqlcmd" -ForegroundColor Gray
-        exit 1
-    }
-}
 
 # ============================================================================
 # Create SQL User for Function App Managed Identity
@@ -171,29 +149,14 @@ $sql | Out-File -FilePath $sqlFile -Encoding UTF8
 try {
     Write-Host "  Executing SQL commands..." -ForegroundColor Gray
 
-    # Execute using Azure AD Default authentication (uses az login credentials)
-    # Note: The new go-sqlcmd uses --authentication-method, older sqlcmd uses -G
-    $result = sqlcmd -S "tcp:$sqlFqdn,1433" `
+    # Signs in to the database with the Azure CLI login.
+    sqlcmd -S "tcp:$sqlFqdn,1433" `
         -d $envConfig.SqlDatabase `
         --authentication-method=ActiveDirectoryDefault `
         -i $sqlFile `
-        -b 2>&1
-
+        -b
     if ($LASTEXITCODE -ne 0) {
-        # Fallback: try legacy sqlcmd with -G flag
-        Write-Host "  Trying legacy sqlcmd..." -ForegroundColor Gray
-        $env:SQLCMDPASSWORD = $token
-        sqlcmd -S "tcp:$sqlFqdn,1433" `
-            -d $envConfig.SqlDatabase `
-            -G `
-            -U "dummy" `
-            -i $sqlFile `
-            -b
-        $env:SQLCMDPASSWORD = $null
-
-        if ($LASTEXITCODE -ne 0) {
-            throw "sqlcmd failed with exit code $LASTEXITCODE"
-        }
+        throw "sqlcmd failed with exit code $LASTEXITCODE"
     }
 
     Write-Host "  ✓ Database user configured successfully" -ForegroundColor Green

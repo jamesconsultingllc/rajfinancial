@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
 using System.Security.Claims;
@@ -13,6 +14,7 @@ using RajFinancial.Api.Services.Ai.Abstractions;
 using RajFinancial.Api.Services.Ai.Citation;
 using RajFinancial.Api.Services.Ai.Safety;
 using RajFinancial.Shared.Contracts.Ai;
+using RajFinancial.Api.Tests.Observability;
 
 namespace RajFinancial.Api.Tests.Services.Ai.Citation;
 
@@ -34,7 +36,7 @@ namespace RajFinancial.Api.Tests.Services.Ai.Citation;
 ///   11. Ctor guard — null accessor throws
 ///   12. Ctor guard — null logger throws
 /// </summary>
-[Collection("AiToolTelemetry")]
+[Collection(AiTestCollections.ToolTelemetry)]
 public class CitationValidatingChatClientTests
 {
     // ---- Test doubles ----
@@ -102,7 +104,8 @@ public class CitationValidatingChatClientTests
     private sealed class CapturingMeterListener : IDisposable
     {
         private readonly MeterListener _listener;
-        public List<(string Name, long Value, KeyValuePair<string, object?>[] Tags)> Counters { get; } = [];
+        private readonly TelemetryTestScope _scope = new();
+        public ConcurrentQueue<(string Name, long Value, KeyValuePair<string, object?>[] Tags)> Counters { get; } = new();
 
         public CapturingMeterListener()
         {
@@ -117,7 +120,10 @@ public class CitationValidatingChatClientTests
                 },
             };
             _listener.SetMeasurementEventCallback<long>((inst, val, tags, _) =>
-                Counters.Add((inst.Name, val, tags.ToArray())));
+            {
+                if (_scope.IsCurrent)
+                    Counters.Enqueue((inst.Name, val, tags.ToArray()));
+            });
             _listener.Start();
         }
 
@@ -127,6 +133,7 @@ public class CitationValidatingChatClientTests
     private sealed class CapturingActivityListener : IDisposable
     {
         private readonly ActivityListener _listener;
+        private readonly TelemetryTestScope _scope = new();
         public List<Activity> Activities { get; } = [];
 
         public CapturingActivityListener()
@@ -134,8 +141,13 @@ public class CitationValidatingChatClientTests
             _listener = new ActivityListener
             {
                 ShouldListenTo = src => src.Name == "RajFinancial.Api.Ai",
-                Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllData,
-                ActivityStopped = a => Activities.Add(a),
+                Sample = (ref ActivityCreationOptions<ActivityContext> _) =>
+                    _scope.IsCurrent ? ActivitySamplingResult.AllData : ActivitySamplingResult.None,
+                ActivityStopped = a =>
+                {
+                    if (_scope.IsCurrent)
+                        Activities.Add(a);
+                },
             };
             ActivitySource.AddActivityListener(_listener);
         }
@@ -266,7 +278,8 @@ public class CitationValidatingChatClientTests
         await FluentActions.Invoking(() => sut.GetResponseAsync([]))
             .Should().ThrowAsync<AiSafetyInvariantViolationException>()
             .Where(e => e.ErrorCode == AiSafetyErrorCodes.CitationValidationFailed
-                        && e.Message.Contains("missing_required_property", StringComparison.Ordinal));
+                        && e.Failure!.ReasonCode == "missing_required_property"
+                        && e.Message == AiSafetyClientMessages.CitationValidationFailed);
 
         var entry = logger.Entries.First(e => e.EventId.Id == 8101);
         entry.Message.Should().Contain("SchemaMismatch");
@@ -286,7 +299,8 @@ public class CitationValidatingChatClientTests
         await FluentActions.Invoking(() => sut.GetResponseAsync([]))
             .Should().ThrowAsync<AiSafetyInvariantViolationException>()
             .Where(e => e.ErrorCode == AiSafetyErrorCodes.CitationValidationFailed
-                        && e.Message.Contains("invalid_json", StringComparison.Ordinal));
+                        && e.Failure!.ReasonCode == "invalid_json"
+                        && e.Message == AiSafetyClientMessages.CitationValidationFailed);
 
         var entry = logger.Entries.First(e => e.EventId.Id == 8101);
         entry.Message.Should().Contain("MalformedJson");
@@ -321,7 +335,8 @@ public class CitationValidatingChatClientTests
         await FluentActions.Invoking(() => sut.GetResponseAsync([]))
             .Should().ThrowAsync<AiSafetyInvariantViolationException>()
             .Where(e => e.ErrorCode == AiSafetyErrorCodes.CitationValidationFailed
-                        && e.Message.Contains("missing_answer", StringComparison.Ordinal));
+                        && e.Failure!.ReasonCode == "missing_answer"
+                        && e.Message == AiSafetyClientMessages.CitationValidationFailed);
     }
 
     [Theory]
@@ -336,7 +351,8 @@ public class CitationValidatingChatClientTests
         await FluentActions.Invoking(() => sut.GetResponseAsync([]))
             .Should().ThrowAsync<AiSafetyInvariantViolationException>()
             .Where(e => e.ErrorCode == AiSafetyErrorCodes.CitationValidationFailed
-                        && e.Message.Contains("missing_question", StringComparison.Ordinal));
+                        && e.Failure!.ReasonCode == "missing_question"
+                        && e.Message == AiSafetyClientMessages.CitationValidationFailed);
     }
 
     [Fact]
@@ -349,7 +365,8 @@ public class CitationValidatingChatClientTests
         await FluentActions.Invoking(() => sut.GetResponseAsync([]))
             .Should().ThrowAsync<AiSafetyInvariantViolationException>()
             .Where(e => e.ErrorCode == AiSafetyErrorCodes.CitationValidationFailed
-                        && e.Message.Contains("null_citations", StringComparison.Ordinal));
+                        && e.Failure!.ReasonCode == "null_citations"
+                        && e.Message == AiSafetyClientMessages.CitationValidationFailed);
     }
 
     // ---- Case 5: uncited numeric ----

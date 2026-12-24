@@ -1,5 +1,15 @@
+using System.Text;
+using System.Text.Json;
 using FluentAssertions;
+using MemoryPack;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Moq;
 using RajFinancial.Api.Middleware;
+using RajFinancial.Api.Middleware.Content;
+using RajFinancial.Api.Middleware.Exception;
+using RajFinancial.Shared.Contracts.Auth;
 
 namespace RajFinancial.Api.Tests.Middleware;
 
@@ -124,6 +134,174 @@ public class ValidationExtensionsTests
         result.Should().NotBeNull();
         result.Should().ContainKey("key1");
         result.Should().ContainKey("key2");
+    }
+
+    [Fact]
+    public async Task GetValidatedBodyAsync_WhenFieldHasWrongJsonType_ThrowsGenericValidationMessage()
+    {
+        // Arrange - a number where a string is expected makes System.Text.Json throw a
+        // JsonException whose message names CLR types and byte positions.
+        var context = new TestFunctionContext();
+        context.Items[FunctionContextKeys.RequestBody] = """{"name":123,"value":1}""";
+
+        // Act
+        var act = () => context.GetValidatedBodyAsync<TestRequest>();
+
+        // Assert - the field is still attributed, but the framework message never reaches the client
+        var exception = (await act.Should().ThrowAsync<ValidationException>()).Which;
+        exception.Message.Should().Be(ClientErrorMessages.InvalidRequestBody);
+        exception.Message.Should().NotContain("System.").And.NotContain("LineNumber").And.NotContain("Path:");
+        exception.Errors.Should().ContainKey("name");
+        exception.Errors!["name"].Should().BeEquivalentTo(new List<string> { ClientErrorMessages.InvalidRequestBody });
+        exception.InnerException.Should().BeOfType<JsonException>("the framework detail is kept for the logs");
+    }
+
+    [Theory]
+    [InlineData("""{""")]
+    [InlineData("""{"name":"Test",""")]
+    [InlineData("""not json""")]
+    [InlineData("""[1,2]""")]
+    public async Task GetValidatedBodyAsync_WhenJsonIsMalformed_AttributesTheErrorToBody(string body)
+    {
+        var context = new TestFunctionContext();
+        context.Items[FunctionContextKeys.RequestBody] = body;
+
+        var act = () => context.GetValidatedBodyAsync<TestRequest>();
+
+        var exception = (await act.Should().ThrowAsync<ValidationException>()).Which;
+        exception.Message.Should().Be(ClientErrorMessages.InvalidRequestBody);
+        exception.Errors.Should().ContainSingle().Which.Key.Should().Be(BODY_FIELD);
+        exception.InnerException.Should().BeOfType<JsonException>();
+    }
+
+    [Theory]
+    [InlineData("""{"name":"Te""", "name")]
+    [InlineData("""{"name":"Test","value":""", "value")]
+    public async Task GetValidatedBodyAsync_WhenJsonIsTruncatedInsideAField_AttributesTheErrorToThatField(
+        string body, string field)
+    {
+        var context = new TestFunctionContext();
+        context.Items[FunctionContextKeys.RequestBody] = body;
+
+        var act = () => context.GetValidatedBodyAsync<TestRequest>();
+
+        var exception = (await act.Should().ThrowAsync<ValidationException>()).Which;
+        exception.Message.Should().Be(ClientErrorMessages.InvalidRequestBody);
+        exception.Errors.Should().ContainSingle().Which.Key.Should().Be(field);
+    }
+
+    [Fact]
+    public async Task GetValidatedBodyAsync_WhenNestedFieldHasWrongType_AttributesTheErrorToTheTopLevelField()
+    {
+        var context = new TestFunctionContext();
+        context.Items[FunctionContextKeys.RequestBody] = """{"inner":{"items":[{"count":"many"}]}}""";
+
+        var act = () => context.GetValidatedBodyAsync<NestedRequest>();
+
+        var exception = (await act.Should().ThrowAsync<ValidationException>()).Which;
+        exception.Errors.Should().ContainSingle().Which.Key.Should().Be("inner");
+        exception.Message.Should().Be(ClientErrorMessages.InvalidRequestBody);
+    }
+
+    [Theory]
+    [InlineData("""{"name":"Test","callerTypedName":tfalse}""")]
+    [InlineData("""{"callerTypedName":{"a":}}""")]
+    public async Task GetValidatedBodyAsync_WhenAnUnknownMemberCannotBeRead_DoesNotNameIt(string body)
+    {
+        var context = new TestFunctionContext();
+        context.Items[FunctionContextKeys.RequestBody] = body;
+
+        var act = () => context.GetValidatedBodyAsync<TestRequest>();
+
+        var exception = (await act.Should().ThrowAsync<ValidationException>()).Which;
+        exception.Errors.Should().ContainSingle().Which.Key.Should().Be(BODY_FIELD);
+    }
+
+    // =========================================================================
+    // Binary (MemoryPack) bodies
+    // =========================================================================
+
+    private const string BODY_FIELD = "body";
+
+    private static TestFunctionContext CreateBinaryBodyContext(byte[] body, string contentType)
+    {
+        var configuration = new ConfigurationBuilder().Build();
+        var factory = new SerializationFactory(
+            configuration, TestHost.Named("Production"), new Mock<ILogger<SerializationFactory>>().Object);
+        var context = new TestFunctionContext()
+            .WithServices(services => services.AddSingleton<ISerializationFactory>(factory));
+        context.Items[FunctionContextKeys.RequestBodyBytes] = body;
+        context.Items[FunctionContextKeys.RequestContentType] = contentType;
+        return context;
+    }
+
+    private static byte[] SerializeAssignClientRequest() =>
+        MemoryPackSerializer.Serialize(new AssignClientRequest
+        {
+            ClientEmail = "client@example.com",
+            AccessType = "Read",
+            Categories = ["accounts"],
+            RelationshipLabel = "Primary Advisor"
+        });
+
+    [Fact]
+    public async Task GetValidatedBodyAsync_WithValidMemoryPackBody_ReturnsIt()
+    {
+        var context = CreateBinaryBodyContext(SerializeAssignClientRequest(), SerializationFactory.MemoryPackContentType);
+
+        var body = await context.GetValidatedBodyAsync<AssignClientRequest>();
+
+        body.ClientEmail.Should().Be("client@example.com");
+    }
+
+    public static TheoryData<string> MalformedMemoryPackBodies() => new("Truncated", "Garbage");
+
+    [Theory]
+    [MemberData(nameof(MalformedMemoryPackBodies))]
+    public async Task GetValidatedBodyAsync_WhenMemoryPackBodyIsMalformed_ThrowsGenericValidationException(string kind)
+    {
+        var valid = SerializeAssignClientRequest();
+        var body = kind == "Truncated"
+            ? valid[..(valid.Length / 2)]
+            : Enumerable.Repeat((byte)0x7F, valid.Length).ToArray();
+        var context = CreateBinaryBodyContext(body, SerializationFactory.MemoryPackContentType);
+
+        var act = () => context.GetValidatedBodyAsync<AssignClientRequest>();
+
+        var exception = (await act.Should().ThrowAsync<ValidationException>(
+            "a malformed body is the client's error (400), not a server failure (500)")).Which;
+        exception.Message.Should().Be(ClientErrorMessages.InvalidRequestBody);
+        exception.Errors.Should().ContainSingle().Which.Key.Should().Be(BODY_FIELD);
+        exception.Errors![BODY_FIELD].Should().BeEquivalentTo(new List<string> { ClientErrorMessages.InvalidRequestBody });
+        exception.InnerException.Should().BeOfType<MemoryPackSerializationException>();
+    }
+
+    [Fact]
+    public async Task GetValidatedBodyAsync_WhenNonJsonContentTypeCarriesMalformedJson_ThrowsGenericValidationException()
+    {
+        // A content type that is neither JSON nor MemoryPack falls back to JSON deserialization.
+        var context = CreateBinaryBodyContext(Encoding.UTF8.GetBytes("""{"clientEmail":"""), "text/plain");
+
+        var act = () => context.GetValidatedBodyAsync<AssignClientRequest>();
+
+        var exception = (await act.Should().ThrowAsync<ValidationException>()).Which;
+        exception.Message.Should().Be(ClientErrorMessages.InvalidRequestBody);
+        exception.InnerException.Should().BeOfType<JsonException>();
+    }
+
+    public class NestedRequest
+    {
+        public NestedInner? Inner { get; set; }
+    }
+
+    public class NestedInner
+    {
+        public List<NestedItem> Items { get; set; } = [];
+    }
+
+    public class NestedItem
+    {
+        public int Count { get; set; }
     }
 
     public class TestRequest

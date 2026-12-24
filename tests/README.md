@@ -43,7 +43,7 @@ public void Calculator_Add_ReturnsCorrectSum()
 
 **Purpose**: Test interactions between components, including database access, API calls, and external services.
 
-**Framework**: [Reqnroll](https://reqnroll.net/) BDD on top of the xUnit runner (.NET 10). Scenarios live in `*.feature` files; step definitions are C# under `StepDefinitions/`. The Functions host is **not** auto-started — tests connect to a host you launch separately (`func start --useHttps` after `pwsh ./scripts/dev-up.ps1`).
+**Framework**: [Reqnroll](https://reqnroll.net/) BDD on top of the xUnit runner (.NET 10). Scenarios live in `*.feature` files; step definitions are C# under `StepDefinitions/`. The local suite connects to the HTTPS Functions host and loopback chat stub started by the [integration test launcher](IntegrationTests/README.md#running-locally).
 
 **Characteristics**:
 - Tests multiple components working together against a running Functions host
@@ -120,12 +120,11 @@ dotnet test tests/Api.Tests --filter "FullyQualifiedName~Calculator_Add"
 # 1. Bring up the local stack (SQL + Azurite, applies migrations).
 pwsh ./scripts/dev-up.ps1
 
-# 2. Start the Functions host (HTTPS — fixture defaults to https://localhost:7071).
-#    Requires src/Api/local.settings.json to be configured locally; see
-#    docs/local-development.md.
-cd src/Api; func start --useHttps
+# 2. Start the HTTPS Functions host and local Ask chat stub from the repo root.
+#    Leave Ai__Safety__Multimodal__AllowAttachments unset.
+node tests/IntegrationTests/Support/ask-chat-stub.cjs
 
-# 3. In another shell, run the suite.
+# 3. In another shell, run the printed RAJFIN_ASK_STUB_PORT assignment, then:
 dotnet test tests/IntegrationTests
 
 # Filter by tag or scenario name:
@@ -152,21 +151,22 @@ npm test
 
 ### GitHub Actions Workflow
 
-The tests run in the following order:
+The [Static Web Apps workflow](../.github/workflows/azure-static-web-apps-gray-cliff-072f3b510.yml) runs these jobs:
 
-1. **Unit Tests Job**
-   - Runs first, before any deployment
-   - Must pass for deployment to proceed
-   - Fastest feedback loop
+1. **Build client** and **Client unit tests**
+   - Run in parallel, before any deployment
+   - Client unit tests also runs the tests for the preview redirect URI planner (`.github/scripts/preview-redirect-uris.tests.cjs`)
+   - Both must pass for deployment to proceed
 
-2. **Build and Deploy Job**
-   - Only runs if unit tests pass
-   - Deploys to appropriate environment
+2. **Static Web App**
+   - Deploys the built client through the reusable [swa-workflows](https://github.com/jamesconsultingllc/swa-workflows) workflow
+   - Deploys to production, the `develop` preview, or a branch or pull request preview
 
-3. **E2E Tests Job**
-   - Runs after successful deployment
-   - Tests against the deployed URL
-   - Uses Playwright for browser automation
+3. **E2E tests**
+   - Not run by any workflow yet
+   - Run them against a deployed environment by setting `BASE_URL` to its URL (see [End-to-End Tests](#end-to-end-tests))
+
+[Client CI](../.github/workflows/client-ci.yml) also tests and builds Client and Shared changes on pull requests, independently of deployment.
 
 ### Environment Variables
 
@@ -174,12 +174,6 @@ Tests can access environment variables:
 
 ```csharp
 var baseUrl = Environment.GetEnvironmentVariable("BASE_URL") ?? "http://localhost:5000";
-```
-
-In CI/CD, these are set automatically:
-```yaml
-env:
-  BASE_URL: ${{ needs.build_and_deploy_job.outputs.deployed-url }}
 ```
 
 ## Test Organization Best Practices

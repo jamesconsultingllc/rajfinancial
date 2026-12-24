@@ -17,11 +17,21 @@ applyTo: '**'
 
 ---
 
+## CI Runners
+
+While the repository is public, every GitHub Actions job runs on standard GitHub-hosted runners: `windows-latest` for jobs that connect directly to Azure SQL and `ubuntu-latest` for all others. Do not add or keep self-hosted runners registered, and do not add repository-visibility checks or runner-switching logic to workflows. Self-hosted runners may return only if the owner makes the repository private again; see the [CI runner policy](../AGENTS.md#ci-runners).
+
+---
+
 ## GitHub Copilot: PR review gate
 
-There is no pre-push hook. Before creating any PR (including drafts), run the separate local `review.cjs pr` review where the Copilot CLI is available. After every push to a PR, request a GitHub Copilot review (`gh pr edit <PR> --add-reviewer @copilot`) and merge only once it covers the exact head commit and its comments are resolved. Until January 2027 the Copilot review budget is used up, so do not request Copilot reviews: the gate meanwhile is a rubber-duck review by an independent, fresh reviewer subagent that gets the diff, the work item and the repository rules but not the author's conclusions, with its rounds recorded in a "Review" section of the PR body.
+There is no pre-push hook. Follow the [local publishing gates](../docs/TEAM.md#workflow-and-conflict-resolution). Before creating any PR (including drafts), require a `CLEAN` local `review.cjs pr` report against the real base and exact head SHA where the Copilot CLI is available.
+
+Request GitHub Copilot review (`gh pr edit <PR> --add-reviewer @copilot`) on creation and after every push. Verify a completed review of the current head SHA and resolve every thread before merge. A request, stale review or unavailable review does not count.
 
 Fix actionable findings and rerun affected checks before publishing. This supplements the [repository test and PR review requirements](../AGENTS.md); it does not replace the Code Reviewer.
+
+Apply this repository's [worktree and delivery rules](../docs/TEAM.md#worktree-and-delivery-rules) before pushing. Check visibility: private or unknown requires clean exact-head local reviews **before push**. Hosted review follows PR creation for either visibility.
 
 ---
 
@@ -67,7 +77,9 @@ The following files are auto-generated and should be **ignored during code revie
 
 ## AI Workflows (Skills)
 
-These workflows are defined in `.claude/skills/` for Claude Code (invoked as `/gen-migration`, `/new-api-function`) and apply equally to Copilot — follow the same procedure when asked.
+Before work, check the active host's plugins, skills, custom agents, extensions, MCP servers and review commands. Follow the assigned role's playbook and use its matching [Copilot profile](agents) when available. The coordinator and each selected role must use the smallest approved specialist tool or skill for each part, following the [team skill map](../docs/TEAM.md#copilot-skill-routing). Report which tool handled each part, missing or failed specialists, fallbacks and any generalist work.
+
+`gen-migration` and `new-api-function` are **explicit-request only** (`disable-model-invocation: true`). If the requested command is unavailable, read the linked `SKILL.md` and follow it within the same permissions. Reserve [`apply-agent-instructions`](skills/apply-agent-instructions/SKILL.md) for requested template synchronization, not scoped edits.
 
 ### Generate EF Core Migration
 

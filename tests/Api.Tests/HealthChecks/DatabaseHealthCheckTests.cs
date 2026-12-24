@@ -1,6 +1,9 @@
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Logging.Abstractions;
 using RajFinancial.Api.Data;
@@ -11,14 +14,6 @@ namespace RajFinancial.Api.Tests.HealthChecks;
 /// <summary>
 ///     Unit tests for <see cref="DatabaseHealthCheck"/>.
 /// </summary>
-/// <remarks>
-///     The reachable path is covered here via EF InMemory (always returns <c>true</c>
-///     from <c>CanConnectAsync</c>). Exception branches (<see cref="System.Data.Common.DbException"/>,
-///     <see cref="InvalidOperationException"/>) are intentionally covered by the
-///     integration suite rather than unit-mocked — <c>DbContext.Database</c> is a
-///     non-virtual sealed facade and faking the failure path without an integration
-///     harness would require invasive seams that outweigh the coverage benefit.
-/// </remarks>
 public class DatabaseHealthCheckTests
 {
     private static readonly HealthCheckContext ReadyContext = new()
@@ -31,11 +26,52 @@ public class DatabaseHealthCheckTests
     };
 
     [Fact]
+    public async Task Reachable_database_with_one_missing_migration_recovers_after_it_is_applied()
+    {
+        var options = new DbContextOptionsBuilder<ApplicationDbContext>()
+            .UseSqlite("Data Source=:memory:").Options;
+        await using var db = new ApplicationDbContext(options);
+        await db.Database.OpenConnectionAsync();
+        using var cache = new MemoryCache(new MemoryCacheOptions());
+        var sut = new DatabaseHealthCheck(db, cache, NullLogger<DatabaseHealthCheck>.Instance);
+
+        // Simulate only EF history, not SQL Server migrations against SQLite.
+        var history = db.GetService<IHistoryRepository>();
+        await db.Database.ExecuteSqlRawAsync(history.GetCreateScript());
+        var migrations = db.Database.GetMigrations().ToArray();
+        migrations.Should().NotBeEmpty();
+        foreach (var id in migrations.Skip(1))
+            await RecordMigrationAsync(id);
+
+        var behind = await sut.CheckHealthAsync(ReadyContext);
+
+        behind.Status.Should().Be(HealthStatus.Unhealthy);
+        behind.Description.Should().NotContain(migrations[0]);
+        behind.Data.Should().BeEmpty();
+
+        await RecordMigrationAsync(migrations[0]);
+        var current = await sut.CheckHealthAsync(ReadyContext);
+        current.Status.Should().Be(HealthStatus.Healthy);
+
+        await db.Database.ExecuteSqlRawAsync(history.GetDeleteScript(migrations[0]));
+        var nextProbe = new DatabaseHealthCheck(db, cache, NullLogger<DatabaseHealthCheck>.Instance);
+        (await nextProbe.CheckHealthAsync(ReadyContext)).Status.Should().Be(HealthStatus.Healthy,
+            "a fresh successful schema check is reused across probes");
+        cache.Compact(1);
+        (await nextProbe.CheckHealthAsync(ReadyContext)).Status.Should().Be(HealthStatus.Unhealthy,
+            "a cache miss must recheck migration history");
+
+        Task RecordMigrationAsync(string id) =>
+            db.Database.ExecuteSqlRawAsync(history.GetInsertScript(new HistoryRow(id, ProductInfo.GetVersion())));
+    }
+
+    [Fact]
     public async Task Healthy_When_Database_Reachable()
     {
         await using var dbContext = CreateInMemoryContext();
 
-        var sut = new DatabaseHealthCheck(dbContext, NullLogger<DatabaseHealthCheck>.Instance);
+        using var cache = new MemoryCache(new MemoryCacheOptions());
+        var sut = new DatabaseHealthCheck(dbContext, cache, NullLogger<DatabaseHealthCheck>.Instance);
 
         var result = await sut.CheckHealthAsync(ReadyContext);
 
@@ -50,7 +86,8 @@ public class DatabaseHealthCheckTests
         // registration's FailureStatus — FailureStatus only applies to the failure branches.
         await using var dbContext = CreateInMemoryContext();
 
-        var sut = new DatabaseHealthCheck(dbContext, NullLogger<DatabaseHealthCheck>.Instance);
+        using var cache = new MemoryCache(new MemoryCacheOptions());
+        var sut = new DatabaseHealthCheck(dbContext, cache, NullLogger<DatabaseHealthCheck>.Instance);
 
         var degradedContext = new HealthCheckContext
         {

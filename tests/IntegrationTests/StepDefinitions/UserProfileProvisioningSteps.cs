@@ -1,4 +1,5 @@
 using System.Net.Http.Headers;
+using System.Net.Http.Json;
 using System.Text.Json;
 using FluentAssertions;
 using Microsoft.Data.SqlClient;
@@ -51,7 +52,7 @@ public class UserProfileProvisioningSteps
     {
         this.fixture = fixture;
         this.authHelper = authHelper;
-        client = fixture.Client;
+        client = fixture.JsonClient;
     }
 
     // =========================================================================
@@ -379,6 +380,45 @@ public class UserProfileProvisioningSteps
         }
     }
 
+    [When("the user saves the display name {string}")]
+    public Task WhenTheUserSavesTheDisplayName(string displayName) =>
+        SaveProfileAsync(displayName, "America/New_York", "USD");
+
+    [When("the user saves the currency {string} and time zone {string}")]
+    public Task WhenTheUserSavesTheCurrencyAndTimeZone(string currency, string timezone) =>
+        SaveProfileAsync(testUserName, timezone, currency);
+
+    [When("the user saves only the currency {string}")]
+    public Task WhenTheUserSavesOnlyTheCurrency(string currency) => PutProfileAsync(new { currency });
+
+    private Task SaveProfileAsync(string displayName, string timezone, string currency) =>
+        PutProfileAsync(new
+        {
+            displayName,
+            locale = "en-US",
+            timezone,
+            currency
+        });
+
+    private async Task PutProfileAsync(object profile)
+    {
+        var token = new TestClaimsBuilder()
+            .WithUserId(testUserId)
+            .WithEmail(testUserEmail)
+            .WithName(testUserName)
+            .WithRole(testUserRole)
+            .BuildJwtToken();
+
+        using var request = new HttpRequestMessage(HttpMethod.Put, "/api/profile/me");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        request.Content = JsonContent.Create(profile);
+
+        var saveResponse = await client.SendAsync(request);
+        var body = await saveResponse.Content.ReadAsStringAsync();
+        saveResponse.IsSuccessStatusCode.Should().BeTrue(
+            $"saving the profile should succeed. Status: {saveResponse.StatusCode}, Body: {body}");
+    }
+
     // =========================================================================
     // Then
     // =========================================================================
@@ -479,6 +519,13 @@ public class UserProfileProvisioningSteps
         var profile = await GetProfileFromDatabaseAsync(Guid.Parse(testUserId));
         profile.Should().NotBeNull("UserProfile should exist in the database");
         profile.Value.Email.Should().Be(expectedEmail, "the email should be synced from updated JWT claims");
+    }
+
+    [Then("the response should have currency {string} and time zone {string}")]
+    public void ThenTheResponseShouldHaveCurrencyAndTimeZone(string currency, string timezone)
+    {
+        responseJson.GetProperty("currency").GetString().Should().Be(currency);
+        responseJson.GetProperty("timezone").GetString().Should().Be(timezone);
     }
 
     [Then("the UserProfile display name should be {string}")]

@@ -1,8 +1,10 @@
 using System.Diagnostics;
+using System.Net.Mime;
 using Microsoft.Azure.Functions.Worker;
 using Microsoft.Azure.Functions.Worker.Http;
 using Microsoft.Azure.Functions.Worker.Middleware;
 using Microsoft.Extensions.Logging;
+using Microsoft.Net.Http.Headers;
 
 namespace RajFinancial.Api.Middleware.Content;
 
@@ -13,7 +15,9 @@ namespace RajFinancial.Api.Middleware.Content;
 /// <para>
 /// This middleware provides dual serialization support:
 /// <list type="bullet">
-///   <item><b>Development</b>: Always uses JSON for easy debugging</item>
+///   <item><b>Development</b>: Uses JSON for easy debugging, unless the developer opts in with
+///   <c>Serialization:PreferMemoryPackInDevelopment</c> (see <see cref="SerializationFactory"/>). An unset or
+///   unrecognised environment is not Development</item>
 ///   <item><b>Production</b>: Uses MemoryPack for 7-8x faster serialization and 60% smaller payloads</item>
 /// </list>
 /// </para>
@@ -52,19 +56,20 @@ public partial class ContentNegotiationMiddleware(
             var httpRequest = await context.GetHttpRequestDataAsync();
 
             var (acceptHeader, contentTypeHeader) = ReadContentHeaders(httpRequest);
+            var requestFormat = MiddlewareTelemetry.ContentTypeLabel(contentTypeHeader);
 
             if (httpRequest != null)
             {
-                await CaptureRequestBodyAsync(httpRequest, context, contentTypeHeader);
+                // Only the multipart parser needs the boundary; it reads the original headers.
+                var capturedType = requestFormat == MediaTypeNames.Multipart.FormData ? requestFormat : contentTypeHeader;
+                await CaptureRequestBodyAsync(httpRequest, context, capturedType);
             }
 
             var responseContentType = serializationFactory.GetPreferredContentType(acceptHeader);
             context.Items[FunctionContextKeys.ResponseContentType] = responseContentType;
 
-            activity?.SetTag("http.request.content_type", contentTypeHeader);
-            activity?.SetTag("http.response.content_type", responseContentType);
-
-            LogContentNegotiation(acceptHeader, contentTypeHeader, responseContentType);
+            activity?.SetTag(MiddlewareTelemetry.RequestContentTypeTag, requestFormat);
+            LogContentNegotiation(requestFormat, responseContentType);
 
             await next(context);
         }
@@ -75,6 +80,9 @@ public partial class ContentNegotiationMiddleware(
         }
         finally
         {
+            // Functions that only support JSON may override the preferred format.
+            if (context.Items.TryGetValue(FunctionContextKeys.ResponseContentType, out var effectiveType))
+                activity?.SetTag(MiddlewareTelemetry.ResponseContentTypeTag, effectiveType);
             sw.Stop();
             MiddlewareTelemetry.RecordDuration(nameof(ContentNegotiationMiddleware), sw.Elapsed.TotalMilliseconds);
         }
@@ -90,7 +98,7 @@ public partial class ContentNegotiationMiddleware(
         string? accept = null;
         string? contentType = null;
 
-        if (httpRequest.Headers.TryGetValues("Accept", out var acceptValues))
+        if (httpRequest.Headers.TryGetValues(HeaderNames.Accept, out var acceptValues))
         {
             accept = acceptValues.FirstOrDefault();
         }
@@ -117,7 +125,7 @@ public partial class ContentNegotiationMiddleware(
         await httpRequest.Body.CopyToAsync(memoryStream);
         var bodyBytes = memoryStream.ToArray();
 
-        if (bodyBytes.Length > 0)
+        if (bodyBytes.Length > 0 || contentTypeHeader == MediaTypeNames.Multipart.FormData)
         {
             context.Items[FunctionContextKeys.RequestBodyBytes] = bodyBytes;
             context.Items[FunctionContextKeys.RequestContentType] = contentTypeHeader ?? SerializationFactory.JsonContentType;
@@ -131,6 +139,6 @@ public partial class ContentNegotiationMiddleware(
     }
 
     [LoggerMessage(EventId = 5501, Level = LogLevel.Debug,
-        Message = "Content negotiation: Accept={Accept}, ContentType={ContentType}, ResponseFormat={ResponseFormat}")]
-    private partial void LogContentNegotiation(string? accept, string? contentType, string responseFormat);
+        Message = "Content negotiation: ContentType={ContentType}, preferred format={ResponseFormat}")]
+    private partial void LogContentNegotiation(string? contentType, string responseFormat);
 }

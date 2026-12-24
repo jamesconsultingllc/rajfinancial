@@ -29,8 +29,11 @@ internal static class DatabaseRegistration
         var sqlConnectionString = configuration[SQL_CONNECTION_STRING_KEY]
                                   ?? configuration.GetConnectionString(SQL_CONNECTION_STRING_KEY);
 
-        if (string.IsNullOrEmpty(sqlConnectionString))
+        if (string.IsNullOrWhiteSpace(sqlConnectionString))
         {
+            if (!environment.IsDevelopment())
+                throw new InvalidOperationException($"{SQL_CONNECTION_STRING_KEY} is required outside Development.");
+
             AddInMemoryDatabase(services, environment);
             return services;
         }
@@ -54,7 +57,8 @@ internal static class DatabaseRegistration
         services.AddDbContext<ApplicationDbContext>((sp, options) =>
         {
             options.UseInMemoryDatabase(IN_MEMORY_DATABASE_NAME);
-            options.AddInterceptors(sp.GetRequiredService<BusinessEventsInterceptor>());
+            options.AddInterceptors(
+                sp.GetRequiredService<BusinessEventsInterceptor>(), new InMemoryRowVersionInterceptor());
             ApplyDevelopmentOptions(options, environment);
         });
     }
@@ -86,12 +90,12 @@ internal static class DatabaseRegistration
         ApplyDevelopmentOptions(options, environment);
     }
 
-    private static void ApplyDevelopmentOptions(DbContextOptionsBuilder options, IHostEnvironment environment)
+    internal static void ApplyDevelopmentOptions(DbContextOptionsBuilder options, IHostEnvironment environment)
     {
         if (!environment.IsDevelopment())
             return;
 
+        // Not EnableSensitiveDataLogging: it writes every parameter, so also the text a person typed, to the log.
         options.EnableDetailedErrors();
-        options.EnableSensitiveDataLogging();
     }
 }

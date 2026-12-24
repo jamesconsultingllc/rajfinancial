@@ -17,7 +17,7 @@ namespace RajFinancial.Api.Data.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "10.0.2")
+                .HasAnnotation("ProductVersion", "10.0.16")
                 .HasAnnotation("Relational:MaxIdentifierLength", 128);
 
             SqlServerModelBuilderExtensions.UseIdentityColumns(modelBuilder);
@@ -106,10 +106,6 @@ namespace RajFinancial.Api.Data.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uniqueidentifier");
 
-                    b.Property<string>("AccountNumber")
-                        .HasMaxLength(100)
-                        .HasColumnType("nvarchar(100)");
-
                     b.Property<string>("AssetDiscriminator")
                         .IsRequired()
                         .HasMaxLength(21)
@@ -147,6 +143,11 @@ namespace RajFinancial.Api.Data.Migrations
                     b.Property<DateTimeOffset?>("LastValuationDate")
                         .HasColumnType("datetimeoffset");
 
+                    b.Property<string>("LegacyAccountNumber")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)")
+                        .HasColumnName("AccountNumber");
+
                     b.Property<string>("Location")
                         .HasMaxLength(500)
                         .HasColumnType("nvarchar(500)");
@@ -155,10 +156,19 @@ namespace RajFinancial.Api.Data.Migrations
                         .HasPrecision(18, 2)
                         .HasColumnType("decimal(18,2)");
 
+                    b.Property<string>("MetadataJson")
+                        .HasColumnType("nvarchar(max)");
+
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasMaxLength(200)
                         .HasColumnType("nvarchar(200)");
+
+                    b.Property<string>("ProtectedValueSuffixes")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("ProtectedValues")
+                        .HasColumnType("nvarchar(max)");
 
                     b.Property<DateTimeOffset?>("PurchaseDate")
                         .HasColumnType("datetimeoffset");
@@ -166,6 +176,12 @@ namespace RajFinancial.Api.Data.Migrations
                     b.Property<decimal?>("PurchasePrice")
                         .HasPrecision(18, 2)
                         .HasColumnType("decimal(18,2)");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
 
                     b.Property<string>("Type")
                         .IsRequired()
@@ -185,6 +201,8 @@ namespace RajFinancial.Api.Data.Migrations
                     b.HasIndex("UserId", "IsDisposed");
 
                     b.HasIndex("UserId", "Type");
+
+                    b.HasIndex("UserId", "Name", "Id");
 
                     b.ToTable("Assets");
 
@@ -212,6 +230,18 @@ namespace RajFinancial.Api.Data.Migrations
 
                     b.Property<Guid?>("ParentEntityId")
                         .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("ProtectedValueSuffixes")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("ProtectedValues")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
 
                     b.Property<string>("Slug")
                         .IsRequired()
@@ -346,6 +376,7 @@ namespace RajFinancial.Api.Data.Migrations
                         .HasColumnType("nvarchar(20)");
 
                     b.Property<string>("PreferencesJson")
+                        .IsConcurrencyToken()
                         .HasColumnType("nvarchar(max)");
 
                     b.Property<string>("Role")
@@ -439,8 +470,6 @@ namespace RajFinancial.Api.Data.Migrations
 
                             b1.Property<string>("DunsNumber");
 
-                            b1.Property<string>("Ein");
-
                             b1.Property<int>("EntityFormationType");
 
                             b1.Property<int?>("FiscalYearEnd");
@@ -448,6 +477,9 @@ namespace RajFinancial.Api.Data.Migrations
                             b1.Property<DateTimeOffset?>("FormationDate");
 
                             b1.Property<string>("Industry");
+
+                            b1.Property<string>("LegacyEin")
+                                .HasJsonPropertyName("Ein");
 
                             b1.Property<string>("NaicsCode");
 
@@ -511,8 +543,6 @@ namespace RajFinancial.Api.Data.Migrations
 
                             b1.Property<int>("DistributionRule");
 
-                            b1.Property<string>("Ein");
-
                             b1.Property<int>("Features");
 
                             b1.Property<decimal?>("FundingAmount");
@@ -522,6 +552,9 @@ namespace RajFinancial.Api.Data.Migrations
                             b1.Property<int?>("IncomeTreatment");
 
                             b1.Property<string>("Jurisdiction");
+
+                            b1.Property<string>("LegacyEin")
+                                .HasJsonPropertyName("Ein");
 
                             b1.Property<string>("OtherTypeDescription");
 

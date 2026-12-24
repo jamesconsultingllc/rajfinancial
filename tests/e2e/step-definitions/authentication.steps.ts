@@ -12,12 +12,18 @@ import {
   handleEntraLogin,
   waitForEntraLoginPage,
   isEntraHost,
+  describePageKind,
 } from "../support/helpers/entra-auth";
+import { isAppOriginUrl, isAppReturnUrl } from "../support/helpers/app-origin";
 import {
   generateTestEmail,
   getVerificationCodeFromEmail,
   isImapConfigured,
 } from "../support/helpers/email-helper";
+import {
+  SafeDiagnosticError,
+  withSafeFailure,
+} from "../support/helpers/safe-diagnostics";
 
 const testUsersToCleanup: string[] = [];
 
@@ -26,10 +32,12 @@ const testUsersToCleanup: string[] = [];
 Then(
   "I should be redirected to the Entra External ID login page",
   async function (this: CustomWorld) {
-    await waitForEntraLoginPage(this.page);
+    await withSafeFailure("Checking for the sign-in page", async () => {
+      await waitForEntraLoginPage(this.page);
 
-    const url = this.page.url();
-    expect(isEntraLoginUrl(url)).toBe(true);
+      const url = this.page.url();
+      expect(isEntraLoginUrl(url)).toBe(true);
+    });
   }
 );
 
@@ -39,34 +47,34 @@ When(
   "I click the {string} link on Entra page",
   { timeout: 30_000 },
   async function (this: CustomWorld, _linkText: string) {
-    await this.page.waitForLoadState("domcontentloaded").catch(() => {});
-    await this.page.waitForTimeout(1000);
+    await withSafeFailure("Looking for the signup link", async () => {
+      await this.page.waitForLoadState("domcontentloaded").catch(() => {});
+      await this.page.waitForTimeout(1000);
 
-    await tryClickUseAnotherAccount(this.page);
+      await tryClickUseAnotherAccount(this.page);
 
-    const signupSelectors = [
-      "a:has-text('Create one')",
-      "a:has-text('Create account')",
-      "a:has-text('Sign up now')",
-      "#createAccount",
-      "a[href*='signup']",
-      "p:has-text('No account') a",
-    ];
+      const signupSelectors = [
+        "a:has-text('Create one')",
+        "a:has-text('Create account')",
+        "a:has-text('Sign up now')",
+        "#createAccount",
+        "a[href*='signup']",
+        "p:has-text('No account') a",
+      ];
 
-    const link = await findClickableEntraControl(
-      this.page,
-      signupSelectors,
-      15_000
-    );
-    if (!link) {
-      const url = this.page.url();
-      const title = await this.page.title().catch(() => "unknown");
-      throw new Error(
-        `Could not find signup link on Entra page. URL: ${url}, Title: ${title}`
+      const link = await findClickableEntraControl(
+        this.page,
+        signupSelectors,
+        15_000
       );
-    }
-    await link.click();
-    await this.page.waitForLoadState("domcontentloaded").catch(() => {});
+      if (!link) {
+        throw new SafeDiagnosticError(
+          `Could not find signup link (${currentPageKind(this.page)}).`
+        );
+      }
+      await withSafeFailure("Opening the signup link", () => link.click());
+      await this.page.waitForLoadState("domcontentloaded").catch(() => {});
+    });
   }
 );
 
@@ -83,24 +91,28 @@ When(
     this.set("UsernameGuid", guid);
     this.set("TestUserPassword", generateSecurePassword());
 
-    await this.page.waitForLoadState("domcontentloaded").catch(() => {});
+    await withSafeFailure("Looking for the signup email field", async () => {
+      await this.page.waitForLoadState("domcontentloaded").catch(() => {});
 
-    const emailSelectors = [
-      "input[name='username']",
-      "input[type='email']",
-      "input[name='email']",
-      "input#email",
-    ];
+      const emailSelectors = [
+        "input[name='username']",
+        "input[type='email']",
+        "input[name='email']",
+        "input#email",
+      ];
 
-    const field = await findClickableEntraControl(
-      this.page,
-      emailSelectors,
-      10_000
-    );
-    if (!field) {
-      throw new Error("Could not find email input field on signup form.");
-    }
-    await field.fill(testEmail);
+      const field = await findClickableEntraControl(
+        this.page,
+        emailSelectors,
+        10_000
+      );
+      if (!field) {
+        throw new SafeDiagnosticError("Could not find email input field on signup form.");
+      }
+      await withSafeFailure("Entering the signup email", () =>
+        field.fill(testEmail)
+      );
+    });
   }
 );
 
@@ -108,47 +120,49 @@ When(
   "I click the {string} button on Entra page",
   { timeout: 30_000 },
   async function (this: CustomWorld, buttonText: string) {
-    await this.page.waitForLoadState("domcontentloaded").catch(() => {});
-    await this.page.waitForTimeout(500);
+    await withSafeFailure(`Looking for the '${buttonText}' button`, async () => {
+      await this.page.waitForLoadState("domcontentloaded").catch(() => {});
+      await this.page.waitForTimeout(500);
 
-    const selectors: string[] = [];
-    const textLower = buttonText.toLowerCase();
+      const selectors: string[] = [];
+      const textLower = buttonText.toLowerCase();
 
-    if (textLower === "next") {
-      selectors.push(
-        "button[data-testid='usernamePrimaryButton']",
-        "#idSIButton9",
-        "button[type='submit']",
-        "input[type='submit']"
-      );
-    } else if (textLower === "accept") {
-      selectors.push(
-        "input[type='submit'][value='Accept']",
-        "#acceptButton",
-        "input[value='Accept']",
-        "button:has-text('Accept')",
-        "input[type='submit'][value='Yes']",
-        "button[type='submit']"
-      );
-    } else {
-      selectors.push(
-        `button:has-text('${buttonText}')`,
-        `input[type='submit'][value*='${buttonText}' i]`,
-        "button[type='submit']"
-      );
-    }
+      if (textLower === "next") {
+        selectors.push(
+          "button[data-testid='usernamePrimaryButton']",
+          "#idSIButton9",
+          "button[type='submit']",
+          "input[type='submit']"
+        );
+      } else if (textLower === "accept") {
+        selectors.push(
+          "input[type='submit'][value='Accept']",
+          "#acceptButton",
+          "input[value='Accept']",
+          "button:has-text('Accept')",
+          "input[type='submit'][value='Yes']",
+          "button[type='submit']"
+        );
+      } else {
+        selectors.push(
+          `button:has-text('${buttonText}')`,
+          `input[type='submit'][value*='${buttonText}' i]`,
+          "button[type='submit']"
+        );
+      }
 
-    const btn = await findClickableEntraControl(this.page, selectors, 15_000);
-    if (!btn) {
-      const url = this.page.url();
-      const title = await this.page.title().catch(() => "unknown");
-      throw new Error(
-        `Could not find '${buttonText}' button on Entra page. ` +
-          `URL: ${url}, Title: ${title}, Selectors tried: ${selectors.join(", ")}`
+      const btn = await findClickableEntraControl(this.page, selectors, 15_000);
+      if (!btn) {
+        throw new SafeDiagnosticError(
+          `Could not find '${buttonText}' button (${currentPageKind(this.page)}). ` +
+            `Selectors tried: ${selectors.join(", ")}`
+        );
+      }
+      await withSafeFailure(`Clicking the '${buttonText}' button`, () =>
+        btn.click()
       );
-    }
-    await btn.click();
-    await this.page.waitForLoadState("domcontentloaded").catch(() => {});
+      await this.page.waitForLoadState("domcontentloaded").catch(() => {});
+    });
   }
 );
 
@@ -157,28 +171,30 @@ When(
 Then(
   "I should see the email verification code input",
   async function (this: CustomWorld) {
-    await this.page.waitForLoadState("domcontentloaded").catch(() => {});
+    await withSafeFailure("Checking for the verification code input", async () => {
+      await this.page.waitForLoadState("domcontentloaded").catch(() => {});
 
-    const codeField = this.page
-      .locator(
-        "input[name='verificationCode'], input[data-testid='verificationCodeInput'], input[id*='code'], input[placeholder*='code' i]"
-      )
-      .first();
+      const codeField = this.page
+        .locator(
+          "input[name='verificationCode'], input[data-testid='verificationCodeInput'], input[id*='code'], input[placeholder*='code' i]"
+        )
+        .first();
 
-    try {
-      await codeField.waitFor({ state: "visible", timeout: 10_000 });
-      return;
-    } catch {
-      // Fallback: check page content
-    }
+      try {
+        await codeField.waitFor({ state: "visible", timeout: 10_000 });
+        return;
+      } catch {
+        // Fallback: check page content
+      }
 
-    const content = await this.page.content();
-    const hasVerification =
-      content.toLowerCase().includes("verify") ||
-      content.toLowerCase().includes("code") ||
-      content.toLowerCase().includes("confirmation");
+      const content = await this.page.content();
+      const hasVerification =
+        content.toLowerCase().includes("verify") ||
+        content.toLowerCase().includes("code") ||
+        content.toLowerCase().includes("confirmation");
 
-    expect(hasVerification).toBe(true);
+      expect(hasVerification).toBe(true);
+    });
   }
 );
 
@@ -187,59 +203,65 @@ When(
   { timeout: 150_000 },
   async function (this: CustomWorld) {
     if (!isImapConfigured()) {
-      throw new Error(
+      throw new SafeDiagnosticError(
         "IMAP not configured. Set IMAP_HOST, IMAP_PORT, IMAP_USERNAME, IMAP_PASSWORD in .env"
       );
     }
 
     const testEmail = this.get<string>("TestUserEmail");
-    console.log(`📧 Waiting for verification email to ${testEmail}...`);
+    console.log("📧 Waiting for the verification email...");
 
     const verificationCode = await getVerificationCodeFromEmail(testEmail, 120);
-    console.log(`✓ Retrieved verification code: ${verificationCode}`);
+    console.log("✓ Retrieved the verification code");
     this.set("VerificationCode", verificationCode);
 
-    // Enter the code into the Entra verification form
-    await this.page.waitForLoadState("domcontentloaded").catch(() => {});
+    await withSafeFailure("Looking for the verification code field", async () => {
+      // Enter the code into the Entra verification form
+      await this.page.waitForLoadState("domcontentloaded").catch(() => {});
 
-    const codeSelectors = [
-      "input[name='verificationCode']",
-      "input[data-testid='verificationCodeInput']",
-      "input[id*='code']",
-      "input[placeholder*='code' i]",
-      "input[type='text']",
-    ];
+      const codeSelectors = [
+        "input[name='verificationCode']",
+        "input[data-testid='verificationCodeInput']",
+        "input[id*='code']",
+        "input[placeholder*='code' i]",
+        "input[type='text']",
+      ];
 
-    const field = await findClickableEntraControl(
-      this.page,
-      codeSelectors,
-      10_000
-    );
-    if (!field) {
-      throw new Error("Could not find verification code input field.");
-    }
-    await field.fill(verificationCode);
-    console.log(`✓ Entered verification code`);
+      const field = await findClickableEntraControl(
+        this.page,
+        codeSelectors,
+        10_000
+      );
+      if (!field) {
+        throw new SafeDiagnosticError("Could not find verification code input field.");
+      }
+      await withSafeFailure("Entering the verification code", () =>
+        field.fill(verificationCode)
+      );
+      console.log("✓ Entered the verification code");
 
-    // Click Verify button
-    const verifySelectors = [
-      "[data-testid='verifyButton']",
-      "#verifyButton",
-      "#oneTimeCodePrimaryButton",
-      "button:has-text('Verify')",
-      "button[type='submit']",
-    ];
+      // Click Verify button
+      const verifySelectors = [
+        "[data-testid='verifyButton']",
+        "#verifyButton",
+        "#oneTimeCodePrimaryButton",
+        "button:has-text('Verify')",
+        "button[type='submit']",
+      ];
 
-    const btn = await findClickableEntraControl(
-      this.page,
-      verifySelectors,
-      10_000
-    );
-    if (btn) {
-      await btn.click();
-    }
+      const btn = await findClickableEntraControl(
+        this.page,
+        verifySelectors,
+        10_000
+      );
+      if (btn) {
+        await withSafeFailure("Submitting the verification code", () =>
+          btn.click()
+        );
+      }
 
-    await this.page.waitForLoadState("domcontentloaded").catch(() => {});
+      await this.page.waitForLoadState("domcontentloaded").catch(() => {});
+    });
   }
 );
 
@@ -249,35 +271,35 @@ Then(
   "I should see the password creation form",
   { timeout: 30_000 },
   async function (this: CustomWorld) {
-    await this.page.waitForLoadState("domcontentloaded").catch(() => {});
+    await withSafeFailure("Checking for the password creation form", async () => {
+      await this.page.waitForLoadState("domcontentloaded").catch(() => {});
 
-    // After email verification, Entra may show: password fields, profile fields,
-    // or (rarely) skip directly to consent/redirect. Wait for any valid next state.
-    const passwordField = this.page
-      .locator("[data-testid='ipasswordInput'], input[type='password']")
-      .first();
-    const profileField = this.page
-      .locator(
-        "input[name='givenName'], [data-testid='igivenNameInput'], input[name='surname']"
-      )
-      .first();
+      // After email verification, Entra may show: password fields, profile fields,
+      // or (rarely) skip directly to consent/redirect. Wait for any valid next state.
+      const passwordField = this.page
+        .locator("[data-testid='ipasswordInput'], input[type='password']")
+        .first();
+      const profileField = this.page
+        .locator(
+          "input[name='givenName'], [data-testid='igivenNameInput'], input[name='surname']"
+        )
+        .first();
 
-    const deadline = Date.now() + 20_000;
-    while (Date.now() < deadline) {
-      const pwdVisible = await passwordField.isVisible().catch(() => false);
-      if (pwdVisible) return;
+      const deadline = Date.now() + 20_000;
+      while (Date.now() < deadline) {
+        const pwdVisible = await passwordField.isVisible().catch(() => false);
+        if (pwdVisible) return;
 
-      const profileVisible = await profileField.isVisible().catch(() => false);
-      if (profileVisible) return;
+        const profileVisible = await profileField.isVisible().catch(() => false);
+        if (profileVisible) return;
 
-      await this.page.waitForTimeout(500);
-    }
+        await this.page.waitForTimeout(500);
+      }
 
-    const url = this.page.url();
-    const title = await this.page.title().catch(() => "unknown");
-    throw new Error(
-      `Password creation form not found. URL: ${url}, Title: ${title}`
-    );
+      throw new SafeDiagnosticError(
+        `Password creation form not found (${currentPageKind(this.page)}).`
+      );
+    });
   }
 );
 
@@ -288,8 +310,10 @@ When("I enter a new password", async function (this: CustomWorld) {
       "[data-testid='ipasswordInput'], input[type='password']:first-of-type"
     )
     .first();
-  await field.clear();
-  await field.fill(password);
+  await withSafeFailure("Entering the new password", async () => {
+    await field.clear();
+    await field.fill(password);
+  });
 });
 
 When("I confirm the password", async function (this: CustomWorld) {
@@ -314,43 +338,45 @@ When("I confirm the password", async function (this: CustomWorld) {
 When(
   "I enter {string} in the {string} field on Entra page",
   async function (this: CustomWorld, value: string, fieldName: string) {
-    await this.page.waitForLoadState("domcontentloaded").catch(() => {});
+    await withSafeFailure(`Looking for the '${fieldName}' field`, async () => {
+      await this.page.waitForLoadState("domcontentloaded").catch(() => {});
 
-    const selectors: string[] = [];
-    const lower = fieldName.toLowerCase().replace(/ /g, "");
+      const selectors: string[] = [];
+      const lower = fieldName.toLowerCase().replace(/ /g, "");
 
-    if (lower.includes("given")) {
-      selectors.push(
-        "[data-testid='igivenNameInput']",
-        "input[name='givenName']"
-      );
-    } else if (lower.includes("surname")) {
-      selectors.push(
-        "[data-testid='isurnameInput']",
-        "input[name='surname']"
-      );
-    } else {
-      selectors.push(
-        `[data-testid='i${lower}Input']`,
-        `input[name*='${lower}' i]`,
-        `input[placeholder*='${fieldName}' i]`
-      );
-    }
+      if (lower.includes("given")) {
+        selectors.push(
+          "[data-testid='igivenNameInput']",
+          "input[name='givenName']"
+        );
+      } else if (lower.includes("surname")) {
+        selectors.push(
+          "[data-testid='isurnameInput']",
+          "input[name='surname']"
+        );
+      } else {
+        selectors.push(
+          `[data-testid='i${lower}Input']`,
+          `input[name*='${lower}' i]`,
+          `input[placeholder*='${fieldName}' i]`
+        );
+      }
 
-    const field = await findClickableEntraControl(
-      this.page,
-      selectors,
-      10_000
-    );
-    if (!field) {
-      const url = this.page.url();
-      const title = await this.page.title().catch(() => "unknown");
-      throw new Error(
-        `Could not find '${fieldName}' field on Entra page. URL: ${url}, Title: ${title}`
+      const field = await findClickableEntraControl(
+        this.page,
+        selectors,
+        10_000
       );
-    }
-    await field.clear();
-    await field.fill(value);
+      if (!field) {
+        throw new SafeDiagnosticError(
+          `Could not find '${fieldName}' field (${currentPageKind(this.page)}).`
+        );
+      }
+      await withSafeFailure(`Entering the '${fieldName}' field`, async () => {
+        await field.clear();
+        await field.fill(value);
+      });
+    });
   }
 );
 
@@ -359,22 +385,26 @@ When("I enter a unique username", async function (this: CustomWorld) {
   const username = `testuser_${guid}`;
   this.set("TestUsername", username);
 
-  const selectors = [
-    "[data-testid='iusernameInput']",
-    "input[name='displayName']",
-    "input[name='username']",
-  ];
+  await withSafeFailure("Looking for the username field", async () => {
+    const selectors = [
+      "[data-testid='iusernameInput']",
+      "input[name='displayName']",
+      "input[name='username']",
+    ];
 
-  const field = await findClickableEntraControl(
-    this.page,
-    selectors,
-    10_000
-  );
-  if (!field) {
-    throw new Error("Could not find username field.");
-  }
-  await field.clear();
-  await field.fill(username);
+    const field = await findClickableEntraControl(
+      this.page,
+      selectors,
+      10_000
+    );
+    if (!field) {
+      throw new SafeDiagnosticError("Could not find username field.");
+    }
+    await withSafeFailure("Entering the username", async () => {
+      await field.clear();
+      await field.fill(username);
+    });
+  });
 });
 
 // ?? Signup: consent ?????????????????????????????????????????????????????????
@@ -383,52 +413,50 @@ Then(
   "I should see the permissions consent screen",
   { timeout: 30_000 },
   async function (this: CustomWorld) {
-    // Wait for page to stabilize — the Entra signup flow may still be navigating
-    await this.page.waitForLoadState("domcontentloaded").catch(() => {});
+    await withSafeFailure("Checking for the consent screen", async () => {
+      // Wait for page to stabilize — the Entra signup flow may still be navigating
+      await this.page.waitForLoadState("domcontentloaded").catch(() => {});
 
-    // Race: either we see the consent page controls, or we've already redirected
-    const consentLocator = this.page.locator(
-      [
-        "input[type='submit'][value='Accept']",
-        "#acceptButton",
-        "button:has-text('Accept')",
-        "input[value='Accept']",
-      ].join(", ")
-    );
-    const appUrl = config.baseUrl.replace(/\/$/, "");
+      // Race: either we see the consent page controls, or we've already redirected
+      const consentLocator = this.page.locator(
+        [
+          "input[type='submit'][value='Accept']",
+          "#acceptButton",
+          "button:has-text('Accept')",
+          "input[value='Accept']",
+        ].join(", ")
+      );
 
-    const deadline = Date.now() + 20_000;
-    while (Date.now() < deadline) {
-      // Already redirected — consent was auto-accepted or skipped
-      const url = this.page.url();
-      if (url.includes("localhost") || url.includes(appUrl)) {
-        return;
+      const deadline = Date.now() + 20_000;
+      while (Date.now() < deadline) {
+        // Already redirected — consent was auto-accepted or skipped
+        if (isAppUrl(this.page.url())) {
+          return;
+        }
+
+        // Check for visible consent controls
+        const acceptVisible = await consentLocator
+          .first()
+          .isVisible()
+          .catch(() => false);
+        if (acceptVisible) return;
+
+        await this.page.waitForTimeout(500);
       }
 
-      // Check for visible consent controls
-      const acceptVisible = await consentLocator
-        .first()
-        .isVisible()
-        .catch(() => false);
-      if (acceptVisible) return;
+      // Final fallback: check page content for consent-related text
+      const content = await this.page.content().catch(() => "");
+      const hasConsent =
+        content.toLowerCase().includes("permission") ||
+        content.toLowerCase().includes("consent") ||
+        content.toLowerCase().includes("accept");
 
-      await this.page.waitForTimeout(500);
-    }
-
-    // Final fallback: check page content for consent-related text
-    const content = await this.page.content().catch(() => "");
-    const hasConsent =
-      content.toLowerCase().includes("permission") ||
-      content.toLowerCase().includes("consent") ||
-      content.toLowerCase().includes("accept");
-
-    if (!hasConsent) {
-      const url = this.page.url();
-      const title = await this.page.title().catch(() => "unknown");
-      throw new Error(
-        `Consent screen not found. URL: ${url}, Title: ${title}`
-      );
-    }
+      if (!hasConsent) {
+        throw new SafeDiagnosticError(
+          `Consent screen not found (${currentPageKind(this.page)}).`
+        );
+      }
+    });
   }
 );
 
@@ -437,57 +465,63 @@ Then(
 Then(
   "I should be redirected back to the RAJ Financial app",
   async function (this: CustomWorld) {
-    const maxWaitMs = 30000;
-    const start = Date.now();
+    await withSafeFailure("Checking the return to the app", async () => {
+      const maxWaitMs = 30000;
+      const start = Date.now();
 
-    while (Date.now() - start < maxWaitMs) {
-      const url = this.page.url();
-      if (isAppUrl(url)) {
-        await this.page.waitForLoadState("domcontentloaded");
-        return;
+      while (Date.now() - start < maxWaitMs) {
+        const url = this.page.url();
+        if (isAppUrl(url)) {
+          await this.page.waitForLoadState("domcontentloaded");
+          return;
+        }
+        await this.page.waitForTimeout(1000);
       }
-      await this.page.waitForTimeout(1000);
-    }
-    throw new Error(
-      `Timeout waiting for redirect to app. URL: ${this.page.url()}`
-    );
+      throw new SafeDiagnosticError(
+        `Timeout waiting for redirect to app (${currentPageKind(this.page)}).`
+      );
+    });
   }
 );
 
 Then(
   "I should see the client dashboard",
   async function (this: CustomWorld) {
-    await this.page.waitForLoadState("domcontentloaded");
+    await withSafeFailure("Checking the client dashboard", async () => {
+      await this.page.waitForLoadState("domcontentloaded");
 
-    const url = this.page.url();
-    const content = await this.page.content();
+      const url = this.page.url();
+      const content = await this.page.content();
 
-    const onDashboard =
-      url.includes("/dashboard") ||
-      content.toLowerCase().includes("dashboard");
+      const onDashboard =
+        url.includes("/dashboard") ||
+        content.toLowerCase().includes("dashboard");
 
-    expect(onDashboard).toBe(true);
+      expect(onDashboard).toBe(true);
+    });
   }
 );
 
 Then(
   "I should see my username next to the logout button",
   async function (this: CustomWorld) {
-    await this.page.waitForLoadState("domcontentloaded");
-    await this.page.waitForTimeout(2000);
-
     const username = this.get<string>("TestUsername");
-    const content = await this.page.content();
+    await withSafeFailure("Checking the signed-in username", async () => {
+      await this.page.waitForLoadState("domcontentloaded");
+      await this.page.waitForTimeout(2000);
 
-    const visible =
-      content.includes(username) || content.includes("testuser_");
+      const content = await this.page.content();
 
-    if (!visible) {
-      const loggedIn =
-        content.toLowerCase().includes("log out") ||
-        content.toLowerCase().includes("sign out");
-      expect(loggedIn).toBe(true);
-    }
+      const visible =
+        content.includes(username) || content.includes("testuser_");
+
+      if (!visible) {
+        const loggedIn =
+          content.toLowerCase().includes("log out") ||
+          content.toLowerCase().includes("sign out");
+        expect(loggedIn).toBe(true);
+      }
+    });
   }
 );
 
@@ -495,7 +529,11 @@ Then(
   "the test user should be marked for cleanup",
   async function (this: CustomWorld) {
     const email = this.get<string>("TestUserEmail");
-    expect(testUsersToCleanup).toContain(email);
+    // Plain check: expect() would print the generated addresses, and drops a
+    // custom message outside the Playwright test runner.
+    if (!testUsersToCleanup.includes(email)) {
+      throw new SafeDiagnosticError("The generated signup user was not recorded for cleanup.");
+    }
   }
 );
 
@@ -515,16 +553,20 @@ When(
       process.env[`TEST_${role.toUpperCase()}_PASSWORD`];
 
     if (!password) {
-      throw new Error(`Password not configured for ${role} test user.`);
+      throw new SafeDiagnosticError(`Password not configured for ${role} test user.`);
     }
 
-    await handleEntraLogin(this.page, email, password);
+    await withSafeFailure(`Signing in as '${role}'`, async () => {
+      await handleEntraLogin(this.page, email, password);
 
-    await this.page.waitForURL(
-      (url) => url.toString().includes(config.baseUrl),
-      { timeout: 15000 }
-    );
-    await this.page.waitForLoadState("domcontentloaded");
+      await withSafeFailure("Waiting for the return to the app", () =>
+        this.page.waitForURL(
+          (url) => isAppReturnUrl(url.href, config.baseUrl),
+          { timeout: 15000 }
+        )
+      );
+      await this.page.waitForLoadState("domcontentloaded");
+    });
   }
 );
 
@@ -532,43 +574,53 @@ When(
 // "I click the {string} button" is defined in shared.steps.ts
 
 Then("I should be logged out", async function (this: CustomWorld) {
-  await this.page.waitForTimeout(3000);
+  await withSafeFailure("Checking the sign-out", async () => {
+    await this.page.waitForTimeout(3000);
 
-  const url = this.page.url();
-  if (isEntraLoginUrl(url)) {
-    await this.page.goto(config.baseUrl, { waitUntil: "domcontentloaded" });
-  }
+    const url = this.page.url();
+    if (isEntraLoginUrl(url)) {
+      await withSafeFailure("Opening the app after sign-out", () =>
+        this.page.goto(config.baseUrl, { waitUntil: "domcontentloaded" })
+      );
+    }
 
-  await this.page.evaluate(() => {
-    localStorage.clear();
-    sessionStorage.clear();
+    await this.page.evaluate(() => {
+      localStorage.clear();
+      sessionStorage.clear();
+    });
+    await withSafeFailure("Reloading the app after sign-out", () =>
+      this.page.reload({ waitUntil: "domcontentloaded" })
+    );
   });
-  await this.page.reload({ waitUntil: "domcontentloaded" });
 });
 
 Then("I should be on the home page", async function (this: CustomWorld) {
-  await this.page.waitForLoadState("domcontentloaded");
-  const url = this.page.url();
-  expect(
-    url === config.baseUrl ||
-      url === config.baseUrl + "/" ||
-      url.endsWith("/")
-  ).toBe(true);
+  await withSafeFailure("Checking the home page", async () => {
+    await this.page.waitForLoadState("domcontentloaded");
+    const url = this.page.url();
+    expect(
+      url === config.baseUrl ||
+        url === config.baseUrl + "/" ||
+        url.endsWith("/")
+    ).toBe(true);
+  });
 });
 
 Then(
   "I should see an {string} message or be redirected",
   async function (this: CustomWorld, message: string) {
-    const content = await this.page.content();
-    const url = this.page.url();
+    await withSafeFailure(`Checking for the '${message}' message`, async () => {
+      const content = await this.page.content();
+      const url = this.page.url();
 
-    const hasMessage =
-      content.includes(message) ||
-      content.toLowerCase().includes("not authorized") ||
-      content.toLowerCase().includes("access denied") ||
-      !url.includes("/admin");
+      const hasMessage =
+        content.includes(message) ||
+        content.toLowerCase().includes("not authorized") ||
+        content.toLowerCase().includes("access denied") ||
+        !url.includes("/admin");
 
-    expect(hasMessage).toBe(true);
+      expect(hasMessage).toBe(true);
+    });
   }
 );
 
@@ -638,13 +690,12 @@ function isEntraLoginUrl(urlString: string): boolean {
 }
 
 function isAppUrl(urlString: string): boolean {
-  try {
-    const { hostname } = new URL(urlString);
-    const baseHostname = new URL(config.baseUrl).hostname;
-    return hostname === baseHostname || hostname === "localhost";
-  } catch {
-    return false;
-  }
+  return isAppOriginUrl(urlString, config.baseUrl);
+}
+
+/** Where the page is, for failure messages that must not show its URL or title. */
+function currentPageKind(page: import("playwright").Page): string {
+  return describePageKind(page.url(), config.baseUrl);
 }
 
 function secureRandomIndex(max: number): number {

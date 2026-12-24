@@ -11,6 +11,7 @@ using RajFinancial.Api.Middleware;
 using RajFinancial.Api.Middleware.Authorization;
 using RajFinancial.Api.Middleware.Content;
 using RajFinancial.Api.Middleware.Exception;
+using RajFinancial.Api.Services.Ai.Ask;
 using RajFinancial.Api.Services.Auth;
 
 // ============================================================================
@@ -34,6 +35,11 @@ if (useUnsignedLocalValidator && !string.IsNullOrEmpty(Environment.GetEnvironmen
 }
 
 var builder = FunctionsApplication.CreateBuilder(args);
+
+HostEnvironmentGuard.RefuseDevelopmentOnAppService(
+    builder.Environment,
+    Environment.GetEnvironmentVariable(EnvironmentVariableNames.WebsiteSiteName),
+    Console.Error);
 
 // ============================================================================
 // Security guard (post-builder) — also fail fast when the unsigned validator
@@ -139,6 +145,9 @@ builder.Services.AddApplicationServices(builder.Configuration);
 builder.Services.AddApplicationValidators();
 
 var host = builder.Build();
+
+// Report unsafe or invalid attachment settings at startup, before the first Ask request.
+_ = host.Services.GetRequiredService<AiAskAttachmentGate>();
 
 // Surface validator selection in the host log so operators can spot accidental
 // unsigned-validator usage immediately after startup.

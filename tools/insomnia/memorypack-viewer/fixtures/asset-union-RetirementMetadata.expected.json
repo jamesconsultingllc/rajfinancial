@@ -1,0 +1,79 @@
+{
+  "$type": "AssetDetailDto",
+  "id": "11111111-1111-1111-1111-111111111111",
+  "name": "Synthetic vehicle",
+  "type": 1,
+  "currentValue": 12345.67,
+  "purchasePrice": 15000,
+  "purchaseDate": "2026-05-04T10:30:00.000Z",
+  "description": null,
+  "location": "Synthetic City",
+  "sensitive": {
+    "$type": "AssetSensitiveDto",
+    "accountNumber": {
+      "$type": "SensitiveValueDto",
+      "hasValue": true,
+      "masked": "\u2022\u2022\u2022\u20221234"
+    },
+    "routingNumber": {
+      "$type": "SensitiveValueDto",
+      "hasValue": false,
+      "masked": null
+    },
+    "ein": {
+      "$type": "SensitiveValueDto",
+      "hasValue": false,
+      "masked": null
+    },
+    "vin": {
+      "$type": "SensitiveValueDto",
+      "hasValue": true,
+      "masked": "\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022123456"
+    }
+  },
+  "institutionName": "Synthetic Bank",
+  "isDepreciable": true,
+  "depreciationMethod": 1,
+  "salvageValue": 2000,
+  "usefulLifeMonths": 60,
+  "inServiceDate": "2026-05-04T10:30:00.000Z",
+  "accumulatedDepreciation": 100,
+  "bookValue": 14900,
+  "monthlyDepreciation": 215,
+  "depreciationPercentComplete": 0.25,
+  "isDisposed": false,
+  "disposalDate": null,
+  "disposalPrice": null,
+  "disposalNotes": null,
+  "marketValue": 12345.67,
+  "lastValuationDate": "2026-05-04T10:30:00.000Z",
+  "hasBeneficiaries": true,
+  "beneficiaries": [
+    {
+      "$type": "BeneficiaryAssignmentDto",
+      "beneficiaryId": "55555555-5555-5555-5555-555555555555",
+      "beneficiaryName": "Synthetic Beneficiary",
+      "relationship": "Child",
+      "allocationPercent": 100,
+      "type": "Primary"
+    }
+  ],
+  "createdAt": "2026-05-04T10:30:00.000Z",
+  "updatedAt": null,
+  "metadata": {
+    "$type": "RetirementMetadata",
+    "accountType": 1,
+    "employerMatchTiers": [
+      {
+        "$type": "EmployerMatchTier",
+        "matchPercent": 50,
+        "onFirst": 6
+      }
+    ],
+    "vestingPercent": 75,
+    "vestingScheduleMonths": 48,
+    "projectedAnnualContribution": 6000,
+    "salary": 80000
+  },
+  "version": "00000000000007d1"
+}
