@@ -1157,6 +1157,47 @@ public class McpEndpointTests
         second.StatusCode.Should().Be(HttpStatusCode.OK);
     }
 
+    [Fact]
+    public async Task Timeouts_before_a_token_is_verified_write_a_bounded_number_of_lines()
+    {
+        var keys = new Mock<IConfigurationManager<OpenIdConnectConfiguration>>();
+        keys.Setup(k => k.GetConfigurationAsync(It.IsAny<CancellationToken>()))
+            .Returns<CancellationToken>(async cancellationToken =>
+            {
+                await Task.Delay(TimeSpan.FromMinutes(1), cancellationToken);
+                throw new InvalidOperationException("The load was not stopped.");
+            });
+        await using var host = await McpTestHost.StartAsync(
+            settings => settings["Mcp:TimeoutSeconds"] = "1",
+            services => services.AddKeyedSingleton(McpServiceCollectionExtensions.SigningKeysKey, keys.Object));
+
+        var responses = await Task.WhenAll(
+            Enumerable.Range(0, 5).Select(_ => host.PostAsync(McpTestHost.Token())));
+
+        responses.Should().OnlyContain(r => r.StatusCode == HttpStatusCode.GatewayTimeout);
+        Refusals(host).Should().ContainSingle().Which.Should()
+            .Contain(" Reason=timed_out ").And.Contain("NotLogged=");
+    }
+
+    [Fact]
+    public async Task A_timeout_while_the_body_of_a_verified_call_is_read_names_the_caller()
+    {
+        var user = Guid.NewGuid();
+        await using var host = await McpTestHost.StartAsync(settings => settings["Mcp:TimeoutSeconds"] = "1");
+
+        var response = await host.PostAsync(McpTestHost.Token(user), change: request =>
+        {
+            request.Content = new StalledContent();
+            request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
+        });
+
+        response.StatusCode.Should().Be(HttpStatusCode.GatewayTimeout);
+        Refusals(host).Should().ContainSingle().Which.Should()
+            .Contain(" Reason=timed_out ")
+            .And.Contain($"CallerHash={CallerSubjectHasher.Hash(user.ToString())} ")
+            .And.Contain($"ClientId={McpTestHost.ClientId} ");
+    }
+
     private static string WithHeaderMember(string token, string member, JsonNode value)
     {
         var parts = token.Split('.');
@@ -1181,6 +1222,24 @@ public class McpEndpointTests
         {
             Interlocked.Increment(ref fetches);
             return Task.FromResult(document);
+        }
+    }
+
+    // Sends the start of a message and then nothing for longer than a call may take.
+    private sealed class StalledContent : HttpContent
+    {
+        protected override async Task SerializeToStreamAsync(Stream stream, TransportContext? context)
+        {
+            await stream.WriteAsync("{"u8.ToArray());
+            await stream.FlushAsync();
+            await Task.Delay(TimeSpan.FromSeconds(3));
+            await stream.WriteAsync("}"u8.ToArray());
+        }
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = 0;
+            return false;
         }
     }
 

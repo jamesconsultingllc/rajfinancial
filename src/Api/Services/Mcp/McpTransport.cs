@@ -30,8 +30,6 @@ internal sealed class McpTransport(McpProtocolPipeline protocol, McpRefusalLog r
         var version = context.Request.Headers[PROTOCOL_VERSION_HEADER].ToString();
 
         var call = invocationServices.GetRequiredService<McpCallContext>();
-        call.SubjectHash = subjectHash;
-        call.ClientId = caller.ClientId;
         call.ProtocolVersion = DateOnly.TryParseExact(version, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _) ? version : null;
 
         var request = context.Request;

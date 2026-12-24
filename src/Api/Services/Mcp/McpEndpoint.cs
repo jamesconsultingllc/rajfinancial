@@ -61,10 +61,22 @@ internal sealed class McpEndpoint(
 
         if (limit.IsCancellationRequested && !clientGone.IsCancellationRequested && !context.Response.HasStarted)
         {
-            var call = invocationServices.GetRequiredService<McpCallContext>();
-            refusals.Record(McpRefusalReason.TimedOut, call.SubjectHash, call.ClientId);
+            RecordTimeOut(invocationServices.GetRequiredService<McpCallContext>());
             context.Response.Clear();
             context.Response.StatusCode = StatusCodes.Status504GatewayTimeout;
+        }
+    }
+
+    // A call can run out of time while its token is still being checked.
+    private void RecordTimeOut(McpCallContext call)
+    {
+        if (call.SubjectHash is null)
+        {
+            refusals.RecordAnonymous(McpRefusalReason.TimedOut);
+        }
+        else
+        {
+            refusals.Record(McpRefusalReason.TimedOut, call.SubjectHash, call.ClientId);
         }
     }
 
@@ -100,6 +112,9 @@ internal sealed class McpEndpoint(
         {
             return;
         }
+
+        // At once, so that a refusal from here on names the caller, a time-out included.
+        invocationServices.GetRequiredService<McpCallContext>().Admit(caller);
 
         if (!context.Request.HasJsonContentType())
         {
