@@ -36,7 +36,7 @@ describe("static hosting", () => {
 
   it("keeps a missing built file a 404, also from before the files moved out of /assets", () => {
     const builtFiles = /assetsDir: "([^"]+)"/.exec(read("vite.config.ts"))?.[1];
-    const files = [`/${builtFiles}/index-old.js`, `/${builtFiles}/logo-old.png`, "/assets/index-old.js", "/assets/index-old.css"];
+    const files = [`/${builtFiles}/index-old.js`, `/${builtFiles}/logo-old.png`, "/assets/index-old.js", "/assets/index-old.css", "/assets/logo-old.png"];
     expect(files.filter((file) => !isExcluded(file))).toEqual([]);
   });
 });
