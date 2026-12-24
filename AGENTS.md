@@ -273,57 +273,57 @@ For every feature, follow this exact sequence:
 | **Client Runtime** | React + TypeScript + Vite | React 18.3, Vite 6.4 |
 | **Shared Library** | .NET Class Library | net9.0 / net10.0 (multi-target) |
 | **Hosting** | Azure Static Web Apps | v4 Functions |
-| **Database** | SQL Server via EF Core | 10.0.2 |
-| **Auth (API)** | Azure AD / MSAL | Azure.Identity 1.17.1 |
+| **Database** | SQL Server via EF Core | 10.0.16 |
+| **Auth (API)** | Azure AD / MSAL | Azure.Identity 1.21.0 |
 | **Auth (Client)** | MSAL React | @azure/msal-react 2.x |
-| **Identity** | Microsoft Graph | 5.101.0 |
+| **Identity** | Microsoft Graph | 5.105.0 |
 
 ### Key NuGet Packages
 
 **API (`src/Api`):**
-- `Microsoft.Azure.Functions.Worker` 2.51.0 - Isolated worker model
-- `Microsoft.Azure.Functions.Worker.Extensions.Http.AspNetCore` 2.1.0 - HTTP triggers with ASP.NET Core integration
-- `Microsoft.EntityFrameworkCore.SqlServer` 10.0.2 - SQL Server provider
-- `Microsoft.EntityFrameworkCore.InMemory` 10.0.2 - In-memory provider (testing)
-- `FluentValidation` 12.1.1 - Request validation
-- `MemoryPack` 1.21.4 - High-performance binary serialization
-- `Azure.Identity` 1.17.1 - Azure AD authentication
-- `Microsoft.Graph` 5.101.0 - Microsoft Graph API
+- `Microsoft.Azure.Functions.Worker` 2.52.0 - Isolated worker model
+- `Microsoft.Azure.Functions.Worker.Extensions.Http.AspNetCore` 2.1.1 - HTTP triggers with ASP.NET Core integration
+- `Microsoft.EntityFrameworkCore.SqlServer` 10.0.16 - SQL Server provider
+- `Microsoft.EntityFrameworkCore.InMemory` 10.0.16 - In-memory provider (testing)
+- `FluentValidation` 12.2.0 - Request validation
+- `MemoryPack` 1.22.0 - High-performance binary serialization
+- `Azure.Identity` 1.21.0 - Azure AD authentication
+- `Microsoft.Graph` 5.105.0 - Microsoft Graph API
 - `Microsoft.ApplicationInsights.WorkerService` 3.0.0 - Telemetry
 
 **Client (`src/Client` - React/TypeScript):**
 - `react` 18.3.1 + `react-dom` - React framework
 - `vite` 6.4.6 - Build tool and dev server
-- `typescript` 5.8.3 - Type safety
+- `typescript` 5.9.3 - Type safety
 - `@azure/msal-react` 2.x + `@azure/msal-browser` 3.x - Azure AD authentication
-- `@tanstack/react-query` 5.83.0 - Server state management
-- `react-router-dom` 7.18.5 - Client-side routing
-- `tailwindcss` 3.4.17 - Utility-first CSS
+- `@tanstack/react-query` 5.108.9 - Server state management
+- `react-router-dom` 7.18.8 - Client-side routing
+- `tailwindcss` 3.4.19 - Utility-first CSS
 - Radix UI primitives - Accessible UI components
-- `react-hook-form` 7.61.1 + `zod` 4.6.6 - Form handling and validation
+- `react-hook-form` 7.94.0 + `zod` 4.6.7 - Form handling and validation
 - `recharts` 2.15.4 - Data visualization
 - `lucide-react` 0.462.0 - Icons
 - `date-fns` 3.6.0 - Date utilities
 
 **Client Testing:**
 - `vitest` 4.1.12 - Test runner (Vite-native)
-- `@testing-library/react` 16.3.0 - React component testing
-- `@testing-library/jest-dom` 6.6.3 - DOM matchers
-- `@testing-library/user-event` 14.6.1 - User interaction simulation
-- `jsdom` 27.0.1 - DOM environment for tests
+- `@testing-library/react` 16.3.3 - React component testing
+- `@testing-library/jest-dom` 6.9.1 - DOM matchers
+- `@testing-library/user-event` 14.6.15 - User interaction simulation
+- `jsdom` 27.4.0 - DOM environment for tests
 - `jest-axe` 11.0.0 - axe accessibility assertions on rendered components (dev-only)
 
 **Testing (.NET — `tests/Api.Tests/` + `tests/IntegrationTests/`):**
 - `xunit` 2.9.3 + `xunit.runner.visualstudio` - Unit test framework
-- `Reqnroll` 3.3.0 + `Reqnroll.xUnit` - BDD/Gherkin API integration tests
-- `FluentAssertions` 8.8.0 - Assertion library
+- `Reqnroll` 3.3.4 + `Reqnroll.xUnit` - BDD/Gherkin API integration tests
+- `FluentAssertions` 8.12.1 - Assertion library
 - `Moq` 4.20.72 - Mocking framework
 - `coverlet.collector` 6.0.4 - Code coverage
 - `MailKit` 4.14.1 - Email testing
 
 **Testing (E2E — `tests/e2e/`):**
-- `@cucumber/cucumber` 11.2.0 - Cucumber.js BDD framework (Gherkin features)
-- `@playwright/test` 1.52.0 - Browser automation (Chromium, Firefox, WebKit)
+- `@cucumber/cucumber` 11.3.0 - Cucumber.js BDD framework (Gherkin features)
+- `@playwright/test` 1.58.2 - Browser automation (Chromium, Firefox, WebKit)
 - TypeScript step definitions with `ts-node`
 - Pre-authenticated storage states for Entra login (avoids per-scenario login)
 - Screenshot on failure, HTML + JSON reports
@@ -1070,7 +1070,7 @@ Reviewers **MUST** block PRs that:
 | Context | Format | Library |
 |---------|--------|---------|
 | Public APIs (browser clients) | JSON | System.Text.Json |
-| Internal APIs (React client) | MemoryPack | MemoryPack 1.21.4 |
+| Internal APIs (React client) | MemoryPack | MemoryPack 1.22.0 |
 | Content negotiation | `Accept` header | `ContentNegotiationMiddleware` |
 
 - **MemoryPack is the primary serialization format** — JSON exists only for development convenience and browser compatibility
