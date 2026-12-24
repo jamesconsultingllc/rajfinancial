@@ -246,6 +246,14 @@ header or `*/*`, still gets JSON. The switch is ignored unless the
 environment is `Development` and the host isn't Azure App Service
 (`WEBSITE_SITE_NAME` unset), so it never changes a deployed app.
 
+Error responses are always JSON, with their `code` and `message`,
+whatever the switch and the `Accept` header say.
+
+The React client sends `Accept: application/x-memorypack` on every call,
+so while the switch is on its successful responses become MemoryPack too.
+The client decodes them, but browser devtools show binary bodies, so turn
+the switch off when you want to read responses there.
+
 ### Environment names
 
 Only `Development` (any letter case) turns on Development behaviour. An
@@ -258,14 +266,6 @@ except that contact test seeding is allowed there.
 `DOTNET_ENVIRONMENT` overrides `AZURE_FUNCTIONS_ENVIRONMENT`, so don't set
 it on a deployed app. The API refuses to start if the environment is
 `Development` on Azure App Service (`WEBSITE_SITE_NAME` set).
-
-Error responses are always JSON, with their `code` and `message`,
-whatever the switch and the `Accept` header say.
-
-The React client sends `Accept: application/x-memorypack` on every call,
-so while the switch is on its successful responses become MemoryPack too.
-The client decodes them, but browser devtools show binary bodies, so turn
-the switch off when you want to read responses there.
 
 ---
 

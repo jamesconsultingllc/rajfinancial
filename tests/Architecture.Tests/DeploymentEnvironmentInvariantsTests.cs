@@ -11,16 +11,18 @@ public class DeploymentEnvironmentInvariantsTests
 {
     private const string PARAMETER = "functionsEnvironment";
 
-    private static string Read(params string[] path)
+    private static string Read(params string[] path) => ReadFromRoot(["infra", .. path]);
+
+    private static string ReadFromRoot(params string[] path)
     {
         for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir != null; dir = dir.Parent)
         {
-            var candidate = Path.Combine([dir.FullName, "infra", .. path]);
+            var candidate = Path.Combine([dir.FullName, .. path]);
             if (File.Exists(candidate))
                 return File.ReadAllText(candidate);
         }
 
-        throw new FileNotFoundException($"infra/{string.Join('/', path)} not found above the test output.");
+        throw new FileNotFoundException($"{string.Join('/', path)} not found above the test output.");
     }
 
     [Theory]
@@ -55,5 +57,13 @@ public class DeploymentEnvironmentInvariantsTests
     public void Committed_ARM_template_sets_the_app_setting()
     {
         Read("main.json").Should().Contain("AZURE_FUNCTIONS_ENVIRONMENT");
+    }
+
+    [Fact]
+    public void Startup_refuses_Development_on_App_Service_before_configuring_the_app()
+    {
+        ReadFromRoot("src", "Api", "Program.cs").Should().MatchRegex(
+            @"(?m)^var builder = FunctionsApplication\.CreateBuilder\(args\);\s+" +
+            @"^HostEnvironmentGuard\.RefuseDevelopmentOnAppService\(\s*builder\.Environment,");
     }
 }
