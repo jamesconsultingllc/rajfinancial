@@ -3,7 +3,7 @@ import { ApiError } from "@/types/api";
 import type { AssetDetailDto, AssetType } from "@/types/assets";
 import { TYPE_SPECIFIC_FIELDS } from "../type-specific-fields";
 import { ASSET_TYPES, detailGroup, fieldsFor, isFieldShown, TYPE_LAYOUT } from "../asset-form-layout";
-import { assetFormSchema, type AssetFormValues } from "../asset-form-schema";
+import { assetFormSchema, createAssetFormSchema, type AssetFormValues } from "../asset-form-schema";
 import { describeSaveError, fromAsset, removedDetailsType, toRequest } from "../asset-form-mapping";
 
 function sample(type: AssetType): AssetFormValues {
@@ -193,5 +193,15 @@ describe("asset form schema", () => {
       accountNumber: "errors.maxLength.accountNumber|100",
       institutionName: "errors.maxLength.institutionName|200",
     });
+  });
+});
+
+describe("editing an asset without details", () => {
+  it("leaves required details optional only for those never stored", () => {
+    const values = fromAsset(undefined, "Vehicle");
+    Object.assign(values, { name: "Truck", currentValue: "1" });
+    const schema = createAssetFormSchema({ type: "Vehicle", metadata: { make: "Ford" } } as never);
+    const result = schema.safeParse(values);
+    expect(result.success ? [] : result.error.issues.map(i => i.path.join("."))).toEqual(["details.Vehicle.make"]);
   });
 });

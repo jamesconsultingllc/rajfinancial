@@ -27,8 +27,8 @@ import { fieldId, useMessage } from "./field-utils";
 import {
   ASSET_TYPES, detailGroup, fieldsFor, isFieldShown, QUIET_PURCHASE_TYPES, TYPE_LAYOUT,
 } from "./asset-form-layout";
-import { describeSaveError, fromAsset, removedDetailsType, toRequest } from "./asset-form-mapping";
-import { assetFormSchema, type AssetFormValues } from "./asset-form-schema";
+import { describeSaveError, fromAsset, isRequired, removedDetailsType, toRequest } from "./asset-form-mapping";
+import { createAssetFormSchema, type AssetFormValues } from "./asset-form-schema";
 import { DEPRECIATION_TYPES } from "./type-specific-fields";
 
 const DEPRECIATION_METHODS = ["None", "StraightLine", "DecliningBalance", "Macrs"];
@@ -38,12 +38,14 @@ interface AssetFormProps {
   /** The stored asset when editing. */
   asset?: AssetDetailDto;
   initialType: AssetType;
+  /** Field to focus instead of the heading. */
+  initialFocus?: string;
   /** Menu beside the heading. Receives a way to leave without the warning. */
   headerActions?: (leave: () => void) => ReactNode;
   beneficiaries: ReactNode;
 }
 
-export function AssetForm({ asset, initialType, headerActions, beneficiaries }: AssetFormProps) {
+export function AssetForm({ asset, initialType, initialFocus, headerActions, beneficiaries }: AssetFormProps) {
   const { t } = useTranslation("assets");
   const message = useMessage();
   const navigate = useNavigate();
@@ -54,7 +56,7 @@ export function AssetForm({ asset, initialType, headerActions, beneficiaries }: 
   // Values as first loaded, so that a background refetch does not overwrite typing.
   const [defaults] = useState(() => fromAsset(asset, initialType));
   const form = useForm<AssetFormValues>({
-    resolver: zodResolver(assetFormSchema) as never,
+    resolver: zodResolver(createAssetFormSchema(asset)) as never,
     defaultValues: defaults,
     shouldFocusError: false,
   });
@@ -69,6 +71,11 @@ export function AssetForm({ asset, initialType, headerActions, beneficiaries }: 
   const summary = useRef<HTMLDivElement>(null);
   const [purchaseOpen, setPurchaseOpen] = useState<boolean>();
   const { blocker, allowNext } = useUnsavedChanges(isDirty);
+
+  // Runs after the heading has taken focus.
+  useEffect(() => {
+    if (initialFocus) document.getElementById(fieldId(initialFocus))?.focus();
+  }, [initialFocus]);
 
   // The summary can appear a render after the submit that asked for it.
   const focusedAttempt = useRef(0);
@@ -180,7 +187,7 @@ export function AssetForm({ asset, initialType, headerActions, beneficiaries }: 
         path={typePath(name)}
         width={width}
         kind={kind}
-        required={def.required}
+        required={isRequired(type, def, asset)}
         helpKey={def.helpKey}
         unit={def.unit}
         grouped={def.grouped}

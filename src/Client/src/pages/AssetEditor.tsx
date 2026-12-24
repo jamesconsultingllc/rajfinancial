@@ -1,20 +1,25 @@
-/** The pages for adding an asset: choose a type, then fill in the form (AB#1299). */
+/** The pages for adding an asset (choose a type, then fill in the form) and editing one (AB#1299). */
 import { Helmet } from "react-helmet-async";
 import { useTranslation } from "react-i18next";
-import { useSearchParams } from "react-router-dom";
+import { useLocation, useParams, useSearchParams } from "react-router-dom";
 import { DashboardLayout } from "@/components/dashboard/DashboardLayout";
 import { AssetForm } from "@/components/assets/AssetForm";
 import { AssetPageHeader } from "@/components/assets/AssetPageHeader";
 import { AssetTypeLinks } from "@/components/assets/AssetTypeLinks";
+import { EditAsset } from "@/components/assets/EditAsset";
 import { isAssetType } from "@/components/assets/asset-form-layout";
 
 export default function AssetEditor() {
+  const { id } = useParams();
   const [params] = useSearchParams();
+  const { state } = useLocation();
   const type = params.get("type");
 
   return (
     <DashboardLayout>
-      {isAssetType(type) ? <NewAsset type={type} /> : <ChooseType />}
+      {id
+        ? <EditAsset key={id} id={id} initialFocus={(state as { focusField?: string } | null)?.focusField} />
+        : isAssetType(type) ? <NewAsset type={type} /> : <ChooseType />}
     </DashboardLayout>
   );
 }

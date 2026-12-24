@@ -1,0 +1,140 @@
+/** The edit page: loading, not found and failed states, then the form with its menu. */
+import { useEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { Helmet } from "react-helmet-async";
+import { Link, useNavigate } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
+import { MoreHorizontal, Trash2 } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Skeleton } from "@/components/ui/skeleton";
+import {
+  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { cn } from "@/lib/utils";
+import { useAsset } from "@/services/asset-service";
+import type { AssetDetailDto } from "@/types/assets";
+import { AssetForm } from "./AssetForm";
+import { BeneficiaryAssignmentDialog } from "./BeneficiaryAssignmentDialog";
+import { DeleteAssetDialog } from "./DeleteAssetDialog";
+import { isAssetNotFound } from "./asset-form-mapping";
+import { FOCUS, OUTLINE_BUTTON } from "./styles";
+
+export function EditAsset({ id, initialFocus }: { id: string; initialFocus?: string }) {
+  const { data: asset, error, refetch } = useAsset(id);
+
+  // A stored asset stays on screen if a later refetch fails, so typing is not lost.
+  if (asset) return <LoadedAsset asset={asset} initialFocus={initialFocus} />;
+  if (!error) return <Loading />;
+  return <Unavailable notFound={isAssetNotFound(error)} onRetry={() => refetch()} />;
+}
+
+function Loading() {
+  const { t } = useTranslation("assets");
+  return (
+    <div className="mx-auto w-full max-w-[1200px]">
+      <p role="status" className="sr-only">{t("editor.loading")}</p>
+      <div aria-hidden="true">
+        <Skeleton className="h-5 w-20" />
+        <Skeleton className="mt-2 h-8 w-64 max-w-full" />
+        <Card className="mt-6 space-y-6 border-border p-4 md:p-6">
+          {[1, 2, 3].map((section) => (
+            <div key={section} className="space-y-3">
+              <Skeleton className="h-5 w-32" />
+              <Skeleton className="h-10 w-full" />
+            </div>
+          ))}
+        </Card>
+      </div>
+    </div>
+  );
+}
+
+function Unavailable({ notFound, onRetry }: { notFound: boolean; onRetry: () => void }) {
+  const { t } = useTranslation("assets");
+  const heading = useRef<HTMLHeadingElement>(null);
+  const title = t(notFound ? "editor.notFound" : "editor.loadFailed");
+
+  useEffect(() => {
+    heading.current?.focus();
+  }, []);
+
+  return (
+    <div className="mx-auto flex w-full max-w-[1200px] flex-col items-center gap-4 py-16 text-center">
+      <Helmet>
+        <title>{t("page.editorTitle", { title })}</title>
+      </Helmet>
+      <h1 ref={heading} tabIndex={-1} className="text-2xl font-bold text-foreground focus:outline-none">{title}</h1>
+      {notFound && <p className="text-sm text-foreground">{t("editor.notFoundDescription")}</p>}
+      {!notFound && (
+        <Button type="button" variant="outline" className={OUTLINE_BUTTON} onClick={onRetry}>
+          {t("editor.retry")}
+        </Button>
+      )}
+      <Button asChild variant="link" className={cn("text-foreground underline", FOCUS)}>
+        <Link to="/assets">{t("editor.back")}</Link>
+      </Button>
+    </div>
+  );
+}
+
+function LoadedAsset({ asset, initialFocus }: { asset: AssetDetailDto; initialFocus?: string }) {
+  const { t } = useTranslation("assets");
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [managing, setManaging] = useState(false);
+  const leave = useRef<() => void>();
+
+  return (
+    <>
+      <AssetForm
+        asset={asset}
+        initialType={asset.type}
+        initialFocus={initialFocus}
+        headerActions={(allowLeave) => {
+          leave.current = allowLeave;
+          return (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button type="button" variant="ghost" size="icon" aria-label={t("actions.moreActions")} className={FOCUS}>
+                  <MoreHorizontal aria-hidden="true" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem onSelect={() => setConfirmingDelete(true)}>
+                  <Trash2 className="mr-2 h-4 w-4 text-destructive" aria-hidden="true" /> {t("actions.delete")}
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          );
+        }}
+        beneficiaries={
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="text-sm text-foreground">
+              <p className="font-medium">
+                {t(asset.hasBeneficiaries ? "editor.beneficiariesAssigned" : "editor.beneficiariesNone")}
+              </p>
+              <p className="mt-1">{t("editor.beneficiariesNote")}</p>
+            </div>
+            <Button type="button" variant="outline" className={OUTLINE_BUTTON} onClick={() => setManaging(true)}>
+              {t("editor.manageBeneficiaries")}
+            </Button>
+          </div>
+        }
+      />
+      <DeleteAssetDialog
+        asset={confirmingDelete ? asset : null}
+        onClose={() => setConfirmingDelete(false)}
+        onDeleted={() => {
+          leave.current?.();
+          navigate("/assets", { state: { focusAssetId: asset.id } });
+          queryClient.removeQueries({ queryKey: ["assets", asset.id] });
+        }}
+      />
+      {managing && (
+        <BeneficiaryAssignmentDialog open onOpenChange={setManaging} asset={asset} />
+      )}
+    </>
+  );
+}

@@ -7,7 +7,7 @@ import { HelmetProvider } from "react-helmet-async";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { ApiError } from "@/types/api";
-import { createAsset, updateAsset } from "@/services/asset-service";
+import { createAsset, deleteAsset, getAsset, updateAsset } from "@/services/asset-service";
 import AssetEditor from "../AssetEditor";
 
 expect.extend(toHaveNoViolations);
@@ -26,15 +26,26 @@ vi.mock("@/services/asset-service", async (original) => {
     ...actual,
     createAsset: vi.fn(),
     updateAsset: vi.fn(),
+    deleteAsset: vi.fn(),
+    getAsset: vi.fn(),
+    useDeleteAsset: () => useMutation({ mutationFn: (id: string) => deleteAsset(id), throwOnError: false }),
     useCreateAsset: () => useMutation({ mutationFn: (data: never) => createAsset(data), throwOnError: false }),
     useUpdateAsset: () => useMutation({
       mutationFn: ({ id, data }: { id: string; data: never }) => updateAsset(id, data), throwOnError: false,
     }),
-    useAsset: (id: string) => useQuery({ queryKey: ["assets", id], queryFn: () => actual.getAsset(id), retry: false }),
+    useAsset: (id: string) => useQuery({ queryKey: ["assets", id], queryFn: () => getAsset(id), retry: false }),
   };
 });
 
-function renderAt(path: string) {
+const savings = {
+  id: "a1", name: "Emergency savings", type: "BankAccount", currentValue: 18240.55,
+  marketValue: 18300, institutionName: "Harbor Community Bank", accountNumber: "****0000",
+  location: "Springfield", metadata: { bankAccountType: "HYSA", interestRate: 4.1 },
+  isDepreciable: false, isDisposed: false, hasBeneficiaries: false,
+  createdAt: "2024-01-01T00:00:00Z", beneficiaries: [],
+} as never;
+
+function renderAt(path: string, state?: unknown) {
   const router = createMemoryRouter(
     [
       { path: "/assets", element: <h1>Assets list</h1> },
@@ -42,7 +53,7 @@ function renderAt(path: string) {
       { path: "/assets/:id/edit", element: <AssetEditor key="edit" /> },
       { path: "/elsewhere", element: <h1>Elsewhere</h1> },
     ],
-    { initialEntries: ["/assets", path], initialIndex: 1 },
+    { initialEntries: ["/assets", { pathname: path.split("?")[0], search: path.split("?")[1] ?? "", state }], initialIndex: 1 },
   );
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const view = render(
@@ -67,7 +78,9 @@ async function fillRequired(user: ReturnType<typeof userEvent.setup>) {
 
 beforeEach(() => {
   vi.mocked(createAsset).mockReset().mockResolvedValue({ id: "new-1", name: "Emergency fund" } as never);
-  vi.mocked(updateAsset).mockReset();
+  vi.mocked(updateAsset).mockReset().mockResolvedValue({ id: "a1" } as never);
+  vi.mocked(deleteAsset).mockReset().mockResolvedValue(undefined);
+  vi.mocked(getAsset).mockReset().mockResolvedValue(savings);
   toastSuccess.mockReset();
   silentSignIn.mockReset();
   window.HTMLElement.prototype.scrollIntoView = vi.fn();
@@ -251,6 +264,101 @@ describe("the add form", () => {
     expect(textbox(/^Make/)).toHaveValue("Ford");
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
   });
+});
+
+describe("editing", () => {
+  const open = async (state?: unknown) => {
+    const view = renderAt("/assets/a1/edit", state);
+    await screen.findByRole("textbox", { name: /^Name/ });
+    return view;
+  };
+
+  it("announces loading, then fills the form with the heading focused", async () => {
+    renderAt("/assets/a1/edit");
+    expect(screen.getByRole("status")).toHaveTextContent("Loading asset");
+    const heading = await screen.findByRole("heading", { level: 1, name: "Edit Emergency savings" });
+    await waitFor(() => expect(heading).toHaveFocus());
+    expect(textbox(/^Current value/)).toHaveValue("18,240.55");
+    expect(textbox(/^Market value/)).toHaveValue("18,300.00");
+    expect(screen.getByRole("button", { name: "Purchase and valuation" })).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText("No beneficiaries assigned")).toBeInTheDocument();
+    expect(screen.getByText("Changes to beneficiaries are saved right away.")).toBeInTheDocument();
+    expect(document.title).toBeDefined();
+  });
+
+  it("focuses the value field when asked to update the value", async () => {
+    await open({ focusField: "currentValue" });
+    await waitFor(() => expect(textbox(/^Current value/)).toHaveFocus());
+  });
+
+  it("saves changes and keeps what has no field", async () => {
+    const { router } = await open();
+    const user = userEvent.setup();
+    await user.clear(textbox(/^Current value/));
+    await user.type(textbox(/^Current value/), "19000");
+    await user.click(submit("Save changes"));
+    expect(await screen.findByRole("heading", { name: "Assets list" })).toBeInTheDocument();
+    expect(updateAsset).toHaveBeenCalledWith("a1", expect.objectContaining({
+      currentValue: 19000, marketValue: 18300, location: "Springfield",
+      metadata: { bankAccountType: "HYSA", interestRate: 4.1 },
+    }));
+    expect(router.state.location.state).toEqual({ focusAssetId: "a1" });
+    expect(toastSuccess).toHaveBeenCalledWith("Changes saved", undefined);
+  });
+
+  it("does not demand details that were never stored", async () => {
+    vi.mocked(getAsset).mockResolvedValue({
+      id: "a1", name: "Old house", type: "RealEstate", currentValue: 1000, beneficiaries: [],
+    } as never);
+    await open();
+    expect(textbox(/^ZIP code/)).not.toHaveAttribute("aria-required");
+    await userEvent.setup().click(submit("Save changes"));
+    await waitFor(() => expect(updateAsset).toHaveBeenCalled());
+  });
+
+  it("warns that changing the type removes the old details", async () => {
+    await open();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("combobox", { name: /Asset type/ }));
+    await user.click(screen.getByRole("option", { name: "Vehicle" }));
+    expect(screen.getByRole("combobox", { name: /Asset type/ }))
+      .toHaveAccessibleDescription("Saving will remove the bank account details.");
+    expect(textbox(/^Make/)).toHaveAttribute("aria-required", "true");
+  });
+
+  it("deletes from the menu after confirming", async () => {
+    const { router } = await open();
+    const user = userEvent.setup();
+    await user.type(textbox(/^Name/), " fund");
+    await user.click(screen.getByRole("button", { name: "More actions" }));
+    await user.click(screen.getByRole("menuitem", { name: "Delete" }));
+    const dialog = screen.getByRole("alertdialog", { name: "Delete Asset" });
+    await user.click(within(dialog).getByRole("button", { name: "Delete" }));
+    expect(await screen.findByRole("heading", { name: "Assets list" })).toBeInTheDocument();
+    expect(deleteAsset).toHaveBeenCalledWith("a1");
+    expect(router.state.location.state).toEqual({ focusAssetId: "a1" });
+  });
+
+  it("says when the asset does not exist", async () => {
+    vi.mocked(getAsset).mockRejectedValue(new Error("ASSET_NOT_FOUND"));
+    renderAt("/assets/a1/edit");
+    expect(await screen.findByRole("heading", { name: "Asset not found" })).toHaveFocus();
+    expect(screen.getByText("It may have been deleted.")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Back to Assets" })).toHaveAttribute("href", "/assets");
+  });
+
+  it("offers to try again when loading fails", async () => {
+    vi.mocked(getAsset).mockRejectedValueOnce(new Error("boom"));
+    renderAt("/assets/a1/edit");
+    expect(await screen.findByRole("heading", { name: "This asset could not be loaded." })).toBeInTheDocument();
+    await userEvent.setup().click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByRole("heading", { name: "Edit Emergency savings" })).toBeInTheDocument();
+  });
+
+  it("has no axe violations", async () => {
+    const { container } = await open();
+    expect(await axe(container)).toHaveNoViolations();
+  }, 20000);
 });
 
 describe("leaving with changes", () => {

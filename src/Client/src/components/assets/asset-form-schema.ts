@@ -7,6 +7,8 @@ import { z } from "zod";
 import { ASSET_TYPES, detailGroup, fieldsFor, isFieldShown, TYPE_LAYOUT } from "./asset-form-layout";
 import { DEPRECIATION_TYPES } from "./type-specific-fields";
 import { parseDate, parseNumber } from "./asset-form-values";
+import { isRequired } from "./asset-form-mapping";
+import type { AssetDetailDto } from "@/types/assets";
 
 const text = z.string();
 
@@ -28,7 +30,8 @@ const isAmount = (value: string) => {
   return number === undefined || number >= 0;
 };
 
-export const assetFormSchema = fields.superRefine((raw, context) => {
+/** `original` is the stored asset when editing. */
+export const createAssetFormSchema = (original?: AssetDetailDto) => fields.superRefine((raw, context) => {
   const values = raw as AssetFormValues;
   const fail = (path: string, message: string) =>
     context.addIssue({ code: "custom", path: path.split("."), message });
@@ -71,7 +74,7 @@ export const assetFormSchema = fields.superRefine((raw, context) => {
     const value = values.details[group]?.[field.name] ?? "";
     const path = `details.${group}.${field.name}`;
     if (!value.trim()) {
-      if (field.required) fail(path, `errors.required.${field.name}`);
+      if (isRequired(values.type, field, original)) fail(path, `errors.required.${field.name}`);
     } else if (field.type === "date") {
       if (parseDate(value) === null) fail(path, "errors.date");
     } else if (field.type === "number") {
@@ -80,3 +83,5 @@ export const assetFormSchema = fields.superRefine((raw, context) => {
     }
   }
 });
+
+export const assetFormSchema = createAssetFormSchema();

@@ -85,7 +85,7 @@ beforeEach(() => {
   useAssets.mockReset().mockReturnValue({ data: mockAssets, isLoading: false });
 });
 
-function createTestWrapper() {
+function createTestWrapper(entry: string | { pathname: string; state: unknown } = "/assets") {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
@@ -96,7 +96,7 @@ function createTestWrapper() {
         <ThemeProvider>
           <QueryClientProvider client={queryClient}>
             <TooltipProvider>
-              <MemoryRouter>{children}</MemoryRouter>
+              <MemoryRouter initialEntries={[entry]}>{children}</MemoryRouter>
             </TooltipProvider>
           </QueryClientProvider>
         </ThemeProvider>
@@ -127,6 +127,31 @@ describe("Assets Page — adding", () => {
     expect(screen.queryByText("No assets yet")).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Show all assets" }));
     expect(screen.getByRole("radio", { name: "All" })).toBeChecked();
+  });
+});
+
+describe("Assets Page — editing", () => {
+  it.each(["Card view", "Table view"])("links each asset to its edit page in %s", async view => {
+    render(<Assets />, { wrapper: createTestWrapper() });
+    await userEvent.setup().click(screen.getByRole("button", { name: view }));
+    expect(screen.getByRole("link", { name: "Tesla Model 3" })).toHaveAttribute("href", "/assets/2/edit");
+  });
+
+  it("opens Edit and Update Value on the edit page from the menu", async () => {
+    render(<Assets />, { wrapper: createTestWrapper() });
+    await userEvent.setup().click(screen.getAllByRole("button", { name: "More actions" })[0]);
+    expect(screen.getByRole("menuitem", { name: "Edit" })).toHaveAttribute("href", "/assets/1/edit");
+    expect(screen.getByRole("menuitem", { name: "Update Value" })).toHaveAttribute("href", "/assets/1/edit");
+  });
+
+  it("focuses the asset that was just saved", async () => {
+    render(<Assets />, { wrapper: createTestWrapper({ pathname: "/assets", state: { focusAssetId: "2" } }) });
+    await waitFor(() => expect(screen.getByRole("link", { name: "Tesla Model 3" })).toHaveFocus());
+  });
+
+  it("focuses the heading when the saved asset is not listed", async () => {
+    render(<Assets />, { wrapper: createTestWrapper({ pathname: "/assets", state: { focusAssetId: "gone" } }) });
+    await waitFor(() => expect(screen.getByRole("heading", { level: 1, name: "Assets" })).toHaveFocus());
   });
 });
 

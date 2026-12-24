@@ -1,6 +1,6 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
-import { Link } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { Helmet } from "react-helmet-async";
 import { DashboardLayout } from "@/components/dashboard/DashboardLayout";
 import { Card, CardContent } from "@/components/ui/card";
@@ -14,29 +14,19 @@ import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, DropdownMenuSeparator,
 } from "@/components/ui/dropdown-menu";
 import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
-import {
   Plus, MoreHorizontal, ChevronRight, AlertTriangle, Package,
   Pencil, DollarSign, Users, Trash2, CheckCircle2,
   LayoutGrid, List,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { useAssets, useCreateAsset, useUpdateAsset, useDeleteAsset } from "@/services/asset-service";
+import { useAssets } from "@/services/asset-service";
 import { computeAssetsSummary } from "@/data/mock-assets";
 import {
   type AssetDto, type AssetType, ASSET_TYPE_LABELS, ASSET_TYPE_ICONS, formatCurrency,
 } from "@/types/assets";
-import { AssetFormSheet } from "@/components/assets/AssetFormSheet";
+import { DeleteAssetDialog } from "@/components/assets/DeleteAssetDialog";
+import { LINK } from "@/components/assets/styles";
 import { BeneficiaryAssignmentDialog } from "@/components/assets/BeneficiaryAssignmentDialog";
-import { toast } from "sonner";
 
 const FILTER_VALUES: (AssetType | "All")[] = [
   "All", "RealEstate", "Vehicle", "Investment", "Retirement", "BankAccount", "Business", "Other",
@@ -87,9 +77,25 @@ function AssetIcon({ type }: { type: AssetType }) {
   );
 }
 
-function ActionsMenu({ asset, onEdit, onDelete, onManageBeneficiaries }: {
+const editPath = (asset: AssetDto) => `/assets/${asset.id}/edit`;
+
+/** Where the pages that add or edit an asset send focus and requests on return. */
+interface ReturnState {
+  focusAssetId?: string;
+  assignAssetId?: string;
+}
+
+/** The asset's name, linking to its page. */
+function AssetLink({ asset, className }: { asset: AssetDto; className?: string }) {
+  return (
+    <Link to={editPath(asset)} data-asset-id={asset.id} className={cn("font-medium text-foreground", LINK, className)}>
+      {asset.name}
+    </Link>
+  );
+}
+
+function ActionsMenu({ asset, onDelete, onManageBeneficiaries }: {
   asset: AssetDto;
-  onEdit: (asset: AssetDto) => void;
   onDelete: (asset: AssetDto) => void;
   onManageBeneficiaries: (asset: AssetDto) => void;
 }) {
@@ -102,11 +108,15 @@ function ActionsMenu({ asset, onEdit, onDelete, onManageBeneficiaries }: {
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
-        <DropdownMenuItem onClick={() => onEdit(asset)}>
-          <Pencil className="w-4 h-4 mr-2" /> {t("actions.edit")}
+        <DropdownMenuItem asChild>
+          <Link to={editPath(asset)}>
+            <Pencil className="w-4 h-4 mr-2" aria-hidden="true" /> {t("actions.edit")}
+          </Link>
         </DropdownMenuItem>
-        <DropdownMenuItem>
-          <DollarSign className="w-4 h-4 mr-2" /> {t("actions.updateValue")}
+        <DropdownMenuItem asChild>
+          <Link to={editPath(asset)} state={{ focusField: "currentValue" }}>
+            <DollarSign className="w-4 h-4 mr-2" aria-hidden="true" /> {t("actions.updateValue")}
+          </Link>
         </DropdownMenuItem>
         <DropdownMenuItem onClick={() => onManageBeneficiaries(asset)}>
           <Users className="w-4 h-4 mr-2" /> {t("actions.manageBeneficiaries")}
@@ -135,9 +145,8 @@ function BeneficiaryStatus({ has }: { has: boolean }) {
   return <Badge variant="secondary" className="bg-primary/10 text-primary border-0">{t("beneficiaryStatus.none")}</Badge>;
 }
 
-function AssetTable({ assets, onEdit, onDelete, onManageBeneficiaries }: {
+function AssetTable({ assets, onDelete, onManageBeneficiaries }: {
   assets: AssetDto[];
-  onEdit: (asset: AssetDto) => void;
   onDelete: (asset: AssetDto) => void;
   onManageBeneficiaries: (asset: AssetDto) => void;
 }) {
@@ -162,7 +171,7 @@ function AssetTable({ assets, onEdit, onDelete, onManageBeneficiaries }: {
                   <div className="flex items-center gap-3">
                     <AssetIcon type={asset.type} />
                     <div>
-                      <p className="font-medium text-foreground">{asset.name}</p>
+                      <AssetLink asset={asset} />
                       <p className="text-xs text-muted-foreground">{ASSET_TYPE_LABELS[asset.type]}</p>
                     </div>
                   </div>
@@ -177,7 +186,7 @@ function AssetTable({ assets, onEdit, onDelete, onManageBeneficiaries }: {
                   <BeneficiaryStatus has={asset.hasBeneficiaries} />
                 </TableCell>
                 <TableCell>
-                  <ActionsMenu asset={asset} onEdit={onEdit} onDelete={onDelete} onManageBeneficiaries={onManageBeneficiaries} />
+                  <ActionsMenu asset={asset} onDelete={onDelete} onManageBeneficiaries={onManageBeneficiaries} />
                 </TableCell>
               </TableRow>
             ))}
@@ -188,32 +197,32 @@ function AssetTable({ assets, onEdit, onDelete, onManageBeneficiaries }: {
   );
 }
 
-function CardGrid({ assets, onEdit, onDelete, onManageBeneficiaries }: {
+function CardGrid({ assets, onDelete, onManageBeneficiaries }: {
   assets: AssetDto[];
-  onEdit: (asset: AssetDto) => void;
   onDelete: (asset: AssetDto) => void;
   onManageBeneficiaries: (asset: AssetDto) => void;
 }) {
   return (
     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
       {assets.map((asset) => (
-        <Card key={asset.id} className="bg-card border-border/50 hover:border-primary/30 transition-colors">
+        // The name's link is stretched over the card, so the whole card opens the asset.
+        <Card key={asset.id} className="relative bg-card border-border/50 hover:border-primary/30 transition-colors">
           <CardContent className="p-4">
             <div className="flex items-start justify-between gap-3">
-              <div className="flex items-center gap-3 min-w-0 cursor-pointer" role="button" tabIndex={0} onClick={() => onEdit(asset)} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onEdit(asset); } }}>
+              <div className="flex items-center gap-3 min-w-0">
                 <AssetIcon type={asset.type} />
                 <div className="min-w-0">
-                  <p className="font-medium text-foreground truncate">{asset.name}</p>
+                  <AssetLink asset={asset} className="block truncate after:absolute after:inset-0" />
                   <p className="text-xs text-muted-foreground">{ASSET_TYPE_LABELS[asset.type]}</p>
                 </div>
               </div>
-              <div onClick={(e) => e.stopPropagation()}>
-                <ActionsMenu asset={asset} onEdit={onEdit} onDelete={onDelete} onManageBeneficiaries={onManageBeneficiaries} />
+              <div className="relative z-10">
+                <ActionsMenu asset={asset} onDelete={onDelete} onManageBeneficiaries={onManageBeneficiaries} />
               </div>
             </div>
-            <div className="flex items-center justify-between mt-3 cursor-pointer" role="button" tabIndex={0} onClick={() => onEdit(asset)} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onEdit(asset); } }}>
+            <div className="flex items-center justify-between mt-3">
               <p className="text-lg font-bold text-foreground">{formatCurrency(asset.currentValue)}</p>
-              <ChevronRight className="w-5 h-5 text-muted-foreground" />
+              <ChevronRight className="w-5 h-5 text-muted-foreground" aria-hidden="true" />
             </div>
           </CardContent>
         </Card>
@@ -282,9 +291,6 @@ export default function Assets() {
     const stored = localStorage.getItem("assets-view-mode");
     return stored === "card" || stored === "table" ? stored : "card";
   });
-  const [sheetOpen, setSheetOpen] = useState(false);
-  const [editingAsset, setEditingAsset] = useState<AssetDto | null>(null);
-  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [assetToDelete, setAssetToDelete] = useState<AssetDto | null>(null);
   const [beneficiaryAsset, setBeneficiaryAsset] = useState<AssetDto | null>(null);
 
@@ -294,60 +300,22 @@ export default function Assets() {
 
   const queryParams = activeFilter === "All" ? undefined : { type: activeFilter };
   const { data: assets, isLoading } = useAssets(queryParams);
-  const createAsset = useCreateAsset();
-  const updateAsset = useUpdateAsset();
-  const deleteAsset = useDeleteAsset();
-
   const filteredAssets = assets ?? [];
 
-  function handleOpenEdit(asset: AssetDto) {
-    setEditingAsset(asset);
-    setSheetOpen(true);
-  }
-
-  function handleDeleteClick(asset: AssetDto) {
-    setAssetToDelete(asset);
-    setDeleteDialogOpen(true);
-  }
-
-  function handleConfirmDelete() {
-    if (!assetToDelete) return;
-
-    deleteAsset.mutate(assetToDelete.id, {
-      onSuccess: () => {
-        toast.success(t("toast.deleted", { name: assetToDelete.name }));
-        setDeleteDialogOpen(false);
-        setAssetToDelete(null);
-      },
-      onError: () => {
-        toast.error(t("toast.deleteFailed"));
-      },
-    });
-  }
-
-  function handleFormSubmit(input: Record<string, unknown>) {
-    const values = input as unknown as Parameters<typeof createAsset.mutate>[0];
-    if (editingAsset) {
-      updateAsset.mutate(
-        { id: editingAsset.id, data: values },
-        {
-          onSuccess: () => {
-            toast.success(t("toast.updated"));
-            setSheetOpen(false);
-          },
-          onError: () => toast.error(t("toast.updateFailed")),
-        }
-      );
-    } else {
-      createAsset.mutate(values, {
-        onSuccess: () => {
-          toast.success(t("toast.added"));
-          setSheetOpen(false);
-        },
-        onError: () => toast.error(t("toast.addFailed")),
-      });
-    }
-  }
+  // Returning from the add or edit page: focus the saved asset, and open the
+  // beneficiary dialog if that was asked for.
+  const location = useLocation();
+  const navigate = useNavigate();
+  const heading = useRef<HTMLHeadingElement>(null);
+  const returned = location.state as ReturnState | null;
+  useEffect(() => {
+    if (!returned?.focusAssetId || !assets) return;
+    const link = document.querySelector<HTMLElement>(`[data-asset-id="${CSS.escape(returned.focusAssetId)}"]`);
+    (link ?? heading.current)?.focus();
+    const assign = assets.find((asset) => asset.id === returned.assignAssetId);
+    if (assign) setBeneficiaryAsset(assign);
+    navigate(location.pathname, { replace: true, state: null });
+  }, [returned, assets, navigate, location.pathname]);
 
   return (
     <DashboardLayout>
@@ -361,7 +329,7 @@ export default function Assets() {
         )}
 
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-          <h1 className="text-2xl font-bold text-foreground">{t("page.heading")}</h1>
+          <h1 ref={heading} tabIndex={-1} className="text-2xl font-bold text-foreground focus:outline-none">{t("page.heading")}</h1>
           <div className="flex items-center gap-3">
             <div className="flex border border-border rounded-lg overflow-hidden" role="group" aria-label={t("page.viewModeLabel")}>
               <button
@@ -424,46 +392,14 @@ export default function Assets() {
           activeFilter === "All" ? <EmptyState /> : <NoMatches onShowAll={() => setActiveFilter("All")} />
         ) : (
           viewMode === "table" ? (
-            <AssetTable assets={filteredAssets} onEdit={handleOpenEdit} onDelete={handleDeleteClick} onManageBeneficiaries={setBeneficiaryAsset} />
+            <AssetTable assets={filteredAssets} onDelete={setAssetToDelete} onManageBeneficiaries={setBeneficiaryAsset} />
           ) : (
-            <CardGrid assets={filteredAssets} onEdit={handleOpenEdit} onDelete={handleDeleteClick} onManageBeneficiaries={setBeneficiaryAsset} />
+            <CardGrid assets={filteredAssets} onDelete={setAssetToDelete} onManageBeneficiaries={setBeneficiaryAsset} />
           )
         )}
       </div>
 
-      <AssetFormSheet
-        open={sheetOpen}
-        onOpenChange={setSheetOpen}
-        asset={editingAsset}
-        onSubmit={handleFormSubmit}
-        isPending={createAsset.isPending || updateAsset.isPending}
-      />
-
-      <AlertDialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t("deleteDialog.title")}</AlertDialogTitle>
-            <AlertDialogDescription>
-              {t("deleteDialog.description", { name: assetToDelete?.name })}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>{t("deleteDialog.cancel")}</AlertDialogCancel>
-            <AlertDialogAction asChild>
-              <Button
-                onClick={(e) => {
-                  e.preventDefault();
-                  handleConfirmDelete();
-                }}
-                className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-                disabled={deleteAsset.isPending}
-              >
-                {deleteAsset.isPending ? t("deleteDialog.deleting") : t("deleteDialog.confirm")}
-              </Button>
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <DeleteAssetDialog asset={assetToDelete} onClose={() => setAssetToDelete(null)} />
 
       {beneficiaryAsset && (
         <BeneficiaryAssignmentDialog

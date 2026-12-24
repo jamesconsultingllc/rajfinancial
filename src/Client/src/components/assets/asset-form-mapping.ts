@@ -134,6 +134,18 @@ export function toRequest(values: AssetFormValues, original?: StoredAsset): Crea
   };
 }
 
+/**
+ * Whether a detail must be filled in. An existing asset may have none stored,
+ * and that must not block saving a new value.
+ */
+export function isRequired(type: AssetType, field: FieldDef, original?: StoredAsset): boolean {
+  if (!field.required) return false;
+  if (!original || original.type !== type) return true;
+  const metadata = (original.metadata ?? {}) as Metadata;
+  const stored = metadata[metadataName(type, field.name)];
+  return stored !== undefined && stored !== null && stored !== "";
+}
+
 /** The stored type, when saving the form would drop details that only it has. */
 export function removedDetailsType(values: AssetFormValues, original?: StoredAsset): AssetType | undefined {
   if (!original || original.type === values.type) return undefined;
