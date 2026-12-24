@@ -1,3 +1,5 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using MemoryPack;
 
 namespace RajFinancial.Shared.Contracts.Assets;
@@ -19,6 +21,11 @@ public sealed partial record SensitiveFieldChange
     /// </summary>
     [MemoryPackOrder(1)]
     public string? Value { get; init; }
+
+    /// <summary>JSON members this change does not define. Any is refused, except the ones a response has.</summary>
+    [MemoryPackIgnore]
+    [JsonExtensionData]
+    public Dictionary<string, JsonElement>? UnrecognizedMembers { get; init; }
 
     /// <summary>Describes the operation only, so the value cannot reach a log through formatting.</summary>
     public override string ToString() => $"{nameof(SensitiveFieldChange)} {{ {nameof(Op)} = {Op} }}";

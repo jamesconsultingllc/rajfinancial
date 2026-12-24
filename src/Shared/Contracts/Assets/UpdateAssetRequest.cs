@@ -1,3 +1,5 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using MemoryPack;
 using RajFinancial.Shared.Contracts.Assets.Metadata;
 using RajFinancial.Shared.Entities.Assets;
@@ -10,8 +12,8 @@ namespace RajFinancial.Shared.Contracts.Assets;
 /// <remarks>
 ///     Used by <c>PUT /api/assets/{id}</c>. All fields are required for a full update.
 ///     The service validates user ownership before applying changes.
-///     <see cref="Sensitive"/> is the one exception to full replacement: a protected value changes
-///     only through an explicit operation.
+///     <see cref="Sensitive"/> and <see cref="Metadata"/> are the exceptions to full replacement: a
+///     protected value changes only through an explicit operation, and metadata that is left out stays.
 /// </remarks>
 [MemoryPackable(SerializeLayout.Explicit)]
 [GenerateTypeScript]
@@ -88,7 +90,15 @@ public sealed partial record UpdateAssetRequest
     [MemoryPackOrder(14)]
     public DateTime? LastValuationDate { get; init; }
 
-    /// <summary>Per-type metadata (vehicle details, real estate details, etc.).</summary>
+    /// <summary>
+    ///     Per-type metadata (vehicle details, real estate details, etc.). It replaces the stored
+    ///     metadata as a whole. When left out, the stored metadata stays, unless the type changes.
+    /// </summary>
     [MemoryPackOrder(15)]
     public IAssetMetadata? Metadata { get; init; }
+
+    /// <summary>JSON members this request does not define. The ones named after a protected value are refused.</summary>
+    [MemoryPackIgnore]
+    [JsonExtensionData]
+    public Dictionary<string, JsonElement>? UnrecognizedMembers { get; init; }
 }

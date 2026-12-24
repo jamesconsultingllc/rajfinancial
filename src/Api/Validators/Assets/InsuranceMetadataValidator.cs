@@ -17,6 +17,8 @@ internal sealed class InsuranceMetadataValidator : AbstractValidator<InsuranceMe
         RuleFor(x => x.DeathBenefit).UpTo(MetadataRules.MaxAmount);
         RuleFor(x => x.PremiumAmount).UpTo(MetadataRules.MaxAmount);
         RuleFor(x => x.PremiumFrequency).KnownValue();
+        RuleFor(x => x.PolicyStartDate).StorableDate();
+        RuleFor(x => x.PolicyEndDate).StorableDate();
         RuleFor(x => x.Riders).MaxItems(MAX_RIDERS);
         RuleForEach(x => x.Riders).Required().SetValidator(new PolicyRiderValidator());
         RuleFor(x => x.DividendOption).KnownValue();

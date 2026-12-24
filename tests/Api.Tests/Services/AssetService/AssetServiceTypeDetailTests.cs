@@ -3,7 +3,7 @@ using FluentAssertions;
 using MemoryPack;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Logging;
 using Moq;
 using RajFinancial.Api.Data;
 using RajFinancial.Api.Services.AssetService;
@@ -35,11 +35,17 @@ public sealed class AssetServiceTypeDetailTests : IDisposable
 
     private readonly SqliteConnection connection = new("DataSource=:memory:");
     private readonly List<string> sql = [];
+    private readonly List<string> logs = [];
+    private readonly Mock<ILogger<AssetServiceImpl>> logger = new();
     private readonly Mock<IAuthorizationService> authorization = new();
 
     public AssetServiceTypeDetailTests()
     {
         connection.Open();
+        logger.Setup(l => l.IsEnabled(LogLevel.Warning)).Returns(true);
+        logger.Setup(l => l.Log(
+                LogLevel.Warning, It.IsAny<EventId>(), It.IsAny<It.IsAnyType>(), It.IsAny<Exception?>(), It.IsAny<Func<It.IsAnyType, Exception?, string>>()))
+            .Callback(new InvocationAction(call => logs.Add($"{call.Arguments[2]}{call.Arguments[3]}")));
         authorization
             .Setup(a => a.CheckAccessAsync(It.IsAny<Guid>(), OwnerId, DataCategories.Assets, It.IsAny<AccessType>()))
             .ReturnsAsync(AccessDecision.Grant(AccessDecisionReason.ResourceOwner, AccessType.Owner));
@@ -72,7 +78,7 @@ public sealed class AssetServiceTypeDetailTests : IDisposable
     }
 
     [Fact]
-    public async Task Update_replaces_metadata_and_leaving_it_out_removes_it()
+    public async Task Update_replaces_metadata_and_leaving_it_out_keeps_it()
     {
         var created = await RunAsync(s => s.CreateAssetAsync(
             OwnerId, NewRequest(AssetType.Vehicle) with { Metadata = AssetTypeSamples.All[AssetType.Vehicle] }));
@@ -80,12 +86,71 @@ public sealed class AssetServiceTypeDetailTests : IDisposable
         var changed = await UpdateAsync(created.Id, AssetType.BankAccount, metadataOf: AssetType.BankAccount);
         changed.Metadata.Should().Be(AssetTypeSamples.All[AssetType.BankAccount]);
 
-        (await UpdateAsync(created.Id, AssetType.BankAccount)).Metadata.Should().BeNull();
-        (await FindAsync(created.Id)).MetadataJson.Should().BeNull();
+        (await UpdateAsync(created.Id, AssetType.BankAccount)).Metadata.Should().Be(changed.Metadata);
+        (await FindAsync(created.Id)).MetadataJson.Should().NotBeNull();
     }
 
     [Fact]
-    public async Task Depreciable_switch_keeps_protected_values_and_stores_the_new_metadata()
+    public async Task Changing_the_type_without_metadata_removes_the_details_of_the_earlier_type()
+    {
+        var created = await RunAsync(s => s.CreateAssetAsync(
+            OwnerId, NewRequest(AssetType.Vehicle) with { Metadata = AssetTypeSamples.All[AssetType.Vehicle] }));
+
+        (await UpdateAsync(created.Id, AssetType.Other)).Metadata.Should().BeNull();
+        (await FindAsync(created.Id)).MetadataJson.Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData("""{"type":"BankAccount","bankAccountType":"Cd","maturityDate":"+10000-01-01T00:00:00Z"}""")]
+    [InlineData("""{"type":"Spaceship"}""")]
+    [InlineData("not JSON")]
+    public async Task Unreadable_stored_metadata_is_left_out_and_logged_by_id(string stored)
+    {
+        await RunAsync(s => s.CreateAssetAsync(OwnerId, NewRequest(AssetType.Vehicle) with { Metadata = AssetTypeSamples.All[AssetType.Vehicle] }));
+        var broken = await RunAsync(s => s.CreateAssetAsync(OwnerId, NewRequest(AssetType.BankAccount)));
+        await using (var db = NewContext())
+        {
+            (await db.Assets.SingleAsync(a => a.Id == broken.Id)).MetadataJson = stored;
+            await db.SaveChangesAsync();
+        }
+
+        var listed = await RunAsync(s => s.GetAssetsAsync(OwnerId, OwnerId));
+        var detail = await RunAsync(s => s.GetAssetByIdAsync(OwnerId, broken.Id));
+        await UpdateAsync(broken.Id, AssetType.BankAccount);
+
+        listed.Should().HaveCount(2).And.ContainSingle(a => a.Metadata == null).Which.Id.Should().Be(broken.Id);
+        detail!.Metadata.Should().BeNull();
+        logs.Should().HaveCount(3).And.OnlyContain(text => text.Contains(broken.Id.ToString()) && !text.Contains(stored));
+        (await FindAsync(broken.Id)).MetadataJson.Should().Be(stored, "an update without metadata leaves it alone");
+    }
+
+    [Fact]
+    public async Task Depreciable_switch_keeps_unreadable_stored_metadata_in_both_directions()
+    {
+        const string stored = """{"type":"Spaceship"}""";
+        var created = await RunAsync(s => s.CreateAssetAsync(OwnerId, NewRequest(AssetType.Vehicle)));
+        await using (var db = NewContext())
+        {
+            (await db.Assets.SingleAsync(a => a.Id == created.Id)).MetadataJson = stored;
+            await db.SaveChangesAsync();
+        }
+
+        foreach (var method in new[] { DepreciationMethod.StraightLine, DepreciationMethod.None })
+        {
+            var version = AssetVersion.Format((await FindAsync(created.Id)).RowVersion);
+            await RunAsync(s => s.UpdateAssetAsync(OwnerId, created.Id, new UpdateAssetRequest
+            {
+                Name = "Sample", Type = AssetType.Vehicle, CurrentValue = 1, DepreciationMethod = method
+            }, version));
+
+            var row = await FindAsync(created.Id);
+            (row is DepreciableAsset).Should().Be(method != DepreciationMethod.None);
+            row.MetadataJson.Should().Be(stored);
+        }
+    }
+
+    [Fact]
+    public async Task Depreciable_switch_keeps_protected_values_and_metadata()
     {
         var created = await RunAsync(s => s.CreateAssetAsync(OwnerId, NewRequest(AssetType.Vehicle) with
         {
@@ -95,7 +160,7 @@ public sealed class AssetServiceTypeDetailTests : IDisposable
 
         var updated = await RunAsync(s => s.UpdateAssetAsync(OwnerId, created.Id, new UpdateAssetRequest
         {
-            Name = "Sample", Type = AssetType.Vehicle, CurrentValue = 1, Metadata = AssetTypeSamples.All[AssetType.Vehicle],
+            Name = "Sample", Type = AssetType.Vehicle, CurrentValue = 1,
             DepreciationMethod = DepreciationMethod.StraightLine, UsefulLifeMonths = 60,
             Sensitive = new AssetSensitiveChanges { AccountNumber = Clear() }
         }, created.Version));
@@ -111,6 +176,8 @@ public sealed class AssetServiceTypeDetailTests : IDisposable
     [InlineData(AssetType.BankAccount, nameof(AssetSensitiveChanges.AccountNumber), ACCOUNT_NUMBER, "••••1234")]
     [InlineData(AssetType.Insurance, nameof(AssetSensitiveChanges.AccountNumber), "1234", "••••")]
     [InlineData(AssetType.Insurance, nameof(AssetSensitiveChanges.AccountNumber), " TQ7 ", "••••")]
+    [InlineData(AssetType.Insurance, nameof(AssetSensitiveChanges.AccountNumber), "TQZX123", "••••")]
+    [InlineData(AssetType.Insurance, nameof(AssetSensitiveChanges.AccountNumber), "TQZX1234", "••••1234")]
     [InlineData(AssetType.BankAccount, nameof(AssetSensitiveChanges.RoutingNumber), ROUTING_NUMBER, "••••6780")]
     [InlineData(AssetType.Business, nameof(AssetSensitiveChanges.Ein), EIN, "••••1234")]
     [InlineData(AssetType.Business, nameof(AssetSensitiveChanges.Ein), "000001234", "••••1234")]
@@ -222,7 +289,7 @@ public sealed class AssetServiceTypeDetailTests : IDisposable
             db,
             authorization.Object,
             new AssetSensitiveValues(protector ?? new UnencryptedSensitiveValueProtector()),
-            NullLogger<AssetServiceImpl>.Instance));
+            logger.Object));
     }
 
     private async Task<Asset> FindAsync(Guid id)
