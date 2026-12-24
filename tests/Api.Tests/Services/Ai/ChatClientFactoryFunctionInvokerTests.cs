@@ -175,6 +175,29 @@ public sealed class ChatClientFactoryFunctionInvokerTests
         scripted.Results.Should().HaveCount(12, "every call gets an answer");
     }
 
+    // The library answers an unknown name itself; the call still has its place among the others.
+    [Fact]
+    public async Task A_streamed_answer_keeps_the_limit_and_an_unknown_name_takes_a_position()
+    {
+        var probe = new ProbeFunction();
+        var scripted = new ScriptedToolCallClient("probe", names: ["probe", "no_such_tool", "probe", "probe", "probe"]);
+        var (factory, registry) = Factory(new AiRequestContextAccessor(), probe, scripted);
+
+        // The whole pipeline refuses to stream, so this asks the configured tool loop inside it.
+        var loop = factory.GetClient().GetService<FunctionInvokingChatClient>()!;
+        await foreach (var _ in loop.GetStreamingResponseAsync(
+            [new ChatMessage(ChatRole.User, "go")],
+            new ChatOptions { Tools = [.. registry.GetAll()] }))
+        {
+            // Reading the stream is what runs the rounds.
+        }
+
+        probe.Invocations.Should().Be(2);
+        scripted.Results.Select(r => r.CallId).Should().Equal("c1-0", "c1-1", "c1-2", "c1-3", "c1-4");
+        scripted.Results.Skip(3).Select(r => r.Result?.ToString()).Should().AllBe(
+            "Not run: too many tool calls at once. Call at most 3 tools at a time.");
+    }
+
     // The limit relies on this numbering, which the library's documentation does not spell out.
     [Theory]
     [InlineData(false)]
@@ -270,7 +293,7 @@ public sealed class ChatClientFactoryFunctionInvokerTests
         }
     }
 
-    private sealed class ScriptedToolCallClient(string toolName, int toolCallTurns = 1, int callsPerTurn = 1) : IChatClient
+    private sealed class ScriptedToolCallClient(string toolName, int toolCallTurns = 1, int callsPerTurn = 1, string[]? names = null) : IChatClient
     {
         private int _turn;
 
@@ -289,8 +312,9 @@ public sealed class ChatClientFactoryFunctionInvokerTests
             // Like a provider, it can call a tool only while it is offered one.
             if (_turn <= toolCallTurns && options?.Tools is { Count: > 0 })
             {
-                List<AIContent> calls = [.. Enumerable.Range(0, callsPerTurn).Select(i =>
-                    new FunctionCallContent($"c{_turn}-{i}", toolName, new Dictionary<string, object?>()))];
+                var asked = names ?? [.. Enumerable.Repeat(toolName, callsPerTurn)];
+                List<AIContent> calls = [.. asked.Select((name, i) =>
+                    new FunctionCallContent($"c{_turn}-{i}", name, new Dictionary<string, object?>()))];
                 return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, calls))
                 {
                     FinishReason = ChatFinishReason.ToolCalls,
@@ -307,8 +331,11 @@ public sealed class ChatClientFactoryFunctionInvokerTests
             ChatOptions? options = null,
             [EnumeratorCancellation] CancellationToken cancellationToken = default)
         {
-            await Task.Yield();
-            yield return new ChatResponseUpdate();
+            var response = await GetResponseAsync(messages, options, cancellationToken);
+            foreach (var update in response.ToChatResponseUpdates())
+            {
+                yield return update;
+            }
         }
 
         public object? GetService(Type serviceType, object? serviceKey = null) => null;
