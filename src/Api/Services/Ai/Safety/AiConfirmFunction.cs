@@ -251,9 +251,7 @@ internal sealed partial class AiConfirmFunction : AIFunction
         // (which may carry PII). Lengths are bounded constants and only
         // useful as a sanity check that both inputs reached the comparator.
         LogPayloadHashRecomputeMismatch(_inner.Name, presentedLength, computedLength);
-        throw new AiSafetyInvariantViolationException(
-            AiSafetyErrorCodes.WriteRequiresPreview,
-            AntiEnumMessage(_inner.Name));
+        throw AiSafetyInvariantViolationException.ForCode(AiSafetyErrorCodes.WriteRequiresPreview);
     }
 
     private static bool IsValidPayloadHash(string value)
@@ -440,9 +438,7 @@ internal sealed partial class AiConfirmFunction : AIFunction
 
     [DoesNotReturn]
     private void ThrowToolBindingMismatch(ConfirmationTokenEntry entry) =>
-        throw new AiSafetyInvariantViolationException(
-            AiSafetyErrorCodes.WriteRequiresPreview,
-            AntiEnumMessage(_inner.Name));
+        throw AiSafetyInvariantViolationException.ForCode(AiSafetyErrorCodes.WriteRequiresPreview);
 
     private async Task AbandonQuietlyAsync(string token, string callerSubjectHash)
     {
@@ -466,9 +462,7 @@ internal sealed partial class AiConfirmFunction : AIFunction
         // attacker-controlled at the HTTP boundary. Log only the bounded
         // length so operators have a triage signal without log flooding.
         LogMalformedPayloadHash(_inner.Name, presentedLength);
-        throw new AiSafetyInvariantViolationException(
-            AiSafetyErrorCodes.WriteRequiresPreview,
-            AntiEnumMessage(_inner.Name));
+        throw AiSafetyInvariantViolationException.ForCode(AiSafetyErrorCodes.WriteRequiresPreview);
     }
 
     /// <summary>
@@ -564,9 +558,7 @@ internal sealed partial class AiConfirmFunction : AIFunction
 
     [DoesNotReturn]
     private void ThrowEntityScopeViolation(ConfirmationTokenEntry entry) =>
-        throw new AiSafetyInvariantViolationException(
-            AiSafetyErrorCodes.EntityScopeViolation,
-            $"Tool '{_inner.Name}' rejected: caller no longer owns the entity bound to this confirmation token.");
+        throw AiSafetyInvariantViolationException.ForCode(AiSafetyErrorCodes.EntityScopeViolation);
 
     private object? RejectMissingArgument(Activity? activity, string argName)
     {
@@ -581,9 +573,7 @@ internal sealed partial class AiConfirmFunction : AIFunction
         AiSafetyTelemetry.BypassAttempt?.Add(1, tags);
         activity?.SetTag(AiSafetyTelemetry.TagConfirmOutcome, "MissingArgument");
         LogMissingArgument(_inner.Name, argName);
-        throw new AiSafetyInvariantViolationException(
-            AiSafetyErrorCodes.WriteRequiresPreview,
-            AntiEnumMessage(_inner.Name));
+        throw AiSafetyInvariantViolationException.ForCode(AiSafetyErrorCodes.WriteRequiresPreview);
     }
 
     private object? ThrowAntiEnum(ConfirmTokenClaimKind outcome, AiRequestContext ctx, string hash)
@@ -601,9 +591,7 @@ internal sealed partial class AiConfirmFunction : AIFunction
         // user-args fingerprint (recomputed) or attacker-controlled input
         // (presented) into operator logs.
         LogClaimRejected(outcome.ToString(), _inner.Name, ctx.CallerSubjectHash, hash.Length);
-        throw new AiSafetyInvariantViolationException(
-            AiSafetyErrorCodes.WriteRequiresPreview,
-            AntiEnumMessage(_inner.Name));
+        throw AiSafetyInvariantViolationException.ForCode(AiSafetyErrorCodes.WriteRequiresPreview);
     }
 
     private object? ThrowExpired(AiRequestContext ctx)
@@ -618,30 +606,20 @@ internal sealed partial class AiConfirmFunction : AIFunction
         AiSafetyTelemetry.TokenExpired?.Add(1, tags);
         AiSafetyTelemetry.BypassAttempt?.Add(1, tags);
         LogExpired(_inner.Name, ctx.CallerSubjectHash);
-        throw new AiSafetyInvariantViolationException(
-            AiSafetyErrorCodes.ConfirmTokenExpired,
-            $"Confirmation token for tool '{_inner.Name}' has expired. Request a fresh preview.");
+        throw AiSafetyInvariantViolationException.ForCode(AiSafetyErrorCodes.ConfirmTokenExpired);
     }
 
     private object? ThrowInFlight(AiRequestContext ctx)
     {
         LogInFlight(_inner.Name, ctx.CallerSubjectHash);
-        throw new AiSafetyInvariantViolationException(
-            AiSafetyErrorCodes.ConfirmInFlight,
-            $"Confirmation token for tool '{_inner.Name}' is currently in-flight by another execution. Retry shortly.");
+        throw AiSafetyInvariantViolationException.ForCode(AiSafetyErrorCodes.ConfirmInFlight);
     }
 
     private object? ThrowExecutionIncomplete()
     {
         LogExecutionIncomplete(_inner.Name);
-        throw new AiSafetyInvariantViolationException(
-            AiSafetyErrorCodes.ConfirmExecutionIncomplete,
-            $"A previous attempt to execute tool '{_inner.Name}' with this confirmation token did not complete. " +
-            "The write's outcome is unknown; request a fresh preview rather than retrying.");
+        throw AiSafetyInvariantViolationException.ForCode(AiSafetyErrorCodes.ConfirmExecutionIncomplete);
     }
-
-    private static string AntiEnumMessage(string toolName) =>
-        $"Tool '{toolName}' requires a prior preview. Issue a write-preview call first and pass its confirmation_token and payload_hash.";
 
     private TagList BuildToolTags() => new()
     {
