@@ -314,7 +314,7 @@ Requests change a value with an explicit operation:
 - The earlier `Assets.AccountNumber` column keeps the values it had when `ProtectedValues` was added. The API does not read it, and replacing or clearing an account number empties it. It must be dropped before encryption is considered complete.
 - An account number written by an earlier API version after the migration is only in the earlier column. `scripts/sql/copy-late-asset-account-numbers.sql` copies it to the new columns. Follow the release steps below; run it in each environment after the new version is live and no instance of the earlier version is running, and before the values are encrypted. It can be repeated and prints `RowsFound`.
 - **The earlier column may be dropped only when a run of that script finds 0 rows.** An account number that was removed with the earlier version after the migration can't be recognized this way; it stays in `ProtectedValues` until it is cleared.
-- Reverting the `AddAssetTypeDetailsAndProtectedValues` migration writes an account number back only where `Assets.AccountNumber` is empty, so a number saved by an earlier API version after the migration stays. A number cleared with such a version after the migration comes back and must be cleared again.
+- Reverting the `AddAssetTypeDetailsAndProtectedValues` migration writes an account number back only where `Assets.AccountNumber` is empty, so a number saved by an earlier API version after the migration stays. A number cleared with such a version after the migration comes back and must be cleared again. If `ProtectEntityEin` is in the database too, it has to be reverted first: see [Reverting the asset and entity EIN migrations](#reverting-the-asset-and-entity-ein-migrations).
 - Planned: application-level or column-level encryption with keys in Azure Key Vault.
 
 ### Release steps for `AddAssetTypeDetailsAndProtectedValues`
@@ -327,6 +327,28 @@ Stop the earlier version **before the migration starts**. If it is still running
 4. Run `scripts/sql/count-late-asset-account-numbers.sql`, which changes nothing, and expect `RowsFound` to be 0. Any other number means that an earlier version wrote after the migration. Check those assets with their owners before you run `copy-late-asset-account-numbers.sql`, because it overwrites the protected number.
 
 If other migrations of the same release also ask for a stopped app, stop it once for all of them. Try these steps in the development environment first. Deploying to a stopped app has not been tested yet.
+
+### Reverting the asset and entity EIN migrations
+
+Going back to an earlier API version doesn't need this: the added columns can stay. Revert only when the columns have to go.
+
+EF Core reverts the newest migration first, so the order is fixed. The asset migrations can't be reverted while `ProtectEntityEin` is still applied.
+
+| Order | Migration | What the revert does |
+|-------|-----------|----------------------|
+| 1 | `ProtectEntityEin` | Writes each EIN back into the entity's metadata, then drops the columns. It stops without changes when an EIN can't be written back |
+| 2 | `AddAssetNameIndex` | Drops the index. No data is lost |
+| 3 | `AddAssetRowVersion` | Drops the versions. A version that a client read before is stale afterwards |
+| 4 | `AddAssetTypeDetailsAndProtectedValues` | Writes account numbers back where `Assets.AccountNumber` is empty, then drops the columns. **The type details (`metadata`) and the protected routing numbers, EINs, VINs and other values without an earlier column are lost** |
+
+1. Stop the Function App and check that no instance is running. This version doesn't work without the columns.
+2. Take a backup, or note a point in time to restore to. After step 4 of the table it is the only copy of the lost values.
+3. Resolve the entities that would stop the first revert: see [Reverting ProtectEntityEin](12-entity-structure.md#reverting-protectentityein). The app is stopped, so if an entity needs a change through the API, start this version again, make the change, and stop it again.
+4. Revert `ProtectEntityEin` alone, by going back to `AddAssetNameIndex`, and check that it succeeded. If it stopped, resolve what it reports before you go on. You can end here: the version before `ProtectEntityEin` works with the asset columns.
+5. Revert the three asset migrations, by going back to `AddUserProfileSubscriptionTier`.
+6. Deploy the API version that matches the remaining migrations, then start the app.
+
+When you run a generated script, use `Invoke-Sqlcmd` with `-AbortOnError -ErrorAction Stop`, so that nothing runs after an error. Try the steps on a copy of the database first.
 
 ### UI Pattern (planned with the reveal endpoint)
 

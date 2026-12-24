@@ -954,6 +954,9 @@ EIN back into the metadata and then drops the columns. It locks the `Entities` t
 wait. An EIN that is only in the metadata stays there. When run as a generated script, use `Invoke-Sqlcmd` with
 `-AbortOnError -ErrorAction Stop`, so that nothing runs after an error.
 
+To revert the asset migrations as well, revert this one first and follow
+[Reverting the asset and entity EIN migrations](05-assets-portfolio.md#reverting-the-asset-and-entity-ein-migrations).
+
 It stops before it changes anything in two cases, because the value it doesn't write back is lost with the column:
 
 - **The metadata holds a different EIN.** That one is usually newer, but not if both versions saved at the same
