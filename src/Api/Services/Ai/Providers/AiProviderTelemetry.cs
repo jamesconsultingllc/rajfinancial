@@ -24,6 +24,11 @@ namespace RajFinancial.Api.Services.Ai.Providers;
 /// <para>
 /// <c>caller -&gt; restore originals -&gt; OpenTelemetry -&gt; stand-ins -&gt; provider</c>
 /// </para>
+/// <para>
+/// That client also runs listeners during the call, unguarded. When one throws, the caller is
+/// given the rest of the same <see cref="AiProviderCall"/> without telemetry (AB#1233).
+/// Cancellation and fatal errors pass through.
+/// </para>
 /// </remarks>
 internal static class AiProviderTelemetry
 {
@@ -33,10 +38,9 @@ internal static class AiProviderTelemetry
 
     internal static ChatClientBuilder UseProviderTelemetry(
         this ChatClientBuilder builder, string model, ILogger? logger = null) =>
-        builder
-            .Use(inner => new CallerFacingChatClient(inner, model))
-            .Use(inner => WithLibraryTelemetry(inner, logger ?? NullLogger.Instance))
-            .Use(inner => new ProviderFacingChatClient(inner, model));
+        builder.Use(provider => new CallerFacingChatClient(
+            WithLibraryTelemetry(new ProviderFacingChatClient(provider, model), logger ?? NullLogger.Instance),
+            provider, model, logger ?? NullLogger.Instance));
 
     /// <summary>Builds the pipeline, disposing the provider's client if that fails.</summary>
     internal static IChatClient BuildOrDispose(this ChatClientBuilder builder, IChatClient inner)
@@ -74,74 +78,6 @@ internal static class AiProviderTelemetry
         }
     }
 
-    /// <summary>
-    /// Passes a stream through, mapping each update. Everything that can throw (opening,
-    /// advancing, reading and disposing) is caught, and <paramref name="fail"/> is called once,
-    /// with the first failure, after the source has been disposed. It must throw.
-    /// </summary>
-    private static async IAsyncEnumerable<ChatResponseUpdate> RelayAsync(
-        Func<IAsyncEnumerable<ChatResponseUpdate>> open,
-        Func<ChatResponseUpdate, ChatResponseUpdate> map,
-        Action<Exception> fail,
-        [EnumeratorCancellation] CancellationToken cancellationToken)
-    {
-        IAsyncEnumerator<ChatResponseUpdate>? updates = null;
-        Exception? failure = null;
-        try
-        {
-            try
-            {
-                updates = open().GetAsyncEnumerator(cancellationToken);
-            }
-            catch (Exception error)
-            {
-                failure = error;
-            }
-
-            while (updates is not null)
-            {
-                ChatResponseUpdate next;
-                try
-                {
-                    if (!await updates.MoveNextAsync().ConfigureAwait(false))
-                        break;
-
-                    next = map(updates.Current);
-                }
-                catch (Exception error)
-                {
-                    failure = error;
-                    break;
-                }
-
-                yield return next;
-            }
-        }
-        finally
-        {
-            await SettleAsync(updates, failure, fail).ConfigureAwait(false);
-        }
-    }
-
-    private static async ValueTask SettleAsync(
-        IAsyncEnumerator<ChatResponseUpdate>? updates, Exception? failure, Action<Exception> fail)
-    {
-        if (updates is not null)
-        {
-            try
-            {
-                await updates.DisposeAsync().ConfigureAwait(false);
-            }
-            catch (Exception error)
-            {
-                failure ??= error;
-            }
-        }
-
-        if (failure is not null)
-            fail(failure);
-    }
-
     private sealed class ProviderFacingChatClient(IChatClient inner, string model) : DelegatingChatClient(inner)
     {
         public override async Task<ChatResponse> GetResponseAsync(
@@ -152,33 +88,57 @@ internal static class AiProviderTelemetry
             var span = CallSpan();
             try
             {
-                var response = await base
-                    .GetResponseAsync(messages, Original(options), cancellationToken)
-                    .ConfigureAwait(false);
+                var response = await Call(options).GetResponseAsync(cancellationToken).ConfigureAwait(false);
                 return new TelemetryChatResponse(response, model);
             }
             catch (Exception error)
             {
+                // Any type: Close always throws, and the caller gets this exception back.
                 Close(span, error, cancellationToken);
                 throw;
             }
         }
 
-        public override IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
+        public override async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
             IEnumerable<ChatMessage> messages,
             ChatOptions? options = null,
-            CancellationToken cancellationToken = default)
+            [EnumeratorCancellation] CancellationToken cancellationToken = default)
         {
             var span = CallSpan();
-            return RelayAsync(
-                () => base.GetStreamingResponseAsync(messages, Original(options), cancellationToken),
-                update => new TelemetryChatResponseUpdate(update, model),
-                error => Close(span, error, cancellationToken),
-                cancellationToken);
+            var call = Call(options);
+            try
+            {
+                while (await ObserveAsync(() => call.MoveNextAsync(cancellationToken)).ConfigureAwait(false))
+                    yield return new TelemetryChatResponseUpdate(call.Undelivered!, model);
+            }
+            finally
+            {
+                if (call.CallerDone)
+                {
+                    await ObserveAsync(async () =>
+                    {
+                        await call.CloseAsync().ConfigureAwait(false);
+                        return false;
+                    }).ConfigureAwait(false);
+                }
+            }
+
+            async Task<bool> ObserveAsync(Func<Task<bool>> step)
+            {
+                try
+                {
+                    return await step().ConfigureAwait(false);
+                }
+                catch (Exception error)
+                {
+                    // Any type: Close always throws, and the caller gets this exception back.
+                    Close(span, error, cancellationToken);
+                    throw;
+                }
+            }
         }
 
-        private static ChatOptions? Original(ChatOptions? options) =>
-            options is TelemetryChatOptions standIn ? standIn.Original : options;
+        private static AiProviderCall Call(ChatOptions? options) => ((TelemetryChatOptions)options!).Call;
 
         // Taken before the provider runs: its SDK may leave a span of its own current.
         private static Activity? CallSpan() =>
@@ -191,45 +151,108 @@ internal static class AiProviderTelemetry
         }
     }
 
-    private sealed class CallerFacingChatClient(IChatClient inner, string model) : DelegatingChatClient(inner)
+    private sealed class CallerFacingChatClient(
+        IChatClient inner, IChatClient provider, string model, ILogger logger) : DelegatingChatClient(inner)
     {
         public override async Task<ChatResponse> GetResponseAsync(
             IEnumerable<ChatMessage> messages,
             ChatOptions? options = null,
             CancellationToken cancellationToken = default)
         {
+            var call = new AiProviderCall(provider, messages, options);
             try
             {
-                var response = await base
-                    .GetResponseAsync(messages, new TelemetryChatOptions(options, model), cancellationToken)
+                await base.GetResponseAsync(messages, new TelemetryChatOptions(options, model, call), cancellationToken)
                     .ConfigureAwait(false);
-                return response is TelemetryChatResponse standIn ? standIn.Original : response;
             }
             catch (AiProviderCallException closed)
             {
                 Restore(closed);
                 throw;
             }
+            catch (Exception error) when (error is not (OperationCanceledException or OutOfMemoryException
+                or StackOverflowException or AccessViolationException))
+            {
+                AiTelemetrySources.Report(logger, error);
+            }
+
+            return await call.GetResponseAsync(cancellationToken).ConfigureAwait(false);
         }
 
-        public override IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
+        public override async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
             IEnumerable<ChatMessage> messages,
             ChatOptions? options = null,
-            CancellationToken cancellationToken = default) =>
-            RelayAsync(
-                () => base.GetStreamingResponseAsync(
-                    messages, new TelemetryChatOptions(options, model), cancellationToken),
-                update => update is TelemetryChatResponseUpdate standIn ? standIn.Original : update,
-                Restore,
-                cancellationToken);
+            [EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            var call = new AiProviderCall(provider, messages, options);
+            var observed = base
+                .GetStreamingResponseAsync(messages, new TelemetryChatOptions(options, model, call), cancellationToken)
+                .GetAsyncEnumerator(cancellationToken);
+            var observing = true;
+            try
+            {
+                while (await MoveNextAsync().ConfigureAwait(false))
+                {
+                    var update = call.Undelivered!;
+                    call.Undelivered = null;
+                    yield return update;
+                }
+            }
+            finally
+            {
+                call.CallerDone = true;
+                try
+                {
+                    await GuardAsync(async () =>
+                    {
+                        await observed.DisposeAsync().ConfigureAwait(false);
+                        return false;
+                    }).ConfigureAwait(false);
+                }
+                finally
+                {
+                    // Already closed unless a listener kept the telemetry client from doing it.
+                    await call.CloseAsync().ConfigureAwait(false);
+                }
+            }
+
+            async ValueTask<bool> MoveNextAsync()
+            {
+                if (observing)
+                {
+                    var more = await GuardAsync(observed.MoveNextAsync).ConfigureAwait(false);
+                    if (observing) return more;
+                }
+
+                // Telemetry failed: first what it had read but not passed on, then the rest.
+                return call.Undelivered is not null
+                    || await call.MoveNextAsync(cancellationToken).ConfigureAwait(false);
+            }
+
+            async ValueTask<bool> GuardAsync(Func<ValueTask<bool>> step)
+            {
+                try
+                {
+                    return await step().ConfigureAwait(false);
+                }
+                catch (AiProviderCallException closed)
+                {
+                    Restore(closed);
+                    throw;
+                }
+                catch (Exception error) when (error is not (OperationCanceledException or OutOfMemoryException
+                    or StackOverflowException or AccessViolationException))
+                {
+                    AiTelemetrySources.Report(logger, error);
+                    observing = false;
+                }
+
+                return false;
+            }
+        }
 
         // Puts the provider's own exception, with its stack trace, back in the caller's hands.
-        private static void Restore(Exception error)
-        {
-            if (error is AiProviderCallException closed)
-                ExceptionDispatchInfo.Throw(closed.Original);
-
-            ExceptionDispatchInfo.Throw(error);
-        }
+        private static void Restore(AiProviderCallException closed) =>
+            ExceptionDispatchInfo.Throw(closed.Original);
     }
 }
