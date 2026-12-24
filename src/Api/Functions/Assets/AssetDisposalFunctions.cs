@@ -1,3 +1,4 @@
+using RajFinancial.Api.Services.Versioning;
 using System.Diagnostics;
 using System.Net;
 using Microsoft.Azure.Functions.Worker;
@@ -61,7 +62,7 @@ public partial class AssetDisposalFunctions(
             var asset = await disposalService.DisposeAsync(userId, assetId, request, expectedVersion);
 
             return await context.CreateSerializedResponseAsync(
-                req, HttpStatusCode.OK, asset, serializationFactory, AssetVersion.ToEntityTag(asset.Version));
+                req, HttpStatusCode.OK, asset, serializationFactory, RecordVersion.ToEntityTag(asset.Version));
         }
         catch (Exception ex)
         {
@@ -101,7 +102,7 @@ public partial class AssetDisposalFunctions(
             var asset = await disposalService.RestoreAsync(userId, assetId, expectedVersion);
 
             return await context.CreateSerializedResponseAsync(
-                req, HttpStatusCode.OK, asset, serializationFactory, AssetVersion.ToEntityTag(asset.Version));
+                req, HttpStatusCode.OK, asset, serializationFactory, RecordVersion.ToEntityTag(asset.Version));
         }
         catch (Exception ex)
         {
@@ -118,9 +119,9 @@ public partial class AssetDisposalFunctions(
 
         // The ID comes from the URL and can carry CR/LF; it is never echoed in the message.
         if (!Guid.TryParse(id, out var assetId))
-            throw new ValidationException(INVALID_ASSET_ID_MESSAGE);
+            throw new ValidationException(INVALID_ASSET_ID_MESSAGE) { LogCode = "INVALID_ASSET_ID" };
 
-        return (userId, assetId, AssetPreconditions.RequireVersion(req));
+        return (userId, assetId, VersionPreconditions.RequireAssetVersion(req));
     }
 
     private static Activity? StartActivity(string name, Guid assetId)

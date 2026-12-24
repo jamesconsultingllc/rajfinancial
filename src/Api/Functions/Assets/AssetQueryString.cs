@@ -22,19 +22,28 @@ internal static class AssetQueryString
 
     private const char TYPE_SEPARATOR = ',';
 
-    private const string SORT_NAME = "name";
-    private const string SORT_NAME_DESCENDING = "-name";
+    private static readonly (string Value, AssetSortBy By, bool Descending)[] Sorts =
+    [
+        ("name", AssetSortBy.Name, false),
+        ("-name", AssetSortBy.Name, true),
+        ("value", AssetSortBy.CurrentValue, false),
+        ("-value", AssetSortBy.CurrentValue, true),
+        ("purchaseDate", AssetSortBy.PurchaseDate, false),
+        ("-purchaseDate", AssetSortBy.PurchaseDate, true)
+    ];
 
     /// <summary>Reads the query string of <c>GET /api/assets</c>.</summary>
     /// <exception cref="ValidationException">A name or value is not supported.</exception>
     public static (Guid? OwnerUserId, AssetListQuery Query) ReadList(HttpRequestData request)
     {
         var values = ReadValues(request, OWNER_USER_ID, TYPE, DISPOSED, SORT, LIMIT, CURSOR);
+        var (sortBy, descending) = ReadSort(values);
         return (ReadOwnerUserId(values), new AssetListQuery
         {
             Types = ReadTypes(values),
             Disposed = ReadDisposed(values),
-            Descending = ReadDescending(values),
+            SortBy = sortBy,
+            Descending = descending,
             Limit = ReadLimit(values),
             Cursor = values.GetValueOrDefault(CURSOR)
         });
@@ -108,13 +117,19 @@ internal static class AssetQueryString
             _ => throw RefuseValue(DISPOSED, "all, true or false")
         };
 
-    private static bool ReadDescending(Dictionary<string, string> values) =>
-        values.GetValueOrDefault(SORT) switch
+    private static (AssetSortBy By, bool Descending) ReadSort(Dictionary<string, string> values)
+    {
+        if (!values.TryGetValue(SORT, out var value))
+            return (AssetSortBy.Name, false);
+
+        foreach (var sort in Sorts)
         {
-            null or SORT_NAME => false,
-            SORT_NAME_DESCENDING => true,
-            _ => throw RefuseValue(SORT, $"{SORT_NAME} or {SORT_NAME_DESCENDING}")
-        };
+            if (sort.Value == value)
+                return (sort.By, sort.Descending);
+        }
+
+        throw RefuseValue(SORT, $"one of {string.Join(", ", Sorts.Select(s => s.Value))}");
+    }
 
     private static int ReadLimit(Dictionary<string, string> values)
     {

@@ -80,6 +80,10 @@ public class AssetFunctionsTests
         { "disposed", "all", new AssetListQuery { Disposed = AssetDisposedFilter.All } },
         { "sort", "name", new AssetListQuery() },
         { "sort", "-name", new AssetListQuery { Descending = true } },
+        { "sort", "value", new AssetListQuery { SortBy = AssetSortBy.CurrentValue } },
+        { "sort", "-value", new AssetListQuery { SortBy = AssetSortBy.CurrentValue, Descending = true } },
+        { "sort", "purchaseDate", new AssetListQuery { SortBy = AssetSortBy.PurchaseDate } },
+        { "sort", "-purchaseDate", new AssetListQuery { SortBy = AssetSortBy.PurchaseDate, Descending = true } },
         { "limit", "1", new AssetListQuery { Limit = 1 } },
         { "limit", "200", new AssetListQuery { Limit = 200 } },
         { "cursor", "opaque", new AssetListQuery { Cursor = "opaque" } }
@@ -190,7 +194,8 @@ public class AssetFunctionsTests
         var context = CreateAuthenticatedContext();
         var req = CreateMockRequest(context, ofAnotherUser ? new NameValueCollection { { "ownerUserId", OTHER_USER_ID } } : []);
         var summary = new PortfolioSummaryDto { TotalValue = 1, TotalAssets = 1, DisposedAssets = 0, ByType = [] };
-        assetServiceMock.Setup(s => s.GetSummaryAsync(TestUserId, ownerId)).ReturnsAsync(summary);
+        assetServiceMock.Setup(s => s.GetSummaryAsync(TestUserId, ownerId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(summary);
         SetupSerializationResponse(context);
 
         await sut.GetAssetSummary(req.Object, context);

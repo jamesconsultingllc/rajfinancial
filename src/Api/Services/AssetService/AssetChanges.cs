@@ -1,3 +1,4 @@
+using RajFinancial.Api.Services.Versioning;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using RajFinancial.Api.Data;
@@ -39,7 +40,7 @@ internal static partial class AssetChanges
         if (!decision.IsGranted)
             throw AssetAuthorizationDenials.Deny(asset.UserId, assetId);
 
-        return AssetVersion.Format(asset.RowVersion) == expectedVersion ? asset : throw Stale();
+        return RecordVersion.Format(asset.RowVersion) == expectedVersion ? asset : throw Stale();
     }
 
     /// <summary>
@@ -47,18 +48,8 @@ internal static partial class AssetChanges
     ///     statement, so a change made in between is reported as a stale version too.
     /// </summary>
     /// <exception cref="PreconditionException">The asset has changed since it was loaded.</exception>
-    public static async Task SaveChangeAsync(this ApplicationDbContext db, ILogger logger, Guid assetId)
-    {
-        try
-        {
-            await db.SaveChangesAsync();
-        }
-        catch (DbUpdateConcurrencyException ex)
-        {
-            LogAssetConcurrentChange(logger, ex, assetId);
-            throw Stale();
-        }
-    }
+    public static Task SaveChangeAsync(this ApplicationDbContext db, ILogger logger, Guid assetId) =>
+        db.SaveVersionedChangeAsync(ex => LogAssetConcurrentChange(logger, ex, assetId), Stale);
 
     /// <summary>
     ///     Writes the depreciation details of a request. An asset that stops being depreciable loses its

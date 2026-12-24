@@ -43,7 +43,9 @@ public interface IAssetService
     /// </summary>
     /// <param name="requestingUserId">The Entra Object ID of the user making the request.</param>
     /// <param name="ownerUserId">The Entra Object ID of the asset owner.</param>
-    Task<PortfolioSummaryDto> GetSummaryAsync(Guid requestingUserId, Guid ownerUserId);
+    /// <param name="cancellationToken">Cancels the query.</param>
+    Task<PortfolioSummaryDto> GetSummaryAsync(
+        Guid requestingUserId, Guid ownerUserId, CancellationToken cancellationToken = default);
 
     /// <summary>
     ///     Retrieves a single asset by ID with full details including depreciation and beneficiaries.
@@ -52,6 +54,15 @@ public interface IAssetService
     /// <param name="assetId">The unique identifier of the asset.</param>
     /// <returns>The detailed asset DTO, or null if not found.</returns>
     Task<AssetDetailDto?> GetAssetByIdAsync(Guid requestingUserId, Guid assetId);
+
+    /// <summary>
+    ///     The depreciation of an asset year by year, with the same access rules as
+    ///     <see cref="GetAssetByIdAsync"/>. <c>null</c> when the asset does not exist.
+    /// </summary>
+    /// <exception cref="Middleware.Exception.BusinessRuleException">
+    ///     No schedule can be calculated for the asset.
+    /// </exception>
+    Task<DepreciationScheduleDto?> GetDepreciationScheduleAsync(Guid requestingUserId, Guid assetId);
 
     /// <summary>
     ///     Creates a new asset for the authenticated user.

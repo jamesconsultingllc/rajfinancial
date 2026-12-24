@@ -1,3 +1,4 @@
+using RajFinancial.Api.Services.Versioning;
 using FluentAssertions;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
@@ -91,7 +92,7 @@ public sealed class AssetServiceVersionTests : IDisposable
             s => s.UpdateAssetAsync(OwnerId, created.Id, request, created.Version), afterRead: RenameAsync);
         var current = await FindAsync(created.Id);
         await ShouldBeStaleAsync(
-            s => s.DeleteAssetAsync(OwnerId, created.Id, Api.Services.AssetService.AssetVersion.Format(current.RowVersion)),
+            s => s.DeleteAssetAsync(OwnerId, created.Id, Api.Services.Versioning.RecordVersion.Format(current.RowVersion)),
             afterRead: RenameAsync);
 
         var row = await FindAsync(created.Id);
@@ -182,7 +183,7 @@ public sealed class AssetServiceVersionTests : IDisposable
 
     private async Task<AssetDto> UpdateCurrentAsync(Guid id, UpdateAssetRequest request)
     {
-        var version = Api.Services.AssetService.AssetVersion.Format((await FindAsync(id)).RowVersion);
+        var version = Api.Services.Versioning.RecordVersion.Format((await FindAsync(id)).RowVersion);
         return await RunAsync(s => s.UpdateAssetAsync(OwnerId, id, request, version));
     }
 

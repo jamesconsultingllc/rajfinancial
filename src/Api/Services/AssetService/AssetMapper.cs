@@ -1,5 +1,7 @@
+using RajFinancial.Api.Services.Versioning;
 using System.Linq.Expressions;
 using RajFinancial.Api.Services.AssetService.Sensitive;
+using RajFinancial.Api.Middleware.Exception;
 using RajFinancial.Shared.Contracts.Assets;
 using RajFinancial.Shared.Entities.Assets;
 
@@ -66,7 +68,18 @@ internal static class AssetMapper
         CreatedAt = asset.CreatedAt.UtcDateTime,
         UpdatedAt = asset.UpdatedAt?.UtcDateTime,
         Metadata = AssetMetadataJson.Deserialize(asset.MetadataJson),
-        Version = AssetVersion.Format(asset.RowVersion),
+        Version = RecordVersion.Format(asset.RowVersion),
+    };
+
+    /// <summary>Maps a summary to its DTO, whose amounts are <see cref="double"/>.</summary>
+    public static PortfolioSummaryDto ToDto(this AssetSummary summary) => new()
+    {
+        TotalValue = summary.TotalValue.FromMoney(),
+        TotalAssets = summary.TotalAssets,
+        DisposedAssets = summary.DisposedAssets,
+        ByType = summary.ByType
+            .Select(t => new AssetTypeSummaryDto { Type = t.Type, Count = t.Count, TotalValue = t.TotalValue.FromMoney() })
+            .ToArray()
     };
 
     /// <summary>
@@ -121,7 +134,72 @@ internal static class AssetMapper
             CreatedAt = asset.CreatedAt.UtcDateTime,
             UpdatedAt = asset.UpdatedAt?.UtcDateTime,
             Metadata = AssetMetadataJson.Deserialize(asset.MetadataJson),
-            Version = AssetVersion.Format(asset.RowVersion),
+            Version = RecordVersion.Format(asset.RowVersion),
         };
+    }
+
+    /// <summary>
+    ///     The yearly depreciation of an asset.
+    /// </summary>
+    /// <exception cref="BusinessRuleException">No schedule can be calculated for the asset.</exception>
+    public static DepreciationScheduleDto ToDepreciationScheduleDto(this Asset asset)
+    {
+        if (asset is not DepreciableAsset depreciable)
+            throw CannotDepreciate(DepreciationUnavailable.NotDepreciable);
+
+        if (DepreciationCalculator.Check(depreciable) is { } why)
+            throw CannotDepreciate(why);
+
+        var today = DepreciationCalculator.Calculate(depreciable)!;
+
+        return new DepreciationScheduleDto
+        {
+            AssetId = asset.Id,
+            Method = depreciable.DepreciationMethod,
+            CostBasis = depreciable.PurchasePrice!.Value.FromMoney(),
+            SalvageValue = (depreciable.SalvageValue ?? 0m).FromMoney(),
+            UsefulLifeMonths = depreciable.UsefulLifeMonths!.Value,
+            InServiceDate = (depreciable.InServiceDate ?? depreciable.PurchaseDate)!.Value.UtcDateTime,
+            DisposalDate = depreciable.IsDisposed ? depreciable.DisposalDate?.UtcDateTime : null,
+            AccumulatedDepreciation = today.AccumulatedDepreciation.FromMoney(),
+            BookValue = today.BookValue.FromMoney(),
+            Years =
+            [
+                .. DepreciationCalculator.Schedule(depreciable).Select(year => new DepreciationYearDto
+                {
+                    Year = year.Year,
+                    Months = year.Months,
+                    OpeningBookValue = year.OpeningBookValue.FromMoney(),
+                    Depreciation = year.Depreciation.FromMoney(),
+                    AccumulatedDepreciation = year.AccumulatedDepreciation.FromMoney(),
+                    ClosingBookValue = year.ClosingBookValue.FromMoney()
+                })
+            ]
+        };
+    }
+
+    // The messages name what to change and never repeat what the asset holds.
+    private static BusinessRuleException CannotDepreciate(DepreciationUnavailable why)
+    {
+        var (code, message) = why switch
+        {
+            DepreciationUnavailable.NotDepreciable =>
+                (AssetErrorCodes.NotDepreciable, "The asset has no depreciation method."),
+            DepreciationUnavailable.MethodUnsupported => (AssetErrorCodes.DepreciationMethodUnsupported,
+                "MACRS schedules are not available. Use StraightLine or DecliningBalance."),
+            DepreciationUnavailable.PurchasePriceMissing => (AssetErrorCodes.DepreciationDataMissing,
+                "A purchase price above 0 is needed to calculate depreciation."),
+            DepreciationUnavailable.UsefulLifeMissing => (AssetErrorCodes.DepreciationDataMissing,
+                "A useful life is needed to calculate depreciation."),
+            DepreciationUnavailable.InServiceDateMissing => (AssetErrorCodes.DepreciationDataMissing,
+                "An in-service date or a purchase date is needed to calculate depreciation."),
+            DepreciationUnavailable.UsefulLifeTooLong => (AssetErrorCodes.DepreciationLifeTooLong,
+                $"A useful life of more than {DepreciationCalculator.MaxUsefulLifeMonths} months is not calculated."),
+            DepreciationUnavailable.SalvageNotBelowCost => (AssetErrorCodes.DepreciationSalvageNotBelowCost,
+                "The salvage value must be below the purchase price."),
+            _ => throw new ArgumentOutOfRangeException(nameof(why))
+        };
+
+        return new BusinessRuleException(code, message);
     }
 }

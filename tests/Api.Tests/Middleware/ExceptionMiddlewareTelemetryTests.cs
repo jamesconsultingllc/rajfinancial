@@ -220,7 +220,10 @@ public class ExceptionMiddlewareTelemetryTests
         invocation.Events.Should().HaveCount(2, "the original exception and the write failure are both recorded");
         var tags = invocation.Events.Last().Tags.ToDictionary();
         tags.Keys.Should().BeEquivalentTo(MiddlewareTelemetry.ExceptionTypeTag, "exception.message", "exception.stacktrace");
-        tags["exception.message"].Should().Be(writeFailure.FullName, "the message is redacted to the type");
+        var summary = writeFailure == typeof(ValidationException)
+            ? $"{writeFailure.FullName} (VALIDATION_FAILED)"
+            : writeFailure.FullName;
+        tags["exception.message"].Should().Be(summary, "the message is redacted to the type and error code");
         tags[MiddlewareTelemetry.ExceptionTypeTag].Should().Be(writeFailure.FullName);
         var text = invocation.Events.SelectMany(e => e.Tags).Concat(invocation.TagObjects)
             .Select(t => t.Value?.ToString()).Append(invocation.StatusDescription);

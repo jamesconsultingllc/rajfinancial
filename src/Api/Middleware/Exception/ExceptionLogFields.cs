@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using RajFinancial.Api.Observability;
 
@@ -15,6 +16,14 @@ internal static partial class ExceptionLogFields
     public static string FieldNames(ValidationException error) => error.Errors is null
         ? string.Empty
         : LogText.Sanitize(string.Join(",", error.Errors.Keys.Select(WithoutIndexes)));
+
+    /// <summary>For an unreadable body: the line the parser stopped at, counted from zero.</summary>
+    public static long? LineNumber(ValidationException error) =>
+        (error.InnerException as JsonException)?.LineNumber;
+
+    /// <summary>For an unreadable body: the byte in that line the parser stopped at, counted from zero.</summary>
+    public static long? BytePosition(ValidationException error) =>
+        (error.InnerException as JsonException)?.BytePositionInLine;
 
     /// <summary>
     ///     The IDs a not-found message names: at most two, as in "role X was not found on entity Y".

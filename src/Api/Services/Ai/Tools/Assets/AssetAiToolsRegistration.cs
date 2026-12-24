@@ -1,0 +1,40 @@
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using RajFinancial.Api.Services.Ai.Safety;
+
+namespace RajFinancial.Api.Services.Ai.Tools.Assets;
+
+/// <summary>
+/// Registers the read-only asset tools, only when <c>Ai:Tools:Assets:Enabled</c> is <c>true</c>.
+/// It is off by default.
+/// </summary>
+internal static class AssetAiToolsRegistration
+{
+    internal const string EnabledKey = "Ai:Tools:Assets:Enabled";
+
+    internal static IServiceCollection AddAssetAiTools(this IServiceCollection services, IConfiguration configuration)
+    {
+        // Anything but a plain "true" leaves the tools off, including a section in its place.
+        var setting = configuration.GetSection(EnabledKey);
+        if (setting.GetChildren().Any() || !bool.TryParse(setting.Value, out var enabled) || !enabled)
+        {
+            return services;
+        }
+
+        Add(services, "assets_list", AssetReadTools.ListAsync,
+            "Lists the signed-in user's own assets, largest value first, 25 per page: reference, type, value and dates. "
+            + "Optionally filtered by assetType. For totals use assets_summary; never add up pages.");
+        Add(services, "assets_summary", AssetReadTools.SummaryAsync,
+            "Totals of the signed-in user's own assets: count and value, overall and by type. "
+            + "Use this for totals; never add up the pages of assets_list.");
+        return services;
+    }
+
+    private static void Add(IServiceCollection services, string name, Delegate method, string description) =>
+        services.AddAiTool(
+            AiToolScopes.Assets,
+            name,
+            AiToolKind.Read,
+            EntityScopeRequirement.CallerOwned,
+            _ => CallerOwnedTool.Create(method, name, description));
+}

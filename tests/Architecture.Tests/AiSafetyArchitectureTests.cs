@@ -648,11 +648,11 @@ public class AiSafetyArchitectureTests
     }
 
     [Fact]
-    public void Production_code_registers_no_CallerOwned_AI_tool()
+    public void Production_code_names_CallerOwned_only_in_reviewed_files()
     {
-        // EntityScopeRequirement.CallerOwned is available to tools registered in
-        // tests only. Production code may name the value solely where it is
-        // declared and enforced; any other reference (an AddAiTool call, a
+        // Production code may name CallerOwned only where it is declared and
+        // enforced, and where the asset tools listed in AssetAiToolsArchitectureTests
+        // are registered. Any other reference (an AddAiTool call, a
         // descriptor, a helper that builds one) would register a caller-owned
         // tool without its own review. Casts to EntityScopeRequirement and
         // System.Enum calls on it are forbidden everywhere, so the value cannot
@@ -660,7 +660,7 @@ public class AiSafetyArchitectureTests
         //
         // This is a text scan. It cannot see a value produced through a type
         // alias, a generic helper, reflection or JSON deserialization.
-        // ApplicationServicesRegistrationTests.AddApplicationServices_registers_no_CallerOwned_AI_tool
+        // ApplicationServicesRegistrationTests.AddApplicationServices_registers_only_the_reviewed_CallerOwned_AI_tools
         // checks the descriptors that are really registered, which covers those.
         var apiSrcRoot = LocateApiSrcRoot();
         var allowed = new HashSet<string>(StringComparer.Ordinal)
@@ -669,6 +669,7 @@ public class AiSafetyArchitectureTests
             "Services/Ai/Safety/SafetyAIFunction.cs",
             "Services/Ai/Safety/AiConfirmFunction.cs",
             "Services/Ai/Tools/AiToolRegistry.cs",
+            "Services/Ai/Tools/Assets/AssetAiToolsRegistration.cs",
         };
         var callerOwnedRegex = new Regex(@"\bCallerOwned\b", RegexOptions.CultureInvariant);
         var violations = new List<string>();
@@ -693,8 +694,8 @@ public class AiSafetyArchitectureTests
         }
 
         violations.Should().BeEmpty(
-            "production code must not register a CallerOwned AI tool; the value may only be named " +
-            "where it is declared and enforced. Violations: {0}",
+            "the value may only be named where it is declared and enforced, and where the reviewed " +
+            "tools are registered. Violations: {0}",
             string.Join(", ", violations));
     }
 

@@ -1,3 +1,4 @@
+using RajFinancial.Api.Services.Versioning;
 using Microsoft.EntityFrameworkCore;
 using RajFinancial.Api.Data;
 using RajFinancial.Api.Middleware;
@@ -15,7 +16,7 @@ internal static class AssetQueries
         "The cursor is not valid, or the asset it points to has changed. Start again from the first page.";
 
     /// <summary>
-    ///     Reads one page in the order (Name, Id), and the cursor of the next page if there is one.
+    ///     Reads one page in the order of <see cref="AssetSortOrder"/>, and the cursor of the next page if there is one.
     ///     Changes to other assets between two pages never make a page repeat or skip an asset that
     ///     did not change.
     /// </summary>
@@ -39,15 +40,11 @@ internal static class AssetQueries
 
         if (query.Cursor is not null)
         {
-            var (name, id) = await FindPositionAsync(owned, query.Cursor, query.Descending);
-            assets = query.Descending
-                ? assets.Where(a => string.Compare(a.Name, name) < 0 || (a.Name == name && a.Id.CompareTo(id) < 0))
-                : assets.Where(a => string.Compare(a.Name, name) > 0 || (a.Name == name && a.Id.CompareTo(id) > 0));
+            var position = await FindPositionAsync(owned, query.Cursor, query.SortBy, query.Descending);
+            assets = assets.After(position, query.SortBy, query.Descending);
         }
 
-        assets = query.Descending
-            ? assets.OrderByDescending(a => a.Name).ThenByDescending(a => a.Id)
-            : assets.OrderBy(a => a.Name).ThenBy(a => a.Id);
+        assets = assets.InOrder(query.SortBy, query.Descending);
 
         // One more than the page, to know whether another page follows.
         var rows = await assets.Take(query.Limit + 1).Select(AssetMapper.SummaryProjection).ToListAsync();
@@ -56,46 +53,43 @@ internal static class AssetQueries
 
         rows.RemoveAt(query.Limit);
         var last = rows[^1];
-        return (rows, new AssetCursor(query.Descending, last.Id, AssetVersion.Format(last.RowVersion)).Encode());
+        return (rows, new AssetCursor(query.SortBy, query.Descending, last.Id, RecordVersion.Format(last.RowVersion)).Encode());
     }
 
     /// <summary>
     ///     Counts and adds up the assets in the database, one row per type and disposal state.
     /// </summary>
-    public static async Task<PortfolioSummaryDto> GetSummaryAsync(this ApplicationDbContext db, Guid ownerUserId)
+    public static async Task<AssetSummary> GetSummaryAsync(
+        this ApplicationDbContext db, Guid ownerUserId, CancellationToken cancellationToken)
     {
         var groups = await db.Assets
             .AsNoTracking()
             .Where(a => a.UserId == ownerUserId)
             .GroupBy(a => new { a.Type, a.IsDisposed })
             .Select(g => new { g.Key.Type, g.Key.IsDisposed, Count = g.Count(), Total = g.Sum(a => a.CurrentValue) })
-            .ToListAsync();
+            .ToListAsync(cancellationToken);
 
         var active = groups.Where(g => !g.IsDisposed).OrderBy(g => g.Type).ToList();
-        return new PortfolioSummaryDto
-        {
-            TotalValue = active.Sum(g => g.Total).FromMoney(),
-            TotalAssets = active.Sum(g => g.Count),
-            DisposedAssets = groups.Where(g => g.IsDisposed).Sum(g => g.Count),
-            ByType = active
-                .Select(g => new AssetTypeSummaryDto { Type = g.Type, Count = g.Count, TotalValue = g.Total.FromMoney() })
-                .ToArray()
-        };
+        return new AssetSummary(
+            active.Sum(g => g.Total),
+            active.Sum(g => g.Count),
+            groups.Where(g => g.IsDisposed).Sum(g => g.Count),
+            active.Select(g => new AssetTypeSummary(g.Type, g.Count, g.Total)).ToList());
     }
 
     // A cursor whose asset was changed or deleted no longer marks a known position, so it is refused
-    // instead of silently skipping assets.
-    private static async Task<(string Name, Guid Id)> FindPositionAsync(
-        IQueryable<Asset> owned, string text, bool descending)
+    // instead of silently skipping assets. The same holds for a cursor of another sort.
+    private static async Task<AssetPosition> FindPositionAsync(
+        IQueryable<Asset> owned, string text, AssetSortBy sortBy, bool descending)
     {
-        if (AssetCursor.TryDecode(text, out var cursor) && cursor.Descending == descending)
+        if (AssetCursor.TryDecode(text, out var cursor) && cursor.SortBy == sortBy && cursor.Descending == descending)
         {
             var last = await owned
                 .Where(a => a.Id == cursor.AssetId)
-                .Select(a => new { a.Name, a.Id, a.RowVersion })
+                .Select(a => new { a.Id, a.Name, a.CurrentValue, a.PurchaseDate, a.RowVersion })
                 .SingleOrDefaultAsync();
-            if (last is not null && AssetVersion.Format(last.RowVersion) == cursor.Version)
-                return (last.Name, last.Id);
+            if (last is not null && RecordVersion.Format(last.RowVersion) == cursor.Version)
+                return new AssetPosition(last.Id, last.Name, last.CurrentValue, last.PurchaseDate);
         }
 
         throw new ValidationException(

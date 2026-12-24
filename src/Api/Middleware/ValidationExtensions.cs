@@ -104,11 +104,11 @@ public static class ValidationExtensions
                 // Uses JsonException.Path (e.g. "$.name") to attribute the error to a field.
                 throw ToValidationException<T>(ex);
             }
-            catch (NotSupportedException ex)
+            catch (NotSupportedException)
             {
                 // System.Text.Json reports a polymorphic value without its type discriminator this
                 // way instead of with a JsonException. It carries no path to attribute to a field.
-                throw ToValidationException(ex, BODY_FIELD);
+                throw ToValidationException(null, BODY_FIELD);
             }
         }
 
@@ -160,25 +160,30 @@ public static class ValidationExtensions
             // Other non-JSON content types fall back to JSON deserialization.
             throw ToValidationException<T>(ex);
         }
-        catch (NotSupportedException ex)
+        catch (NotSupportedException)
         {
-            throw ToValidationException(ex, BODY_FIELD);
+            throw ToValidationException(null, BODY_FIELD);
         }
     }
 
+    // The cause is logged and recorded on the span. A JSON parser's message and path can repeat what the
+    // caller sent, so only its type and position are kept.
     private static ValidationException ToValidationException<T>(JsonException ex) =>
-        ToValidationException(ex, ExtractFieldFromJsonPath<T>(ex.Path) ?? BODY_FIELD);
+        ToValidationException(
+            new JsonException("The parser's message is left out.", path: null, ex.LineNumber, ex.BytePositionInLine),
+            ExtractFieldFromJsonPath<T>(ex.Path) ?? BODY_FIELD);
 
-    private static ValidationException ToValidationException(System.Exception ex, string field)
+    // Serializer messages name CLR types and byte positions, so the client gets a fixed message.
+    private static ValidationException ToValidationException(System.Exception? cause, string field)
     {
-        // Serializer messages name CLR types and byte positions, so the client gets a fixed
-        // message; the serializer's exception travels as the inner exception and is logged.
         var message = ClientErrorMessages.InvalidRequestBody;
         var errors = new Dictionary<string, object>
         {
             [field] = new List<string> { message }
         };
-        return new ValidationException(message, errors, ex);
+        return cause is null
+            ? new ValidationException(message, errors)
+            : new ValidationException(message, errors, cause);
     }
 
     // The path names whatever the caller typed, so a segment is used only when the request type has a
