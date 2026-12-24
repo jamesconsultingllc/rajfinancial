@@ -29,7 +29,7 @@ public static class DepreciationCalculator
     /// <summary>The longest useful life that is calculated, which bounds the schedule to 101 years.</summary>
     public const int MaxUsefulLifeMonths = 1200;
 
-    private const int MonthsPerYear = 12;
+    private const int MONTHS_PER_YEAR = 12;
 
     /// <summary>Why nothing can be calculated for the asset, or <c>null</c> when it can.</summary>
     public static DepreciationUnavailable? Check(DepreciableAsset asset) => asset switch
@@ -68,16 +68,19 @@ public static class DepreciationCalculator
             accumulated = total;
         }
 
+        var depreciable = asset.PurchasePrice!.Value - (asset.SalvageValue ?? 0m);
+        var finished = disposed || accumulated.ToCents() >= depreciable.ToCents();
+
         // Straight-line has one rate; a declining balance has the amount of the last month booked.
         var monthly = asset.DepreciationMethod == DepreciationMethod.StraightLine
-            ? (asset.PurchasePrice!.Value - (asset.SalvageValue ?? 0m)) / life
+            ? depreciable / life
             : accumulated - previous;
 
         return new DepreciationResult
         {
-            AccumulatedDepreciation = Cents(accumulated),
-            BookValue = asset.PurchasePrice!.Value - Cents(accumulated),
-            MonthlyDepreciation = disposed ? 0m : Cents(monthly),
+            AccumulatedDepreciation = accumulated.ToCents(),
+            BookValue = asset.PurchasePrice!.Value - accumulated.ToCents(),
+            MonthlyDepreciation = finished ? 0m : monthly.ToCents(),
             DepreciationPercentComplete = (decimal)booked / life
         };
     }
@@ -101,11 +104,11 @@ public static class DepreciationCalculator
         var before = 0m;
         foreach (var year in AccumulatedByMonth(asset)
                      .Take(booked)
-                     .Select((total, month) => (Year: (first + month) / MonthsPerYear, Total: total))
+                     .Select((total, month) => (Year: (first + month) / MONTHS_PER_YEAR, Total: total))
                      .GroupBy(m => m.Year))
         {
             // Rounding the running total, not each year, makes the years add up to the total.
-            var after = Cents(year.Last().Total);
+            var after = year.Last().Total.ToCents();
             rows.Add(new DepreciationYear(year.Key, year.Count(), cost - before, after - before, after, cost - after));
             before = after;
         }
@@ -144,9 +147,7 @@ public static class DepreciationCalculator
         (asset.InServiceDate ?? asset.PurchaseDate)!.Value;
 
     private static int MonthIndex(DateTimeOffset date) =>
-        date.UtcDateTime.Year * MonthsPerYear + date.UtcDateTime.Month - 1;
-
-    private static decimal Cents(decimal amount) => Math.Round(amount, 2, MidpointRounding.AwayFromZero);
+        date.UtcDateTime.Year * MONTHS_PER_YEAR + date.UtcDateTime.Month - 1;
 }
 
 /// <summary>Why the depreciation of an asset cannot be calculated.</summary>

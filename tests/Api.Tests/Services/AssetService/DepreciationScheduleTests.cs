@@ -39,6 +39,15 @@ public class DepreciationScheduleTests
         rows[^1].ClosingBookValue.Should().Be(0m);
     }
 
+    // Half of 100.01 is exactly between two cents.
+    [Fact]
+    public void Half_a_cent_is_rounded_away_from_zero()
+    {
+        var rows = DepreciationCalculator.Schedule(Asset(100.01m, 0, 2, Utc(2024, 12, 1)));
+
+        rows.Select(r => r.Depreciation).Should().Equal(50.01m, 50.00m);
+    }
+
     [Fact]
     public void DecliningBalance_changes_to_straight_line_and_ends_at_the_salvage_value()
     {
@@ -137,6 +146,28 @@ public class DepreciationScheduleTests
         rows[^1].ClosingBookValue.Should().Be(0m);
     }
 
+    [Fact]
+    public void An_asset_disposed_in_the_month_it_was_placed_in_service_has_no_years()
+    {
+        var asset = Disposed(Asset(10_000, 1_000, 60, Utc(2024, 3, 15)), Utc(2024, 3, 20));
+
+        DepreciationCalculator.Schedule(asset).Should().BeEmpty();
+        var today = DepreciationCalculator.Calculate(asset, Utc(2026, 1, 1))!;
+        today.AccumulatedDepreciation.Should().Be(0m);
+        today.MonthlyDepreciation.Should().Be(0m);
+    }
+
+    [Fact]
+    public void A_disposal_in_the_last_month_of_the_life_leaves_that_month_unbooked()
+    {
+        var asset = Disposed(Asset(10_000, 1_000, 60, Utc(2024, 3, 15)), Utc(2029, 2, 10));
+
+        var last = DepreciationCalculator.Schedule(asset)[^1];
+
+        (last.Year, last.Months, last.AccumulatedDepreciation, last.ClosingBookValue)
+            .Should().Be((2029, 1, 8_850m, 1_150m));
+    }
+
     public static TheoryData<DepreciationMethod, int?, int?, int?, DepreciationUnavailable> Unavailable => new()
     {
         { DepreciationMethod.None, 1000, 0, 12, DepreciationUnavailable.NotDepreciable },
@@ -171,13 +202,39 @@ public class DepreciationScheduleTests
     [Fact]
     public void The_schedule_contract_survives_both_formats()
     {
-        var asset = Asset(10_000, 1_000, 60, Utc(2024, 3, 15));
-        var dto = asset.ToDepreciationScheduleDto();
+        var dto = Asset(10_000, 1_000, 60, Utc(2024, 3, 15)).ToDepreciationScheduleDto();
 
+        dto.DisposalDate.Should().BeNull();
+        AssertSurvivesBothFormats(dto);
+    }
+
+    [Theory]
+    [InlineData(2025, 2)]
+    [InlineData(0, 0)]
+    public void A_disposed_schedule_survives_both_formats_with_and_without_years(int lastYear, int years)
+    {
+        // Disposed during the second year, or before anything was booked.
+        var disposal = lastYear == 0 ? Utc(2024, 3, 20) : Utc(lastYear, 7, 10);
+        var dto = Disposed(Asset(10_000, 1_000, 60, Utc(2024, 3, 15)), disposal).ToDepreciationScheduleDto();
+
+        dto.DisposalDate.Should().Be(disposal.UtcDateTime);
+        dto.Years.Should().HaveCount(years);
+        AssertSurvivesBothFormats(dto);
+    }
+
+    private static void AssertSurvivesBothFormats(DepreciationScheduleDto dto)
+    {
         MemoryPackSerializer.Deserialize<DepreciationScheduleDto>(MemoryPackSerializer.Serialize(dto))
             .Should().BeEquivalentTo(dto);
         JsonSerializer.Deserialize<DepreciationScheduleDto>(JsonSerializer.Serialize(dto))
             .Should().BeEquivalentTo(dto);
+    }
+
+    private static DepreciableAsset Disposed(DepreciableAsset asset, DateTimeOffset on)
+    {
+        asset.IsDisposed = true;
+        asset.DisposalDate = on;
+        return asset;
     }
 
     private static DateTimeOffset Utc(int year, int month, int day) => new(year, month, day, 0, 0, 0, TimeSpan.Zero);

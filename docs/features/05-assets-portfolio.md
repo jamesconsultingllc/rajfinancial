@@ -544,7 +544,11 @@ The asset detail and the schedule use the same calculation.
 - Money is rounded to cents, halves away from zero. The running total is rounded, not each year, so the
   years add up to exactly the total depreciation.
 - A disposed asset books nothing from the month of disposal on. Its schedule ends there, above the salvage
-  value when it was disposed early, and has no years when it was disposed before it was in service.
+  value when it was disposed early, and has no years when it was disposed in or before the month it was
+  placed in service.
+- `monthlyDepreciation` is the constant monthly rate for `StraightLine` and the amount of the last month
+  booked for `DecliningBalance`. It is 0 once the asset is fully depreciated or disposed. Before any month
+  is booked, `StraightLine` already gives its rate and `DecliningBalance` gives 0.
 - A date in the future gives the planned schedule, with nothing booked yet.
 - The useful life is at most 1200 months, so there are at most 101 years.
 
