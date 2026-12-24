@@ -16,9 +16,9 @@ internal sealed class CustomFieldValidator : AbstractValidator<CustomField>
         RuleFor(x => x.Key)
             .Cascade(CascadeMode.Stop)
             .RequiredText(MetadataRules.CodeMaxLength)
-            .Must(key => ProtectedValueDetector.AdviceForName(key) is null)
+            .Must(key => AdviceForKey(key) is null)
             .WithErrorCode(AssetErrorCodes.MetadataSensitiveValue)
-            .WithMessage(field => ProtectedValueDetector.AdviceForName(field.Key)!);
+            .WithMessage(field => AdviceForKey(field.Key)!);
 
         RuleFor(x => x.Value)
             .Cascade(CascadeMode.Stop)
@@ -27,4 +27,7 @@ internal sealed class CustomFieldValidator : AbstractValidator<CustomField>
             .WithErrorCode(AssetErrorCodes.MetadataSensitiveValue)
             .WithMessage(field => ProtectedValueDetector.AdviceForValue(field.Value)!);
     }
+
+    private static string? AdviceForKey(string? key) =>
+        ProtectedValueDetector.AdviceForName(key) ?? ProtectedValueDetector.AdviceForValue(key);
 }

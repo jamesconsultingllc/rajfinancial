@@ -10,6 +10,7 @@ internal sealed class VestingEventValidator : AbstractValidator<VestingEvent>
 {
     public VestingEventValidator()
     {
+        RuleFor(x => x.Date).StorableDate();
         RuleFor(x => x.Shares).UpTo(MetadataRules.MaxAmount);
     }
 }

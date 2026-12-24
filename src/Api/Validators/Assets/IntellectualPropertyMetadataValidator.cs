@@ -13,6 +13,9 @@ internal sealed class IntellectualPropertyMetadataValidator : AbstractValidator<
         RuleFor(x => x.IpType).KnownValue();
         RuleFor(x => x.RegistrationNumber).OptionalText(MetadataRules.CodeMaxLength);
         RuleFor(x => x.Jurisdiction).OptionalText(MetadataRules.NameMaxLength);
+        RuleFor(x => x.FilingDate).StorableDate();
+        RuleFor(x => x.IssueDate).StorableDate();
+        RuleFor(x => x.ExpirationDate).StorableDate();
         RuleFor(x => x.Status).KnownValue();
         RuleFor(x => x.Licensee).OptionalText(MetadataRules.NameMaxLength);
         RuleFor(x => x.RoyaltyRate).UpTo(MetadataRules.MaxPercent);

@@ -21,13 +21,13 @@ namespace RajFinancial.Api.Data.Migrations
     public partial class AddAssetTypeDetailsAndProtectedValues : Migration
     {
         // ProtectedValues must be readable by SensitiveValueSet, and the suffix must follow
-        // SensitiveValueMask: the last 4 characters, or an empty text for a value of 4 or fewer.
+        // SensitiveValueMask: the last 4 characters, or an empty text for a value of fewer than 8.
         private const string COPY_ACCOUNT_NUMBERS = """
             UPDATE [Assets]
             SET [ProtectedValues] = CONCAT(N'{"accountNumber":"', STRING_ESCAPE([AccountNumber], 'json'), N'"}'),
                 [ProtectedValueSuffixes] = CONCAT(
                     N'{"accountNumber":"',
-                    CASE WHEN LEN(LTRIM(RTRIM([AccountNumber]))) > 4
+                    CASE WHEN LEN(LTRIM(RTRIM([AccountNumber]))) >= 8
                          THEN STRING_ESCAPE(RIGHT(LTRIM(RTRIM([AccountNumber])), 4), 'json')
                          ELSE N'' END,
                     N'"}')

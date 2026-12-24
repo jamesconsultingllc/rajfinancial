@@ -16,6 +16,7 @@ internal sealed class InvestmentMetadataValidator : AbstractValidator<Investment
         RuleFor(x => x.AccountType).KnownValue();
         RuleFor(x => x.Holdings).MaxItems(MAX_ENTRIES);
         RuleForEach(x => x.Holdings).Required().SetValidator(new HoldingValidator());
+        RuleFor(x => x.GrantDate).StorableDate();
         RuleFor(x => x.TotalSharesGranted).UpTo(MetadataRules.MaxCount);
         RuleFor(x => x.SharesVested).UpTo(MetadataRules.MaxCount);
         RuleFor(x => x.VestingSchedule).MaxItems(MAX_ENTRIES);

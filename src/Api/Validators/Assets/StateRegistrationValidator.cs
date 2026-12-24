@@ -15,6 +15,7 @@ internal sealed class StateRegistrationValidator : AbstractValidator<StateRegist
         RuleFor(x => x.State)
             .RequiredText(MetadataRules.CodeMaxLength)
             .Format(STATE_PATTERN, "a 2-letter state code");
+        RuleFor(x => x.FilingDate).StorableDate();
         RuleFor(x => x.SosNumber).OptionalText(MetadataRules.CodeMaxLength);
     }
 }

@@ -36,6 +36,8 @@ public static class AssetErrorCodes
     // =========================================================================
 
     public const string ValueNegative = "ASSET_VALUE_NEGATIVE";
+    public const string AmountOutOfRange = "ASSET_AMOUNT_OUT_OF_RANGE";
+    public const string DateOutOfRange = "ASSET_DATE_OUT_OF_RANGE";
     public const string PurchasePriceNegative = "ASSET_PURCHASE_PRICE_NEGATIVE";
     public const string SalvageValueNegative = "ASSET_SALVAGE_VALUE_NEGATIVE";
     public const string MarketValueNegative = "ASSET_MARKET_VALUE_NEGATIVE";
@@ -60,6 +62,8 @@ public static class AssetErrorCodes
     public const string SensitiveValueRequired = "ASSET_SENSITIVE_VALUE_REQUIRED";
     public const string SensitiveValueUnexpected = "ASSET_SENSITIVE_VALUE_UNEXPECTED";
     public const string SensitiveValueMasked = "ASSET_SENSITIVE_VALUE_MASKED";
+    public const string SensitiveValueMisplaced = "ASSET_SENSITIVE_VALUE_MISPLACED";
+    public const string SensitiveMemberUnknown = "ASSET_SENSITIVE_MEMBER_UNKNOWN";
     public const string SensitiveFieldNotApplicable = "ASSET_SENSITIVE_FIELD_NOT_APPLICABLE";
     public const string RoutingNumberInvalid = "ASSET_ROUTING_NUMBER_INVALID";
     public const string EinInvalid = "ASSET_EIN_INVALID";
