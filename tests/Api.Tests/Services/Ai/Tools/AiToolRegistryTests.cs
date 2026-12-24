@@ -88,15 +88,18 @@ public class AiToolRegistryTests
         act.Should().Throw<InvalidOperationException>().WithMessage("*Duplicate AI tool registration*");
     }
 
-    [Fact]
-    public void Same_name_in_different_scopes_is_allowed()
+    // The model and the function invoker know a tool by its name alone.
+    [Theory]
+    [InlineData("ping", "ping")]
+    [InlineData("ping", "Ping")]
+    public void Same_name_in_different_scopes_throws(string first, string second)
     {
-        var d1 = Diag(AiToolScopes.Diagnostics, "ping", _ => MakeTool("ping"));
-        var d2 = Diag(AiToolScopes.Assets, "ping", _ => MakeTool("ping"));
+        var d1 = Diag(AiToolScopes.Diagnostics, first, _ => MakeTool(first));
+        var d2 = Diag(AiToolScopes.Assets, second, _ => MakeTool(second));
 
-        var registry = BuildRegistry([d1, d2]);
+        var act = () => BuildRegistry([d1, d2]);
 
-        registry.Count.Should().Be(2);
+        act.Should().Throw<InvalidOperationException>().WithMessage("*Duplicate AI tool registration*");
     }
 
     [Fact]
