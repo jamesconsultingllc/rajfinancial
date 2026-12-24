@@ -196,7 +196,7 @@ export function DashboardLayout({ children, fill }: {
       <aside
         data-testid="sidebar"
         className={cn(
-          "fixed inset-y-0 left-0 z-50 flex flex-col bg-sidebar-background border-r border-sidebar-border duration-300 motion-reduce:transition-none",
+          "fixed inset-y-0 left-0 z-50 flex flex-col max-md:bg-sidebar border-r border-sidebar-border duration-300 motion-reduce:transition-none",
           sidebarCollapsed ? "w-16" : "w-64",
           // Off-screen links must not stay in the tab order on small screens.
           // Visibility must change at once on opening, so that focus can move in.
