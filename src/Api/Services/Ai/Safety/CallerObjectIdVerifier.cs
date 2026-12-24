@@ -51,6 +51,16 @@ internal static class CallerObjectIdVerifier
         return null;
     }
 
+    /// <summary>
+    /// The caller's object id, only when the caller passes <see cref="Verify"/>.
+    /// </summary>
+    internal static bool TryGetCallerId(ClaimsPrincipal? principal, string? callerSubjectHash, out Guid callerId)
+    {
+        callerId = Guid.Empty;
+        return Verify(principal, callerSubjectHash) is null
+            && Guid.TryParse(ReadSingleObjectId(principal!), out callerId);
+    }
+
     private static string? ReadSingleObjectId(ClaimsPrincipal principal)
     {
         var values = principal.FindAll(JwtClaimNames.ObjectIdLongForm)

@@ -5,6 +5,7 @@ using RajFinancial.Api.Services.Ai;
 using RajFinancial.Api.Services.Ai.Abstractions;
 using RajFinancial.Api.Services.Ai.Ask;
 using RajFinancial.Api.Services.Ai.Providers;
+using RajFinancial.Api.Services.Ai.Tools.Assets;
 using RajFinancial.Api.Services.AssetService;
 using RajFinancial.Api.Services.AssetService.Sensitive;
 using RajFinancial.Api.Services.Authorization;
@@ -40,6 +41,9 @@ internal static class ApplicationServicesRegistration
         services.AddSingleton<IChatClientProvider, AnthropicChatClientProvider>();
         services.AddSingleton<IChatClientProvider, OllamaChatClientProvider>();
         services.AddSingleton<IChatClientProvider, FoundryChatClientProvider>();
+
+        // AB#1311: read-only asset tools, off unless Ai:Tools:Assets:Enabled is true.
+        services.AddAssetAiTools(configuration);
 
         // B2 PR-A3.5: AI ask endpoint slice (closes AB#654, AB#661).
         services.AddScoped<IAiAskService, AiAskService>();

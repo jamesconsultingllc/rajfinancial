@@ -64,12 +64,29 @@ startup: a preview tool and its confirm tool must declare the same value.
 | `None` | No entity check. Allowed only on `Diagnostic` tools. |
 | `RequiresEntityClaim` | The `entity_id` argument must match an `entity_id` claim on the caller. |
 | `RequiresHouseholdClaim` | The caller must hold a non-empty `household_id` claim. |
-| `CallerOwned` | The tool acts only on the signed-in caller's own records. The caller must be authenticated and have exactly one valid object id (`oid`) that matches the request's caller hash. A call is rejected if any argument, at any nesting level and under any casing or separator, names an entity id, household id, owner or user. Values that cannot be inspected are also rejected. At registration, a tool whose input schema declares such an argument is rejected. At confirm time, a token can be redeemed only by the caller it was issued to, and only if no entity is bound to it. No production tool uses this value; an architecture test checks this. |
+| `CallerOwned` | The tool acts only on the signed-in caller's own records. The caller must be authenticated and have exactly one valid object id (`oid`) that matches the request's caller hash. A call is rejected if any argument, at any nesting level and under any casing or separator, names an entity id, household id, owner or user. Values that cannot be inspected are also rejected. At registration, a tool whose input schema declares such an argument is rejected. At confirm time, a token can be redeemed only by the caller it was issued to, and only if no entity is bound to it. Only the read-only asset tools (§2.2) use this value; an architecture test lists them. |
 
 Rejections return `AI_ENTITY_SCOPE_VIOLATION`. Logs record only a fixed
 reason code (for example `caller_owned_forbidden_argument`), never argument
 names or values. Evidence: `tests/Api.Tests/Services/Ai/Safety/CallerOwnedScopeTests.cs`;
-`tests/Architecture.Tests/AiSafetyArchitectureTests.cs::Production_code_registers_no_CallerOwned_AI_tool`.
+`tests/Architecture.Tests/AiSafetyArchitectureTests.cs::The_CallerOwned_AI_tools_are_exactly_the_reviewed_asset_tools`
+and `::Production_code_names_CallerOwned_only_in_reviewed_files`.
+
+### 2.2 Read-only asset tools (off by default)
+
+`assets.list`, `assets.get` and `assets.summary` are registered only when
+`Ai:Tools:Assets:Enabled` is `true`; it is off by default, and no asset tool is
+registered without it. The Ask endpoint does not offer tools to the model.
+
+| Control | Implementation |
+|---------|----------------|
+| Own records only | `CallerOwned`; the owner is the caller's `oid` from the request context. Grants and the administrator role widen nothing. Another user's reference answers like a missing asset. |
+| Data minimization (LLM02) | Allow-listed projection: opaque reference, type, value, dates, counts. No names, descriptions, addresses, notes, institutions, identifiers (masked or not) or custom fields. A unit test pins every returned property. |
+| Bounded results (LLM10) | 25 assets per page; fixed-size items with no free text. |
+| No excessive agency (LLM06) | Read only; no write tool. |
+
+Evidence: `src/Api/Services/Ai/Tools/Assets/`;
+`tests/Api.Tests/Services/Ai/Tools/Assets/AssetAiToolsTests.cs`.
 
 ---
 
