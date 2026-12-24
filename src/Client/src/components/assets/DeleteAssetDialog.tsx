@@ -90,6 +90,7 @@ export function DeleteAssetDialog({ asset, onClose, onDeleted, onLoadLatest, ret
           </AlertDialogCancel>
           <AlertDialogAction asChild>
             <Button
+              variant={stale ? "outline" : "default"}
               onClick={(event) => {
                 event.preventDefault();
                 // Deleting again would send the same old version.
@@ -97,7 +98,7 @@ export function DeleteAssetDialog({ asset, onClose, onDeleted, onLoadLatest, ret
                 else confirm();
               }}
               className={cn(stale
-                ? "aria-disabled:opacity-50"
+                ? cn(OUTLINE_BUTTON, "aria-disabled:opacity-50")
                 : "bg-destructive text-destructive-foreground hover:bg-destructive/90 aria-disabled:opacity-50", FOCUS)}
               aria-disabled={busy || undefined}
             >
