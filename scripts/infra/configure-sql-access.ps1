@@ -14,7 +14,7 @@
 #   .\configure-sql-access.ps1 -Environment prod
 #
 # Prerequisites:
-#   - Azure CLI logged in
+#   - Azure CLI logged in, with the environment's subscription (azure-subscription.ps1) current
 #   - sqlcmd utility installed (comes with SQL Server tools)
 #   - You must be a SQL Admin (in the Entra admin group)
 # ============================================================================
@@ -48,6 +48,8 @@ $config = @{
 }
 
 $envConfig = $config[$Environment]
+. (Join-Path $PSScriptRoot "azure-subscription.ps1")
+$subscription = Get-AzureSubscription -Environment $Environment
 
 Write-Host ""
 Write-Host "╔════════════════════════════════════════════════════════════════╗" -ForegroundColor Cyan
@@ -55,6 +57,9 @@ Write-Host "║  RAJ Financial - Configure SQL Managed Identity Access         �
 Write-Host "║  Environment: $Environment                                              ║" -ForegroundColor Cyan
 Write-Host "╚════════════════════════════════════════════════════════════════╝" -ForegroundColor Cyan
 Write-Host ""
+
+# Before anything is installed or looked up. sqlcmd signs in with this account too.
+Assert-AzureSubscription -Expected $subscription
 
 # ============================================================================
 # Get SQL Server FQDN
@@ -65,6 +70,7 @@ Write-Host "→ Getting SQL Server details..." -ForegroundColor Yellow
 $sqlServer = az sql server show `
     --resource-group $envConfig.ResourceGroup `
     --name $envConfig.SqlServer `
+    --subscription $subscription.Id `
     --output json 2>$null | ConvertFrom-Json
 
 if (-not $sqlServer) {
@@ -83,6 +89,7 @@ Write-Host "→ Getting access token for SQL..." -ForegroundColor Yellow
 
 $token = az account get-access-token `
     --resource "https://database.windows.net/" `
+    --subscription $subscription.Id `
     --query accessToken `
     --output tsv
 

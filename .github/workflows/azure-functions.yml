@@ -38,6 +38,9 @@ on:
       # PR-only: architecture-test changes must run those tests, but on their
       # own must not start a post-merge migrate/deploy run.
       - 'tests/Architecture.Tests/**'
+      # PR-only: tests/Api.Tests runs the deployment scripts against a fake
+      # Azure CLI, so a script-only change must run them.
+      - 'scripts/infra/**'
       # PR-only: routes.json, allowlist and fixture changes must run the
       # MemoryPack viewer tripwire/fixture tests (tests/Api.Tests), but a
       # tool-only change must not start a post-merge migrate/deploy run.
