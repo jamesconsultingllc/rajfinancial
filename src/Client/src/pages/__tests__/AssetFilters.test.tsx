@@ -1,6 +1,6 @@
 /** Choosing categories and how many assets a page holds, against a server that pages them. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { axe, toHaveNoViolations } from "jest-axe";
 import { QueryClientProvider } from "@tanstack/react-query";
@@ -8,6 +8,8 @@ import { HelmetProvider } from "react-helmet-async";
 import { MemoryRouter } from "react-router-dom";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { createQueryClient } from "@/lib/query-client";
+import { msalInstance } from "@/auth/AuthProvider";
+import { ApiErrorBoundary } from "@/components/errors/ApiErrorBoundary";
 import list from "@/test/fixtures/assets/list.json";
 import { categoriesButton, toggleCategories } from "@/test/categories";
 import Assets from "../Assets";
@@ -49,7 +51,10 @@ const fetchMock = vi.fn(async (input: string, init?: RequestInit) => {
 });
 const listRequests = () => fetchMock.mock.calls.map(([url]) => String(url)).filter((url) => !url.includes("summary"));
 
+const serve = fetchMock.getMockImplementation()!;
+
 beforeEach(() => {
+  fetchMock.mockImplementation(serve);
   localStorage.clear();
   stored = many(30);
   hold = () => undefined;
@@ -395,5 +400,167 @@ describe("assets per page", () => {
     open({ pathname: "/assets", state: { focusAssetId: "id-20" } });
     await loaded();
     await waitFor(() => expect(screen.getByRole("heading", { level: 1, name: "Assets" })).toHaveFocus());
+  });
+});
+
+describe("after a list could not be read", () => {
+  const offline = async () => { throw new TypeError("offline"); };
+  const broken = async () => json({ code: "SERVER_ERROR" }, 500);
+  const vehiclesFrom = (fail: () => Promise<Response>) => {
+    const answer = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (url, init) => (url.includes("type=Vehicle") ? fail() : answer(url, init)));
+    return () => fetchMock.mockImplementation(answer);
+  };
+  const retryButton = () => screen.getByRole("button", { name: /^(Try again|Trying again)/ });
+  const bounded = (client = createQueryClient({ retry: false })) => ({
+    client,
+    view: render(
+      <HelmetProvider>
+        <QueryClientProvider client={client}>
+          <TooltipProvider>
+            <MemoryRouter><ApiErrorBoundary><Assets /></ApiErrorBoundary></MemoryRouter>
+          </TooltipProvider>
+        </QueryClientProvider>
+      </HelmetProvider>,
+    ),
+  });
+
+  it.each([["kept assets", true], ["no list at all", false]])(
+    "shows that Try again is at work, beside %s, and says a second failure again", async (_, kept) => {
+      const user = userEvent.setup();
+      let release: () => void = () => {};
+      const gate: { slow?: Promise<void> } = {};
+      const answer = fetchMock.getMockImplementation()!;
+      fetchMock.mockImplementation(async (url, init) => {
+        const failing = kept ? url.includes("type=Vehicle") : !url.includes("summary");
+        if (!failing) return answer(url, init);
+        await gate.slow;
+        return broken();
+      });
+      open();
+      if (kept) { await loaded(); await toggleCategories(user, "Vehicles"); }
+      const first = await screen.findByRole("alert");
+      gate.slow = new Promise<void>((resolve) => { release = resolve; });
+      const sent = listRequests().length;
+
+      await user.click(retryButton());
+      await user.click(retryButton());
+
+      expect(retryButton()).toHaveTextContent("Trying again");
+      expect(retryButton()).toHaveAttribute("aria-disabled", "true");
+      expect(retryButton()).toHaveFocus();
+      expect(screen.getAllByRole("status").map((each) => each.textContent)).toContain("Trying again...");
+      expect(listRequests()).toHaveLength(sent + 1);
+
+      await act(async () => release());
+      await waitFor(() => expect(retryButton()).not.toHaveAttribute("aria-disabled"));
+      expect(screen.getByRole("alert")).not.toBe(first);
+      expect(retryButton()).toHaveFocus();
+      fetchMock.mockImplementation(answer);
+    });
+
+  it("announces no failure while a category that failed before is being read again", async () => {
+    const user = userEvent.setup();
+    open();
+    await loaded();
+    const mend = vehiclesFrom(broken);
+    await toggleCategories(user, "Vehicles");
+    await screen.findByRole("alert");
+    await toggleCategories(user, "All categories");
+    await loaded();
+    mend();
+    hold = (url) => (url.searchParams.get("type") ? new Promise(() => {}) : undefined);
+
+    await toggleCategories(user, "Vehicles");
+
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("does not bring back an asset deleted while it was kept on screen", async () => {
+    const user = userEvent.setup();
+    const answer = fetchMock.getMockImplementation()!;
+    let down = (url: string) => url.includes("limit=24");
+    fetchMock.mockImplementation(async (url, init) => {
+      if (init?.method === "DELETE") {
+        stored = stored.filter((asset) => asset.id !== "id-1");
+        return new Response(null, { status: 204 });
+      }
+      return down(url) ? broken() : answer(url, init);
+    });
+    open();
+    await loaded();
+    await user.selectOptions(sizes(), "24");
+    await screen.findByRole("alert");
+
+    await user.click(screen.getByRole("button", { name: "More actions for Asset 01" }));
+    await user.click(screen.getByRole("menuitem", { name: "Delete" }));
+    await user.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(screen.queryByRole("link", { name: "Asset 01" })).not.toBeInTheDocument());
+    down = (url) => url.includes("limit=");
+
+    await user.selectOptions(sizes(), "12");
+
+    await screen.findByRole("alert");
+    expect(screen.getByRole("link", { name: "Asset 02" })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Asset 01" })).not.toBeInTheDocument();
+    fetchMock.mockImplementation(answer);
+  });
+
+  it("asks again on the next visit after a lost connection", async () => {
+    const user = userEvent.setup();
+    const answer = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (url, init) => (url.includes("limit=24") ? offline() : answer(url, init)));
+    const { client, view } = bounded();
+    await loaded();
+    await user.selectOptions(sizes(), "24");
+    await screen.findByRole("alert");
+    view.unmount();
+    fetchMock.mockImplementation(answer);
+    fetchMock.mockClear();
+
+    bounded(client);
+
+    await waitFor(() => expect(shown()).toBe(24));
+    expect(listRequests()).toEqual(["/api/assets?limit=24"]);
+    expect(screen.queryByText("Connection Problem")).not.toBeInTheDocument();
+  });
+
+  it("asks once when the server keeps refusing the sign-in", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    // The boundary renews the token and shows the page again; after that the renewal fails.
+    let renewals = 0;
+    const signIn = msalInstance as unknown as { acquireTokenSilent: () => Promise<unknown> };
+    const answer = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (url, init) => {
+      if (url.includes("summary")) return answer(url, init);
+      vi.spyOn(signIn, "acquireTokenSilent").mockImplementation(async () => {
+        if (++renewals > 3) throw new Error("stop");
+        return { accessToken: "test-token" };
+      });
+      return json({ code: "AUTH_REQUIRED" }, 401);
+    });
+
+    bounded();
+    await waitFor(() => expect(renewals).toBeGreaterThan(3));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 100)));
+
+    expect(listRequests()).toHaveLength(1);
+    fetchMock.mockImplementation(answer);
+  });
+
+  it("keeps the size choice and its focus while another size of a failed category is read", async () => {
+    const user = userEvent.setup();
+    localStorage.setItem("assets-page-size", "24");
+    open();
+    await loaded();
+    vehiclesFrom(broken);
+    await toggleCategories(user, "Vehicles");
+    await screen.findByRole("alert");
+    hold = (url) => (url.searchParams.get("limit") === "48" ? new Promise(() => {}) : undefined);
+
+    await user.selectOptions(sizes(), "48");
+
+    expect(sizes()).toHaveValue("48");
+    expect(sizes()).toHaveFocus();
   });
 });

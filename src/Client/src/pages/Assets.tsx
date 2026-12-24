@@ -20,7 +20,7 @@ import {
   LayoutGrid, List, Archive, ArchiveRestore,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { getAsset, useAssets, useAssetSummary } from "@/services/asset-service";
+import { forgetFailedLists, getAsset, useAssets, useAssetSummary } from "@/services/asset-service";
 import { DisposeAssetDialog } from "@/components/assets/DisposeAssetDialog";
 import { RestoreAssetDialog } from "@/components/assets/RestoreAssetDialog";
 import { DisposedBadge } from "@/components/assets/DisposedBadge";
@@ -265,12 +265,24 @@ function NothingHere({ title, action, onAction }: { title: string; action: strin
   );
 }
 
-function LoadFailed({ message, onRetry }: { message: string; onRetry: () => void }) {
+function LoadFailed({ message, reading, attempt, onRetry }: {
+  message: string;
+  /** Being tried again: the message and its button stay until the answer is known. */
+  reading: boolean;
+  /** Counts the failures; a new alert each time, so that a second one is announced too. */
+  attempt: number;
+  onRetry: () => void;
+}) {
   const { t } = useTranslation("assets");
   return (
     <div className="flex flex-col items-center gap-4 py-8 text-center">
-      <p role="alert" className="text-sm font-medium text-foreground">{message}</p>
-      <Button type="button" variant="outline" className={OUTLINE_BUTTON} onClick={onRetry}>{t("editor.retry")}</Button>
+      <p key={attempt} role="alert" className="text-sm font-medium text-foreground">{message}</p>
+      {/* aria-disabled, not disabled: focus stays here while it is read. */}
+      <Button type="button" variant="outline" className={cn(OUTLINE_BUTTON, "aria-disabled:opacity-50")}
+        aria-disabled={reading ? true : undefined} onClick={reading ? undefined : onRetry}>
+        {t(reading ? "editor.retrying" : "editor.retry")}
+      </Button>
+      <p role="status" className="sr-only">{reading ? t("editor.retrying") : ""}</p>
     </div>
   );
 }
@@ -337,16 +349,24 @@ export default function Assets() {
     limit: pageSize,
   };
   const queryClient = useQueryClient();
+  useEffect(() => () => forgetFailedLists(queryClient), [queryClient]);
   // The last list that was on screen, to stay there if the next choice cannot be read.
   const lastShown = useRef<{ key: unknown[]; data: InfiniteData<AssetPage> }>();
   const list = useAssets(queryParams, !!lastShown.current?.data.pages[0]?.items.length);
   const { data, isLoading, isError, isFetching, isPlaceholderData, errorUpdateCount, refetch } = list;
   if (data && !isPlaceholderData) lastShown.current = { key: ["assets", "list", queryParams], data };
+  // The choice "Try again" was pressed for, while it is being read. A choice that failed before
+  // and is only being read again has not failed yet.
+  const [retryingChoice, setRetryingChoice] = useState<string>();
+  const choice = JSON.stringify(queryParams);
+  const retrying = retryingChoice === choice && isFetching;
   // This choice could not be read, or is being tried again.
-  const unread = (!data || isPlaceholderData) && errorUpdateCount > 0 && (isError || isFetching);
+  const unread = (!data || isPlaceholderData) && errorUpdateCount > 0 && (isError || retrying);
   const last = unread ? lastShown.current : undefined;
-  // As cached now, if it still is: a change made since is then in it.
-  const kept = last && uniqueAssets((queryClient.getQueryData<InfiniteData<AssetPage>>(last.key) ?? last.data).pages);
+  // Refreshed from the cache while it holds that list, so that a change made since stays made
+  // when the cache no longer does.
+  if (last) last.data = queryClient.getQueryData<InfiniteData<AssetPage>>(last.key) ?? last.data;
+  const kept = last && uniqueAssets(last.data.pages);
   const stayed = !!kept?.length;
   const assets = data && uniqueAssets(data.pages);
   const filteredAssets = (stayed ? kept : assets) ?? [];
@@ -384,11 +404,18 @@ export default function Assets() {
     resizing.current = false;
     const select = sizeSelect();
     if (select && select === document.activeElement) select.scrollIntoView?.({ block: "nearest", behavior: "instant" });
+    // With too few assets the choice is gone, and its focus with it.
+    if (!select && document.activeElement === document.body) heading.current?.focus();
   }, [pageSize, data, isError, isPlaceholderData]);
 
   // "Try again" goes once the list is read, and its focus would go with it.
   const retried = useRef(false);
-  const retry = () => { retried.current = true; void refetch(); };
+  const retry = async () => {
+    retried.current = true;
+    setRetryingChoice(choice);
+    await refetch();
+    setRetryingChoice(undefined);
+  };
   useEffect(() => {
     if (!retried.current || isError || isFetching || !data) return;
     retried.current = false;
@@ -505,12 +532,15 @@ export default function Assets() {
           </div>
         </div>
 
-        {stayed && <LoadFailed message={t("list.keptAfterFailure")} onRetry={retry} />}
+        {stayed && (
+          <LoadFailed message={t("list.keptAfterFailure")} reading={retrying} attempt={errorUpdateCount}
+            onRetry={retry} />
+        )}
 
-        {(isLoading && !stayed) || arriving ? (
+        {(isLoading && !stayed && !unread) || arriving ? (
           <LoadingState />
-        ) : isError && !assets && !stayed ? (
-          <LoadFailed message={t("list.loadFailed")} onRetry={retry} />
+        ) : (isError || unread) && !assets && !stayed ? (
+          <LoadFailed message={t("list.loadFailed")} reading={retrying} attempt={errorUpdateCount} onRetry={retry} />
         ) : filteredAssets.length === 0 ? (
           categories.length > 0 ? (
             <NoMatches categories={categories.length} onShowAll={() => {
@@ -536,8 +566,8 @@ export default function Assets() {
           )
         )}
 
-        {(!isLoading || stayed) && !arriving && (isPlaceholderData || filteredAssets.length > PAGE_SIZES[0]
-          || list.hasNextPage || (resized && unread)) && (
+        {!arriving && (isPlaceholderData || filteredAssets.length > PAGE_SIZES[0] || list.hasNextPage
+          || (resized && (unread || isLoading))) && (
           <div ref={bottom} className="flex flex-wrap items-center justify-center gap-4">
             {/* Not while the list is out of date: a further page would not read the others again. */}
             {!list.isRefetchError && !isPlaceholderData && filteredAssets.length > 0 && list.hasNextPage && (

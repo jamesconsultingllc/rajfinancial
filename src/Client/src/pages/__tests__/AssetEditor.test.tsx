@@ -32,6 +32,7 @@ vi.mock("@/services/asset-service", async (original) => {
     updateAsset: vi.fn(),
     deleteAsset: vi.fn(),
     getAsset: vi.fn(),
+    forgetFailedLists: vi.fn(),
     useDeleteAsset: () => useMutation({ mutationFn: ({ id, version }: { id: string; version: string }) => deleteAsset(id, { version }), throwOnError: false }),
     useCreateAsset: () => useMutation({ mutationFn: (data: never) => createAsset(data), throwOnError: false }),
     useUpdateAsset: () => useMutation({

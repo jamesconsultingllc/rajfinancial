@@ -68,6 +68,7 @@ const { mockAssets, listed, useAssets } = vi.hoisted(() => {
 vi.mock("@/services/asset-service", () => ({
   useAssets,
   getAsset: vi.fn(),
+  forgetFailedLists: vi.fn(),
   useAssetSummary: () => ({
     data: { totalValue: 685000, totalAssets: 3, disposedAssets: 0, byType: [] },
     isError: false,

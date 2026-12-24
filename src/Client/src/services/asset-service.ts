@@ -178,6 +178,19 @@ export function useAssets(
   });
 }
 
+/**
+ * Forgets the lists that only hold a failure. One thrown to the error page stays thrown on the
+ * next visit without being asked for again. A refused sign-in is kept: the error page renews
+ * it and shows the page again, which would then ask again and again.
+ */
+export function forgetFailedLists(client: QueryClient) {
+  client.removeQueries({
+    queryKey: LIST_KEY,
+    predicate: ({ state }) => state.status === "error" && state.data === undefined
+      && !(state.error instanceof ApiError && state.error.status === 401),
+  });
+}
+
 export function useAssetSummary() {
   return useQuery({
     queryKey: SUMMARY_KEY,
