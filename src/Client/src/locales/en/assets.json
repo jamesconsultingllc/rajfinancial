@@ -59,7 +59,7 @@
   },
   "deleteDialog": {
     "title": "Delete Asset",
-    "description": "Are you sure you want to delete \"{{name}}\"? This action cannot be undone. All associated beneficiary assignments will also be removed.",
+    "description": "Are you sure you want to delete \"{{name}}\"? This action cannot be undone.",
     "cancel": "Cancel",
     "deleting": "Deleting...",
     "confirm": "Delete",
@@ -67,7 +67,8 @@
     "failed": "\"{{name}}\" was not deleted. Try again, or cancel.",
     "retry": "Try again",
     "stale": "\"{{name}}\" changed after you opened it. Load the latest and check it before deleting.",
-    "loadLatest": "Load latest"
+    "loadLatest": "Load latest",
+    "assignments": "All associated beneficiary assignments will also be removed."
   },
   "toast": {
     "deleted": "\"{{name}}\" has been deleted",

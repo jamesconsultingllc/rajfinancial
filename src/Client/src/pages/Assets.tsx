@@ -129,7 +129,7 @@ function AssetTable({ assets, onDelete, onManageBeneficiaries }: {
               <TableHead>{t("table.name")}</TableHead>
               <TableHead className="text-right">{t("table.currentValue")}</TableHead>
               <TableHead className="text-right">{t("table.purchasePrice")}</TableHead>
-              <TableHead>{t("table.beneficiaries")}</TableHead>
+              {BENEFICIARIES_AVAILABLE && <TableHead>{t("table.beneficiaries")}</TableHead>}
               <TableHead className="w-12" />
             </TableRow>
           </TableHeader>
@@ -151,9 +151,11 @@ function AssetTable({ assets, onDelete, onManageBeneficiaries }: {
                 <TableCell className="text-right text-muted-foreground">
                   {asset.purchasePrice ? formatCurrency(asset.purchasePrice) : "—"}
                 </TableCell>
-                <TableCell>
-                  <BeneficiaryStatus has={asset.hasBeneficiaries} />
-                </TableCell>
+                {BENEFICIARIES_AVAILABLE && (
+                  <TableCell>
+                    <BeneficiaryStatus has={asset.hasBeneficiaries} />
+                  </TableCell>
+                )}
                 <TableCell>
                   <ActionsMenu asset={asset} onDelete={onDelete} onManageBeneficiaries={onManageBeneficiaries} />
                 </TableCell>
@@ -390,7 +392,11 @@ export default function Assets() {
         ) : isError && !assets ? (
           <LoadFailed onRetry={() => refetch()} />
         ) : filteredAssets.length === 0 ? (
-          activeFilter === "All" ? <EmptyState /> : <NoMatches onShowAll={() => chooseFilter("All")} />
+          activeFilter === "All" ? <EmptyState /> : <NoMatches onShowAll={() => {
+              chooseFilter("All");
+              // The button goes with the message.
+              heading.current?.focus();
+            }} />
         ) : (
           viewMode === "table" ? (
             <AssetTable assets={filteredAssets} onDelete={askToDelete} onManageBeneficiaries={setBeneficiaryAsset} />

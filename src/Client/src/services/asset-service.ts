@@ -75,6 +75,16 @@ function refreshIfBehind(qc: QueryClient, error: unknown) {
   }
 }
 
+/**
+ * With no answer, or a server's failure, the asset may have been added all the same. What is
+ * cached is dropped, not only marked: a reading that fails now would not be tried again.
+ */
+function dropIfUnsure(qc: QueryClient, error: unknown) {
+  if (error instanceof ApiError && error.status >= 400 && error.status < 500) return;
+  qc.removeQueries({ queryKey: LIST_KEY });
+  qc.removeQueries({ queryKey: SUMMARY_KEY });
+}
+
 const SUMMARY_KEY = ["assets", "summary"];
 const LIST_KEY = ["assets", "list"];
 
@@ -120,6 +130,7 @@ export function useCreateAsset() {
     // The request can hold a number in full, so it is not kept afterwards.
     gcTime: 0,
     onSuccess: () => refreshAssets(qc),
+    onError: (error) => dropIfUnsure(qc, error),
   });
 }
 

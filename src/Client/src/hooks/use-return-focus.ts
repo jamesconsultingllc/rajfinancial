@@ -1,4 +1,5 @@
 import { type RefObject, useRef } from "react";
+import { focusOrHeading } from "@/lib/focus";
 
 /**
  * For a dialog opened from state rather than a `DialogTrigger`, which would
@@ -11,10 +12,7 @@ export function useReturnFocus(target?: RefObject<HTMLElement>) {
       previous.current = document.activeElement as HTMLElement | null;
     },
     onCloseAutoFocus: (event: Event) => {
-      const element = target?.current ?? previous.current;
-      if (!element?.isConnected) return;
-      event.preventDefault();
-      element.focus();
+      if (focusOrHeading(target?.current ?? previous.current)) event.preventDefault();
     },
   };
 }
