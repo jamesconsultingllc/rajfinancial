@@ -105,6 +105,18 @@ function createTestWrapper(entry: string | { pathname: string; state: unknown } 
   };
 }
 
+describe("Assets Page — load failure", () => {
+  it("says the list could not be loaded, not that there are no assets", async () => {
+    const refetch = vi.fn();
+    useAssets.mockReturnValue({ data: undefined, isLoading: false, isError: true, refetch });
+    render(<Assets />, { wrapper: createTestWrapper() });
+    expect(screen.getByRole("alert")).toHaveTextContent("Your assets could not be loaded.");
+    expect(screen.queryByText("No assets yet")).not.toBeInTheDocument();
+    await userEvent.setup().click(screen.getByRole("button", { name: "Try again" }));
+    expect(refetch).toHaveBeenCalled();
+  });
+});
+
 describe("Assets Page — adding", () => {
   it("links the add button to the add page", () => {
     render(<Assets />, { wrapper: createTestWrapper() });

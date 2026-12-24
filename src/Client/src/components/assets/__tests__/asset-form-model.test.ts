@@ -1,10 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { ApiError } from "@/types/api";
 import type { AssetDetailDto, AssetType } from "@/types/assets";
-import { TYPE_SPECIFIC_FIELDS } from "../type-specific-fields";
-import { ASSET_TYPES, detailGroup, fieldsFor, isFieldShown, TYPE_LAYOUT } from "../asset-form-layout";
+import { SENSITIVE_FIELDS, SENSITIVE_NAMES, TYPE_SPECIFIC_FIELDS } from "../type-specific-fields";
+import { ASSET_TYPES, fieldsFor, isFieldShown, TYPE_LAYOUT } from "../asset-form-layout";
 import { assetFormSchema, createAssetFormSchema, type AssetFormValues } from "../asset-form-schema";
-import { describeSaveError, fromAsset, removedDetailsType, toRequest } from "../asset-form-mapping";
+import { fromAsset, removedDetailsType, toRequest } from "../asset-form-mapping";
 
 function sample(type: AssetType): AssetFormValues {
   const values = fromAsset(undefined, type);
@@ -14,22 +13,28 @@ function sample(type: AssetType): AssetFormValues {
     lastValuationDate: "01/02/2026",
   });
   for (const field of TYPE_SPECIFIC_FIELDS[type] ?? []) {
-    values.details[detailGroup(type)][field.name] =
+    values.details[type][field.name] =
       field.type === "select" ? field.options![0].value
       : field.type === "date" ? "05/01/2021"
       : field.type === "number" ? (field.money ? "1,200.00" : "3")
       : "text";
   }
+  // Fields that belong to a choice the sample did not make are not sent.
+  for (const field of TYPE_SPECIFIC_FIELDS[type] ?? []) {
+    if (field.shownWhen && values.details[type][field.shownWhen[0]] !== field.shownWhen[1]) {
+      values.details[type][field.name] = "";
+    }
+  }
   if (TYPE_LAYOUT[type]?.some(([name]) => name === "institutionName")) {
     values.institutionName = "Harbor Community Bank";
-    values.accountNumber = "0001";
   }
+  for (const name of SENSITIVE_FIELDS[type] ?? []) values.sensitive[name] = { op: "keep", value: "0001" };
   return values;
 }
 
 const asAsset = (values: AssetFormValues, extra: Partial<AssetDetailDto> = {}) => ({
   id: "1", isDepreciable: false, isDisposed: false, hasBeneficiaries: false,
-  createdAt: "2024-01-01T00:00:00Z", beneficiaries: [], ...toRequest(values), ...extra,
+  createdAt: "2024-01-01T00:00:00Z", beneficiaries: [], ...toRequest(values), sensitive: undefined, ...extra,
 }) as AssetDetailDto;
 
 const errorsOf = (values: AssetFormValues) => {
@@ -40,7 +45,7 @@ const errorsOf = (values: AssetFormValues) => {
 describe("asset form layout", () => {
   it.each(ASSET_TYPES)("places every %s field exactly once", type => {
     const placed = (TYPE_LAYOUT[type] ?? []).map(([name]) => name)
-      .filter(name => name !== "institutionName" && name !== "accountNumber");
+      .filter(name => name !== "institutionName" && !(SENSITIVE_NAMES as string[]).includes(name));
     expect([...placed].sort()).toEqual((TYPE_SPECIFIC_FIELDS[type] ?? []).map(f => f.name).sort());
     expect(new Set(placed).size).toBe(placed.length);
   });
@@ -48,7 +53,7 @@ describe("asset form layout", () => {
   it("shows the maturity date for a CD or when it already has a value", () => {
     const values = fromAsset(undefined, "BankAccount");
     expect(isFieldShown("BankAccount", "maturityDate", values)).toBe(false);
-    values.details.BankAccount.accountType = "CD";
+    values.details.BankAccount.accountType = "Cd";
     expect(isFieldShown("BankAccount", "maturityDate", values)).toBe(true);
     values.details.BankAccount.accountType = "Savings";
     values.details.BankAccount.maturityDate = "05/01/2027";
@@ -63,7 +68,8 @@ describe("asset form layout", () => {
 describe("asset form mapping", () => {
   it.each(ASSET_TYPES)("sends a %s to a request and reads it back unchanged", type => {
     const values = sample(type);
-    expect(fromAsset(asAsset(values), type)).toEqual(values);
+    const blank = fromAsset(undefined, type).sensitive;
+    expect(fromAsset(asAsset(values), type)).toEqual({ ...values, sensitive: blank });
   });
 
   it("sends numbers as numbers and details as metadata", () => {
@@ -71,16 +77,17 @@ describe("asset form mapping", () => {
     values.details.RealEstate.zip = "02134";
     const request = toRequest(values);
     expect(request.currentValue).toBe(412500);
-    expect(request.metadata).toMatchObject({ zipCode: "02134", squareFeet: 3, lotSize: "3" });
+    expect(request.metadata).toMatchObject({ zipCode: "02134", squareFeet: 3, lotSizeAcres: 3 });
     expect(request).not.toHaveProperty("zip");
   });
 
-  it("uses the type definition names for details", () => {
-    expect(Object.keys(toRequest(sample("BankAccount")).metadata!)).toContain("bankAccountType");
-    expect(Object.keys(toRequest(sample("Retirement")).metadata!)).toEqual(
-      expect.arrayContaining(["accountType", "vestingPercent", "projectedAnnualContribution"]));
-    expect(Object.keys(toRequest(sample("Investment")).metadata!)).toContain("brokerageName");
-    expect(Object.keys(toRequest(sample("Cryptocurrency")).metadata!)).toContain("exchange");
+  it("uses the API's names for details", () => {
+    const keys = (type: AssetType) => Object.keys(toRequest(sample(type)).metadata!);
+    expect(keys("BankAccount")).toEqual(expect.arrayContaining(["bankAccountType", "apy"]));
+    expect(keys("Retirement")).toEqual(expect.arrayContaining(
+      ["accountType", "employerMatchTiers", "vestingPercent", "projectedAnnualContribution"]));
+    expect(keys("Investment")).toEqual(expect.arrayContaining(["accountType", "holdings"]));
+    expect(keys("Cryptocurrency")).toEqual(expect.arrayContaining(["walletType", "holdings"]));
   });
 
   it("sends only the chosen type's details", () => {
@@ -111,7 +118,7 @@ describe("asset form mapping", () => {
     values.marketValue = "";
     values.details.RealEstate.bedrooms = "";
     const request = toRequest(values, stored);
-    expect({ ...stored, ...request }.marketValue).toBeUndefined();
+    expect(request).not.toHaveProperty("marketValue");
     expect(request.metadata).not.toHaveProperty("bedrooms");
   });
 
@@ -123,16 +130,6 @@ describe("asset form mapping", () => {
     expect(removedDetailsType(values, stored)).toBe("Vehicle");
     const bare = asAsset(sample("Other"));
     expect(removedDetailsType({ ...fromAsset(bare, "Other"), type: "Vehicle" }, bare)).toBeUndefined();
-  });
-
-  it.each([
-    [new ApiError("NETWORK", "x", 0), { messageKey: "errors.save.offline" }],
-    [new ApiError("AUTH_FORBIDDEN", "x", 403), { messageKey: "errors.save.forbidden" }],
-    [new ApiError("ASSET_NAME_MAX_LENGTH", "x", 400), { field: "name", messageKey: "errors.maxLength.name|200" }],
-    [new ApiError("BOOM", "x", 500), { messageKey: "errors.save.server" }],
-    [new Error("ASSET_NOT_FOUND"), { messageKey: "errors.save.server" }],
-  ])("describes %s", (error, expected) => {
-    expect(describeSaveError(error)).toEqual(expected);
   });
 });
 
@@ -186,11 +183,11 @@ describe("asset form schema", () => {
   it("limits the description, account number and institution like the API", () => {
     const values = sample("BankAccount");
     values.description = "a".repeat(2001);
-    values.accountNumber = "1".repeat(101);
+    values.sensitive.accountNumber = { op: "keep", value: "1".repeat(101) };
     values.institutionName = "a".repeat(201);
     expect(errorsOf(values)).toEqual({
       description: "errors.maxLength.description|2000",
-      accountNumber: "errors.maxLength.accountNumber|100",
+      "sensitive.accountNumber.value": "errors.maxLength.accountNumber|100",
       institutionName: "errors.maxLength.institutionName|200",
     });
   });

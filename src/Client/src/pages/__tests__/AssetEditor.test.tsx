@@ -39,8 +39,8 @@ vi.mock("@/services/asset-service", async (original) => {
 
 const savings = {
   id: "a1", name: "Emergency savings", type: "BankAccount", currentValue: 18240.55,
-  marketValue: 18300, institutionName: "Harbor Community Bank", accountNumber: "****0000",
-  location: "Springfield", metadata: { bankAccountType: "HYSA", interestRate: 4.1 },
+  marketValue: 18300, institutionName: "Harbor Community Bank", sensitive: { accountNumber: { hasValue: true, masked: "••••0000" } },
+  location: "Springfield", metadata: { type: "BankAccount", bankAccountType: "Hysa", apy: 4.1 },
   isDepreciable: false, isDisposed: false, hasBeneficiaries: false,
   createdAt: "2024-01-01T00:00:00Z", beneficiaries: [],
 } as never;
@@ -200,13 +200,25 @@ describe("the add form", () => {
   });
 
   it("shows a server field error on the field", async () => {
-    vi.mocked(createAsset).mockRejectedValue(new ApiError("ASSET_NAME_MAX_LENGTH", "x", 400));
+    vi.mocked(createAsset).mockRejectedValue(
+      new ApiError("VALIDATION_FAILED", "x", 400, { Name: ["Name must not exceed 200 characters"] }));
     renderAt("/assets/new?type=Other");
     const user = userEvent.setup();
     await fillRequired(user);
     await user.click(submit());
     await waitFor(() => expect(textbox(/^Name/)).toHaveAttribute("aria-invalid", "true"));
-    expect(textbox(/^Name/)).toHaveAccessibleDescription("Name can have up to 200 characters.");
+    expect(textbox(/^Name/)).toHaveAccessibleDescription("Name must not exceed 200 characters");
+  });
+
+  it("lists a server error that belongs to no field on the page", async () => {
+    vi.mocked(createAsset).mockRejectedValue(
+      new ApiError("VALIDATION_FAILED", "x", 400, { "Metadata.Country": ["Country is required"] }));
+    renderAt("/assets/new?type=Other");
+    const user = userEvent.setup();
+    await fillRequired(user);
+    await user.click(submit());
+    expect(await screen.findByText("The asset was not saved. Country is required")).toBeInTheDocument();
+    expect(textbox(/^Name/)).toHaveValue("Emergency fund");
   });
 
   it("signs in silently and saves once more after a 401", async () => {
@@ -300,10 +312,77 @@ describe("editing", () => {
     expect(await screen.findByRole("heading", { name: "Assets list" })).toBeInTheDocument();
     expect(updateAsset).toHaveBeenCalledWith("a1", expect.objectContaining({
       currentValue: 19000, marketValue: 18300, location: "Springfield",
-      metadata: { bankAccountType: "HYSA", interestRate: 4.1 },
+      metadata: { type: "BankAccount", bankAccountType: "Hysa", apy: 4.1 },
     }));
+    expect(vi.mocked(updateAsset).mock.calls[0][1]).not.toHaveProperty("sensitive");
     expect(router.state.location.state).toEqual({ focusAssetId: "a1" });
     expect(toastSuccess).toHaveBeenCalledWith("Changes saved", undefined);
+  });
+
+  describe("a stored number", () => {
+    const account = () => screen.getByRole("group", { name: "Account number" });
+    const replace = () => within(account()).getByRole("button", { name: "Replace" });
+    const input = () => textbox(/^Account number/);
+    const sent = () => vi.mocked(updateAsset).mock.calls[0][1] as { sensitive?: unknown };
+
+    it("is shown masked, as text", async () => {
+      await open();
+      expect(account()).toHaveTextContent("Ending in 0000");
+      expect(replace()).toHaveAccessibleDescription("Account number");
+      expect(screen.queryByRole("textbox", { name: /^Account number/ })).not.toBeInTheDocument();
+      expect(screen.queryByDisplayValue(/0000|•/)).not.toBeInTheDocument();
+    });
+
+    it("is replaced by what is typed, or kept after all", async () => {
+      await open();
+      const user = userEvent.setup();
+      await user.click(replace());
+      expect(input()).toHaveFocus();
+      expect(input()).toHaveValue("");
+      await user.click(screen.getByRole("button", { name: "Keep saved number" }));
+      expect(replace()).toHaveFocus();
+
+      await user.click(replace());
+      await user.type(input(), "TEST-9999");
+      await user.click(submit("Save changes"));
+      await waitFor(() => expect(updateAsset).toHaveBeenCalled());
+      expect(sent().sensitive).toEqual({ accountNumber: { op: "replace", value: "TEST-9999" } });
+    });
+
+    it("is removed on saving when asked", async () => {
+      const { container } = await open();
+      const user = userEvent.setup();
+      await user.click(within(account()).getByRole("button", { name: "Remove" }));
+      expect(account()).toHaveTextContent("The saved number will be removed when you save.");
+      expect(screen.getByRole("button", { name: "Keep saved number" })).toHaveFocus();
+      expect(await axe(container)).toHaveNoViolations();
+      await user.click(submit("Save changes"));
+      await waitFor(() => expect(updateAsset).toHaveBeenCalled());
+      expect(sent().sensitive).toEqual({ accountNumber: { op: "clear" } });
+    }, 20000);
+
+    it("shows the server's objection on the new number and keeps it", async () => {
+      vi.mocked(updateAsset).mockRejectedValue(new ApiError(
+        "VALIDATION_FAILED", "x", 400, { "Sensitive.AccountNumber.Value": ["Account number is too long"] }));
+      await open();
+      const user = userEvent.setup();
+      await user.click(replace());
+      await user.type(input(), "TEST-9999");
+      await user.click(submit("Save changes"));
+      await waitFor(() => expect(input()).toHaveAttribute("aria-invalid", "true"));
+      expect(input()).toHaveAccessibleDescription("Account number is too long");
+      expect(input()).toHaveValue("TEST-9999");
+    });
+  });
+
+  it("keeps the values when the asset is gone on saving", async () => {
+    vi.mocked(updateAsset).mockRejectedValue(new ApiError("ASSET_NOT_FOUND", "x", 404));
+    await open();
+    const user = userEvent.setup();
+    await user.type(textbox(/^Name/), " fund");
+    await user.click(submit("Save changes"));
+    expect(await screen.findByText("The asset was not saved. It no longer exists.")).toBeInTheDocument();
+    expect(textbox(/^Name/)).toHaveValue("Emergency savings fund");
   });
 
   it("does not demand details that were never stored", async () => {
@@ -340,7 +419,7 @@ describe("editing", () => {
   });
 
   it("says when the asset does not exist", async () => {
-    vi.mocked(getAsset).mockRejectedValue(new Error("ASSET_NOT_FOUND"));
+    vi.mocked(getAsset).mockRejectedValue(new ApiError("ASSET_NOT_FOUND", "x", 404));
     renderAt("/assets/a1/edit");
     expect(await screen.findByRole("heading", { name: "Asset not found" })).toHaveFocus();
     expect(screen.getByText("It may have been deleted.")).toBeInTheDocument();

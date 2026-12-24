@@ -16,20 +16,21 @@ import { trySilentSignIn } from "@/auth/silent-sign-in";
 import { useUnsavedChanges } from "@/hooks/use-unsaved-changes";
 import { useCreateAsset, useUpdateAsset } from "@/services/asset-service";
 import { ApiError } from "@/types/api";
-import type { AssetDetailDto, AssetType, CreateAssetRequest } from "@/types/assets";
+import type { AssetDetailDto, AssetType, CreateAssetRequest, SensitiveName } from "@/types/assets";
 import { AssetField, type AssetFieldProps } from "./AssetField";
 import { AssetFormSection } from "./AssetFormSection";
 import { AssetPageHeader } from "./AssetPageHeader";
 import { FormActionBar } from "./FormActionBar";
 import { FormErrorSummary } from "./FormErrorSummary";
 import { LeaveDialog } from "./LeaveDialog";
+import { SensitiveField } from "./SensitiveField";
 import { fieldId, useMessage } from "./field-utils";
 import {
-  ASSET_TYPES, detailGroup, fieldsFor, isFieldShown, QUIET_PURCHASE_TYPES, TYPE_LAYOUT,
+  ASSET_TYPES, fieldPath, fieldsFor, isFieldShown, QUIET_PURCHASE_TYPES, TYPE_LAYOUT,
 } from "./asset-form-layout";
 import { describeSaveError, fromAsset, isRequired, removedDetailsType, toRequest } from "./asset-form-mapping";
 import { createAssetFormSchema, type AssetFormValues } from "./asset-form-schema";
-import { DEPRECIATION_TYPES } from "./type-specific-fields";
+import { DEPRECIATION_TYPES, SENSITIVE_NAMES } from "./type-specific-fields";
 
 const DEPRECIATION_METHODS = ["None", "StraightLine", "DecliningBalance", "Macrs"];
 const PURCHASE_FIELDS = ["purchasePrice", "purchaseDate", "marketValue", "lastValuationDate"] as const;
@@ -45,7 +46,7 @@ interface AssetFormProps {
   beneficiaries: ReactNode;
 }
 
-export function AssetForm({ asset, initialType, initialFocus, headerActions, beneficiaries }: AssetFormProps) {
+export function AssetForm({ asset: latest, initialType, initialFocus, headerActions, beneficiaries }: AssetFormProps) {
   const { t } = useTranslation("assets");
   const message = useMessage();
   const navigate = useNavigate();
@@ -53,7 +54,9 @@ export function AssetForm({ asset, initialType, initialFocus, headerActions, ben
   const createAsset = useCreateAsset();
   const updateAsset = useUpdateAsset();
 
-  // Values as first loaded, so that a background refetch does not overwrite typing.
+  // The asset as first loaded, so that a background refetch neither overwrites typing
+  // nor changes what "unchanged" means.
+  const [asset] = useState(latest);
   const [defaults] = useState(() => fromAsset(asset, initialType));
   const form = useForm<AssetFormValues>({
     resolver: zodResolver(createAssetFormSchema(asset)) as never,
@@ -118,12 +121,14 @@ export function AssetForm({ asset, initialType, initialFocus, headerActions, ben
         },
       });
     } catch (error) {
-      const problem = describeSaveError(error);
-      if (problem.field && orderedPaths(valid).includes(problem.field)) {
-        form.setError(problem.field as "name", { message: problem.messageKey });
-      } else {
-        setFailure(problem.field ? "errors.save.server" : problem.messageKey);
+      const problem = describeSaveError(error, valid);
+      const onPage = orderedPaths(valid);
+      const hidden: string[] = [];
+      for (const { path, message: text } of problem.fields) {
+        if (onPage.includes(path)) form.setError(path as "name", { message: text });
+        else hidden.push(message(text));
       }
+      setFailure(hidden.length ? `errors.save.invalid|${hidden.join(" ")}` : problem.failure);
       setAttempt((count) => count + 1);
     } finally {
       inFlight.current = false;
@@ -140,8 +145,6 @@ export function AssetForm({ asset, initialType, initialFocus, headerActions, ben
   const typeLayout = TYPE_LAYOUT[type];
   const fieldDefs = new Map(fieldsFor(type).map((field) => [field.name, field]));
   const shownTypeFields = (typeLayout ?? []).filter(([name]) => isFieldShown(type, name, values));
-  const isShared = (name: string) => name === "institutionName" || name === "accountNumber";
-  const typePath = (name: string) => (isShared(name) ? name : `details.${detailGroup(type)}.${name}`);
   const depreciable = DEPRECIATION_TYPES.includes(type);
   const depreciating = depreciable && values.depreciationMethod !== "None";
 
@@ -154,8 +157,7 @@ export function AssetForm({ asset, initialType, initialFocus, headerActions, ben
   function orderedPaths(current: AssetFormValues): string[] {
     return [
       "type", "name", "currentValue",
-      ...(TYPE_LAYOUT[current.type] ?? []).map(([name]) =>
-        isShared(name) ? name : `details.${detailGroup(current.type)}.${name}`),
+      ...(TYPE_LAYOUT[current.type] ?? []).map(([name]) => fieldPath(current.type, name)),
       ...PURCHASE_FIELDS,
       ...(DEPRECIATION_TYPES.includes(current.type)
         ? ["depreciationMethod", "usefulLifeMonths", "salvageValue", "inServiceDate"] : []),
@@ -178,13 +180,29 @@ export function AssetForm({ asset, initialType, initialFocus, headerActions, ben
   const typeNote = removed && t("editor.removes", { details: t(`types.${removed}`).toLowerCase() });
 
   function typeField([name, width]: [string, AssetFieldProps["width"]]) {
-    if (isShared(name)) return <AssetField key={name} path={name} width={width} />;
+    if (name === "institutionName") return <AssetField key={name} path={name} width={width} />;
+    if ((SENSITIVE_NAMES as string[]).includes(name)) {
+      const field = name as SensitiveName;
+      // For a policy, the account number is the policy number.
+      const policy = type === "Insurance" && field === "accountNumber";
+      return (
+        <SensitiveField
+          key={`${type}-${field}`}
+          field={field}
+          name={policy ? "policyNumber" : field}
+          width={width}
+          required={policy && asset?.type !== "Insurance"}
+          helpKey={field === "accountNumber" ? undefined : `help.${type}.${field}`}
+          stored={asset?.sensitive?.[field]}
+        />
+      );
+    }
     const def = fieldDefs.get(name)!;
     const kind = def.money ? "money" : def.type;
     return (
       <AssetField
-        key={typePath(name)}
-        path={typePath(name)}
+        key={fieldPath(type, name)}
+        path={fieldPath(type, name)}
         width={width}
         kind={kind}
         required={isRequired(type, def, asset)}
@@ -215,7 +233,7 @@ export function AssetForm({ asset, initialType, initialFocus, headerActions, ben
           <FormErrorSummary
             ref={summary}
             title={invalid.length > 0 ? t("errors.summaryTitle", { count: invalid.length }) : t("errors.saveTitle")}
-            message={failure && t(failure)}
+            message={failure && message(failure)}
             fields={invalid}
           />
         )}

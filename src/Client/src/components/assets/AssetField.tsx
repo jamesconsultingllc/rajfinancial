@@ -13,20 +13,10 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { FieldInfo } from "@/components/ui/field-info";
 import { formatNumber, parseDate, parseNumber } from "./asset-form-values";
-import type { FieldWidth } from "./asset-form-layout";
+import { SPAN, type FieldWidth } from "./asset-form-layout";
 import type { AssetFormValues } from "./asset-form-schema";
 import { fieldId, useMessage } from "./field-utils";
 import { CONTROL, FOCUS } from "./styles";
-
-const SPAN: Record<FieldWidth, string> = {
-  2: "lg:col-span-2",
-  3: "lg:col-span-3",
-  4: "lg:col-span-4",
-  5: "lg:col-span-5",
-  6: "lg:col-span-6",
-  8: "sm:col-span-2 lg:col-span-8",
-  12: "sm:col-span-2 lg:col-span-12",
-};
 
 export interface AssetFieldProps {
   /** Path of the value in the form, e.g. `details.Vehicle.make`. */

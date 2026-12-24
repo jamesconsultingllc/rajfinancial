@@ -20,12 +20,12 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useAssets } from "@/services/asset-service";
-import { computeAssetsSummary } from "@/data/mock-assets";
+import { computeAssetsSummary } from "@/components/assets/assets-summary";
 import {
   type AssetDto, type AssetType, ASSET_TYPE_LABELS, ASSET_TYPE_ICONS, formatCurrency,
 } from "@/types/assets";
 import { DeleteAssetDialog } from "@/components/assets/DeleteAssetDialog";
-import { LINK } from "@/components/assets/styles";
+import { LINK, OUTLINE_BUTTON } from "@/components/assets/styles";
 import { BeneficiaryAssignmentDialog } from "@/components/assets/BeneficiaryAssignmentDialog";
 
 const FILTER_VALUES: (AssetType | "All")[] = [
@@ -264,6 +264,16 @@ function NoMatches({ onShowAll }: { onShowAll: () => void }) {
   );
 }
 
+function LoadFailed({ onRetry }: { onRetry: () => void }) {
+  const { t } = useTranslation("assets");
+  return (
+    <div className="flex flex-col items-center gap-4 py-16 text-center">
+      <p role="alert" className="text-sm font-medium text-foreground">{t("list.loadFailed")}</p>
+      <Button type="button" variant="outline" className={OUTLINE_BUTTON} onClick={onRetry}>{t("editor.retry")}</Button>
+    </div>
+  );
+}
+
 function EmptyState() {
   const { t } = useTranslation("assets");
   return (
@@ -299,7 +309,7 @@ export default function Assets() {
   }, [viewMode]);
 
   const queryParams = activeFilter === "All" ? undefined : { type: activeFilter };
-  const { data: assets, isLoading } = useAssets(queryParams);
+  const { data: assets, isLoading, isError, refetch } = useAssets(queryParams);
   const filteredAssets = assets ?? [];
 
   // Returning from the add or edit page: focus the saved asset, and open the
@@ -388,6 +398,8 @@ export default function Assets() {
 
         {isLoading ? (
           <LoadingState />
+        ) : isError && !assets ? (
+          <LoadFailed onRetry={() => refetch()} />
         ) : filteredAssets.length === 0 ? (
           activeFilter === "All" ? <EmptyState /> : <NoMatches onShowAll={() => setActiveFilter("All")} />
         ) : (

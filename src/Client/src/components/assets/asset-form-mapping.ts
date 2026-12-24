@@ -3,58 +3,83 @@
  * requests and responses, and to the API's errors.
  */
 import type {
-  AssetDetailDto, AssetDto, AssetType, CreateAssetRequest, DepreciationMethod,
+  AssetDetailDto, AssetDto, AssetMetadata, AssetSensitiveChanges, AssetType, CreateAssetRequest,
+  DepreciationMethod, SensitiveName,
 } from "@/types/assets";
 import { ApiError } from "@/types/api";
-import { ASSET_TYPES, detailGroup, fieldsFor, isFieldShown, TYPE_LAYOUT } from "./asset-form-layout";
-import { DEPRECIATION_TYPES, type FieldDef } from "./type-specific-fields";
+import { ASSET_TYPES, fieldsFor, isFieldShown } from "./asset-form-layout";
+import {
+  DEPRECIATION_TYPES, INSTITUTION_TYPES, SENSITIVE_FIELDS, SENSITIVE_NAMES, type FieldDef,
+} from "./type-specific-fields";
 import { formatDate, formatNumber, parseDate, parseNumber } from "./asset-form-values";
 import type { AssetFormValues } from "./asset-form-schema";
 
 type Metadata = Record<string, unknown>;
 type StoredAsset = AssetDto & Partial<AssetDetailDto>;
 
-/** Form field names that differ from the metadata names in `types/assets.ts`. */
-const METADATA_NAMES: Partial<Record<AssetType, Record<string, string>>> = {
-  RealEstate: { zip: "zipCode", sqFeet: "squareFeet" },
-  Investment: { brokerage: "brokerageName" },
-  Retirement: { vestedPercent: "vestingPercent", annualContribution: "projectedAnnualContribution" },
-  BankAccount: { accountType: "bankAccountType" },
-  Cryptocurrency: { exchangeWallet: "exchange" },
+/**
+ * Where each detail field is in the metadata, when not under its own name. Two
+ * parts name a list whose first entry the form edits; later entries are kept.
+ */
+const METADATA_PATHS: Partial<Record<AssetType, Record<string, [string] | [string, string]>>> = {
+  RealEstate: { zip: ["zipCode"], sqFeet: ["squareFeet"], lotSize: ["lotSizeAcres"] },
+  Investment: {
+    investmentType: ["holdings", "holdingType"], ticker: ["holdings", "ticker"],
+    shares: ["holdings", "shares"], costBasis: ["holdings", "costBasis"],
+  },
+  Retirement: {
+    employerMatch: ["employerMatchTiers", "matchPercent"], employerMatchOnFirst: ["employerMatchTiers", "onFirst"],
+    vestedPercent: ["vestingPercent"], annualContribution: ["projectedAnnualContribution"],
+  },
+  BankAccount: { accountType: ["bankAccountType"], interestRate: ["apy"] },
+  Cryptocurrency: {
+    coinSymbol: ["holdings", "coinSymbol"], quantity: ["holdings", "quantity"], stakingApy: ["holdings", "stakingApy"],
+  },
 };
 
-/** Numbers that the type definitions hold as text. */
-const TEXT_NUMBERS = new Set(["lotSize"]);
+const metadataPath = (type: AssetType, name: string) => METADATA_PATHS[type]?.[name] ?? [name];
 
-const metadataName = (type: AssetType, name: string) => METADATA_NAMES[type]?.[name] ?? name;
-const sharesInstitution = (type: AssetType) => !!TYPE_LAYOUT[type]?.some(([name]) => name === "institutionName");
+function readMetadata(type: AssetType, name: string, metadata: Metadata): unknown {
+  const [key, inner] = metadataPath(type, name);
+  return inner ? (metadata[key] as Metadata[] | undefined)?.[0]?.[inner] : metadata[key];
+}
+
+const hasValue = (value: unknown) => value !== undefined && value !== null && value !== "";
+const sharesInstitution = (type: AssetType) => INSTITUTION_TYPES.includes(type);
+const offers = (type: AssetType, name: SensitiveName) => !!SENSITIVE_FIELDS[type]?.includes(name);
 const numberStyle = (field: FieldDef) => field.money ? "money" : field.grouped ? "grouped" : "plain";
 const amountText = (value: number | undefined) => value === undefined ? "" : formatNumber(value, "money");
 
 function fieldText(field: FieldDef, value: unknown): string {
-  if (value === undefined || value === null || value === "") return "";
+  if (!hasValue(value)) return "";
   if (field.type === "date") return formatDate(String(value));
   if (field.type === "number") return formatNumber(Number(value), numberStyle(field));
   return String(value);
 }
 
-/** Form values for a stored asset, or blank ones for a new asset of `type`. */
+/**
+ * Form values for a stored asset, or blank ones for a new asset of `type`.
+ * Protected values start blank: the form only has their masked form.
+ */
 export function fromAsset(asset: StoredAsset | undefined, type: AssetType): AssetFormValues {
-  const details: AssetFormValues["details"] = {};
-  const metadata = (asset?.metadata ?? {}) as Metadata;
-  for (const candidate of ASSET_TYPES) {
-    const group = detailGroup(candidate);
-    const stored = !!asset && detailGroup(asset.type) === group;
-    details[group] = Object.fromEntries(fieldsFor(candidate).map(field =>
-      [field.name, stored ? fieldText(field, metadata[metadataName(candidate, field.name)]) : ""]));
-  }
+  const metadata = (asset?.metadata ?? {}) as unknown as Metadata;
+  const details: AssetFormValues["details"] = Object.fromEntries(ASSET_TYPES.map(candidate => [
+    candidate,
+    Object.fromEntries(fieldsFor(candidate).map(field => [
+      field.name,
+      asset?.type === candidate ? fieldText(field, readMetadata(candidate, field.name, metadata)) : "",
+    ])),
+  ]));
+  const sensitive = Object.fromEntries(
+    SENSITIVE_NAMES.map(name => [name, { op: "keep", value: "" }]),
+  ) as AssetFormValues["sensitive"];
   return {
     type: asset?.type ?? type,
     name: asset?.name ?? "",
     currentValue: amountText(asset?.currentValue),
     description: asset?.description ?? "",
     institutionName: asset?.institutionName ?? "",
-    accountNumber: asset?.accountNumber ?? "",
+    sensitive,
     purchasePrice: amountText(asset?.purchasePrice),
     purchaseDate: formatDate(asset?.purchaseDate),
     marketValue: amountText(asset?.marketValue),
@@ -74,121 +99,217 @@ function requestDate(text: string, stored?: string): string | undefined {
   return stored?.startsWith(day) ? stored : `${day}T00:00:00Z`;
 }
 
-function requestMetadata(values: AssetFormValues, original?: StoredAsset): Metadata | undefined {
-  const { type } = values;
-  const sameType = original?.type === type;
-  // Stored details the form has no field for are kept while the type is unchanged.
-  const metadata: Metadata = sameType ? { ...(original?.metadata as Metadata | undefined) } : {};
-  for (const field of fieldsFor(type)) {
-    const key = metadataName(type, field.name);
-    const text = values.details[detailGroup(type)]?.[field.name] ?? "";
-    delete metadata[key];
-    if (!text.trim() || !isFieldShown(type, field.name, values)) continue;
-    if (field.type === "date") metadata[key] = parseDate(text) ?? undefined;
-    else if (field.type !== "number") metadata[key] = text;
-    else {
-      const number = parseNumber(text);
-      metadata[key] = TEXT_NUMBERS.has(field.name) ? String(number) : number;
-    }
-  }
-  return Object.keys(metadata).length ? metadata : undefined;
+/** Keeps the stored number when its text was not changed, whatever the text rounds off. */
+function requestNumber(text: string, stored?: number, style: "money" | "grouped" | "plain" = "money") {
+  return stored !== undefined && text === formatNumber(stored, style) ? stored : parseNumber(text);
+}
+
+function detailValue(field: FieldDef, text: string, stored: unknown): unknown {
+  if (field.type === "date") return requestDate(text, stored as string | undefined);
+  if (field.type === "number") return requestNumber(text, stored as number | undefined, numberStyle(field));
+  return text;
 }
 
 /**
- * Every optional property is present, so that emptying a field clears the
- * stored value instead of leaving it.
+ * Stored metadata is the starting point while the type is unchanged, so that what
+ * the form does not show goes back as it was.
+ */
+function requestMetadata(values: AssetFormValues, original?: StoredAsset): AssetMetadata | undefined {
+  const { type } = values;
+  const stored = (original?.type === type ? original.metadata ?? {} : {}) as unknown as Metadata;
+  const metadata: Metadata = { ...stored };
+  delete metadata.type;
+  const firsts: Record<string, Metadata> = {};
+  const filledLists = new Set<string>();
+
+  for (const field of fieldsFor(type)) {
+    const [key, inner] = metadataPath(type, field.name);
+    const text = values.details[type]?.[field.name] ?? "";
+    let target = metadata;
+    if (inner) {
+      firsts[key] ??= { ...(stored[key] as Metadata[] | undefined)?.[0] };
+      target = firsts[key];
+    }
+    const leaf = inner ?? key;
+    delete target[leaf];
+    if (!text.trim() || !isFieldShown(type, field.name, values)) continue;
+    target[leaf] = detailValue(field, text, readMetadata(type, field.name, stored));
+    // A holding type alone does not make a new holding, and an unchanged one does not keep an emptied one.
+    const holdingType = leaf === "holdingType" && text === readMetadata(type, field.name, stored);
+    if (inner && !holdingType) filledLists.add(key);
+  }
+
+  for (const [key, first] of Object.entries(firsts)) {
+    const rest = (stored[key] as Metadata[] | undefined)?.slice(1) ?? [];
+    const entries = filledLists.has(key) ? [first, ...rest] : rest;
+    if (entries.length || (stored[key] as unknown[] | undefined)?.length === 0) metadata[key] = entries;
+    else delete metadata[key];
+  }
+
+  const stakes = firsts.holdings;
+  if (type === "Cryptocurrency" && stakes?.stakingApy !== undefined
+    && stakes.stakingApy !== readMetadata(type, "stakingApy", stored)) {
+    stakes.isStaking = true;
+  }
+
+  return Object.keys(metadata).length || stored.type ? { type, ...metadata } as AssetMetadata : undefined;
+}
+
+function sensitiveChanges(values: AssetFormValues, original?: StoredAsset): AssetSensitiveChanges | undefined {
+  const changes: AssetSensitiveChanges = {};
+  for (const name of SENSITIVE_NAMES) {
+    const stored = !!original?.sensitive?.[name]?.hasValue;
+    if (offers(values.type, name)) {
+      const { op, value } = values.sensitive[name];
+      if (op === "clear") {
+        if (stored) changes[name] = { op: "clear" };
+      } else if (value.trim()) {
+        changes[name] = { op: "replace", value: value.trim() };
+      }
+    } else if (stored && original!.type !== values.type && offers(original!.type, name)) {
+      // The new type has no place for it; the form says these details will be removed.
+      changes[name] = { op: "clear" };
+    }
+  }
+  return Object.keys(changes).length ? changes : undefined;
+}
+
+/**
+ * The update replaces the whole asset, so everything stored that the form does
+ * not edit is sent back.
  */
 export function toRequest(values: AssetFormValues, original?: StoredAsset): CreateAssetRequest {
   const { type } = values;
-  const sameType = original?.type === type;
-  const institution = sharesInstitution(type);
+  const kept = original?.type === type ? original : undefined;
   const depreciable = DEPRECIATION_TYPES.includes(type);
   const depreciating = depreciable && values.depreciationMethod !== "None";
-  const kept = sameType ? original : undefined;
 
-  return {
+  const request: CreateAssetRequest = {
     name: values.name,
     type,
-    currentValue: parseNumber(values.currentValue)!,
+    currentValue: requestNumber(values.currentValue, original?.currentValue)!,
     description: values.description || undefined,
     location: original?.location,
-    purchasePrice: parseNumber(values.purchasePrice),
+    purchasePrice: requestNumber(values.purchasePrice, original?.purchasePrice),
     purchaseDate: requestDate(values.purchaseDate, original?.purchaseDate),
-    marketValue: parseNumber(values.marketValue),
+    marketValue: requestNumber(values.marketValue, original?.marketValue),
     lastValuationDate: requestDate(values.lastValuationDate, original?.lastValuationDate),
-    institutionName: institution ? values.institutionName || undefined : kept?.institutionName,
-    accountNumber: institution ? values.accountNumber || undefined : kept?.accountNumber,
-    depreciationMethod: depreciable
+    institutionName: sharesInstitution(type) ? values.institutionName || undefined : kept?.institutionName,
+    depreciationMethod: depreciating
       ? values.depreciationMethod as DepreciationMethod
-      : kept?.depreciationMethod,
+      : depreciable ? undefined : kept?.depreciationMethod,
     usefulLifeMonths: depreciable
       ? depreciating ? parseNumber(values.usefulLifeMonths) : undefined
       : kept?.usefulLifeMonths,
     salvageValue: depreciable
-      ? depreciating ? parseNumber(values.salvageValue) : undefined
+      ? depreciating ? requestNumber(values.salvageValue, original?.salvageValue) : undefined
       : kept?.salvageValue,
     inServiceDate: depreciable
       ? depreciating ? requestDate(values.inServiceDate, original?.inServiceDate) : undefined
       : kept?.inServiceDate,
-    metadata: requestMetadata(values, original) as CreateAssetRequest["metadata"],
+    metadata: requestMetadata(values, original),
+    sensitive: sensitiveChanges(values, original),
   };
+  // A field that is left out is cleared by the API, and `sensitive` left out keeps everything.
+  return Object.fromEntries(
+    Object.entries(request).filter(([, value]) => value !== undefined),
+  ) as unknown as CreateAssetRequest;
+}
+
+/** Whether a protected value is stored for this asset and still belongs to its type. */
+export function isStored(name: SensitiveName, original?: StoredAsset): boolean {
+  return !!original?.sensitive?.[name]?.hasValue;
 }
 
 /**
  * Whether a detail must be filled in. An existing asset may have none stored,
- * and that must not block saving a new value.
+ * and that must not block saving a new value, until the person adds details: the
+ * API then needs the required ones.
  */
-export function isRequired(type: AssetType, field: FieldDef, original?: StoredAsset): boolean {
+export function isRequired(
+  type: AssetType, field: FieldDef, original?: StoredAsset, values?: AssetFormValues,
+): boolean {
   if (!field.required) return false;
   if (!original || original.type !== type) return true;
-  const metadata = (original.metadata ?? {}) as Metadata;
-  const stored = metadata[metadataName(type, field.name)];
-  return stored !== undefined && stored !== null && stored !== "";
+  if (hasValue(readMetadata(type, field.name, (original.metadata ?? {}) as unknown as Metadata))) return true;
+  return Object.values(values?.details[type] ?? {}).some(text => text.trim());
 }
+
+const storedDetails = (asset: StoredAsset) =>
+  Object.keys(asset.metadata ?? {}).filter(key => key !== "type");
 
 /** The stored type, when saving the form would drop details that only it has. */
 export function removedDetailsType(values: AssetFormValues, original?: StoredAsset): AssetType | undefined {
   if (!original || original.type === values.type) return undefined;
-  const sameGroup = detailGroup(original.type) === detailGroup(values.type);
-  const losesDetails = !sameGroup && Object.keys(original.metadata ?? {}).length > 0;
-  const losesInstitution = !sharesInstitution(values.type) && !!(original.institutionName || original.accountNumber);
+  const losesDetails = storedDetails(original).length > 0;
+  const losesInstitution = !sharesInstitution(values.type) && !!original.institutionName;
+  const losesProtected = SENSITIVE_NAMES.some(name =>
+    isStored(name, original) && offers(original.type, name) && !offers(values.type, name));
   const losesDepreciation = !DEPRECIATION_TYPES.includes(values.type)
     && !!original.depreciationMethod && original.depreciationMethod !== "None";
-  return losesDetails || losesInstitution || losesDepreciation ? original.type : undefined;
+  return losesDetails || losesInstitution || losesProtected || losesDepreciation ? original.type : undefined;
 }
 
 /* ------------------------------------------------------------------ */
 /*  Errors                                                             */
 /* ------------------------------------------------------------------ */
 
-/** API validation codes (`AssetErrorCodes`) that belong to a field. */
-const CODE_FIELDS: Record<string, { field: keyof AssetFormValues; messageKey: string }> = {
-  ASSET_NAME_REQUIRED: { field: "name", messageKey: "errors.required.name" },
-  ASSET_NAME_MAX_LENGTH: { field: "name", messageKey: "errors.maxLength.name|200" },
-  ASSET_DESCRIPTION_MAX_LENGTH: { field: "description", messageKey: "errors.maxLength.description|2000" },
-  ASSET_ACCOUNT_NUMBER_MAX_LENGTH: { field: "accountNumber", messageKey: "errors.maxLength.accountNumber|100" },
-  ASSET_INSTITUTION_NAME_MAX_LENGTH: { field: "institutionName", messageKey: "errors.maxLength.institutionName|200" },
-  ASSET_VALUE_NEGATIVE: { field: "currentValue", messageKey: "errors.currentValue" },
-  ASSET_PURCHASE_PRICE_NEGATIVE: { field: "purchasePrice", messageKey: "errors.number" },
-  ASSET_MARKET_VALUE_NEGATIVE: { field: "marketValue", messageKey: "errors.number" },
-  ASSET_SALVAGE_VALUE_NEGATIVE: { field: "salvageValue", messageKey: "errors.number" },
-  ASSET_USEFUL_LIFE_REQUIRED: { field: "usefulLifeMonths", messageKey: "errors.usefulLife" },
-  ASSET_USEFUL_LIFE_INVALID: { field: "usefulLifeMonths", messageKey: "errors.usefulLifeInvalid" },
-  ASSET_DEPRECIATION_METHOD_INVALID: { field: "depreciationMethod", messageKey: "errors.method" },
-  ASSET_TYPE_INVALID: { field: "type", messageKey: "errors.type" },
-};
+/** Request properties that have a control of the same name. */
+const CORE_FIELDS = [
+  "type", "name", "currentValue", "description", "institutionName", "purchasePrice", "purchaseDate",
+  "marketValue", "lastValuationDate", "depreciationMethod", "usefulLifeMonths", "salvageValue", "inServiceDate",
+];
 
-export function describeSaveError(error: unknown): { messageKey: string; field?: keyof AssetFormValues } {
-  if (error instanceof ApiError) {
-    if (error.status === 0) return { messageKey: "errors.save.offline" };
-    if (error.status === 401) return { messageKey: "errors.save.signedOut" };
-    if (error.status === 403) return { messageKey: "errors.save.forbidden" };
-    if (CODE_FIELDS[error.code]) return CODE_FIELDS[error.code];
+/** The form path for an API field path such as `Metadata.Holdings[0].Ticker`. */
+function formPath(apiPath: string, type: AssetType): string | undefined {
+  const [root, ...rest] = apiPath.toLowerCase().split(".");
+  if (root === "sensitive") {
+    const name = SENSITIVE_NAMES.find(candidate => candidate.toLowerCase() === rest[0]);
+    return name && `sensitive.${name}.value`;
   }
-  return { messageKey: "errors.save.server" };
+  if (root !== "metadata") {
+    return rest.length ? undefined : CORE_FIELDS.find(name => name.toLowerCase() === root);
+  }
+  const target = rest.join(".");
+  const match = fieldsFor(type).find(field => {
+    const [key, inner] = metadataPath(type, field.name);
+    const path = (inner ? `${key}[0].${inner}` : key).toLowerCase();
+    // "Holdings" alone means there is none yet.
+    return path === target || (!!inner && target === key.toLowerCase());
+  });
+  return match && `details.${type}.${match.name}`;
+}
+
+export interface SaveProblem {
+  /** Rejected fields, by form path. */
+  fields: { path: string; message: string }[];
+  /** A message about the whole save, when an error has no field. */
+  failure?: string;
+}
+
+/** Messages are translation keys, optionally followed by `|` and a value for the text. */
+export function describeSaveError(error: unknown, values: AssetFormValues): SaveProblem {
+  const whole = (failure: string): SaveProblem => ({ fields: [], failure });
+  if (!(error instanceof ApiError)) return whole("errors.save.server");
+  if (error.status === 0) return whole("errors.save.offline");
+  if (error.status === 401) return whole("errors.save.signedOut");
+  if (error.status === 403) return whole("errors.save.forbidden");
+  if (error.status === 404) return whole("errors.save.notFound");
+  if (error.status !== 400 || !error.details) return whole("errors.save.server");
+
+  const problem: SaveProblem = { fields: [] };
+  const unplaced: string[] = [];
+  for (const [apiPath, messages] of Object.entries(error.details)) {
+    const path = formPath(apiPath, values.type);
+    if (path) problem.fields.push({ path, message: `errors.server|${messages[0]}` });
+    else unplaced.push(messages[0]);
+  }
+  if (unplaced.length || !problem.fields.length) {
+    problem.failure = unplaced.length ? `errors.save.invalid|${unplaced.join(" ")}` : "errors.save.server";
+  }
+  return problem;
 }
 
 export function isAssetNotFound(error: unknown): boolean {
-  if (error instanceof ApiError) return error.status === 404 || error.code === "ASSET_NOT_FOUND";
-  return error instanceof Error && error.message === "ASSET_NOT_FOUND";
+  return error instanceof ApiError && (error.status === 404 || error.code === "ASSET_NOT_FOUND");
 }

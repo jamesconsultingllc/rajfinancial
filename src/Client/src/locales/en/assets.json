@@ -150,9 +150,10 @@
     },
     "Retirement": {
       "accountType": "Type of retirement plan. Tax treatment varies: Traditional/401(k) contributions are pre-tax, Roth contributions are after-tax (tax-free withdrawals).",
-      "employerMatch": "Percentage your employer contributes to match your own contribution.",
+      "employerMatch": "How much your employer adds for each dollar you contribute, as a percentage.",
       "vestedPercent": "Percentage of employer contributions you've earned ownership of. 100% means fully vested — you keep all employer contributions if you leave.",
-      "annualContribution": "How much you plan to contribute this year. Subject to IRS annual limits."
+      "annualContribution": "How much you plan to contribute this year. Subject to IRS annual limits.",
+      "employerMatchOnFirst": "The match applies to your contributions up to this percentage of your salary."
     },
     "BankAccount": {
       "accountType": "CD = Certificate of Deposit (fixed term, higher rate). HYSA = High-Yield Savings Account. Money Market = savings account with check-writing.",
@@ -201,19 +202,11 @@
       "DecliningBalance": "Declining Balance",
       "Macrs": "MACRS (Modified Accelerated Cost Recovery)"
     },
-    "InvestmentType": {
-      "Stocks": "Stocks",
-      "Bonds": "Bonds",
-      "MutualFunds": "Mutual Funds",
-      "ETF": "ETF",
-      "Options": "Options",
-      "Other": "Other"
-    },
     "RetirementAccountType": {
       "401k": "401(k)",
-      "IRA": "Traditional IRA",
-      "RothIRA": "Roth IRA",
-      "SEP_IRA": "SEP IRA",
+      "Ira": "Traditional IRA",
+      "RothIra": "Roth IRA",
+      "sep_ira": "SEP IRA",
       "Pension": "Pension",
       "403b": "403(b)",
       "Other": "Other"
@@ -222,8 +215,8 @@
       "Checking": "Checking",
       "Savings": "Savings",
       "MoneyMarket": "Money Market",
-      "CD": "Certificate of Deposit (CD)",
-      "HYSA": "High-Yield Savings (HYSA)",
+      "Cd": "Certificate of Deposit (CD)",
+      "Hysa": "High-Yield Savings (HYSA)",
       "Other": "Other"
     },
     "InsurancePolicyType": {
@@ -242,7 +235,7 @@
     "BusinessEntityType": {
       "SoleProprietorship": "Sole Proprietorship",
       "Partnership": "Partnership",
-      "LLC": "LLC",
+      "Llc": "LLC",
       "Corporation": "C-Corporation",
       "SCorp": "S-Corporation",
       "Other": "Other"
@@ -259,6 +252,53 @@
       "Trademark": "Trademark",
       "Copyright": "Copyright",
       "TradeSecret": "Trade Secret",
+      "Other": "Other"
+    },
+    "HoldingType": {
+      "Stocks": "Stocks",
+      "Bonds": "Bonds",
+      "MutualFunds": "Mutual Funds",
+      "Etf": "ETF",
+      "Options": "Options",
+      "Other": "Other"
+    },
+    "InvestmentAccountType": {
+      "Individual": "Individual",
+      "Joint": "Joint",
+      "Custodial": "Custodial",
+      "Trust": "Trust",
+      "Rsu": "Restricted stock units (RSU)",
+      "Other": "Other"
+    },
+    "CryptoWalletType": {
+      "Exchange": "Exchange",
+      "HardwareWallet": "Hardware wallet",
+      "SoftwareWallet": "Software wallet",
+      "CustodialAccount": "Custodial account",
+      "Other": "Other"
+    },
+    "CollectibleCategory": {
+      "Coins": "Coins",
+      "Stamps": "Stamps",
+      "Wine": "Wine",
+      "Art": "Art",
+      "Antiques": "Antiques",
+      "SportsMemorabilia": "Sports memorabilia",
+      "Comics": "Comics",
+      "TradingCards": "Trading cards",
+      "Toys": "Toys",
+      "Other": "Other"
+    },
+    "PersonalPropertyCategory": {
+      "Jewelry": "Jewelry",
+      "Furniture": "Furniture",
+      "Electronics": "Electronics",
+      "MusicalInstrument": "Musical instrument",
+      "Firearm": "Firearm",
+      "Clothing": "Clothing",
+      "Appliance": "Appliance",
+      "Tool": "Tool",
+      "SportingGoods": "Sporting goods",
       "Other": "Other"
     }
   },
@@ -383,7 +423,6 @@
     "appraiserName": "Appraiser name",
     "bathrooms": "Bathrooms",
     "bedrooms": "Bedrooms",
-    "brokerage": "Brokerage",
     "cashValue": "Cash value",
     "category": "Category",
     "city": "City",
@@ -395,7 +434,6 @@
     "ein": "EIN",
     "employerMatch": "Employer match",
     "entityType": "Entity type",
-    "exchangeWallet": "Exchange or wallet",
     "expirationDate": "Expiration date",
     "filingDate": "Filing date",
     "industry": "Industry",
@@ -428,10 +466,18 @@
     "ticker": "Ticker",
     "vestedPercent": "Vested",
     "vin": "VIN",
-    "walletAddress": "Wallet address",
     "year": "Year",
     "yearBuilt": "Year built",
-    "zip": "ZIP code"
+    "zip": "ZIP code",
+    "address2": "Address line 2",
+    "walletType": "Wallet type",
+    "customCategory": "Custom category",
+    "brand": "Brand",
+    "modelNumber": "Model number",
+    "serialNumber": "Serial number",
+    "grantDate": "Grant date",
+    "totalSharesGranted": "Shares granted",
+    "employerMatchOnFirst": "Match applies to first"
   },
   "errors": {
     "summaryTitle_one": "Fix {{count}} field to save this asset",
@@ -441,7 +487,7 @@
       "name": "Enter a name for this asset.",
       "accountType": "Choose an account type.",
       "address": "Enter the address.",
-      "category": "Enter the category.",
+      "category": "Choose a category.",
       "city": "Enter the city.",
       "coinSymbol": "Enter the coin symbol.",
       "entityType": "Choose an entity type.",
@@ -456,7 +502,14 @@
       "quantity": "Enter the quantity.",
       "state": "Enter the state.",
       "year": "Enter the year.",
-      "zip": "Enter the ZIP code."
+      "zip": "Enter the ZIP code.",
+      "walletType": "Choose a wallet type.",
+      "ticker": "Enter the ticker.",
+      "shares": "Enter the number of shares.",
+      "grantDate": "Enter the grant date.",
+      "totalSharesGranted": "Enter the number of shares granted.",
+      "employerMatch": "Enter the employer match.",
+      "employerMatchOnFirst": "Enter the share of salary the match applies to."
     },
     "maxLength": {
       "name": "Name can have up to {{max}} characters.",
@@ -476,7 +529,25 @@
       "offline": "The asset was not saved. Check your connection and try again.",
       "forbidden": "The asset was not saved. You don't have permission to change it.",
       "signedOut": "The asset was not saved. Sign in again, then save.",
-      "server": "The asset was not saved. Try again in a few minutes."
+      "server": "The asset was not saved. Try again in a few minutes.",
+      "notFound": "The asset was not saved. It no longer exists.",
+      "invalid": "The asset was not saved. {{detail}}"
+    },
+    "server": "{{detail}}",
+    "sensitive": {
+      "empty": "Enter the new number, or keep the saved one.",
+      "masked": "Enter the full number, without dots or asterisks."
     }
+  },
+  "sensitive": {
+    "endingIn": "Ending in {{suffix}}",
+    "saved": "A number is saved",
+    "replace": "Replace",
+    "remove": "Remove",
+    "keep": "Keep saved number",
+    "willRemove": "The saved number will be removed when you save."
+  },
+  "list": {
+    "loadFailed": "Your assets could not be loaded."
   }
 }

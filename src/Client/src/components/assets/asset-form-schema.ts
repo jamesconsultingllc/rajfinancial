@@ -4,17 +4,22 @@
  * A message is a translation key, optionally followed by `|` and the limit.
  */
 import { z } from "zod";
-import { ASSET_TYPES, detailGroup, fieldsFor, isFieldShown, TYPE_LAYOUT } from "./asset-form-layout";
-import { DEPRECIATION_TYPES } from "./type-specific-fields";
+import { ASSET_TYPES, fieldsFor, isFieldShown } from "./asset-form-layout";
+import { DEPRECIATION_TYPES, INSTITUTION_TYPES, SENSITIVE_FIELDS } from "./type-specific-fields";
 import { parseDate, parseNumber } from "./asset-form-values";
-import { isRequired } from "./asset-form-mapping";
+import { isRequired, isStored } from "./asset-form-mapping";
 import type { AssetDetailDto } from "@/types/assets";
 
 const text = z.string();
 
+const protectedValue = z.object({ op: z.enum(["keep", "replace", "clear"]), value: text });
+
 const fields = z.object({
   type: z.enum(ASSET_TYPES as [string, ...string[]]),
-  name: text, currentValue: text, description: text, institutionName: text, accountNumber: text,
+  name: text, currentValue: text, description: text, institutionName: text,
+  sensitive: z.object({
+    accountNumber: protectedValue, routingNumber: protectedValue, ein: protectedValue, vin: protectedValue,
+  }),
   purchasePrice: text, purchaseDate: text, marketValue: text, lastValuationDate: text,
   depreciationMethod: text, usefulLifeMonths: text, salvageValue: text, inServiceDate: text,
   details: z.record(z.string(), z.record(z.string(), z.string())),
@@ -35,7 +40,7 @@ export const createAssetFormSchema = (original?: AssetDetailDto) => fields.super
   const values = raw as AssetFormValues;
   const fail = (path: string, message: string) =>
     context.addIssue({ code: "custom", path: path.split("."), message });
-  const limit = (name: "name" | "description" | "accountNumber" | "institutionName", max: number) => {
+  const limit = (name: "name" | "description" | "institutionName", max: number) => {
     if (values[name].length > max) fail(name, `errors.maxLength.${name}|${max}`);
   };
   const amount = (name: "purchasePrice" | "marketValue" | "salvageValue") => {
@@ -55,9 +60,20 @@ export const createAssetFormSchema = (original?: AssetDetailDto) => fields.super
   date("purchaseDate");
   date("lastValuationDate");
 
-  if (TYPE_LAYOUT[values.type]?.some(([name]) => name === "institutionName")) {
-    limit("institutionName", 200);
-    limit("accountNumber", 100);
+  if (INSTITUTION_TYPES.includes(values.type)) limit("institutionName", 200);
+
+  for (const name of SENSITIVE_FIELDS[values.type] ?? []) {
+    const { op, value } = values.sensitive[name];
+    const path = `sensitive.${name}.value`;
+    if (op === "clear") continue;
+    if (!value.trim()) {
+      if (op === "replace") fail(path, "errors.sensitive.empty");
+      // A policy without its number cannot be told from another.
+      else if (values.type === "Insurance" && original?.type !== "Insurance" && !isStored(name, original)) {
+        fail(path, "errors.required.policyNumber");
+      }
+    } else if (/[•●∙·*]/.test(value)) fail(path, "errors.sensitive.masked");
+    else if (name === "accountNumber" && value.length > 100) fail(path, "errors.maxLength.accountNumber|100");
   }
 
   if (DEPRECIATION_TYPES.includes(values.type) && values.depreciationMethod !== "None") {
@@ -68,13 +84,30 @@ export const createAssetFormSchema = (original?: AssetDetailDto) => fields.super
     date("inServiceDate");
   }
 
-  const group = detailGroup(values.type);
+  const detail = (name: string) => values.details[values.type]?.[name]?.trim() ?? "";
+  /** Fields that the API takes only together. */
+  const together = (names: string[]) => {
+    for (const name of names) {
+      if (!detail(name)) fail(`details.${values.type}.${name}`, `errors.required.${name}`);
+    }
+  };
+  if (values.type === "Investment") {
+    const stored = original?.type === "Investment" && original.metadata?.type === "Investment"
+      ? original.metadata.holdings?.[0]?.holdingType ?? "" : "";
+    if (["ticker", "shares", "costBasis"].some(detail) || detail("investmentType") !== stored) {
+      together(["investmentType", "ticker", "shares"]);
+    }
+  }
+  if (values.type === "Retirement" && (detail("employerMatch") || detail("employerMatchOnFirst"))) {
+    together(["employerMatch", "employerMatchOnFirst"]);
+  }
+
   for (const field of fieldsFor(values.type)) {
     if (!isFieldShown(values.type, field.name, values)) continue;
-    const value = values.details[group]?.[field.name] ?? "";
-    const path = `details.${group}.${field.name}`;
+    const value = values.details[values.type]?.[field.name] ?? "";
+    const path = `details.${values.type}.${field.name}`;
     if (!value.trim()) {
-      if (isRequired(values.type, field, original)) fail(path, `errors.required.${field.name}`);
+      if (isRequired(values.type, field, original, values)) fail(path, `errors.required.${field.name}`);
     } else if (field.type === "date") {
       if (parseDate(value) === null) fail(path, "errors.date");
     } else if (field.type === "number") {
