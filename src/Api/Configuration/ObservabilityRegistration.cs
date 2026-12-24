@@ -161,7 +161,8 @@ internal static class ObservabilityRegistration
                     "(Azure) or the environment before starting the host.");
             }
 
-            otelBuilder.UseAzureMonitorExporter();
+            // Live metrics reads every ended span, also one the redaction processor holds back.
+            otelBuilder.UseAzureMonitorExporter(options => options.EnableLiveMetrics = false);
         }
     }
 }

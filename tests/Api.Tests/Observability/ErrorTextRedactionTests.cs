@@ -376,6 +376,22 @@ public sealed class ErrorTextRedactionTests : IDisposable
         enabled.Should().BeFalse();
     }
 
+    [Fact]
+    public void Live_metrics_are_off_because_they_read_spans_that_are_not_exported()
+    {
+        var collection = new ServiceCollection();
+        var environment = Mock.Of<IHostEnvironment>(e => e.EnvironmentName == Environments.Production);
+        collection.AddApplicationObservability(environment, new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["APPLICATIONINSIGHTS_CONNECTION_STRING"] = "InstrumentationKey=00000000-0000-0000-0000-000000000000",
+            }).Build());
+        using var production = collection.BuildServiceProvider();
+
+        production.GetRequiredService<IOptionsMonitor<AzureMonitorExporterOptions>>().CurrentValue
+            .EnableLiveMetrics.Should().BeFalse();
+    }
+
     private static System.Exception Thrown(System.Exception error)
     {
         try

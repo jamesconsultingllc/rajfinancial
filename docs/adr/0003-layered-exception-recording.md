@@ -70,7 +70,7 @@ Spans and logs get an exception's type, a stable error code and its stack frames
   - `RecordExceptionOutcome` builds it that way and adds it with `AddEvent`.
   - For libraries, `SpanTextRedactionProcessor` registers an `ActivityListener` for every source, with an `ExceptionRecorder` and no sampling callback. It rewrites what `Activity.AddException` is about to store, so their events keep redacted frames. The listener causes no activity to be made and is disposed with the tracer provider.
   - A span that ends with an `exception` event of any other shape, which a library can add with `AddEvent`, is not exported: its `Recorded` flag is cleared. Dropped spans are counted in `telemetry.spans.dropped.count`, and each source is logged once, for a bounded number of sources.
-  - Clearing `Recorded` hides a span from the exporters, not from a processor that ignores the flag.
+  - Clearing `Recorded` hides a span from the exporters, not from a processor that ignores the flag. The Azure Monitor live metrics processor ignores it (checked in exporter 1.4.0), so the worker turns live metrics off.
 - A logged exception is replaced by a wrapper before any sink sees it. The Azure Monitor exporter maps that object, not its text, so in Application Insights every logged exception has the wrapper's type, no parsed stack and one shared problem ID. The original type and the redacted stack are in the custom dimensions `exception.type` and `exception.stacktrace`; group and search on those. The exporter cuts a long value short.
 
 ## Alternatives considered
