@@ -13,6 +13,7 @@ using OpenTelemetry.Trace;
 using RajFinancial.Api.Configuration;
 using RajFinancial.Api.Middleware;
 using RajFinancial.Api.Middleware.Exception;
+using RajFinancial.Api.Observability;
 using RajFinancial.Api.Services.Ai.Providers;
 using RajFinancial.Api.Tests.Middleware;
 using RajFinancial.Shared.Contracts.Ai;
@@ -48,8 +49,8 @@ public sealed class ErrorTextRedactionTests : IDisposable
             logging.AddOpenTelemetry(options => options.AddProcessor(azureMonitor.Logs));
         });
         // Development file logging wants a checkout, so it gets a throwaway one.
-        Directory.CreateDirectory(Path.Combine(checkout, "src"));
-        File.WriteAllText(Path.Combine(checkout, "src", "RajFinancial.sln"), string.Empty);
+        Directory.CreateDirectory(Path.Join(checkout, "src"));
+        File.WriteAllText(Path.Join(checkout, "src", "RajFinancial.sln"), string.Empty);
         var environment = Mock.Of<IHostEnvironment>(e =>
             e.EnvironmentName == Environments.Development && e.ContentRootPath == checkout);
         collection.AddApplicationObservability(environment, new ConfigurationBuilder().Build());
@@ -260,9 +261,28 @@ public sealed class ErrorTextRedactionTests : IDisposable
             activity?.SetStatus(ActivityStatusCode.Error, MARKER);
             activity?.SetTag("exception.message", MARKER);
             activity?.SetTag("error.type", "synthetic_error");
+            activity?.AddException(
+                Thrown(new InvalidOperationException(MARKER, new IOException(MARKER))),
+                new TagList { { "synthetic.detail", MARKER } });
         }
 
-        spans.Text.Should().NotContain(MARKER).And.Contain("synthetic_error");
+        var type = typeof(InvalidOperationException).FullName;
+        spans.Text.Should().NotContain(MARKER).And.Contain("synthetic_error").And.Contain($"exception:exception.type={type}");
+        azureMonitor.Text.Should().NotContain(MARKER).And.Contain(type);
+    }
+
+    [Fact]
+    public void An_exception_this_application_records_on_a_library_span_keeps_its_frames()
+    {
+        using var source = new ActivitySource("System.Net.Http");
+
+        using (var activity = source.StartActivity("synthetic"))
+        {
+            activity?.RecordExceptionOutcome(Thrown(new InvalidOperationException(MARKER)));
+        }
+
+        spans.Text.Should().NotContain(MARKER).And.Contain("exception:exception.stacktrace=")
+            .And.Contain(nameof(Thrown));
     }
 
     [Fact]
@@ -278,7 +298,7 @@ public sealed class ErrorTextRedactionTests : IDisposable
         {
             throw error;
         }
-        catch (System.Exception caught)
+        catch (System.Exception caught) when (ReferenceEquals(caught, error))
         {
             return caught;
         }

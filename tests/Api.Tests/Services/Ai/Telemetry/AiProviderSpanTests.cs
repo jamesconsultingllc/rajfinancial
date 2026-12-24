@@ -268,15 +268,7 @@ public sealed class AiProviderSpanTests
         ActivitySource.AddActivityListener(listener);
 
         using var parent = TestSource.StartActivity("test")!;
-        Exception? caught = null;
-        try
-        {
-            await call();
-        }
-        catch (Exception exception)
-        {
-            caught = exception;
-        }
+        var caught = await Record.ExceptionAsync(call);
 
         AllText(parent).Should().NotContain(Marker);
         lock (stopped)
@@ -320,7 +312,7 @@ public sealed class AiProviderSpanTests
             {
                 throw error;
             }
-            catch (Exception exception)
+            catch (Exception exception) when (ReferenceEquals(exception, error))
             {
                 return exception;
             }

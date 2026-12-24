@@ -31,97 +31,68 @@ public sealed class AiTelemetryColdStartTests
     public async Task Cold_publication_failure_leaves_only_that_instrument_unset(string failing, string unsetField)
     {
         // A fresh copy of the assembly has its own statics, so this is a first use whatever ran before.
-        var isolated = new AssemblyLoadContext(nameof(AiTelemetryColdStartTests), isCollectible: true);
-        var meters = new HashSet<Meter>();
+        using var copy = new IsolatedCopy();
         var published = new List<string>();
-        Assembly? assembly = null;
-        try
+        var assembly = copy.Assembly;
+        using var listener = new MeterListener();
+        var armed = false;
+        listener.InstrumentPublished = (instrument, _) =>
         {
-            assembly = isolated.LoadFromAssemblyPath(typeof(AiToolTelemetry).Assembly.Location);
-            using var listener = new MeterListener();
-            var armed = false;
-            listener.InstrumentPublished = (instrument, _) =>
-            {
-                // Start() replays instruments that already exist; only new ones belong to the copy.
-                if (!armed || instrument.Meter.Name != MeterName) return;
-                meters.Add(instrument.Meter);
-                published.Add(instrument.Name);
-                if (instrument.Name == failing)
-                    throw new InvalidOperationException("synthetic listener failure");
-            };
-            listener.Start();
-            armed = true;
-            var logger = new Mock<ILogger>();
-            logger.Setup(l => l.IsEnabled(It.IsAny<LogLevel>())).Returns(true);
+            // Start() replays instruments that already exist; only new ones belong to the copy.
+            if (!armed || instrument.Meter.Name != MeterName) return;
+            copy.Meters.Add(instrument.Meter);
+            published.Add(instrument.Name);
+            if (instrument.Name == failing)
+                throw new InvalidOperationException("synthetic listener failure");
+        };
+        listener.Start();
+        armed = true;
+        var logger = new Mock<ILogger>();
+        logger.Setup(l => l.IsEnabled(It.IsAny<LogLevel>())).Returns(true);
 
-            (await InvokeToolAsync(assembly, logger.Object)).Should().Be("synthetic result");
-            (await ValidateAsync(assembly, """{"question":"synthetic","answer":"No figures.","citations":[]}""", logger.Object))
-                .Should().BeNull();
-            var rejection = await ValidateAsync(assembly, """{"question":"synthetic","answer":"You have 42 accounts.","citations":[]}""", logger.Object);
-            rejection!.GetType().FullName.Should().Be(typeof(AiSafetyInvariantViolationException).FullName);
+        (await InvokeToolAsync(assembly, logger.Object)).Should().Be("synthetic result");
+        (await ValidateAsync(assembly, """{"question":"synthetic","answer":"No figures.","citations":[]}""", logger.Object))
+            .Should().BeNull();
+        var rejection = await ValidateAsync(assembly, """{"question":"synthetic","answer":"You have 42 accounts.","citations":[]}""", logger.Object);
+        rejection!.GetType().FullName.Should().Be(typeof(AiSafetyInvariantViolationException).FullName);
 
-            published.Should().Contain(failing, "otherwise the publication was not cold");
-            var instruments = new[] { typeof(AiToolTelemetry), typeof(AiSafetyTelemetry) }
-                .SelectMany(type => assembly.GetType(type.FullName!, true)!.GetProperties(StaticMembers))
-                .Where(property => typeof(Instrument).IsAssignableFrom(property.PropertyType))
-                .ToList();
-            instruments.Where(property => property.GetValue(null) is null).Select(property => property.Name)
-                .Should().Equal(unsetField);
-            logger.Invocations.Where(i => i.Method.Name == nameof(ILogger.Log))
-                .Select(i => i.Arguments[2]!.ToString())
-                .Should().ContainSingle(message => message!.Contains(failing))
-                .Which.Should().Contain(typeof(InvalidOperationException).FullName)
-                .And.NotContain("synthetic listener failure");
-        }
-        finally
-        {
-            // Unloading alone does not unregister the copy's process-wide meter and source.
-            foreach (var meter in meters) meter.Dispose();
-            var source = assembly?.GetType(typeof(AiToolTelemetry).FullName!, true)!
-                .GetProperty(nameof(AiToolTelemetry.ActivitySource), StaticMembers);
-            try
-            {
-                (source?.GetValue(null) as ActivitySource)?.Dispose();
-            }
-            catch (TargetInvocationException)
-            {
-                // A poisoned type initializer is the failure the test itself reports.
-            }
-
-            isolated.Unload();
-        }
+        published.Should().Contain(failing, "otherwise the publication was not cold");
+        var instruments = new[] { typeof(AiToolTelemetry), typeof(AiSafetyTelemetry) }
+            .SelectMany(type => assembly.GetType(type.FullName!, true)!.GetProperties(StaticMembers))
+            .Where(property => typeof(Instrument).IsAssignableFrom(property.PropertyType))
+            .ToList();
+        instruments.Where(property => property.GetValue(null) is null).Select(property => property.Name)
+            .Should().Equal(unsetField);
+        logger.Invocations.Where(i => i.Method.Name == nameof(ILogger.Log))
+            .Select(i => i.Arguments[2]!.ToString())
+            .Should().ContainSingle(message => message!.Contains(failing))
+            .Which.Should().Contain(typeof(InvalidOperationException).FullName)
+            .And.NotContain("synthetic listener failure");
     }
 
     [Fact]
     public async Task A_listener_failing_as_the_source_is_created_does_not_fail_the_tool()
     {
-        var isolated = new AssemblyLoadContext(nameof(AiTelemetryColdStartTests), isCollectible: true);
-        try
+        using var copy = new IsolatedCopy();
+        var assembly = copy.Assembly;
+        var calls = 0;
+        var armed = false;
+        using var listener = new ActivityListener
         {
-            var assembly = isolated.LoadFromAssemblyPath(typeof(AiToolTelemetry).Assembly.Location);
-            var calls = 0;
-            var armed = false;
-            using var listener = new ActivityListener
+            ShouldListenTo = source =>
             {
-                ShouldListenTo = source =>
-                {
-                    if (!armed || source.Name != MeterName) return false;
-                    calls++;
-                    throw new InvalidOperationException("synthetic listener failure");
-                },
-            };
-            ActivitySource.AddActivityListener(listener);
-            armed = true;
+                if (!armed || source.Name != MeterName) return false;
+                calls++;
+                throw new InvalidOperationException("synthetic listener failure");
+            },
+        };
+        ActivitySource.AddActivityListener(listener);
+        armed = true;
 
-            (await InvokeToolAsync(assembly, Mock.Of<ILogger>())).Should().Be("synthetic result");
-            (await InvokeToolAsync(assembly, Mock.Of<ILogger>())).Should().Be("synthetic result");
+        (await InvokeToolAsync(assembly, Mock.Of<ILogger>())).Should().Be("synthetic result");
+        (await InvokeToolAsync(assembly, Mock.Of<ILogger>())).Should().Be("synthetic result");
 
-            calls.Should().Be(1, "a source that failed is not created again");
-        }
-        finally
-        {
-            isolated.Unload();
-        }
+        calls.Should().Be(1, "a source that failed is not created again");
     }
 
     private static async Task<object?> InvokeToolAsync(Assembly assembly, ILogger logger)
@@ -159,15 +130,8 @@ public sealed class AiTelemetryColdStartTests
             Create(assembly, typeof(AiProviderCapabilities), monitor),
             Activator.CreateInstance(loggerType, loggers));
 
-        try
-        {
-            await client.GetResponseAsync([new ChatMessage(ChatRole.User, "synthetic question")]);
-            return null;
-        }
-        catch (Exception exception)
-        {
-            return exception;
-        }
+        return await Record.ExceptionAsync(
+            () => client.GetResponseAsync([new ChatMessage(ChatRole.User, "synthetic question")]));
     }
 
     private static object Create(Assembly assembly, Type type, params object?[] arguments) =>
@@ -177,4 +141,34 @@ public sealed class AiTelemetryColdStartTests
             binder: null,
             arguments,
             culture: null)!;
+
+    // The API assembly loaded again, with statics of its own. Disposing it unregisters the copy's
+    // process-wide meter and source, which unloading alone does not.
+    private sealed class IsolatedCopy : IDisposable
+    {
+        private readonly AssemblyLoadContext context = new(nameof(AiTelemetryColdStartTests), isCollectible: true);
+
+        public IsolatedCopy() => Assembly = context.LoadFromAssemblyPath(typeof(AiToolTelemetry).Assembly.Location);
+
+        public Assembly Assembly { get; }
+
+        public HashSet<Meter> Meters { get; } = [];
+
+        public void Dispose()
+        {
+            foreach (var meter in Meters) meter.Dispose();
+            var source = Assembly.GetType(typeof(AiToolTelemetry).FullName!, true)!
+                .GetProperty(nameof(AiToolTelemetry.ActivitySource), StaticMembers);
+            try
+            {
+                (source?.GetValue(null) as ActivitySource)?.Dispose();
+            }
+            catch (TargetInvocationException)
+            {
+                // A poisoned type initializer is the failure the test itself reports.
+            }
+
+            context.Unload();
+        }
+    }
 }
