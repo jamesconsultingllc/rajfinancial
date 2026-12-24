@@ -160,12 +160,14 @@ internal static partial class AiTelemetrySources
 }
 
 /// <summary>
-/// Creates its value on first use and remembers it, a failed creation included. Cancellation and
+/// Creates its value on first use, once however many callers ask at the same time, and remembers
+/// it, a failed creation included. Cancellation and
 /// fatal errors are not remembered, so they leave no type or value broken.
 /// </summary>
 internal sealed class Deferred<T>(string name, Func<T> create)
     where T : class
 {
+    private readonly Lock creating = new();
     private T? value;
     private volatile bool created;
 
@@ -173,13 +175,18 @@ internal sealed class Deferred<T>(string name, Func<T> create)
     {
         get
         {
-            if (!created)
-            {
-                value = AiTelemetrySources.TryCreate(name, create);
-                created = true;
-            }
+            if (created) return value;
 
-            return value;
+            lock (creating)
+            {
+                if (!created)
+                {
+                    value = AiTelemetrySources.TryCreate(name, create);
+                    created = true;
+                }
+
+                return value;
+            }
         }
     }
 }

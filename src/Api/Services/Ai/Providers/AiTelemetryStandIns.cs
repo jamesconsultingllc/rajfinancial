@@ -4,13 +4,13 @@ namespace RajFinancial.Api.Services.Ai.Providers;
 
 // What the OpenTelemetry client is shown in place of a request and a provider's answer (AB#1215).
 // It tags spans and metrics with whatever text it finds, so these hold only the configured model
-// name, a fixed set of finish reasons and numbers. Each keeps the original for the other side.
+// name, a fixed set of finish reasons and numbers. The originals travel in AiProviderCall.
 
 internal sealed class TelemetryChatOptions : ChatOptions
 {
-    internal TelemetryChatOptions(ChatOptions? original, string model)
+    internal TelemetryChatOptions(ChatOptions? original, string model, AiProviderCall call)
     {
-        Original = original;
+        Call = call;
         ModelId = model;
         Temperature = original?.Temperature;
         TopP = original?.TopP;
@@ -27,34 +27,28 @@ internal sealed class TelemetryChatOptions : ChatOptions
         };
     }
 
-    internal ChatOptions? Original { get; }
+    internal AiProviderCall Call { get; }
 }
 
 internal sealed class TelemetryChatResponse : ChatResponse
 {
     internal TelemetryChatResponse(ChatResponse original, string model)
     {
-        Original = original;
         ModelId = model;
         FinishReason = TelemetryValues.Known(original.FinishReason);
         Usage = original.Usage is null ? null : TelemetryValues.Counts(original.Usage);
     }
-
-    internal ChatResponse Original { get; }
 }
 
 internal sealed class TelemetryChatResponseUpdate : ChatResponseUpdate
 {
     internal TelemetryChatResponseUpdate(ChatResponseUpdate original, string model)
     {
-        Original = original;
         ModelId = model;
         FinishReason = TelemetryValues.Known(original.FinishReason);
         Contents = [.. original.Contents.OfType<UsageContent>()
             .Select(usage => new UsageContent(TelemetryValues.Counts(usage.Details)))];
     }
-
-    internal ChatResponseUpdate Original { get; }
 }
 
 internal static class TelemetryValues
