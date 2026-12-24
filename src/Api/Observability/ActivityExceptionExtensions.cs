@@ -80,11 +80,13 @@ internal static class ActivityExceptionExtensions
     private static void AddRedactedException(this Activity activity, Exception ex)
     {
         var redacted = RedactedException.From(ex);
-        activity.AddEvent(new ActivityEvent(EXCEPTION_EVENT, tags: new ActivityTagsCollection
+        var recorded = new ActivityEvent(EXCEPTION_EVENT, tags: new ActivityTagsCollection
         {
             [MiddlewareTelemetry.ExceptionTypeTag] = ex.GetType().FullName,
             [MESSAGE_TAG] = redacted.Message,
             [STACK_TRACE_TAG] = redacted.ToString(),
-        }));
+        });
+        SpanTextRedactionProcessor.MarkRedacted(recorded);
+        activity.AddEvent(recorded);
     }
 }
