@@ -472,6 +472,8 @@ For every push to `main` and every manual `prod` run, the build generates a full
 
 Each settings check makes up to 12 attempts, 10 seconds apart, with a four-minute step limit. It checks names, not values or the outcome of unrelated infrastructure changes. If settings are missing or cannot be listed, check the production infrastructure run and deployment identity. Finish the infrastructure apply, then run Azure Functions CI/CD from `main` with `prod` selected. Do not bypass the migration job.
 
+`/api/health/live` reports only that the process is running. `/api/health/ready` checks connectivity on every request and returns HTTP 503 for pending migrations without listing them. Each worker reuses a successful schema check for up to 15 seconds. A new worker checks immediately. If readiness fails, check the migration job and database access before retrying. The probe never applies migrations.
+
 ### Static Web Apps deployment
 
 - A push to `main` deploys production. A push to `develop` deploys the `develop` preview environment (`https://gray-cliff-072f3b510-develop.centralus.azurestaticapps.net`). Pushes to other listed branches deploy branch previews.
