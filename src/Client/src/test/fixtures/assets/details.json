@@ -1,0 +1,972 @@
+{
+  "RealEstate": {
+    "response": {
+      "id": "00000001-0000-0000-0000-000000000000",
+      "name": "Sample RealEstate",
+      "type": "RealEstate",
+      "currentValue": 1234.56,
+      "purchasePrice": 1000,
+      "purchaseDate": "2025-03-14T13:00:00Z",
+      "description": "Synthetic sample",
+      "location": "Sampleville",
+      "sensitive": {
+        "accountNumber": {
+          "hasValue": false
+        },
+        "routingNumber": {
+          "hasValue": false
+        },
+        "ein": {
+          "hasValue": false
+        },
+        "vin": {
+          "hasValue": false
+        }
+      },
+      "isDepreciable": true,
+      "depreciationMethod": "StraightLine",
+      "salvageValue": 100,
+      "usefulLifeMonths": 60,
+      "inServiceDate": "2025-03-14T00:00:00Z",
+      "accumulatedDepreciation": 15,
+      "bookValue": 985,
+      "monthlyDepreciation": 15,
+      "depreciationPercentComplete": 1.7,
+      "isDisposed": false,
+      "marketValue": 1300.5,
+      "lastValuationDate": "2025-03-14T00:00:00Z",
+      "hasBeneficiaries": false,
+      "beneficiaries": [],
+      "createdAt": "2025-03-14T00:00:00Z",
+      "updatedAt": "2025-03-14T00:00:00Z",
+      "metadata": {
+        "type": "RealEstate",
+        "address": "1 Test Street",
+        "address2": "Unit 2",
+        "city": "Sampleville",
+        "state": "TX",
+        "zipCode": "00000",
+        "country": "US",
+        "propertyType": "SingleFamily",
+        "squareFeet": 1800,
+        "yearBuilt": 1999,
+        "lotSizeAcres": 0.25,
+        "bedrooms": 3,
+        "bathrooms": 2.5
+      }
+    },
+    "request": {
+      "name": "Sample RealEstate",
+      "type": "RealEstate",
+      "currentValue": 1234.56,
+      "purchasePrice": 1000,
+      "purchaseDate": "2025-03-14T13:00:00Z",
+      "description": "Synthetic sample",
+      "location": "Sampleville",
+      "depreciationMethod": "StraightLine",
+      "salvageValue": 100,
+      "usefulLifeMonths": 60,
+      "inServiceDate": "2025-03-14T00:00:00Z",
+      "marketValue": 1300.5,
+      "lastValuationDate": "2025-03-14T00:00:00Z",
+      "metadata": {
+        "type": "RealEstate",
+        "address": "1 Test Street",
+        "address2": "Unit 2",
+        "city": "Sampleville",
+        "state": "TX",
+        "zipCode": "00000",
+        "country": "US",
+        "propertyType": "SingleFamily",
+        "squareFeet": 1800,
+        "yearBuilt": 1999,
+        "lotSizeAcres": 0.25,
+        "bedrooms": 3,
+        "bathrooms": 2.5
+      }
+    }
+  },
+  "Vehicle": {
+    "response": {
+      "id": "00000002-0000-0000-0000-000000000000",
+      "name": "Sample Vehicle",
+      "type": "Vehicle",
+      "currentValue": 1234.56,
+      "purchasePrice": 1000,
+      "purchaseDate": "2025-03-14T13:00:00Z",
+      "description": "Synthetic sample",
+      "location": "Sampleville",
+      "sensitive": {
+        "accountNumber": {
+          "hasValue": false
+        },
+        "routingNumber": {
+          "hasValue": false
+        },
+        "ein": {
+          "hasValue": false
+        },
+        "vin": {
+          "hasValue": true,
+          "masked": "\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022T00000"
+        }
+      },
+      "isDepreciable": true,
+      "depreciationMethod": "StraightLine",
+      "salvageValue": 100,
+      "usefulLifeMonths": 60,
+      "inServiceDate": "2025-03-14T00:00:00Z",
+      "accumulatedDepreciation": 15,
+      "bookValue": 985,
+      "monthlyDepreciation": 15,
+      "depreciationPercentComplete": 1.7,
+      "isDisposed": false,
+      "marketValue": 1300.5,
+      "lastValuationDate": "2025-03-14T00:00:00Z",
+      "hasBeneficiaries": false,
+      "beneficiaries": [],
+      "createdAt": "2025-03-14T00:00:00Z",
+      "updatedAt": "2025-03-14T00:00:00Z",
+      "metadata": {
+        "type": "Vehicle",
+        "make": "Test Motors",
+        "model": "Sample",
+        "year": 2024,
+        "mileage": 1200,
+        "color": "Blue",
+        "licensePlate": "TEST-1"
+      }
+    },
+    "request": {
+      "name": "Sample Vehicle",
+      "type": "Vehicle",
+      "currentValue": 1234.56,
+      "purchasePrice": 1000,
+      "purchaseDate": "2025-03-14T13:00:00Z",
+      "description": "Synthetic sample",
+      "location": "Sampleville",
+      "depreciationMethod": "StraightLine",
+      "salvageValue": 100,
+      "usefulLifeMonths": 60,
+      "inServiceDate": "2025-03-14T00:00:00Z",
+      "marketValue": 1300.5,
+      "lastValuationDate": "2025-03-14T00:00:00Z",
+      "metadata": {
+        "type": "Vehicle",
+        "make": "Test Motors",
+        "model": "Sample",
+        "year": 2024,
+        "mileage": 1200,
+        "color": "Blue",
+        "licensePlate": "TEST-1"
+      }
+    }
+  },
+  "Investment": {
+    "response": {
+      "id": "00000003-0000-0000-0000-000000000000",
+      "name": "Sample Investment",
+      "type": "Investment",
+      "currentValue": 1234.56,
+      "purchasePrice": 1000,
+      "purchaseDate": "2025-03-14T13:00:00Z",
+      "description": "Synthetic sample",
+      "location": "Sampleville",
+      "sensitive": {
+        "accountNumber": {
+          "hasValue": true,
+          "masked": "\u2022\u2022\u2022\u20221234"
+        },
+        "routingNumber": {
+          "hasValue": false
+        },
+        "ein": {
+          "hasValue": false
+        },
+        "vin": {
+          "hasValue": false
+        }
+      },
+      "institutionName": "Test Bank",
+      "isDepreciable": false,
+      "isDisposed": false,
+      "marketValue": 1300.5,
+      "lastValuationDate": "2025-03-14T00:00:00Z",
+      "hasBeneficiaries": false,
+      "beneficiaries": [],
+      "createdAt": "2025-03-14T00:00:00Z",
+      "updatedAt": "2025-03-14T00:00:00Z",
+      "metadata": {
+        "type": "Investment",
+        "accountType": "Rsu",
+        "holdings": [
+          {
+            "ticker": "TEST",
+            "name": "Test Fund",
+            "holdingType": "Etf",
+            "shares": 1.5,
+            "costBasis": 100,
+            "currentPrice": 90.5
+          }
+        ],
+        "grantDate": "2025-03-14T00:00:00Z",
+        "totalSharesGranted": 100,
+        "sharesVested": 25,
+        "vestingSchedule": [
+          {
+            "date": "2025-03-14T00:00:00Z",
+            "shares": 12.5
+          }
+        ],
+        "ticker": "TEST",
+        "grantPricePerShare": 10.25
+      }
+    },
+    "request": {
+      "name": "Sample Investment",
+      "type": "Investment",
+      "currentValue": 1234.56,
+      "purchasePrice": 1000,
+      "purchaseDate": "2025-03-14T13:00:00Z",
+      "description": "Synthetic sample",
+      "location": "Sampleville",
+      "institutionName": "Test Bank",
+      "marketValue": 1300.5,
+      "lastValuationDate": "2025-03-14T00:00:00Z",
+      "metadata": {
+        "type": "Investment",
+        "accountType": "Rsu",
+        "holdings": [
+          {
+            "ticker": "TEST",
+            "name": "Test Fund",
+            "holdingType": "Etf",
+            "shares": 1.5,
+            "costBasis": 100,
+            "currentPrice": 90.5
+          }
+        ],
+        "grantDate": "2025-03-14T00:00:00Z",
+        "totalSharesGranted": 100,
+        "sharesVested": 25,
+        "vestingSchedule": [
+          {
+            "date": "2025-03-14T00:00:00Z",
+            "shares": 12.5
+          }
+        ],
+        "ticker": "TEST",
+        "grantPricePerShare": 10.25
+      }
+    }
+  },
+  "Retirement": {
+    "response": {
+      "id": "00000004-0000-0000-0000-000000000000",
+      "name": "Sample Retirement",
+      "type": "Retirement",
+      "currentValue": 1234.56,
+      "purchasePrice": 1000,
+      "purchaseDate": "2025-03-14T13:00:00Z",
+      "description": "Synthetic sample",
+      "location": "Sampleville",
+      "sensitive": {
+        "accountNumber": {
+          "hasValue": true,
+          "masked": "\u2022\u2022\u2022\u20221234"
+        },
+        "routingNumber": {
+          "hasValue": false
+        },
+        "ein": {
+          "hasValue": false
+        },
+        "vin": {
+          "hasValue": false
+        }
+      },
+      "institutionName": "Test Bank",
+      "isDepreciable": false,
+      "isDisposed": false,
+      "marketValue": 1300.5,
+      "lastValuationDate": "2025-03-14T00:00:00Z",
+      "hasBeneficiaries": false,
+      "beneficiaries": [],
+      "createdAt": "2025-03-14T00:00:00Z",
+      "updatedAt": "2025-03-14T00:00:00Z",
+      "metadata": {
+        "type": "Retirement",
+        "accountType": "RothIra",
+        "employerMatchTiers": [
+          {
+            "matchPercent": 100,
+            "onFirst": 3
+          }
+        ],
+        "vestingPercent": 60,
+        "vestingScheduleMonths": 48,
+        "projectedAnnualContribution": 5000,
+        "salary": 90000
+      }
+    },
+    "request": {
+      "name": "Sample Retirement",
+      "type": "Retirement",
+      "currentValue": 1234.56,
+      "purchasePrice": 1000,
+      "purchaseDate": "2025-03-14T13:00:00Z",
+      "description": "Synthetic sample",
+      "location": "Sampleville",
+      "institutionName": "Test Bank",
+      "marketValue": 1300.5,
+      "lastValuationDate": "2025-03-14T00:00:00Z",
+      "metadata": {
+        "type": "Retirement",
+        "accountType": "RothIra",
+        "employerMatchTiers": [
+          {
+            "matchPercent": 100,
+            "onFirst": 3
+          }
+        ],
+        "vestingPercent": 60,
+        "vestingScheduleMonths": 48,
+        "projectedAnnualContribution": 5000,
+        "salary": 90000
+      }
+    }
+  },
+  "BankAccount": {
+    "response": {
+      "id": "00000005-0000-0000-0000-000000000000",
+      "name": "Sample BankAccount",
+      "type": "BankAccount",
+      "currentValue": 1234.56,
+      "purchasePrice": 1000,
+      "purchaseDate": "2025-03-14T13:00:00Z",
+      "description": "Synthetic sample",
+      "location": "Sampleville",
+      "sensitive": {
+        "accountNumber": {
+          "hasValue": true,
+          "masked": "\u2022\u2022\u2022\u20221234"
+        },
+        "routingNumber": {
+          "hasValue": true,
+          "masked": "\u2022\u2022\u2022\u20220000"
+        },
+        "ein": {
+          "hasValue": false
+        },
+        "vin": {
+          "hasValue": false
+        }
+      },
+      "institutionName": "Test Bank",
+      "isDepreciable": false,
+      "isDisposed": false,
+      "marketValue": 1300.5,
+      "lastValuationDate": "2025-03-14T00:00:00Z",
+      "hasBeneficiaries": false,
+      "beneficiaries": [],
+      "createdAt": "2025-03-14T00:00:00Z",
+      "updatedAt": "2025-03-14T00:00:00Z",
+      "metadata": {
+        "type": "BankAccount",
+        "bankAccountType": "Cd",
+        "apy": 4.5,
+        "maturityDate": "2025-03-14T00:00:00Z",
+        "term": 12,
+        "isJointAccount": true
+      }
+    },
+    "request": {
+      "name": "Sample BankAccount",
+      "type": "BankAccount",
+      "currentValue": 1234.56,
+      "purchasePrice": 1000,
+      "purchaseDate": "2025-03-14T13:00:00Z",
+      "description": "Synthetic sample",
+      "location": "Sampleville",
+      "institutionName": "Test Bank",
+      "marketValue": 1300.5,
+      "lastValuationDate": "2025-03-14T00:00:00Z",
+      "metadata": {
+        "type": "BankAccount",
+        "bankAccountType": "Cd",
+        "apy": 4.5,
+        "maturityDate": "2025-03-14T00:00:00Z",
+        "term": 12,
+        "isJointAccount": true
+      }
+    }
+  },
+  "Insurance": {
+    "response": {
+      "id": "00000006-0000-0000-0000-000000000000",
+      "name": "Sample Insurance",
+      "type": "Insurance",
+      "currentValue": 1234.56,
+      "purchasePrice": 1000,
+      "purchaseDate": "2025-03-14T13:00:00Z",
+      "description": "Synthetic sample",
+      "location": "Sampleville",
+      "sensitive": {
+        "accountNumber": {
+          "hasValue": true,
+          "masked": "\u2022\u2022\u2022\u20221234"
+        },
+        "routingNumber": {
+          "hasValue": false
+        },
+        "ein": {
+          "hasValue": false
+        },
+        "vin": {
+          "hasValue": false
+        }
+      },
+      "institutionName": "Test Bank",
+      "isDepreciable": false,
+      "isDisposed": false,
+      "marketValue": 1300.5,
+      "lastValuationDate": "2025-03-14T00:00:00Z",
+      "hasBeneficiaries": false,
+      "beneficiaries": [],
+      "createdAt": "2025-03-14T00:00:00Z",
+      "updatedAt": "2025-03-14T00:00:00Z",
+      "metadata": {
+        "type": "Insurance",
+        "policyType": "WholeLife",
+        "cashValue": 1000,
+        "deathBenefit": 250000,
+        "premiumAmount": 120.5,
+        "premiumFrequency": "SemiAnnually",
+        "policyStartDate": "2025-03-14T00:00:00Z",
+        "policyEndDate": "2045-03-14T00:00:00Z",
+        "riders": [
+          {
+            "riderType": "Other",
+            "name": "Test rider",
+            "value": 10,
+            "annualCost": 1
+          }
+        ],
+        "dividendOption": "CashPayment",
+        "annualDividend": 42
+      }
+    },
+    "request": {
+      "name": "Sample Insurance",
+      "type": "Insurance",
+      "currentValue": 1234.56,
+      "purchasePrice": 1000,
+      "purchaseDate": "2025-03-14T13:00:00Z",
+      "description": "Synthetic sample",
+      "location": "Sampleville",
+      "institutionName": "Test Bank",
+      "marketValue": 1300.5,
+      "lastValuationDate": "2025-03-14T00:00:00Z",
+      "metadata": {
+        "type": "Insurance",
+        "policyType": "WholeLife",
+        "cashValue": 1000,
+        "deathBenefit": 250000,
+        "premiumAmount": 120.5,
+        "premiumFrequency": "SemiAnnually",
+        "policyStartDate": "2025-03-14T00:00:00Z",
+        "policyEndDate": "2045-03-14T00:00:00Z",
+        "riders": [
+          {
+            "riderType": "Other",
+            "name": "Test rider",
+            "value": 10,
+            "annualCost": 1
+          }
+        ],
+        "dividendOption": "CashPayment",
+        "annualDividend": 42
+      }
+    }
+  },
+  "Business": {
+    "response": {
+      "id": "00000007-0000-0000-0000-000000000000",
+      "name": "Sample Business",
+      "type": "Business",
+      "currentValue": 1234.56,
+      "purchasePrice": 1000,
+      "purchaseDate": "2025-03-14T13:00:00Z",
+      "description": "Synthetic sample",
+      "location": "Sampleville",
+      "sensitive": {
+        "accountNumber": {
+          "hasValue": false
+        },
+        "routingNumber": {
+          "hasValue": false
+        },
+        "ein": {
+          "hasValue": true,
+          "masked": "\u2022\u2022\u2022\u20220000"
+        },
+        "vin": {
+          "hasValue": false
+        }
+      },
+      "isDepreciable": true,
+      "depreciationMethod": "StraightLine",
+      "salvageValue": 100,
+      "usefulLifeMonths": 60,
+      "inServiceDate": "2025-03-14T00:00:00Z",
+      "accumulatedDepreciation": 15,
+      "bookValue": 985,
+      "monthlyDepreciation": 15,
+      "depreciationPercentComplete": 1.7,
+      "isDisposed": false,
+      "marketValue": 1300.5,
+      "lastValuationDate": "2025-03-14T00:00:00Z",
+      "hasBeneficiaries": false,
+      "beneficiaries": [],
+      "createdAt": "2025-03-14T00:00:00Z",
+      "updatedAt": "2025-03-14T00:00:00Z",
+      "metadata": {
+        "type": "Business",
+        "entityType": "Partnership",
+        "ownershipPercent": 33.3,
+        "naicsCode": "000000",
+        "dunsNumber": "000000000",
+        "industry": "Testing",
+        "annualRevenue": 100000,
+        "numberOfEmployees": 4,
+        "foundedDate": "2025-03-14T00:00:00Z",
+        "registrations": [
+          {
+            "state": "DE",
+            "sosNumber": "TEST-1",
+            "filingDate": "2025-03-14T00:00:00Z",
+            "isFormationState": true
+          }
+        ]
+      }
+    },
+    "request": {
+      "name": "Sample Business",
+      "type": "Business",
+      "currentValue": 1234.56,
+      "purchasePrice": 1000,
+      "purchaseDate": "2025-03-14T13:00:00Z",
+      "description": "Synthetic sample",
+      "location": "Sampleville",
+      "depreciationMethod": "StraightLine",
+      "salvageValue": 100,
+      "usefulLifeMonths": 60,
+      "inServiceDate": "2025-03-14T00:00:00Z",
+      "marketValue": 1300.5,
+      "lastValuationDate": "2025-03-14T00:00:00Z",
+      "metadata": {
+        "type": "Business",
+        "entityType": "Partnership",
+        "ownershipPercent": 33.3,
+        "naicsCode": "000000",
+        "dunsNumber": "000000000",
+        "industry": "Testing",
+        "annualRevenue": 100000,
+        "numberOfEmployees": 4,
+        "foundedDate": "2025-03-14T00:00:00Z",
+        "registrations": [
+          {
+            "state": "DE",
+            "sosNumber": "TEST-1",
+            "filingDate": "2025-03-14T00:00:00Z",
+            "isFormationState": true
+          }
+        ]
+      }
+    }
+  },
+  "PersonalProperty": {
+    "response": {
+      "id": "00000008-0000-0000-0000-000000000000",
+      "name": "Sample PersonalProperty",
+      "type": "PersonalProperty",
+      "currentValue": 1234.56,
+      "purchasePrice": 1000,
+      "purchaseDate": "2025-03-14T13:00:00Z",
+      "description": "Synthetic sample",
+      "location": "Sampleville",
+      "sensitive": {
+        "accountNumber": {
+          "hasValue": false
+        },
+        "routingNumber": {
+          "hasValue": false
+        },
+        "ein": {
+          "hasValue": false
+        },
+        "vin": {
+          "hasValue": false
+        }
+      },
+      "isDepreciable": true,
+      "depreciationMethod": "StraightLine",
+      "salvageValue": 100,
+      "usefulLifeMonths": 60,
+      "inServiceDate": "2025-03-14T00:00:00Z",
+      "accumulatedDepreciation": 15,
+      "bookValue": 985,
+      "monthlyDepreciation": 15,
+      "depreciationPercentComplete": 1.7,
+      "isDisposed": false,
+      "marketValue": 1300.5,
+      "lastValuationDate": "2025-03-14T00:00:00Z",
+      "hasBeneficiaries": false,
+      "beneficiaries": [],
+      "createdAt": "2025-03-14T00:00:00Z",
+      "updatedAt": "2025-03-14T00:00:00Z",
+      "metadata": {
+        "type": "PersonalProperty",
+        "category": "Other",
+        "customCategory": "Sample",
+        "condition": "Good",
+        "serialNumber": "TEST-1",
+        "brand": "Test",
+        "modelNumber": "T1",
+        "appraiserName": "Test Appraiser",
+        "lastAppraisalDate": "2025-03-14T00:00:00Z",
+        "insuredValue": 500
+      }
+    },
+    "request": {
+      "name": "Sample PersonalProperty",
+      "type": "PersonalProperty",
+      "currentValue": 1234.56,
+      "purchasePrice": 1000,
+      "purchaseDate": "2025-03-14T13:00:00Z",
+      "description": "Synthetic sample",
+      "location": "Sampleville",
+      "depreciationMethod": "StraightLine",
+      "salvageValue": 100,
+      "usefulLifeMonths": 60,
+      "inServiceDate": "2025-03-14T00:00:00Z",
+      "marketValue": 1300.5,
+      "lastValuationDate": "2025-03-14T00:00:00Z",
+      "metadata": {
+        "type": "PersonalProperty",
+        "category": "Other",
+        "customCategory": "Sample",
+        "condition": "Good",
+        "serialNumber": "TEST-1",
+        "brand": "Test",
+        "modelNumber": "T1",
+        "appraiserName": "Test Appraiser",
+        "lastAppraisalDate": "2025-03-14T00:00:00Z",
+        "insuredValue": 500
+      }
+    }
+  },
+  "Collectible": {
+    "response": {
+      "id": "00000009-0000-0000-0000-000000000000",
+      "name": "Sample Collectible",
+      "type": "Collectible",
+      "currentValue": 1234.56,
+      "purchasePrice": 1000,
+      "purchaseDate": "2025-03-14T13:00:00Z",
+      "description": "Synthetic sample",
+      "location": "Sampleville",
+      "sensitive": {
+        "accountNumber": {
+          "hasValue": false
+        },
+        "routingNumber": {
+          "hasValue": false
+        },
+        "ein": {
+          "hasValue": false
+        },
+        "vin": {
+          "hasValue": false
+        }
+      },
+      "isDepreciable": true,
+      "depreciationMethod": "StraightLine",
+      "salvageValue": 100,
+      "usefulLifeMonths": 60,
+      "inServiceDate": "2025-03-14T00:00:00Z",
+      "accumulatedDepreciation": 15,
+      "bookValue": 985,
+      "monthlyDepreciation": 15,
+      "depreciationPercentComplete": 1.7,
+      "isDisposed": false,
+      "marketValue": 1300.5,
+      "lastValuationDate": "2025-03-14T00:00:00Z",
+      "hasBeneficiaries": false,
+      "beneficiaries": [],
+      "createdAt": "2025-03-14T00:00:00Z",
+      "updatedAt": "2025-03-14T00:00:00Z",
+      "metadata": {
+        "type": "Collectible",
+        "category": "Other",
+        "customCategory": "Sample",
+        "condition": "Mint",
+        "provenance": "Test collection",
+        "serialNumber": "TEST-1",
+        "certificationBody": "Test Body",
+        "certificationNumber": "TEST-2",
+        "grade": "10",
+        "edition": "1st",
+        "artist": "Test Artist",
+        "appraiserName": "Test Appraiser",
+        "lastAppraisalDate": "2025-03-14T00:00:00Z",
+        "insuredValue": 500
+      }
+    },
+    "request": {
+      "name": "Sample Collectible",
+      "type": "Collectible",
+      "currentValue": 1234.56,
+      "purchasePrice": 1000,
+      "purchaseDate": "2025-03-14T13:00:00Z",
+      "description": "Synthetic sample",
+      "location": "Sampleville",
+      "depreciationMethod": "StraightLine",
+      "salvageValue": 100,
+      "usefulLifeMonths": 60,
+      "inServiceDate": "2025-03-14T00:00:00Z",
+      "marketValue": 1300.5,
+      "lastValuationDate": "2025-03-14T00:00:00Z",
+      "metadata": {
+        "type": "Collectible",
+        "category": "Other",
+        "customCategory": "Sample",
+        "condition": "Mint",
+        "provenance": "Test collection",
+        "serialNumber": "TEST-1",
+        "certificationBody": "Test Body",
+        "certificationNumber": "TEST-2",
+        "grade": "10",
+        "edition": "1st",
+        "artist": "Test Artist",
+        "appraiserName": "Test Appraiser",
+        "lastAppraisalDate": "2025-03-14T00:00:00Z",
+        "insuredValue": 500
+      }
+    }
+  },
+  "Cryptocurrency": {
+    "response": {
+      "id": "0000000a-0000-0000-0000-000000000000",
+      "name": "Sample Cryptocurrency",
+      "type": "Cryptocurrency",
+      "currentValue": 1234.56,
+      "purchasePrice": 1000,
+      "purchaseDate": "2025-03-14T13:00:00Z",
+      "description": "Synthetic sample",
+      "location": "Sampleville",
+      "sensitive": {
+        "accountNumber": {
+          "hasValue": true,
+          "masked": "\u2022\u2022\u2022\u20221234"
+        },
+        "routingNumber": {
+          "hasValue": false
+        },
+        "ein": {
+          "hasValue": false
+        },
+        "vin": {
+          "hasValue": false
+        }
+      },
+      "institutionName": "Test Bank",
+      "isDepreciable": false,
+      "isDisposed": false,
+      "marketValue": 1300.5,
+      "lastValuationDate": "2025-03-14T00:00:00Z",
+      "hasBeneficiaries": false,
+      "beneficiaries": [],
+      "createdAt": "2025-03-14T00:00:00Z",
+      "updatedAt": "2025-03-14T00:00:00Z",
+      "metadata": {
+        "type": "Cryptocurrency",
+        "walletType": "HardwareWallet",
+        "holdings": [
+          {
+            "coinSymbol": "TST",
+            "coinName": "Testcoin",
+            "quantity": 1E-08,
+            "costBasis": 1,
+            "currentPrice": 2,
+            "isStaking": true,
+            "stakingApy": 3.5
+          }
+        ]
+      }
+    },
+    "request": {
+      "name": "Sample Cryptocurrency",
+      "type": "Cryptocurrency",
+      "currentValue": 1234.56,
+      "purchasePrice": 1000,
+      "purchaseDate": "2025-03-14T13:00:00Z",
+      "description": "Synthetic sample",
+      "location": "Sampleville",
+      "institutionName": "Test Bank",
+      "marketValue": 1300.5,
+      "lastValuationDate": "2025-03-14T00:00:00Z",
+      "metadata": {
+        "type": "Cryptocurrency",
+        "walletType": "HardwareWallet",
+        "holdings": [
+          {
+            "coinSymbol": "TST",
+            "coinName": "Testcoin",
+            "quantity": 1E-08,
+            "costBasis": 1,
+            "currentPrice": 2,
+            "isStaking": true,
+            "stakingApy": 3.5
+          }
+        ]
+      }
+    }
+  },
+  "IntellectualProperty": {
+    "response": {
+      "id": "0000000b-0000-0000-0000-000000000000",
+      "name": "Sample IntellectualProperty",
+      "type": "IntellectualProperty",
+      "currentValue": 1234.56,
+      "purchasePrice": 1000,
+      "purchaseDate": "2025-03-14T13:00:00Z",
+      "description": "Synthetic sample",
+      "location": "Sampleville",
+      "sensitive": {
+        "accountNumber": {
+          "hasValue": false
+        },
+        "routingNumber": {
+          "hasValue": false
+        },
+        "ein": {
+          "hasValue": false
+        },
+        "vin": {
+          "hasValue": false
+        }
+      },
+      "isDepreciable": false,
+      "isDisposed": false,
+      "marketValue": 1300.5,
+      "lastValuationDate": "2025-03-14T00:00:00Z",
+      "hasBeneficiaries": false,
+      "beneficiaries": [],
+      "createdAt": "2025-03-14T00:00:00Z",
+      "updatedAt": "2025-03-14T00:00:00Z",
+      "metadata": {
+        "type": "IntellectualProperty",
+        "ipType": "Patent",
+        "registrationNumber": "TEST-1",
+        "jurisdiction": "US",
+        "filingDate": "2025-03-14T00:00:00Z",
+        "issueDate": "2025-03-14T00:00:00Z",
+        "expirationDate": "2045-03-14T00:00:00Z",
+        "status": "Active",
+        "licensee": "Test Licensee",
+        "royaltyRate": 5,
+        "annualRevenue": 1000
+      }
+    },
+    "request": {
+      "name": "Sample IntellectualProperty",
+      "type": "IntellectualProperty",
+      "currentValue": 1234.56,
+      "purchasePrice": 1000,
+      "purchaseDate": "2025-03-14T13:00:00Z",
+      "description": "Synthetic sample",
+      "location": "Sampleville",
+      "marketValue": 1300.5,
+      "lastValuationDate": "2025-03-14T00:00:00Z",
+      "metadata": {
+        "type": "IntellectualProperty",
+        "ipType": "Patent",
+        "registrationNumber": "TEST-1",
+        "jurisdiction": "US",
+        "filingDate": "2025-03-14T00:00:00Z",
+        "issueDate": "2025-03-14T00:00:00Z",
+        "expirationDate": "2045-03-14T00:00:00Z",
+        "status": "Active",
+        "licensee": "Test Licensee",
+        "royaltyRate": 5,
+        "annualRevenue": 1000
+      }
+    }
+  },
+  "Other": {
+    "response": {
+      "id": "00000064-0000-0000-0000-000000000000",
+      "name": "Sample Other",
+      "type": "Other",
+      "currentValue": 1234.56,
+      "purchasePrice": 1000,
+      "purchaseDate": "2025-03-14T13:00:00Z",
+      "description": "Synthetic sample",
+      "location": "Sampleville",
+      "sensitive": {
+        "accountNumber": {
+          "hasValue": false
+        },
+        "routingNumber": {
+          "hasValue": false
+        },
+        "ein": {
+          "hasValue": false
+        },
+        "vin": {
+          "hasValue": false
+        }
+      },
+      "isDepreciable": false,
+      "isDisposed": false,
+      "marketValue": 1300.5,
+      "lastValuationDate": "2025-03-14T00:00:00Z",
+      "hasBeneficiaries": false,
+      "beneficiaries": [],
+      "createdAt": "2025-03-14T00:00:00Z",
+      "updatedAt": "2025-03-14T00:00:00Z",
+      "metadata": {
+        "type": "Other",
+        "category": "Sample",
+        "customFields": [
+          {
+            "key": "Shelf",
+            "value": "B4"
+          }
+        ]
+      }
+    },
+    "request": {
+      "name": "Sample Other",
+      "type": "Other",
+      "currentValue": 1234.56,
+      "purchasePrice": 1000,
+      "purchaseDate": "2025-03-14T13:00:00Z",
+      "description": "Synthetic sample",
+      "location": "Sampleville",
+      "marketValue": 1300.5,
+      "lastValuationDate": "2025-03-14T00:00:00Z",
+      "metadata": {
+        "type": "Other",
+        "category": "Sample",
+        "customFields": [
+          {
+            "key": "Shelf",
+            "value": "B4"
+          }
+        ]
+      }
+    }
+  }
+}
