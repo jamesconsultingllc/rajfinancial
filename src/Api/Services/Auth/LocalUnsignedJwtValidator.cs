@@ -41,13 +41,18 @@ internal sealed partial class LocalUnsignedJwtValidator(
 
         try
         {
-            var jwt = handler.ReadJwtToken(bearerToken);
             // ClaimsIdentity authentication type so the local test principal is marked
             // as authenticated and clearly associated with a bearer token.
-            var identity = new ClaimsIdentity(jwt.Claims, authenticationType: HttpHeaderNames.BearerSchemePrefix.TrimEnd());
-            return Task.FromResult(JwtValidationResult.Success(new ClaimsPrincipal(identity)));
+            var read = TokenLibrary.Read(() => new ClaimsIdentity(
+                handler.ReadJwtToken(bearerToken).Claims,
+                authenticationType: HttpHeaderNames.BearerSchemePrefix.TrimEnd()));
+            if (read.Value is { } identity)
+                return Task.FromResult(JwtValidationResult.Success(new ClaimsPrincipal(identity)));
+
+            LogReadFailed(read.FailureType);
+            return Task.FromResult(JwtValidationResult.Failure(Observability.AuthTelemetry.ReasonTokenCheckFailed));
         }
-        catch (System.Exception ex) when (ex is SecurityTokenException or ArgumentException or FormatException)
+        catch (System.Exception ex) when (ex is SecurityTokenException or ArgumentException)
         {
             LogParseFailed(ex);
             return Task.FromResult(JwtValidationResult.Failure(Observability.AuthTelemetry.ReasonMalformed));
@@ -57,4 +62,8 @@ internal sealed partial class LocalUnsignedJwtValidator(
     [LoggerMessage(EventId = 1104, Level = LogLevel.Warning,
         Message = "Failed to parse unsigned JWT from Authorization header")]
     private partial void LogParseFailed(System.Exception ex);
+
+    [LoggerMessage(EventId = 1111, Level = LogLevel.Warning,
+        Message = "Failed to read unsigned JWT from Authorization header: token_check_failed errorType={ErrorType}")]
+    private partial void LogReadFailed(string? errorType);
 }
