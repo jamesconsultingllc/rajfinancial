@@ -364,6 +364,7 @@ namespace RajFinancial.Api.Data.Migrations
                         .HasColumnType("nvarchar(20)");
 
                     b.Property<string>("PreferencesJson")
+                        .IsConcurrencyToken()
                         .HasColumnType("nvarchar(max)");
 
                     b.Property<string>("Role")

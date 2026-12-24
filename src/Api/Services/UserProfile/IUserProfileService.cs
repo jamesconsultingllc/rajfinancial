@@ -69,6 +69,7 @@ public interface IUserProfileService
 
     /// <summary>
     /// Updates user-editable profile fields (display name, locale, timezone, currency).
+    /// A field that is null in the request is left unchanged.
     /// </summary>
     /// <param name="userId">The Entra Object ID of the user to update.</param>
     /// <param name="request">The update request containing new field values.</param>

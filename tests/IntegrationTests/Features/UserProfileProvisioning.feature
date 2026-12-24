@@ -113,3 +113,13 @@ Feature: UserProfile JIT Provisioning
         When I send an authenticated request to "/api/profile/me" with updated name ""
         Then the HTTP response status should be 200
         And the UserProfile display name should be "Kept Name"
+
+    @devOnly
+    Scenario: Saving one preference leaves the name and the other preferences alone
+        Given a UserProfile exists for a user with display name "Partial Name"
+        When the user saves the currency "EUR" and time zone "Europe/Paris"
+        And the user saves only the currency "GBP"
+        And I send an authenticated request to "/api/auth/me" with updated name "Renamed Later"
+        Then the HTTP response status should be 200
+        And the UserProfile display name should be "Renamed Later"
+        And the response should have currency "GBP" and time zone "Europe/Paris"

@@ -388,7 +388,19 @@ public class UserProfileProvisioningSteps
     public Task WhenTheUserSavesTheCurrencyAndTimeZone(string currency, string timezone) =>
         SaveProfileAsync(testUserName, timezone, currency);
 
-    private async Task SaveProfileAsync(string displayName, string timezone, string currency)
+    [When("the user saves only the currency {string}")]
+    public Task WhenTheUserSavesOnlyTheCurrency(string currency) => PutProfileAsync(new { currency });
+
+    private Task SaveProfileAsync(string displayName, string timezone, string currency) =>
+        PutProfileAsync(new
+        {
+            displayName,
+            locale = "en-US",
+            timezone,
+            currency
+        });
+
+    private async Task PutProfileAsync(object profile)
     {
         var token = new TestClaimsBuilder()
             .WithUserId(testUserId)
@@ -399,13 +411,7 @@ public class UserProfileProvisioningSteps
 
         using var request = new HttpRequestMessage(HttpMethod.Put, "/api/profile/me");
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-        request.Content = JsonContent.Create(new
-        {
-            displayName,
-            locale = "en-US",
-            timezone,
-            currency
-        });
+        request.Content = JsonContent.Create(profile);
 
         var saveResponse = await client.SendAsync(request);
         var body = await saveResponse.Content.ReadAsStringAsync();

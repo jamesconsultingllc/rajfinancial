@@ -44,16 +44,26 @@ public static class UserPreferencesJson
         && setByUser;
 
     /// <summary>
-    /// Applies the user's saved profile to the stored JSON, keeping every
-    /// preference the request does not carry.
+    /// Applies the preferences the request carries to the stored JSON, keeping
+    /// every other one.
     /// </summary>
     public static string Merge(
         string? preferencesJson, UpdateProfileRequest request, bool displayNameSetByUser)
     {
         var preferences = ParseObject(preferencesJson);
-        preferences[LOCALE_PROPERTY] = request.Locale;
-        preferences[TIMEZONE_PROPERTY] = request.Timezone;
-        preferences[CURRENCY_PROPERTY] = request.Currency;
+        foreach (var (property, value) in new[]
+        {
+            (LOCALE_PROPERTY, request.Locale),
+            (TIMEZONE_PROPERTY, request.Timezone),
+            (CURRENCY_PROPERTY, request.Currency)
+        })
+        {
+            if (value is not null)
+            {
+                preferences[property] = value;
+            }
+        }
+
         preferences[DISPLAY_NAME_SET_BY_USER_PROPERTY] = displayNameSetByUser;
 
         return preferences.ToJsonString();
