@@ -682,7 +682,7 @@ The token must also be of the directory that owns the user IDs: exactly one `tid
 | 415 | Not `application/json` |
 | 429 | Over the rate limit (30 a minute and 300 an hour per user and client by default), with `Retry-After` |
 | 500 | A fault of the server |
-| 503 | The rate-limit store or the signing keys are unavailable, or the discovery document names another issuer (it is then asked for again); nothing runs. Until the document has loaded, all requests wait for one fetch of it, which is given ten seconds. After a first load of the document fails, no request fetches it for five seconds. |
+| 503 | The rate-limit store or the signing keys are unavailable, or the discovery document names another issuer (it is then asked for again); nothing runs. Until the document has loaded, all requests wait for one load of it. A load calls for the discovery document and for the keys, and may repeat a call; each call is given ten seconds. After a first load of the document fails, no request fetches it for five seconds. |
 | 504 | The call passed the time limit (30 seconds by default, 40 at most) |
 
 ### Settings
@@ -747,8 +747,12 @@ subscription tier `unknown`.
   update and any later change.**
 - A preview check with real Entra tokens through the website's proxy. Not done. A listed
   client's call succeeds; a token with another audience, directory, scope or client is
-  refused; the proxy passes what is listed under Website below; and the tool call audit
-  line and `mcp.refusals.anonymous.count` arrive in Application Insights.
+  refused; and the proxy passes what is listed under Website below.
+- The tool call audit line and `mcp.refusals.anonymous.count` must be seen to arrive in
+  Application Insights. Not checked.
+- Alerts for the refusal reasons `token_check_failed`, `signing_keys_unavailable` and
+  `issuer_mismatch`, which can mean that the server or its settings are at fault. Not set up.
+  Each is counted in `mcp.refusals.anonymous.count`, tagged with its reason.
 - Decide about requests refused before a token is verified. Open: they are not rate
   limited. Only their log lines are bounded, per instance, so a limit would have to sit in
   front of the API.
