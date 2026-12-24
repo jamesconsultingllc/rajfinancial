@@ -1,7 +1,8 @@
 {
   "routePrefix": "api",
   "routes": [
-    { "method": "GET", "template": "assets", "type": "AssetDto", "shape": "array" },
+    { "method": "GET", "template": "assets", "type": "AssetPageDto", "shape": "single" },
+    { "method": "GET", "template": "assets/summary", "type": "PortfolioSummaryDto", "shape": "single" },
     { "method": "GET", "template": "assets/{id}", "type": "AssetDetailDto", "shape": "single" },
     { "method": "POST", "template": "assets", "type": "AssetDto", "shape": "single" },
     { "method": "PUT", "template": "assets/{id}", "type": "AssetDto", "shape": "single" },

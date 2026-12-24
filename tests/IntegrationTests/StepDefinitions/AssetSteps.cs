@@ -136,7 +136,11 @@ public partial class AssetSteps
     {
         // Create the asset via the API first
         await GivenIHaveCreatedAnAssetOfTypeWorth(name, "Vehicle", 10_000m);
+        await MarkDisposedAsync(name);
+    }
 
+    private async Task MarkDisposedAsync(string name)
+    {
         // Mark it as disposed directly in the DB (no dispose endpoint exists yet)
         var connectionString = fixture.Configuration.GetConnectionString("SqlConnectionString")
                                ?? throw new InvalidOperationException("SqlConnectionString not configured");
@@ -349,19 +353,14 @@ public partial class AssetSteps
     public void ThenTheResponseShouldContainNAssets(int expectedCount)
     {
         responseBody.Should().NotBeNullOrEmpty();
-        var doc = JsonDocument.Parse(responseBody!);
-        doc.RootElement.GetArrayLength().Should().BeGreaterThanOrEqualTo(expectedCount);
+        ListedAssets().Count.Should().BeGreaterThanOrEqualTo(expectedCount);
     }
 
     [Then(@"all returned assets should have type ""(.*)""")]
     public void ThenAllReturnedAssetsShouldHaveType(string expectedType)
     {
         responseBody.Should().NotBeNullOrEmpty();
-        var doc = JsonDocument.Parse(responseBody!);
-        foreach (var element in doc.RootElement.EnumerateArray())
-        {
-            element.GetProperty("type").GetString().Should().Be(expectedType);
-        }
+        ListedAssets().Should().NotBeEmpty().And.OnlyContain(asset => asset!["type"]!.GetValue<string>() == expectedType);
     }
 
     [Then(@"the response should not contain asset ""(.*)""")]

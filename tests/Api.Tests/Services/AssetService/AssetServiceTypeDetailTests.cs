@@ -68,7 +68,7 @@ public sealed class AssetServiceTypeDetailTests : IDisposable
 
         var created = await RunAsync(s => s.CreateAssetAsync(OwnerId, NewRequest(type) with { Metadata = metadata }));
 
-        var listed = (await RunAsync(s => s.GetAssetsAsync(OwnerId, OwnerId))).Should().ContainSingle().Subject;
+        var listed = (await RunAsync(s => s.GetAssetsAsync(OwnerId, OwnerId, new AssetListQuery()))).Items.Should().ContainSingle().Subject;
         var detail = await RunAsync(s => s.GetAssetByIdAsync(OwnerId, created.Id));
         foreach (var returned in new[] { created.Metadata, listed.Metadata, detail!.Metadata })
         {
@@ -114,7 +114,7 @@ public sealed class AssetServiceTypeDetailTests : IDisposable
             await db.SaveChangesAsync();
         }
 
-        var listed = await RunAsync(s => s.GetAssetsAsync(OwnerId, OwnerId));
+        var listed = (await RunAsync(s => s.GetAssetsAsync(OwnerId, OwnerId, new AssetListQuery()))).Items;
         var detail = await RunAsync(s => s.GetAssetByIdAsync(OwnerId, broken.Id));
         await UpdateAsync(broken.Id, AssetType.BankAccount);
 
@@ -186,7 +186,7 @@ public sealed class AssetServiceTypeDetailTests : IDisposable
         AssetType type, string field, string value, string masked)
     {
         var created = await RunAsync(s => s.CreateAssetAsync(OwnerId, NewRequest(type) with { Sensitive = Change(field, Replace(value)) }));
-        var listed = (await RunAsync(s => s.GetAssetsAsync(OwnerId, OwnerId))).Single();
+        var listed = (await RunAsync(s => s.GetAssetsAsync(OwnerId, OwnerId, new AssetListQuery()))).Items.Single();
         var detail = (await RunAsync(s => s.GetAssetByIdAsync(OwnerId, created.Id)))!;
 
         foreach (var sensitive in new[] { created.Sensitive, listed.Sensitive, detail.Sensitive })
@@ -252,7 +252,7 @@ public sealed class AssetServiceTypeDetailTests : IDisposable
         await RunAsync(s => s.CreateAssetAsync(OwnerId, NewRequest(AssetType.BankAccount)));
         sql.Clear();
 
-        await RunAsync(s => s.GetAssetsAsync(OwnerId, OwnerId));
+        await RunAsync(s => s.GetAssetsAsync(OwnerId, OwnerId, new AssetListQuery()));
 
         var query = sql.Should().ContainSingle(text => text.Contains(SELECT_KEYWORD)).Subject;
         query.Should().Contain($"\"{nameof(Asset.ProtectedValueSuffixes)}\"");

@@ -28,7 +28,8 @@ namespace RajFinancial.Api.Functions.Assets;
 ///     <para>
 ///         <b>Endpoints:</b>
 ///         <list type="bullet">
-///             <item><c>GET    /api/assets</c>      — List assets with optional filters</item>
+///             <item><c>GET    /api/assets</c>      — List assets, one page at a time</item>
+///             <item><c>GET    /api/assets/summary</c> — Counts and totals</item>
 ///             <item><c>GET    /api/assets/{id}</c>  — Get asset detail by ID</item>
 ///             <item><c>POST   /api/assets</c>      — Create a new asset</item>
 ///             <item><c>PUT    /api/assets/{id}</c>  — Update an existing asset</item>
@@ -49,19 +50,23 @@ public partial class AssetFunctions(
     // =========================================================================
 
     /// <summary>
-    ///     Retrieves all assets for a user, with optional filtering.
+    ///     Retrieves one page of a user's assets.
     /// </summary>
     /// <remarks>
     ///     <para>
-    ///         <b>Query Parameters:</b>
+    ///         <b>Query Parameters</b>, all optional. Any other name, a repeated name or an unsupported
+    ///         value is a <c>400</c>.
     ///         <list type="bullet">
-    ///             <item><c>ownerUserId</c> — Optional. The user whose assets to retrieve. Defaults to the authenticated user.</item>
-    ///             <item><c>type</c> — Optional. Filter by <see cref="AssetType"/> (integer or string value).</item>
-    ///             <item><c>includeDisposed</c> — Optional. Include disposed assets. Defaults to <c>false</c>.</item>
+    ///             <item><c>ownerUserId</c> — The user whose assets to retrieve. Defaults to the authenticated user.</item>
+    ///             <item><c>type</c> — Name or number of an <see cref="AssetType"/>.</item>
+    ///             <item><c>disposed</c> — <c>false</c> (default, active assets), <c>true</c> or <c>all</c>.</item>
+    ///             <item><c>sort</c> — <c>name</c> (default) or <c>-name</c>.</item>
+    ///             <item><c>limit</c> — 1 to 200. Defaults to 50.</item>
+    ///             <item><c>cursor</c> — <c>nextCursor</c> of the previous page.</item>
     ///         </list>
     ///     </para>
     ///     <para>
-    ///         <b>Response:</b> <c>200 OK</c> with <c>IReadOnlyList&lt;AssetDto&gt;</c>
+    ///         <b>Response:</b> <c>200 OK</c> with <see cref="AssetPageDto"/>
     ///     </para>
     /// </remarks>
     [RequireAuthentication]
@@ -74,29 +79,75 @@ public partial class AssetFunctions(
         var userId = context.GetUserIdAsGuid()
                      ?? throw new UnauthorizedException("User ID not found");
 
-        var ownerUserId = ParseOwnerUserId(req) ?? userId;
-        var filterType = ParseAssetType(req);
-        var includeDisposed = ParseBool(req, "includeDisposed");
+        var (requestedOwnerId, query) = AssetQueryString.ReadList(req);
+        var ownerUserId = requestedOwnerId ?? userId;
 
         using var activity = AssetsTelemetry.ActivitySource.StartActivity(AssetsTelemetry.ActivityGetList);
-        if (filterType.HasValue)
-            activity?.SetTag(AssetsTelemetry.TagAssetType, filterType.Value.ToString());
+        if (query.Type.HasValue)
+            activity?.SetTag(AssetsTelemetry.TagAssetType, query.Type.Value.ToString());
 
         try
         {
-            LogFetchingAssets(ownerUserId, userId, filterType, includeDisposed);
+            LogFetchingAssets(ownerUserId, userId, query.Type, query.Disposed);
 
-            var assets = await assetService.GetAssetsAsync(userId, ownerUserId, filterType, includeDisposed);
+            var page = await assetService.GetAssetsAsync(userId, ownerUserId, query);
 
             // Tag owner.user.id only after the service call (which performs
             // authorization) succeeds, so denied requests don't leak the
             // requested owner id (user-supplied) into telemetry.
             activity?.SetTag(AssetsTelemetry.TagOwnerUserId, ownerUserId);
-            activity?.SetTag(AssetsTelemetry.TagAssetsCount, assets.Count);
-            LogAssetsReturned(assets.Count, ownerUserId);
+            activity?.SetTag(AssetsTelemetry.TagAssetsCount, page.Items.Length);
+            LogAssetsReturned(page.Items.Length, ownerUserId);
 
             return await context.CreateSerializedResponseAsync(
-                req, HttpStatusCode.OK, assets, serializationFactory);
+                req, HttpStatusCode.OK, page, serializationFactory);
+        }
+        catch (Exception ex)
+        {
+            activity?.RecordExceptionOutcome(ex);
+            throw;
+        }
+    }
+
+    // =========================================================================
+    // GET /api/assets/summary
+    // =========================================================================
+
+    /// <summary>
+    ///     Counts and adds up a user's assets, with the same access rules as the list.
+    /// </summary>
+    /// <remarks>
+    ///     <para>
+    ///         <b>Query Parameters:</b> <c>ownerUserId</c>, as in the list.
+    ///     </para>
+    ///     <para>
+    ///         <b>Response:</b> <c>200 OK</c> with <see cref="PortfolioSummaryDto"/>. Money totals cover
+    ///         active assets only.
+    ///     </para>
+    /// </remarks>
+    [RequireAuthentication]
+    [Function("GetAssetSummary")]
+    public async Task<HttpResponseData> GetAssetSummary(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "get", Route = "assets/summary")]
+        HttpRequestData req,
+        FunctionContext context)
+    {
+        var userId = context.GetUserIdAsGuid()
+                     ?? throw new UnauthorizedException("User ID not found");
+
+        var ownerUserId = AssetQueryString.ReadSummary(req) ?? userId;
+
+        using var activity = AssetsTelemetry.ActivitySource.StartActivity(AssetsTelemetry.ActivityGetSummary);
+
+        try
+        {
+            var summary = await assetService.GetSummaryAsync(userId, ownerUserId);
+
+            activity?.SetTag(AssetsTelemetry.TagOwnerUserId, ownerUserId);
+            LogAssetSummaryReturned(ownerUserId, userId);
+
+            return await context.CreateSerializedResponseAsync(
+                req, HttpStatusCode.OK, summary, serializationFactory);
         }
         catch (Exception ex)
         {
@@ -124,7 +175,8 @@ public partial class AssetFunctions(
     [RequireAuthentication]
     [Function("GetAssetById")]
     public async Task<HttpResponseData> GetAssetById(
-        [HttpTrigger(AuthorizationLevel.Anonymous, "get", Route = "assets/{id}")]
+        // The host takes the first route that matches, also when a later one is an exact match.
+        [HttpTrigger(AuthorizationLevel.Anonymous, "get", Route = "assets/{id:regex(^(?!summary$).*$)}")]
         HttpRequestData req,
         FunctionContext context,
         string id)
@@ -329,49 +381,9 @@ public partial class AssetFunctions(
         }
     }
 
-    // =========================================================================
-    // Query Parameter Helpers
-    // =========================================================================
-
-    /// <summary>
-    ///     Parses the <c>ownerUserId</c> query parameter.
-    /// </summary>
-    private static Guid? ParseOwnerUserId(HttpRequestData req)
-    {
-        var value = req.Query["ownerUserId"];
-        return Guid.TryParse(value, out var parsed) ? parsed : null;
-    }
-
-    /// <summary>
-    ///     Parses the <c>type</c> query parameter as an <see cref="AssetType"/> enum.
-    /// </summary>
-    private static AssetType? ParseAssetType(HttpRequestData req)
-    {
-        var value = req.Query["type"];
-        if (value is null) return null;
-
-        // Support both integer and string enum values
-        if (int.TryParse(value, out var intValue) && Enum.IsDefined(typeof(AssetType), intValue))
-            return (AssetType)intValue;
-
-        if (Enum.TryParse<AssetType>(value, ignoreCase: true, out var parsed) && Enum.IsDefined(parsed))
-            return parsed;
-
-        return null;
-    }
-
-    /// <summary>
-    ///     Parses a boolean query parameter. Returns false if not present or not parseable.
-    /// </summary>
-    private static bool ParseBool(HttpRequestData req, string name)
-    {
-        var value = req.Query[name];
-        return bool.TryParse(value, out var parsed) && parsed;
-    }
-
     [LoggerMessage(EventId = 2001, Level = LogLevel.Information,
-        Message = "Fetching assets for owner {OwnerUserId} (requested by {UserId}, type={FilterType}, includeDisposed={IncludeDisposed})")]
-    private partial void LogFetchingAssets(Guid ownerUserId, Guid userId, AssetType? filterType, bool includeDisposed);
+        Message = "Fetching assets for owner {OwnerUserId} (requested by {UserId}, type={FilterType}, disposed={Disposed})")]
+    private partial void LogFetchingAssets(Guid ownerUserId, Guid userId, AssetType? filterType, AssetDisposedFilter disposed);
 
     [LoggerMessage(EventId = 2002, Level = LogLevel.Information, Message = "Returned {Count} assets for owner {OwnerUserId}")]
     private partial void LogAssetsReturned(int count, Guid ownerUserId);
@@ -399,4 +411,7 @@ public partial class AssetFunctions(
 
     [LoggerMessage(EventId = 2010, Level = LogLevel.Information, Message = "Asset {AssetId} deleted by user {UserId}")]
     private partial void LogAssetDeleted(Guid assetId, Guid userId);
+
+    [LoggerMessage(EventId = 2012, Level = LogLevel.Information, Message = "Returned the asset summary of owner {OwnerUserId} to {UserId}")]
+    private partial void LogAssetSummaryReturned(Guid ownerUserId, Guid userId);
 }

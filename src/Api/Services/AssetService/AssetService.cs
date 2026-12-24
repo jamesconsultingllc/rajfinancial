@@ -30,15 +30,11 @@ public partial class AssetService(
     AssetSensitiveValues sensitiveValues,
     ILogger<AssetService> logger) : IAssetService
 {
-    public async Task<IReadOnlyList<AssetDto>> GetAssetsAsync(
-        Guid requestingUserId,
-        Guid ownerUserId,
-        AssetType? filterType = null,
-        bool includeDisposed = false)
+    public async Task<AssetPageDto> GetAssetsAsync(Guid requestingUserId, Guid ownerUserId, AssetListQuery query)
     {
         using var activity = AssetsTelemetry.ActivitySource.StartActivity(AssetsTelemetry.ActivityGetListService);
-        if (filterType.HasValue)
-            activity?.SetTag(AssetsTelemetry.TagAssetType, filterType.Value.ToString());
+        if (query.Type.HasValue)
+            activity?.SetTag(AssetsTelemetry.TagAssetType, query.Type.Value.ToString());
 
         try
         {
@@ -49,23 +45,32 @@ public partial class AssetService(
             // telemetry.
             activity?.SetTag(AssetsTelemetry.TagOwnerUserId, ownerUserId);
 
-            var query = db.Assets
-                .AsNoTracking()
-                .Where(a => a.UserId == ownerUserId);
+            var (rows, nextCursor) = await db.GetPageAsync(ownerUserId, query);
 
-            if (filterType.HasValue)
-                query = query.Where(a => a.Type == filterType.Value);
+            activity?.SetTag(AssetsTelemetry.TagAssetsCount, rows.Count);
+            return new AssetPageDto
+            {
+                Items = rows.Select(a => LogIfUnreadable(a.ToDto(), a.MetadataJson)).ToArray(),
+                NextCursor = nextCursor
+            };
+        }
+        catch (Exception ex)
+        {
+            activity?.RecordExceptionOutcome(ex);
+            throw;
+        }
+    }
 
-            if (!includeDisposed)
-                query = query.Where(a => !a.IsDisposed);
+    public async Task<PortfolioSummaryDto> GetSummaryAsync(Guid requestingUserId, Guid ownerUserId)
+    {
+        using var activity = AssetsTelemetry.ActivitySource.StartActivity(AssetsTelemetry.ActivityGetSummaryService);
 
-            var assets = await query
-                .OrderBy(a => a.Name)
-                .Select(AssetMapper.SummaryProjection)
-                .ToListAsync();
+        try
+        {
+            await AuthorizeReadAsync(requestingUserId, ownerUserId, assetId: null);
+            activity?.SetTag(AssetsTelemetry.TagOwnerUserId, ownerUserId);
 
-            activity?.SetTag(AssetsTelemetry.TagAssetsCount, assets.Count);
-            return assets.Select(a => LogIfUnreadable(a.ToDto(), a.MetadataJson)).ToList();
+            return await db.GetSummaryAsync(ownerUserId);
         }
         catch (Exception ex)
         {

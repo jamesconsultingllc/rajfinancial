@@ -37,7 +37,7 @@ public partial class AssetSteps
     public async Task GivenIHaveAccessToTheAssetsOf(string access, string ownerEmail)
     {
         // Any authenticated request provisions the caller's profile, which the grant refers to.
-        await WhenISendAGetRequestTo("/api/assets");
+        await WhenIReadEveryPageOf("/api/assets");
 
         if (access is not (FULL_GRANT or READ_ONLY_GRANT))
             return;
@@ -127,7 +127,7 @@ public partial class AssetSteps
     [Then(@"the asset list should contain the metadata (.*)")]
     public async Task ThenTheAssetListShouldContainTheMetadata(string metadata)
     {
-        await WhenISendAGetRequestTo("/api/assets");
+        await WhenIReadEveryPageOf("/api/assets");
         ThenTheResponseShouldContainTheMetadata(metadata);
     }
 
@@ -174,7 +174,7 @@ public partial class AssetSteps
     private JsonNode FindAsset()
     {
         var root = JsonNode.Parse(responseBody!)!;
-        return root is JsonArray list
+        return root[ITEMS_PROPERTY] is JsonArray list
             ? list.Single(asset => asset!["id"]!.GetValue<string>() == lastCreatedAssetId)!
             : root;
     }

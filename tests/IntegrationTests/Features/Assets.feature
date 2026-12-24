@@ -118,17 +118,124 @@ Feature: Asset CRUD Operations
         Then the response status should be 200
         And all returned assets should have type "RealEstate"
 
-        Scenario: Disposed assets are excluded by default
+    Scenario: Disposed assets are excluded by default
         Given I am authenticated as user "owner@rajfinancial.com" with role "Client"
         And I have an asset "Old Car" that has been disposed
-        When I send a GET request to "/api/assets"
+        When I read every page of "/api/assets"
         Then the response should not contain asset "Old Car"
 
-        Scenario: Include disposed assets with query parameter
+    Scenario: Include disposed assets with query parameter
         Given I am authenticated as user "owner@rajfinancial.com" with role "Client"
         And I have an asset "Old Car" that has been disposed
-        When I send a GET request to "/api/assets?includeDisposed=true"
+        When I read every page of "/api/assets?disposed=all"
         Then the response should contain asset "Old Car"
+
+    @localJwtOnly
+    Scenario Outline: The list is read page by page: <Query>
+        Given I am authenticated as a new user
+        And I have created the following assets:
+            | Name  | Type       | CurrentValue |
+            | Same  | Vehicle    | 1            |
+            | Zulu  | Vehicle    | 2            |
+            | Same  | RealEstate | 3            |
+            | Alpha | Vehicle    | 4            |
+            | Gone  | Vehicle    | 5            |
+        And I have disposed of asset "Gone"
+        When I read every page of "/api/assets<Query>"
+        Then the assets should be "<Names>" in this order
+
+        Examples:
+            | Query                               | Names                          |
+            | ?limit=1                            | Alpha, Same, Same, Zulu        |
+            | ?limit=2&sort=-name                 | Zulu, Same, Same, Alpha        |
+            | ?limit=2&disposed=all               | Alpha, Gone, Same, Same, Zulu  |
+            | ?limit=2&disposed=true              | Gone                           |
+            | ?limit=2&disposed=false&type=Vehicle | Alpha, Same, Zulu             |
+
+    @localJwtOnly
+    Scenario: A cursor cannot be used after its asset has changed
+        Given I am authenticated as a new user
+        And I have created an asset "Bravo" of type "Vehicle" worth 1
+        And I have created an asset "Alpha" of type "Vehicle" worth 1
+        When I send a GET request to "/api/assets?limit=1"
+        Then the assets should be "Alpha" in this order
+        And there should be a next page
+        When I request the next page of "/api/assets?limit=1"
+        Then the assets should be "Bravo" in this order
+        And there should be no next page
+        When I send a GET request to "/api/assets?limit=1"
+        And I change the last asset and request the next page of "/api/assets?limit=1"
+        Then the response status should be 400
+        And the error code should be "ASSET_CURSOR_INVALID"
+
+    Scenario Outline: The list refuses a query it does not support: <Query>
+        Given I am authenticated as user "owner@rajfinancial.com" with role "Client"
+        When I send a GET request to "/api/assets<Query>"
+        Then the response status should be 400
+        And the error code should be "<Code>"
+
+        Examples:
+            | Query                 | Code                          |
+            | ?includeDisposed=true | ASSET_QUERY_PARAMETER_UNKNOWN |
+            | ?disposed=maybe       | ASSET_QUERY_VALUE_INVALID     |
+            | ?type=Spaceship       | ASSET_QUERY_VALUE_INVALID     |
+            | ?sort=currentValue    | ASSET_QUERY_VALUE_INVALID     |
+            | ?limit=0              | ASSET_QUERY_VALUE_INVALID     |
+            | ?limit=201            | ASSET_QUERY_VALUE_INVALID     |
+            | ?limit=1&limit=2      | ASSET_QUERY_VALUE_INVALID     |
+            | ?ownerUserId=me       | ASSET_QUERY_VALUE_INVALID     |
+            | ?cursor=              | ASSET_QUERY_VALUE_INVALID     |
+            | ?cursor=made-up       | ASSET_CURSOR_INVALID          |
+
+    # =========================================================================
+    # GET /api/assets/summary — Counts and Totals
+    # =========================================================================
+
+    @localJwtOnly
+    Scenario: The summary adds up active assets and counts disposed assets separately
+        Given I am authenticated as a new user
+        And I have created the following assets:
+            | Name | Type       | CurrentValue |
+            | A    | Vehicle    | 0.1          |
+            | B    | Vehicle    | 0.2          |
+            | C    | RealEstate | 450000       |
+            | Gone | Vehicle    | 5000         |
+        And I have disposed of asset "Gone"
+        When I send a GET request to "/api/assets/summary"
+        Then the response status should be 200
+        And the response should be this JSON:
+            """
+            {"totalValue":450000.3,"totalAssets":3,"disposedAssets":1,"byType":[{"type":"RealEstate","count":1,"totalValue":450000},{"type":"Vehicle","count":2,"totalValue":0.3}]}
+            """
+
+    @security @A01
+    Scenario: The summary needs a signed-in user
+        Given I am not authenticated
+        When I send a GET request to "/api/assets/summary"
+        Then the response status should be 401
+
+    Scenario: The summary refuses a query it does not support
+        Given I am authenticated as user "owner@rajfinancial.com" with role "Client"
+        When I send a GET request to "/api/assets/summary?type=Vehicle"
+        Then the response status should be 400
+        And the error code should be "ASSET_QUERY_PARAMETER_UNKNOWN"
+
+    @security @A01 @idor @localJwtOnly
+    Scenario Outline: <Caller> gets <Status> for the list and the summary of another user
+        Given user "owner@rajfinancial.com" has assets
+        And I am authenticated as user "<Email>" with role "<Role>"
+        And I have <Access> to the assets of "owner@rajfinancial.com"
+        When I send a GET request to "/api/assets?limit=1&ownerUserId={ownerUserId}"
+        Then the response status should be <Status>
+        When I send a GET request to "/api/assets/summary?ownerUserId={ownerUserId}"
+        Then the response status should be <Status>
+
+        Examples:
+            | Caller              | Email                  | Role          | Access            | Status |
+            | Another user        | other@rajfinancial.com | Client        | no access         | 404    |
+            | A read-only grantee | other@rajfinancial.com | Client        | a read-only grant | 200    |
+            | A full grantee      | other@rajfinancial.com | Client        | a full grant      | 200    |
+            | An administrator    | admin@rajfinancial.com | Administrator | the role's access | 200    |
 
     # =========================================================================
     # GET /api/assets/{id} — Get Asset By ID

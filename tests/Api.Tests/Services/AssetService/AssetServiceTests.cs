@@ -154,7 +154,7 @@ public sealed class AssetServiceTests : IDisposable
         await SeedAssetAsync(OwnerId, "Owner Asset");
         await SeedAssetAsync(otherId, "Other Asset");
 
-        var results = await service.GetAssetsAsync(OwnerId, OwnerId);
+        var results = (await service.GetAssetsAsync(OwnerId, OwnerId, new AssetListQuery())).Items;
 
         results.Should().HaveCount(1);
         results[0].Name.Should().Be("Owner Asset");
@@ -166,7 +166,7 @@ public sealed class AssetServiceTests : IDisposable
         await SeedAssetAsync(OwnerId, "Active");
         await SeedAssetAsync(OwnerId, "Disposed", isDisposed: true);
 
-        var results = await service.GetAssetsAsync(OwnerId, OwnerId);
+        var results = (await service.GetAssetsAsync(OwnerId, OwnerId, new AssetListQuery())).Items;
 
         results.Should().HaveCount(1);
         results[0].Name.Should().Be("Active");
@@ -178,7 +178,7 @@ public sealed class AssetServiceTests : IDisposable
         await SeedAssetAsync(OwnerId, "Active");
         await SeedAssetAsync(OwnerId, "Disposed", isDisposed: true);
 
-        var results = await service.GetAssetsAsync(OwnerId, OwnerId, includeDisposed: true);
+        var results = (await service.GetAssetsAsync(OwnerId, OwnerId, new AssetListQuery { Disposed = AssetDisposedFilter.All })).Items;
 
         results.Should().HaveCount(2);
     }
@@ -189,7 +189,7 @@ public sealed class AssetServiceTests : IDisposable
         await SeedAssetAsync(OwnerId, "Checking", assetType: AssetType.BankAccount);
         await SeedAssetAsync(OwnerId, "Car", assetType: AssetType.Vehicle);
 
-        var results = await service.GetAssetsAsync(OwnerId, OwnerId, filterType: AssetType.Vehicle);
+        var results = (await service.GetAssetsAsync(OwnerId, OwnerId, new AssetListQuery { Type = AssetType.Vehicle })).Items;
 
         results.Should().HaveCount(1);
         results[0].Name.Should().Be("Car");
@@ -200,7 +200,7 @@ public sealed class AssetServiceTests : IDisposable
     {
         await SeedAssetAsync(OwnerId, "Asset");
 
-        var act = () => service.GetAssetsAsync(StrangerId, OwnerId);
+        var act = () => service.GetAssetsAsync(StrangerId, OwnerId, new AssetListQuery());
 
         // IDOR prevention (ADR 0001): list-scope deny is shaped as a missing
         // owner, not a 403. See OWASP A01 — id enumeration.
@@ -400,7 +400,7 @@ public sealed class AssetServiceTests : IDisposable
     {
         await SeedAssetAsync(OwnerId, "Owner Asset");
 
-        var results = await service.GetAssetsAsync(AdvisorId, OwnerId);
+        var results = (await service.GetAssetsAsync(AdvisorId, OwnerId, new AssetListQuery())).Items;
 
         results.Should().HaveCount(1);
         results[0].Name.Should().Be("Owner Asset");
@@ -428,12 +428,54 @@ public sealed class AssetServiceTests : IDisposable
         await SeedAssetAsync(OwnerId, "Alpha Account");
         await SeedAssetAsync(OwnerId, "Middle Investment");
 
-        var results = await service.GetAssetsAsync(OwnerId, OwnerId);
+        var results = (await service.GetAssetsAsync(OwnerId, OwnerId, new AssetListQuery())).Items;
 
         results.Should().HaveCount(3);
         results[0].Name.Should().Be("Alpha Account");
         results[1].Name.Should().Be("Middle Investment");
         results[2].Name.Should().Be("Zebra Fund");
+    }
+
+    // =========================================================================
+    // GetSummaryAsync
+    // =========================================================================
+
+    [Fact]
+    public async Task GetSummary_GranteeWithReadAccess_GetsTheTotalsOfTheOwner()
+    {
+        await SeedAssetAsync(OwnerId, "Checking");
+        await SeedAssetAsync(OwnerId, "Car", AssetType.Vehicle, isDisposed: true);
+        await SeedAssetAsync(AdvisorId, "Own asset of the grantee");
+
+        var summary = await service.GetSummaryAsync(AdvisorId, OwnerId);
+
+        summary.TotalValue.Should().Be(1000);
+        summary.TotalAssets.Should().Be(1);
+        summary.DisposedAssets.Should().Be(1);
+        summary.ByType.Should().ContainSingle().Which.Type.Should().Be(AssetType.BankAccount);
+    }
+
+    [Fact]
+    public async Task GetSummary_WithoutAssets_IsEmpty()
+    {
+        var summary = await service.GetSummaryAsync(OwnerId, OwnerId);
+
+        summary.Should().BeEquivalentTo(
+            new PortfolioSummaryDto { TotalValue = 0, TotalAssets = 0, DisposedAssets = 0, ByType = [] });
+    }
+
+    [Fact]
+    public async Task GetSummary_UnauthorizedUser_GetsTheSameAnswerAsForTheList()
+    {
+        await SeedAssetAsync(OwnerId, "Asset");
+
+        var list = () => service.GetAssetsAsync(StrangerId, OwnerId, new AssetListQuery());
+        var summary = () => service.GetSummaryAsync(StrangerId, OwnerId);
+
+        var expected = (await list.Should().ThrowAsync<NotFoundException>()).Which;
+        var actual = (await summary.Should().ThrowAsync<NotFoundException>()).Which;
+        actual.ErrorCode.Should().Be(expected.ErrorCode);
+        actual.Message.Should().Be(expected.Message);
     }
 
     // =========================================================================

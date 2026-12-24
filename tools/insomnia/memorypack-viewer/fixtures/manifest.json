@@ -3,15 +3,22 @@
     "name": "get-assets-list",
     "method": "GET",
     "url": "/api/assets",
-    "type": "AssetDto",
-    "shape": "array"
+    "type": "AssetPageDto",
+    "shape": "single"
   },
   {
     "name": "get-assets-empty",
     "method": "GET",
     "url": "/api/assets",
-    "type": "AssetDto",
-    "shape": "array"
+    "type": "AssetPageDto",
+    "shape": "single"
+  },
+  {
+    "name": "get-assets-summary",
+    "method": "GET",
+    "url": "/api/assets/summary",
+    "type": "PortfolioSummaryDto",
+    "shape": "single"
   },
   {
     "name": "get-assets-id",

@@ -6,6 +6,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using RajFinancial.Api.Data;
 using RajFinancial.Api.Middleware.Exception;
+using RajFinancial.Api.Services.AssetService;
 using RajFinancial.Api.Services.AssetService.Sensitive;
 using RajFinancial.Api.Services.Authorization;
 using RajFinancial.Api.Tests.Data;
@@ -63,7 +64,7 @@ public sealed class AssetServiceVersionTests : IDisposable
 
         updated.Version.Should().NotBe(created.Version);
         (await RunAsync(s => s.GetAssetByIdAsync(OwnerId, created.Id)))!.Version.Should().Be(updated.Version);
-        (await RunAsync(s => s.GetAssetsAsync(OwnerId, OwnerId))).Single().Version.Should().Be(updated.Version);
+        (await RunAsync(s => s.GetAssetsAsync(OwnerId, OwnerId, new AssetListQuery()))).Items.Single().Version.Should().Be(updated.Version);
     }
 
     [Fact]

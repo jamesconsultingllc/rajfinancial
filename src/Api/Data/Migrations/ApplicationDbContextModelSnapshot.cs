@@ -202,6 +202,8 @@ namespace RajFinancial.Api.Data.Migrations
 
                     b.HasIndex("UserId", "Type");
 
+                    b.HasIndex("UserId", "Name", "Id");
+
                     b.ToTable("Assets");
 
                     b.HasDiscriminator<string>("AssetDiscriminator").HasValue("Asset");

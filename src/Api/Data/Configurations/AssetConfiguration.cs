@@ -38,6 +38,7 @@ public class AssetConfiguration : IEntityTypeConfiguration<Asset>
         builder.HasIndex(e => e.UserId);
         builder.HasIndex(e => new { e.UserId, e.Type });
         builder.HasIndex(e => new { e.UserId, e.IsDisposed });
+        builder.HasIndex(e => new { e.UserId, e.Name, e.Id });
 
         // Property constraints
         builder.Property(e => e.Name).IsRequired().HasMaxLength(200);

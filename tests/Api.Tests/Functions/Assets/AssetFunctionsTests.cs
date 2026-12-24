@@ -33,6 +33,7 @@ namespace RajFinancial.Api.Tests.Functions.Assets;
 /// </summary>
 public class AssetFunctionsTests
 {
+    private const string OTHER_USER_ID = "cccc0000-0000-0000-0000-000000000003";
     private const string VERSION = "00000000000007d1";
     private const string ENTITY_TAG = "\"00000000000007d1\"";
     private const string INVALID_ASSET_ID_MESSAGE = "Invalid asset ID format.";
@@ -60,147 +61,153 @@ public class AssetFunctionsTests
     // GetAssets
     // =========================================================================
 
-    [Fact]
-    public async Task GetAssets_AuthenticatedUser_DelegatesToService()
+    public static TheoryData<string, string, AssetListQuery> ListQueries => new()
     {
-        // Arrange
-        var context = CreateAuthenticatedContext();
-        var req = CreateMockRequest(context);
-        var expectedAssets = new List<AssetDto>
+        { "ownerUserId", OTHER_USER_ID, new AssetListQuery() },
+        { "OWNERUSERID", OTHER_USER_ID, new AssetListQuery() },
+        { "type", "Vehicle", new AssetListQuery { Type = AssetType.Vehicle } },
+        { "type", "vehicle", new AssetListQuery { Type = AssetType.Vehicle } },
+        { "type", "1", new AssetListQuery { Type = AssetType.Vehicle } },
+        { "disposed", "false", new AssetListQuery() },
+        { "disposed", "true", new AssetListQuery { Disposed = AssetDisposedFilter.Disposed } },
+        { "disposed", "all", new AssetListQuery { Disposed = AssetDisposedFilter.All } },
+        { "sort", "name", new AssetListQuery() },
+        { "sort", "-name", new AssetListQuery { Descending = true } },
+        { "limit", "1", new AssetListQuery { Limit = 1 } },
+        { "limit", "200", new AssetListQuery { Limit = 200 } },
+        { "cursor", "opaque", new AssetListQuery { Cursor = "opaque" } }
+    };
+
+    [Theory]
+    [MemberData(nameof(ListQueries))]
+    public async Task GetAssets_ReadsEveryQueryParameter(string name, string value, AssetListQuery expected)
+    {
+        var ownerId = value == OTHER_USER_ID ? Guid.Parse(OTHER_USER_ID) : TestUserId;
+        await ShouldListAsync(new NameValueCollection { { name, value } }, ownerId, expected);
+    }
+
+    [Fact]
+    public Task GetAssets_WithoutParameters_ListsTheFirst50ActiveAssetsOfTheCaller() =>
+        ShouldListAsync([], TestUserId, new AssetListQuery
         {
-            CreateAssetDto("Asset 1"),
-            CreateAssetDto("Asset 2")
-        };
+            Type = null, Disposed = AssetDisposedFilter.Active, Descending = false, Limit = 50, Cursor = null
+        });
 
-        assetServiceMock
-            .Setup(s => s.GetAssetsAsync(TestUserId, TestUserId, null, false))
-            .ReturnsAsync(expectedAssets);
+    [Fact]
+    public Task GetAssets_ReadsParametersTogether() =>
+        ShouldListAsync(
+            new NameValueCollection
+            {
+                { "ownerUserId", OTHER_USER_ID }, { "type", "RealEstate" }, { "disposed", "all" },
+                { "sort", "-name" }, { "limit", "25" }, { "cursor", "opaque" }
+            },
+            Guid.Parse(OTHER_USER_ID),
+            new AssetListQuery
+            {
+                Type = AssetType.RealEstate, Disposed = AssetDisposedFilter.All, Descending = true, Limit = 25, Cursor = "opaque"
+            });
 
+    private async Task ShouldListAsync(NameValueCollection query, Guid ownerId, AssetListQuery expected)
+    {
+        var context = CreateAuthenticatedContext();
+        var req = CreateMockRequest(context, query);
+        var page = new AssetPageDto { Items = [CreateAssetDto()], NextCursor = "next" };
+        assetServiceMock.Setup(s => s.GetAssetsAsync(TestUserId, ownerId, expected)).ReturnsAsync(page);
         SetupSerializationResponse(context);
 
-        // Act
         await sut.GetAssets(req.Object, context);
 
-        // Assert
-        assetServiceMock.Verify(
-            s => s.GetAssetsAsync(TestUserId, TestUserId, null, false),
-            Times.Once);
+        assetServiceMock.Verify(s => s.GetAssetsAsync(TestUserId, ownerId, expected), Times.Once);
+        serializationFactoryMock.Verify(f => f.SerializeAsync(page, It.IsAny<string>()), Times.Once);
+    }
+
+    [Theory]
+    [InlineData("includeDisposed", "true", AssetErrorCodes.QueryParameterUnknown)]
+    [InlineData("unknown-typed-by-the-user", "typed", AssetErrorCodes.QueryParameterUnknown)]
+    [InlineData(null, "typed", AssetErrorCodes.QueryParameterUnknown)]
+    [InlineData("ownerUserId", "typed", AssetErrorCodes.QueryValueInvalid)]
+    [InlineData("type", "typed", AssetErrorCodes.QueryValueInvalid)]
+    [InlineData("type", "999", AssetErrorCodes.QueryValueInvalid)]
+    [InlineData("type", "+1", AssetErrorCodes.QueryValueInvalid)]
+    [InlineData("type", "Vehicle,Other", AssetErrorCodes.QueryValueInvalid)]
+    [InlineData("disposed", "typed", AssetErrorCodes.QueryValueInvalid)]
+    [InlineData("disposed", "ALL", AssetErrorCodes.QueryValueInvalid)]
+    [InlineData("sort", "currentValue", AssetErrorCodes.QueryValueInvalid)]
+    [InlineData("limit", "0", AssetErrorCodes.QueryValueInvalid)]
+    [InlineData("limit", "201", AssetErrorCodes.QueryValueInvalid)]
+    [InlineData("limit", "-1", AssetErrorCodes.QueryValueInvalid)]
+    [InlineData("limit", " 10", AssetErrorCodes.QueryValueInvalid)]
+    [InlineData("limit", "99999999999", AssetErrorCodes.QueryValueInvalid)]
+    [InlineData("cursor", "", AssetErrorCodes.QueryValueInvalid)]
+    public async Task GetAssets_RefusesWhatItDoesNotSupport(string? name, string value, string code)
+    {
+        var context = CreateAuthenticatedContext();
+        var req = CreateMockRequest(context, new NameValueCollection { { name, value } });
+
+        var act = () => sut.GetAssets(req.Object, context);
+
+        var rejection = (await act.Should().ThrowAsync<ValidationException>()).Which;
+        rejection.ErrorCode.Should().Be(code);
+        rejection.Errors!.Keys.Should().Equal(code == AssetErrorCodes.QueryValueInvalid ? name! : "query");
+        rejection.Message.Should().NotContain("typed");
+        assetServiceMock.VerifyNoOtherCalls();
     }
 
     [Fact]
-    public async Task GetAssets_WithOwnerUserIdParam_PassesOwnerToService()
+    public async Task GetAssets_RefusesARepeatedParameter()
     {
-        // Arrange
-        var otherUserId = Guid.NewGuid();
         var context = CreateAuthenticatedContext();
-        var query = new NameValueCollection { { "ownerUserId", otherUserId.ToString() } };
-        var req = CreateMockRequest(context, query);
+        var req = CreateMockRequest(context, new NameValueCollection { { "limit", "10" }, { "limit", "20" } });
 
-        assetServiceMock
-            .Setup(s => s.GetAssetsAsync(TestUserId, otherUserId, null, false))
-            .ReturnsAsync(new List<AssetDto>());
+        var act = () => sut.GetAssets(req.Object, context);
 
+        (await act.Should().ThrowAsync<ValidationException>()).Which.ErrorCode.Should().Be(AssetErrorCodes.QueryValueInvalid);
+    }
+
+    // =========================================================================
+    // GetAssetSummary
+    // =========================================================================
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task GetAssetSummary_ReturnsTheSummaryOfTheOwner(bool ofAnotherUser)
+    {
+        var ownerId = ofAnotherUser ? Guid.Parse(OTHER_USER_ID) : TestUserId;
+        var context = CreateAuthenticatedContext();
+        var req = CreateMockRequest(context, ofAnotherUser ? new NameValueCollection { { "ownerUserId", OTHER_USER_ID } } : []);
+        var summary = new PortfolioSummaryDto { TotalValue = 1, TotalAssets = 1, DisposedAssets = 0, ByType = [] };
+        assetServiceMock.Setup(s => s.GetSummaryAsync(TestUserId, ownerId)).ReturnsAsync(summary);
         SetupSerializationResponse(context);
 
-        // Act
-        await sut.GetAssets(req.Object, context);
+        await sut.GetAssetSummary(req.Object, context);
 
-        // Assert
-        assetServiceMock.Verify(
-            s => s.GetAssetsAsync(TestUserId, otherUserId, null, false),
-            Times.Once);
+        serializationFactoryMock.Verify(f => f.SerializeAsync(summary, It.IsAny<string>()), Times.Once);
+    }
+
+    [Theory]
+    [InlineData("type", "Vehicle", AssetErrorCodes.QueryParameterUnknown)]
+    [InlineData("ownerUserId", "typed", AssetErrorCodes.QueryValueInvalid)]
+    public async Task GetAssetSummary_RefusesWhatItDoesNotSupport(string name, string value, string code)
+    {
+        var context = CreateAuthenticatedContext();
+        var req = CreateMockRequest(context, new NameValueCollection { { name, value } });
+
+        var act = () => sut.GetAssetSummary(req.Object, context);
+
+        (await act.Should().ThrowAsync<ValidationException>()).Which.ErrorCode.Should().Be(code);
+        assetServiceMock.VerifyNoOtherCalls();
     }
 
     [Fact]
-    public async Task GetAssets_WithTypeFilter_ParsesEnumCorrectly()
+    public async Task GetAssetSummary_Unauthenticated_ThrowsUnauthorized()
     {
-        // Arrange
-        var context = CreateAuthenticatedContext();
-        var query = new NameValueCollection { { "type", "Vehicle" } };
-        var req = CreateMockRequest(context, query);
+        var context = CreateUnauthenticatedContext();
+        var req = CreateMockRequest(context);
 
-        assetServiceMock
-            .Setup(s => s.GetAssetsAsync(TestUserId, TestUserId, AssetType.Vehicle, false))
-            .ReturnsAsync(new List<AssetDto>());
+        var act = () => sut.GetAssetSummary(req.Object, context);
 
-        SetupSerializationResponse(context);
-
-        // Act
-        await sut.GetAssets(req.Object, context);
-
-        // Assert
-        assetServiceMock.Verify(
-            s => s.GetAssetsAsync(TestUserId, TestUserId, AssetType.Vehicle, false),
-            Times.Once);
-    }
-
-    [Fact]
-    public async Task GetAssets_WithTypeFilterAsInteger_ParsesCorrectly()
-    {
-        // Arrange
-        var context = CreateAuthenticatedContext();
-        var query = new NameValueCollection { { "type", "1" } }; // 1 = Vehicle
-        var req = CreateMockRequest(context, query);
-
-        assetServiceMock
-            .Setup(s => s.GetAssetsAsync(TestUserId, TestUserId, AssetType.Vehicle, false))
-            .ReturnsAsync(new List<AssetDto>());
-
-        SetupSerializationResponse(context);
-
-        // Act
-        await sut.GetAssets(req.Object, context);
-
-        // Assert
-        assetServiceMock.Verify(
-            s => s.GetAssetsAsync(TestUserId, TestUserId, AssetType.Vehicle, false),
-            Times.Once);
-    }
-
-    [Fact]
-    public async Task GetAssets_WithIncludeDisposed_ParsesBoolCorrectly()
-    {
-        // Arrange
-        var context = CreateAuthenticatedContext();
-        var query = new NameValueCollection { { "includeDisposed", "true" } };
-        var req = CreateMockRequest(context, query);
-
-        assetServiceMock
-            .Setup(s => s.GetAssetsAsync(TestUserId, TestUserId, null, true))
-            .ReturnsAsync(new List<AssetDto>());
-
-        SetupSerializationResponse(context);
-
-        // Act
-        await sut.GetAssets(req.Object, context);
-
-        // Assert
-        assetServiceMock.Verify(
-            s => s.GetAssetsAsync(TestUserId, TestUserId, null, true),
-            Times.Once);
-    }
-
-    [Fact]
-    public async Task GetAssets_WithInvalidType_PassesNullFilter()
-    {
-        // Arrange
-        var context = CreateAuthenticatedContext();
-        var query = new NameValueCollection { { "type", "InvalidType" } };
-        var req = CreateMockRequest(context, query);
-
-        assetServiceMock
-            .Setup(s => s.GetAssetsAsync(TestUserId, TestUserId, null, false))
-            .ReturnsAsync(new List<AssetDto>());
-
-        SetupSerializationResponse(context);
-
-        // Act
-        await sut.GetAssets(req.Object, context);
-
-        // Assert
-        assetServiceMock.Verify(
-            s => s.GetAssetsAsync(TestUserId, TestUserId, null, false),
-            Times.Once);
+        await act.Should().ThrowAsync<UnauthorizedException>();
     }
 
     [Fact]
@@ -524,85 +531,6 @@ public class AssetFunctionsTests
         () => sut.UpdateAsset(request, context, TestAssetId.ToString()),
         () => sut.DeleteAsset(request, context, TestAssetId.ToString())
     ];
-
-    // =========================================================================
-    // Query Parameter Edge Cases
-    // =========================================================================
-
-    [Fact]
-    public async Task GetAssets_WithAllQueryParams_AllParsedCorrectly()
-    {
-        // Arrange
-        var otherUserId = Guid.NewGuid();
-        var context = CreateAuthenticatedContext();
-        var query = new NameValueCollection
-        {
-            { "ownerUserId", otherUserId.ToString() },
-            { "type", "RealEstate" },
-            { "includeDisposed", "true" }
-        };
-        var req = CreateMockRequest(context, query);
-
-        assetServiceMock
-            .Setup(s => s.GetAssetsAsync(TestUserId, otherUserId, AssetType.RealEstate, true))
-            .ReturnsAsync(new List<AssetDto>());
-
-        SetupSerializationResponse(context);
-
-        // Act
-        await sut.GetAssets(req.Object, context);
-
-        // Assert
-        assetServiceMock.Verify(
-            s => s.GetAssetsAsync(TestUserId, otherUserId, AssetType.RealEstate, true),
-            Times.Once);
-    }
-
-    [Fact]
-    public async Task GetAssets_IncludeDisposedNotBoolean_DefaultsToFalse()
-    {
-        // Arrange
-        var context = CreateAuthenticatedContext();
-        var query = new NameValueCollection { { "includeDisposed", "notabool" } };
-        var req = CreateMockRequest(context, query);
-
-        assetServiceMock
-            .Setup(s => s.GetAssetsAsync(TestUserId, TestUserId, null, false))
-            .ReturnsAsync(new List<AssetDto>());
-
-        SetupSerializationResponse(context);
-
-        // Act
-        await sut.GetAssets(req.Object, context);
-
-        // Assert
-        assetServiceMock.Verify(
-            s => s.GetAssetsAsync(TestUserId, TestUserId, null, false),
-            Times.Once);
-    }
-
-    [Fact]
-    public async Task GetAssets_OwnerUserIdNotAGuid_DefaultsToAuthUser()
-    {
-        // Arrange
-        var context = CreateAuthenticatedContext();
-        var query = new NameValueCollection { { "ownerUserId", "not-a-guid" } };
-        var req = CreateMockRequest(context, query);
-
-        assetServiceMock
-            .Setup(s => s.GetAssetsAsync(TestUserId, TestUserId, null, false))
-            .ReturnsAsync(new List<AssetDto>());
-
-        SetupSerializationResponse(context);
-
-        // Act
-        await sut.GetAssets(req.Object, context);
-
-        // Assert
-        assetServiceMock.Verify(
-            s => s.GetAssetsAsync(TestUserId, TestUserId, null, false),
-            Times.Once);
-    }
 
     // =========================================================================
     // Logging

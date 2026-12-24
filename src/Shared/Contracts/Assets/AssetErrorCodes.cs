@@ -75,6 +75,15 @@ public static class AssetErrorCodes
 
     public const string NotFound = "ASSET_NOT_FOUND";
 
+    /// <summary>400 - the query string has a parameter the endpoint does not support.</summary>
+    public const string QueryParameterUnknown = "ASSET_QUERY_PARAMETER_UNKNOWN";
+
+    /// <summary>400 - a query parameter has an unsupported value.</summary>
+    public const string QueryValueInvalid = "ASSET_QUERY_VALUE_INVALID";
+
+    /// <summary>400 - the cursor cannot be used; read the list again from the first page.</summary>
+    public const string CursorInvalid = "ASSET_CURSOR_INVALID";
+
     /// <summary>428 - a change was sent without the <c>If-Match</c> header.</summary>
     public const string VersionRequired = "ASSET_VERSION_REQUIRED";
 
