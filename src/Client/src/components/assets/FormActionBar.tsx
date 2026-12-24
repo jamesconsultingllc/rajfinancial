@@ -1,7 +1,8 @@
 import { useTranslation } from "react-i18next";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { listPath } from "./list-path";
 import { OUTLINE_BUTTON, PRIMARY_BUTTON } from "./styles";
 
 /**
@@ -14,6 +15,7 @@ export function FormActionBar({ dirty, saving, submitLabel }: {
   submitLabel: string;
 }) {
   const { t } = useTranslation("assets");
+  const { search } = useLocation();
   return (
     <div className="sticky bottom-0 z-20 -mx-4 border-t border-border bg-card px-4 py-3 md:-mx-6 md:px-6 [@media(max-height:30rem)]:static">
       <div className="flex flex-wrap items-center justify-end gap-3">
@@ -21,7 +23,7 @@ export function FormActionBar({ dirty, saving, submitLabel }: {
           {saving ? t("editor.saving") : dirty ? t("editor.unsaved") : ""}
         </p>
         <Button asChild variant="outline" className={cn("max-sm:flex-1", OUTLINE_BUTTON)}>
-          <Link to="/assets">{t("editor.cancel")}</Link>
+          <Link to={listPath(search)}>{t("editor.cancel")}</Link>
         </Button>
         <Button
           type="submit"

@@ -77,9 +77,13 @@ export async function restoreAsset(id: string, options: AssetWriteOptions): Prom
 /** Also reads again what no page is showing: nothing is read just because a page opens. */
 const refreshAssets = (qc: QueryClient) => qc.invalidateQueries({ queryKey: ["assets"], refetchType: "all" });
 
-/** A refused change shows that the list and totals are behind. */
+/**
+ * Some refusals show that the list and totals are behind. Any other failure but a refusal
+ * (a lost connection, a server's failure) leaves it unknown whether the change was made.
+ */
 function refreshIfBehind(qc: QueryClient, error: unknown) {
-  if (error instanceof ApiError && (error.status === 412 || error.status === 404 || error.status === 409)) {
+  const refused = error instanceof ApiError && error.status >= 400 && error.status < 500;
+  if (!refused || [404, 409, 412].includes(error.status)) {
     qc.invalidateQueries({ queryKey: LIST_KEY, refetchType: "all" });
     qc.invalidateQueries({ queryKey: SUMMARY_KEY, refetchType: "all" });
   }
@@ -140,6 +144,8 @@ export function useAssetSummary() {
   return useQuery({
     queryKey: SUMMARY_KEY,
     queryFn: getAssetSummary,
+    // Totals marked out of date, whose reading failed, are read on the next visit.
+    refetchOnMount: (query) => query.state.isInvalidated,
     // The totals are not worth replacing the page for.
     throwOnError: false,
   });

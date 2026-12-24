@@ -320,7 +320,9 @@ export default function Assets() {
   const [viewChosen, setViewChosen] = useState(false);
   const [assetToDispose, setAssetToDispose] = useState<AssetDto | null>(null);
   const [assetToRestore, setAssetToRestore] = useState<AssetDto | null>(null);
-  const { data: summary, isPending: totalling } = useAssetSummary();
+  const { data: summary, isPending: totalling, isError: totalsFailed, isFetching: retotalling } = useAssetSummary();
+  // Totals kept from before a change, and not read again yet, say nothing about what there is now.
+  const totals = totalsFailed || retotalling ? undefined : summary;
   const queryParams = {
     ...(activeFilter === "All" ? {} : { type: activeFilter }),
     ...(view === "active" ? {} : { disposed: view === "disposed" ? "true" as const : "all" as const }),
@@ -456,7 +458,7 @@ export default function Assets() {
             <NothingHere title={t("views.noDisposed")} action={t("views.showActive")} onAction={() => { chooseView("active"); heading.current?.focus(); }} />
           ) : view === "active" && !summary && totalling ? (
             <LoadingState />
-          ) : view === "active" && (!summary || summary.disposedAssets > 0) ? (
+          ) : view === "active" && (!totals || totals.disposedAssets > 0) ? (
             // Without the totals it is not known that there are none at all.
             <NothingHere title={t("views.noActive")} action={t("views.showDisposed")}
               onAction={() => { chooseView("disposed"); heading.current?.focus(); }} />

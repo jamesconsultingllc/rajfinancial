@@ -505,3 +505,68 @@ describe("loading the latest", () => {
     fetchMock.mockImplementation(answer);
   });
 });
+
+const reads = (suffix: string) => fetchMock.mock.calls
+  .filter(([url, init]) => !init?.method?.match(/POST|PUT|DELETE/) && new URL(url, "http://test").pathname.endsWith(suffix)).length;
+
+describe("leaving an asset's page", () => {
+  it.each(["Cancel", "Assets"])("keeps the chosen view when left by %s", async (name) => {
+    server = { ...gone };
+    renderAt("/assets/a1/edit?view=disposed");
+    await userEvent.setup().click(await screen.findByRole("link", { name }));
+
+    expect(await screen.findByRole("combobox", { name: "Show" })).toHaveValue("disposed");
+  });
+});
+
+describe("a change whose outcome is not known", () => {
+  it.each([
+    ["the connection is lost", () => Promise.reject(new TypeError("Failed to fetch"))],
+    ["the server fails", async () => json({ code: "X", message: "x" }, 500)],
+  ])("is read again when %s", async (_case, outcome) => {
+    renderAt("/assets");
+    const user = userEvent.setup();
+    const dialog = await openDispose(user);
+    await fill(user, dialog);
+    const before = { list: reads("/assets"), summary: reads("/summary") };
+    fetchMock.mockImplementation(async (url, init) => init?.method === "POST" ? outcome() : answer(url, init));
+    await submit(user, dialog);
+    await within(dialog).findByRole("alert");
+
+    await waitFor(() => expect(reads("/assets")).toBeGreaterThan(before.list));
+    expect(reads("/summary")).toBeGreaterThan(before.summary);
+    fetchMock.mockImplementation(answer);
+  });
+
+  it("is not read again when the server refuses what was sent", async () => {
+    refuse = json({ code: "X", message: "x" }, 400);
+    renderAt("/assets");
+    const user = userEvent.setup();
+    const dialog = await openDispose(user);
+    await fill(user, dialog);
+    const before = reads("/assets");
+    await submit(user, dialog);
+    await within(dialog).findByRole("alert");
+
+    expect(reads("/assets")).toBe(before);
+  });
+});
+
+describe("after the only asset is sold and nothing more can be read", () => {
+  it.each([
+    ["reading fails", async () => json({ code: "X", message: "x" }, 500)],
+    ["reading has not finished", () => new Promise<Response>(() => {})],
+  ])("does not claim there are no assets while %s", async (_case, read) => {
+    renderAt("/assets");
+    const user = userEvent.setup();
+    const dialog = await openDispose(user);
+    await fill(user, dialog);
+    fetchMock.mockImplementation(async (url, init) => init?.method === "POST" ? answer(url, init) : read());
+    await submit(user, dialog);
+
+    await waitFor(() => expect(screen.queryByText("Old truck")).not.toBeInTheDocument());
+    expect(await screen.findByText("No active assets")).toBeInTheDocument();
+    expect(screen.queryByText("No assets yet")).not.toBeInTheDocument();
+    fetchMock.mockImplementation(answer);
+  });
+});
