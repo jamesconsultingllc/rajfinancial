@@ -9,7 +9,7 @@
 #   2. Creates 3 test users: test-client, test-admin, test-advisor
 #   3. Adds all test users to the security group
 #   4. Assigns app roles on the API app's service principal
-#   5. Optionally stores passwords in Azure Key Vault
+#   5. Stores the new passwords in Azure Key Vault
 #   6. Creates a Conditional Access policy requiring MFA (excludes test users)
 #
 # Prerequisites:
@@ -18,11 +18,19 @@
 #       az login --tenant <tenant-id> --allow-no-subscriptions
 #   - register-entra-apps.ps1 has already been run (API app must exist)
 #
+# Production is a dry run (reads only) unless -Apply is given, and gets no test administrator:
+# an account exempt from MFA must not hold that role there.
+#
+# Passwords are never printed. A new user's password is stored in Key Vault before the user
+# is created; an existing user's password and stored secret are left as they are. With
+# -SkipKeyVault, give the password of every user that has to be created. Any failed call
+# stops the script.
+#
 # Usage:
-#   .\create-test-users.ps1 -Environment dev
-#   .\create-test-users.ps1 -Environment prod
-#   .\create-test-users.ps1 -Environment prod -SkipKeyVault
-#   .\create-test-users.ps1 -Environment prod -ClientPassword "P@ss..." -AdminPassword "P@ss..." -AdvisorPassword "P@ss..."
+#   .\create-test-users.ps1 -Environment dev -AzureSubscriptionId "<id>"
+#   .\create-test-users.ps1 -Environment prod                                    # dry run
+#   .\create-test-users.ps1 -Environment prod -Apply -AzureSubscriptionId "<id>"
+#   .\create-test-users.ps1 -Environment dev -SkipKeyVault -ClientPassword (Read-Host -AsSecureString) ...
 #
 # Role Model:
 #   - test-client  → App Role: Client (standard user who owns financial data)
@@ -40,50 +48,51 @@ param(
     [string]$Environment,
 
     [Parameter(Mandatory = $false)]
-    [string]$ClientPassword,
+    [securestring]$ClientPassword,
 
     [Parameter(Mandatory = $false)]
-    [string]$AdminPassword,
+    [securestring]$AdminPassword,
 
     [Parameter(Mandatory = $false)]
-    [string]$AdvisorPassword,
+    [securestring]$AdvisorPassword,
 
     [Parameter(Mandatory = $false)]
     [string]$KeyVaultName,
 
     [Parameter(Mandatory = $false)]
-    [switch]$SkipKeyVault
+    [string]$AzureSubscriptionId,
+
+    [Parameter(Mandatory = $false)]
+    [switch]$SkipKeyVault,
+
+    [Parameter(Mandatory = $false)]
+    [switch]$Apply
 )
+
+$ErrorActionPreference = 'Stop'
+$applying = $Environment -eq 'dev' -or $Apply
 
 # ============================================================================
 # Configuration
 # ============================================================================
 
-# App role GUIDs — MUST match register-entra-apps.ps1 and appsettings.json
-$roleGuids = @{
-    dev = @{
-        Client        = "bc34bd6c-38b8-46a6-9d4c-d338afeea81f"
-        Administrator = "2202014c-e4b9-4ab9-9e6a-4cc53e13598f"
-    }
-    prod = @{
-        Client        = "d4e5f6a7-b8c9-4d5e-a6b7-c8d9e0f1a2b3"
-        Administrator = "1a2b3c4d-5e6f-4a5b-8c9d-0e1f2a3b4c5d"
-    }
-}
+# Tenant and app role identifiers come from the Bicep parameter files.
+. (Join-Path $PSScriptRoot "entra-environment.ps1")
+$entra = Get-EntraEnvironment -Environment $Environment
 
 $config = @{
     dev = @{
-        TenantId       = "496527a2-41f8-4297-a979-c916e7255a22"
+        TenantId       = $entra.TenantId
         TenantDomain   = "rajfinancialdev.onmicrosoft.com"
         ApiAppName     = "rajfinancial-api-dev"
-        RoleGuids      = $roleGuids.dev
+        RoleGuids      = $entra.RoleGuids
         KeyVaultName   = "kv-rajfinancial-dev"
     }
     prod = @{
-        TenantId       = "cc4d96fb-ebb5-4aef-8ac3-1d4f947dd2b6"
+        TenantId       = $entra.TenantId
         TenantDomain   = "rajfinancialprod.onmicrosoft.com"
         ApiAppName     = "rajfinancial-api"
-        RoleGuids      = $roleGuids.prod
+        RoleGuids      = $entra.RoleGuids
         KeyVaultName   = "kv-rajfinancial-prod"
     }
 }
@@ -127,46 +136,32 @@ $testUsers = @(
     }
 )
 
+. (Join-Path $PSScriptRoot "test-user-common.ps1")
+
+if ($Environment -eq 'prod') {
+    if ($AdminPassword) { throw 'Production gets no test administrator: leave -AdminPassword out.' }
+    $testUsers = @($testUsers | Where-Object { $_.AppRole -ne 'Administrator' })
+}
+
 # ============================================================================
-# Helper: Generate Secure Password
+# Graph calls
 # ============================================================================
 
-function New-SecurePassword {
-    <#
-    .SYNOPSIS
-        Generates a cryptographically random password meeting Entra complexity requirements.
-    .DESCRIPTION
-        Password contains uppercase, lowercase, digits, and special characters.
-        Minimum 16 characters for strong security.
-    #>
-    $length = 24
-    $upper = "ABCDEFGHJKLMNPQRSTUVWXYZ"
-    $lower = "abcdefghjkmnpqrstuvwxyz"
-    $digits = "23456789"
-    $special = "!@#$%&*"
+$graph = 'https://graph.microsoft.com/v1.0'
 
-    # Ensure at least one of each category using a cryptographically secure RNG
-    $password = ""
-    $password += $upper[[System.Security.Cryptography.RandomNumberGenerator]::GetInt32($upper.Length)]
-    $password += $lower[[System.Security.Cryptography.RandomNumberGenerator]::GetInt32($lower.Length)]
-    $password += $digits[[System.Security.Cryptography.RandomNumberGenerator]::GetInt32($digits.Length)]
-    $password += $special[[System.Security.Cryptography.RandomNumberGenerator]::GetInt32($special.Length)]
+function Invoke-GraphGet {
+    param([string]$Path)
+    Invoke-Az rest --method GET --uri "$graph/$Path" --output json | Out-String | ConvertFrom-Json
+}
 
-    # Fill remaining with random mix
-    $allChars = $upper + $lower + $digits + $special
-    for ($i = $password.Length; $i -lt $length; $i++) {
-        $password += $allChars[[System.Security.Cryptography.RandomNumberGenerator]::GetInt32($allChars.Length)]
+function Invoke-GraphPost {
+    param([string]$Path, $Body)
+    Invoke-WithSecretFile ($Body | ConvertTo-Json -Depth 10) {
+        param($file)
+        $output = Invoke-Az rest --method POST --uri "$graph/$Path" --headers Content-Type=application/json --body "@$file" --output json |
+            Out-String
+        if ($output.Trim()) { $output | ConvertFrom-Json }
     }
-
-    # Shuffle the password characters using a cryptographically secure Fisher-Yates shuffle
-    $charArray = $password.ToCharArray()
-    for ($i = $charArray.Length - 1; $i -gt 0; $i--) {
-        $j = [System.Security.Cryptography.RandomNumberGenerator]::GetInt32($i + 1)
-        $temp = $charArray[$i]
-        $charArray[$i] = $charArray[$j]
-        $charArray[$j] = $temp
-    }
-    return -join $charArray
 }
 
 # ============================================================================
@@ -177,6 +172,7 @@ Write-Host "============================================" -ForegroundColor Cyan
 Write-Host " RAJ Financial - Create Test Users" -ForegroundColor Cyan
 Write-Host " Environment: $Environment" -ForegroundColor Cyan
 Write-Host " Tenant: $($envConfig.TenantDomain)" -ForegroundColor Cyan
+Write-Host " Mode: $(if ($applying) { 'apply' } else { 'dry run (reads only)' })" -ForegroundColor Cyan
 Write-Host "============================================" -ForegroundColor Cyan
 Write-Host ""
 
@@ -184,411 +180,146 @@ Write-Host ""
 # Pre-flight Checks
 # ============================================================================
 
-Write-Host "Checking prerequisites..." -ForegroundColor Yellow
-
-# Check if logged into Azure CLI
-$account = az account show 2>$null | ConvertFrom-Json
-if (-not $account) {
-    Write-Error "Not logged into Azure CLI. Run: az login --tenant $($envConfig.TenantId) --allow-no-subscriptions"
-    exit 1
-}
-
-# Check if logged into correct tenant
+$account = Invoke-Az account show --output json | Out-String | ConvertFrom-Json
 if ($account.tenantId -ne $envConfig.TenantId) {
-    Write-Warning "Currently logged into tenant: $($account.tenantId)"
     Write-Host "Switching to tenant: $($envConfig.TenantId)" -ForegroundColor Yellow
-    az login --tenant $envConfig.TenantId --allow-no-subscriptions
-    if ($LASTEXITCODE -ne 0) {
-        Write-Error "Failed to switch tenant"
-        exit 1
+    Invoke-Az login --tenant $envConfig.TenantId --allow-no-subscriptions --output none
+    $account = Invoke-Az account show --output json | Out-String | ConvertFrom-Json
+    if ($account.tenantId -ne $envConfig.TenantId) {
+        throw "The Azure CLI is in tenant '$($account.tenantId)', not '$($envConfig.TenantId)'. Nothing was changed."
     }
 }
 
-Write-Host "Prerequisites OK" -ForegroundColor Green
-Write-Host ""
-
 # ============================================================================
-# Step 1: Resolve API App Service Principal
+# Read the current state. Nothing is written before all of it is read and checked.
 # ============================================================================
 
-Write-Host "Step 1: Resolving API application service principal..." -ForegroundColor Yellow
+$apiSp = @((Invoke-GraphGet "servicePrincipals?`$filter=appId eq '$($entra.ApiClientId)'").value)[0]
+if (-not $apiSp) { throw "The API app has no service principal. Run register-entra-apps.ps1 first." }
 
-# Find the API app by display name
-$apiApps = az rest `
-    --method GET `
-    --uri "https://graph.microsoft.com/v1.0/applications?`$filter=displayName eq '$($envConfig.ApiAppName)'" `
-    2>$null | ConvertFrom-Json
+$groups = @((Invoke-GraphGet "groups?`$filter=displayName eq '$securityGroupName'").value)
+if ($groups.Count -gt 1) { throw "$($groups.Count) groups are named '$securityGroupName'." }
+$securityGroup = $groups[0]
 
-if ($apiApps.value.Count -eq 0) {
-    Write-Error "API application '$($envConfig.ApiAppName)' not found. Run register-entra-apps.ps1 first."
-    exit 1
+$createdUsers = @{}
+foreach ($user in $testUsers) {
+    $createdUsers[$user.MailNickname] =
+        @((Invoke-GraphGet "users?`$filter=userPrincipalName eq '$($user.UserPrincipalName)'").value)[0]
+}
+$newUsers = @($testUsers | Where-Object { -not $createdUsers[$_.MailNickname] })
+
+if ($Environment -eq 'prod') {
+    $admin = "test-admin@$($envConfig.TenantDomain)"
+    if (@((Invoke-GraphGet "users?`$filter=userPrincipalName eq '$admin'").value)[0]) {
+        Write-Warning "$admin exists in production. It may hold the Administrator role and the MFA exemption: check it and disable or delete it."
+    }
 }
 
-$apiApp = $apiApps.value[0]
-Write-Host "  API App: $($apiApp.displayName) (appId: $($apiApp.appId))" -ForegroundColor Gray
-
-# Find the service principal for the API app
-$apiSpResult = az rest `
-    --method GET `
-    --uri "https://graph.microsoft.com/v1.0/servicePrincipals?`$filter=appId eq '$($apiApp.appId)'" `
-    2>$null | ConvertFrom-Json
-
-if ($apiSpResult.value.Count -eq 0) {
-    Write-Error "Service principal for API app not found. Run register-entra-apps.ps1 first."
-    exit 1
-}
-
-$apiSpId = $apiSpResult.value[0].id
-Write-Host "  Service Principal ID: $apiSpId" -ForegroundColor Gray
-Write-Host "API service principal resolved" -ForegroundColor Green
+Write-Host "Users to create: $(if ($newUsers) { $newUsers.UserPrincipalName -join ', ' } else { 'none' })"
+Write-Host "Group '$securityGroupName': $(if ($securityGroup) { 'exists' } else { 'to be created' })"
+Write-Host "Users to hold roles and the group's MFA exemption: $($testUsers.UserPrincipalName -join ', ')"
 Write-Host ""
 
+if (-not $applying) {
+    Write-Host "Dry run: nothing was changed. Run again with -Apply to make these changes." -ForegroundColor Cyan
+    return
+}
+
+$kvName = if ($KeyVaultName) { $KeyVaultName } else { $envConfig.KeyVaultName }
+if ($newUsers -and $SkipKeyVault) {
+    $unknown = @($newUsers | Where-Object { -not (Get-Variable -Name $_.PasswordParam -ValueOnly) })
+    if ($unknown) {
+        throw "With -SkipKeyVault a generated password would be lost. Give -$($unknown.PasswordParam -join ', -')."
+    }
+}
+if ($newUsers -and -not $SkipKeyVault -and -not $AzureSubscriptionId) {
+    throw "Give -AzureSubscriptionId (the subscription of Key Vault '$kvName'), or -SkipKeyVault."
+}
+
 # ============================================================================
-# Step 2: Create Security Group "Test Users - No MFA"
+# Apply
 # ============================================================================
 
-Write-Host "Step 2: Creating security group '$securityGroupName'..." -ForegroundColor Yellow
-
-# Check if group already exists
-$existingGroups = az rest `
-    --method GET `
-    --uri "https://graph.microsoft.com/v1.0/groups?`$filter=displayName eq '$securityGroupName'" `
-    2>$null | ConvertFrom-Json
-
-if ($existingGroups.value.Count -gt 0) {
-    $securityGroup = $existingGroups.value[0]
-    Write-Host "Security group already exists: $($securityGroup.id)" -ForegroundColor Green
-} else {
-    $groupBody = @{
+if (-not $securityGroup) {
+    $securityGroup = Invoke-GraphPost 'groups' @{
         displayName     = $securityGroupName
         mailEnabled     = $false
         securityEnabled = $true
         mailNickname    = "test-users-no-mfa"
         description     = "Test users exempt from MFA for ROPC integration testing. See docs/MFA_CONFIGURATION_WITH_TEST_EXCEPTIONS.md"
-    } | ConvertTo-Json -Compress
-
-    $groupTempFile = [System.IO.Path]::GetTempFileName()
-    [System.IO.File]::WriteAllText($groupTempFile, $groupBody)
-
-    try {
-        $securityGroup = az rest `
-            --method POST `
-            --uri "https://graph.microsoft.com/v1.0/groups" `
-            --headers "Content-Type=application/json" `
-            --body "@$groupTempFile" 2>$null | ConvertFrom-Json
-    } finally {
-        Remove-Item $groupTempFile -ErrorAction SilentlyContinue
     }
-
-    if (-not $securityGroup) {
-        Write-Error "Failed to create security group"
-        exit 1
-    }
+    if (-not $securityGroup.id) { throw "The group '$securityGroupName' was not created." }
     Write-Host "Created security group: $($securityGroup.id)" -ForegroundColor Green
 }
-
 $securityGroupId = $securityGroup.id
-Write-Host ""
 
-# ============================================================================
-# Step 3: Resolve or Generate Passwords
-# ============================================================================
+foreach ($user in $newUsers) {
+    $secure = Get-Variable -Name $user.PasswordParam -ValueOnly
+    $password = if ($secure) { [System.Net.NetworkCredential]::new('', $secure).Password } else { New-SecurePassword }
 
-Write-Host "Step 3: Resolving passwords..." -ForegroundColor Yellow
-
-$passwords = @{}
-
-foreach ($user in $testUsers) {
-    $paramValue = Get-Variable -Name $user.PasswordParam -ValueOnly -ErrorAction SilentlyContinue
-    if ($paramValue) {
-        $passwords[$user.MailNickname] = $paramValue
-        Write-Host "  $($user.MailNickname): Using provided password" -ForegroundColor Gray
-    } else {
-        $passwords[$user.MailNickname] = New-SecurePassword
-        Write-Host "  $($user.MailNickname): Generated new password" -ForegroundColor Gray
-    }
-}
-
-Write-Host "Passwords resolved" -ForegroundColor Green
-Write-Host ""
-
-# ============================================================================
-# Step 4: Create Test Users
-# ============================================================================
-
-Write-Host "Step 4: Creating test users..." -ForegroundColor Yellow
-
-$createdUsers = @{}
-
-foreach ($user in $testUsers) {
-    Write-Host "  Processing: $($user.UserPrincipalName)..." -ForegroundColor Gray
-
-    # Check if user already exists
-    $existingUsers = az rest `
-        --method GET `
-        --uri "https://graph.microsoft.com/v1.0/users?`$filter=userPrincipalName eq '$($user.UserPrincipalName)'" `
-        2>$null | ConvertFrom-Json
-
-    if ($existingUsers.value.Count -gt 0) {
-        $createdUsers[$user.MailNickname] = $existingUsers.value[0]
-        Write-Host "  User already exists: $($existingUsers.value[0].id)" -ForegroundColor Green
-        continue
+    # Stored first, so a user never exists with a password nobody has.
+    if (-not $SkipKeyVault) {
+        Invoke-WithSecretFile $password {
+            param($file)
+            Invoke-Az keyvault secret set --vault-name $kvName --name $user.KeyVaultSecretName `
+                --file $file --encoding utf-8 --subscription $AzureSubscriptionId --output none
+        }
+        Write-Host "  Stored '$($user.KeyVaultSecretName)' in Key Vault $kvName" -ForegroundColor Green
     }
 
-    # Create user via Graph API
-    $userBody = @{
+    $created = Invoke-GraphPost 'users' @{
         accountEnabled    = $true
         displayName       = $user.DisplayName
         mailNickname      = $user.MailNickname
         userPrincipalName = $user.UserPrincipalName
-        passwordProfile   = @{
-            password                      = $passwords[$user.MailNickname]
-            forceChangePasswordNextSignIn = $false
-        }
-    } | ConvertTo-Json -Depth 5
-
-    $userTempFile = [System.IO.Path]::GetTempFileName()
-    [System.IO.File]::WriteAllText($userTempFile, $userBody)
-
-    try {
-        $newUser = az rest `
-            --method POST `
-            --uri "https://graph.microsoft.com/v1.0/users" `
-            --headers "Content-Type=application/json" `
-            --body "@$userTempFile" 2>$null | ConvertFrom-Json
-    } finally {
-        Remove-Item $userTempFile -ErrorAction SilentlyContinue
+        passwordProfile   = @{ password = $password; forceChangePasswordNextSignIn = $false }
     }
-
-    if (-not $newUser) {
-        Write-Error "Failed to create user: $($user.UserPrincipalName)"
-        exit 1
-    }
-
-    $createdUsers[$user.MailNickname] = $newUser
-    Write-Host "  Created user: $($newUser.id)" -ForegroundColor Green
+    if (-not $created.id) { throw "The user $($user.UserPrincipalName) was not created." }
+    $createdUsers[$user.MailNickname] = $created
+    Write-Host "  Created user $($user.UserPrincipalName): $($created.id)" -ForegroundColor Green
 }
 
-Write-Host "All test users ready" -ForegroundColor Green
-Write-Host ""
-
-# ============================================================================
-# Step 5: Add Users to Security Group
-# ============================================================================
-
-Write-Host "Step 5: Adding test users to '$securityGroupName' group..." -ForegroundColor Yellow
-
-# Get current group members
-$groupMembers = az rest `
-    --method GET `
-    --uri "https://graph.microsoft.com/v1.0/groups/$securityGroupId/members" `
-    2>$null | ConvertFrom-Json
-
-$existingMemberIds = @()
-if ($groupMembers.value) {
-    $existingMemberIds = $groupMembers.value | ForEach-Object { $_.id }
-}
-
+$memberIds = @((Invoke-GraphGet "groups/$securityGroupId/members").value.id)
 foreach ($user in $testUsers) {
     $userId = $createdUsers[$user.MailNickname].id
-
-    if ($existingMemberIds -contains $userId) {
-        Write-Host "  $($user.MailNickname): Already in group" -ForegroundColor Green
-        continue
+    if ($memberIds -notcontains $userId) {
+        $null = Invoke-GraphPost "groups/$securityGroupId/members/`$ref" @{ "@odata.id" = "$graph/directoryObjects/$userId" }
+        Write-Host "  $($user.MailNickname): added to '$securityGroupName'" -ForegroundColor Green
     }
-
-    $memberBody = @{
-        "@odata.id" = "https://graph.microsoft.com/v1.0/directoryObjects/$userId"
-    } | ConvertTo-Json -Compress
-
-    $memberTempFile = [System.IO.Path]::GetTempFileName()
-    [System.IO.File]::WriteAllText($memberTempFile, $memberBody)
-
-    try {
-        az rest `
-            --method POST `
-            --uri "https://graph.microsoft.com/v1.0/groups/$securityGroupId/members/`$ref" `
-            --headers "Content-Type=application/json" `
-            --body "@$memberTempFile" 2>$null | Out-Null
-    } finally {
-        Remove-Item $memberTempFile -ErrorAction SilentlyContinue
-    }
-
-    Write-Host "  $($user.MailNickname): Added to group" -ForegroundColor Green
 }
 
-Write-Host "Group membership updated" -ForegroundColor Green
-Write-Host ""
-
-# ============================================================================
-# Step 6: Assign App Roles on API Service Principal
-# ============================================================================
-
-Write-Host "Step 6: Assigning app roles on API service principal..." -ForegroundColor Yellow
-
-# Get existing role assignments on the API SP
-$existingAssignments = az rest `
-    --method GET `
-    --uri "https://graph.microsoft.com/v1.0/servicePrincipals/$apiSpId/appRoleAssignedTo" `
-    2>$null | ConvertFrom-Json
-
+$assignments = @((Invoke-GraphGet "servicePrincipals/$($apiSp.id)/appRoleAssignedTo").value)
 foreach ($user in $testUsers) {
     $userId = $createdUsers[$user.MailNickname].id
-
-    # Check if this user already has this role assigned
-    $alreadyAssigned = $existingAssignments.value | Where-Object {
-        $_.principalId -eq $userId -and $_.appRoleId -eq $user.AppRoleId
-    }
-
-    if ($alreadyAssigned) {
-        Write-Host "  $($user.MailNickname): Already has '$($user.AppRole)' role" -ForegroundColor Green
-        continue
-    }
-
-    $roleBody = @{
-        principalId = $userId
-        resourceId  = $apiSpId
-        appRoleId   = $user.AppRoleId
-    } | ConvertTo-Json -Compress
-
-    $roleTempFile = [System.IO.Path]::GetTempFileName()
-    [System.IO.File]::WriteAllText($roleTempFile, $roleBody)
-
-    try {
-        az rest `
-            --method POST `
-            --uri "https://graph.microsoft.com/v1.0/servicePrincipals/$apiSpId/appRoleAssignedTo" `
-            --headers "Content-Type=application/json" `
-            --body "@$roleTempFile" 2>$null | Out-Null
-    } finally {
-        Remove-Item $roleTempFile -ErrorAction SilentlyContinue
-    }
-
-    if ($LASTEXITCODE -ne 0) {
-        Write-Warning "  $($user.MailNickname): Failed to assign '$($user.AppRole)' role (exit code $LASTEXITCODE)"
-    } else {
-        Write-Host "  $($user.MailNickname): Assigned '$($user.AppRole)' role" -ForegroundColor Green
-    }
-}
-
-Write-Host "App role assignments complete" -ForegroundColor Green
-Write-Host ""
-
-# ============================================================================
-# Step 7: Store Passwords in Key Vault (Optional)
-# ============================================================================
-
-$kvName = if ($KeyVaultName) { $KeyVaultName } else { $envConfig.KeyVaultName }
-
-if (-not $SkipKeyVault) {
-    Write-Host "Step 7: Storing passwords in Key Vault ($kvName)..." -ForegroundColor Yellow
-
-    foreach ($user in $testUsers) {
-        $password = $passwords[$user.MailNickname]
-        $secretName = $user.KeyVaultSecretName
-
-        $setResult = az keyvault secret set `
-            --vault-name $kvName `
-            --name $secretName `
-            --value $password `
-            --content-type "text/plain" `
-            2>$null
-
-        if ($LASTEXITCODE -ne 0) {
-            Write-Warning "  Failed to store '$secretName' in Key Vault '$kvName'. You may need to set the subscription context or grant access."
-            Write-Warning "  To set manually: az keyvault secret set --vault-name $kvName --name $secretName --value '<password>'"
-        } else {
-            Write-Host "  Stored '$secretName' in Key Vault" -ForegroundColor Green
+    if (-not ($assignments | Where-Object { $_.principalId -eq $userId -and $_.appRoleId -eq $user.AppRoleId })) {
+        $null = Invoke-GraphPost "servicePrincipals/$($apiSp.id)/appRoleAssignedTo" @{
+            principalId = $userId; resourceId = $apiSp.id; appRoleId = $user.AppRoleId
         }
+        Write-Host "  $($user.MailNickname): assigned the '$($user.AppRole)' role" -ForegroundColor Green
     }
-
-    Write-Host "Key Vault secrets updated" -ForegroundColor Green
-} else {
-    Write-Host "Step 7: Skipping Key Vault (--SkipKeyVault specified)" -ForegroundColor Yellow
 }
 
-Write-Host ""
-
-# ============================================================================
-# Step 8: Create Conditional Access Policy (Require MFA, Exclude Test Users)
-# ============================================================================
-
-Write-Host "Step 8: Configuring Conditional Access Policy..." -ForegroundColor Yellow
-
+# Conditional Access: require MFA, except for the test users. Report-only until turned on.
 $caPolicyName = "Require MFA - Exclude Test Users"
-
-# Check if policy already exists
-$existingPolicies = az rest `
-    --method GET `
-    --uri "https://graph.microsoft.com/v1.0/identity/conditionalAccess/policies" `
-    2>$null | ConvertFrom-Json
-
-$existingPolicy = $existingPolicies.value | Where-Object { $_.displayName -eq $caPolicyName }
-
-if ($existingPolicy) {
-    Write-Host "  Conditional Access policy already exists: $($existingPolicy.id)" -ForegroundColor Green
-    Write-Host "  State: $($existingPolicy.state)" -ForegroundColor Gray
-} else {
-    Write-Host "  Creating Conditional Access policy..." -ForegroundColor Yellow
-    
-    # Build the policy - require MFA for all users, exclude test users group
-    $caPolicy = @{
-        displayName = $caPolicyName
-        state = "enabledForReportingButNotEnforced"  # Start in report-only mode for safety
-        conditions = @{
-            users = @{
-                includeUsers = @("All")
-                excludeGroups = @($securityGroupId)  # Exclude "Test Users - No MFA" group
-            }
-            applications = @{
-                includeApplications = @("All")
-            }
+$policy = @((Invoke-GraphGet 'identity/conditionalAccess/policies').value) |
+    Where-Object { $_.displayName -eq $caPolicyName }
+if ($policy) {
+    Write-Host "  Conditional Access policy already exists, state $($policy.state)" -ForegroundColor Green
+}
+else {
+    # A failure here usually means the Entra ID P1 licence or a permission is missing.
+    $policy = Invoke-GraphPost 'identity/conditionalAccess/policies' @{
+        displayName   = $caPolicyName
+        state         = "enabledForReportingButNotEnforced"
+        conditions    = @{
+            users          = @{ includeUsers = @("All"); excludeGroups = @($securityGroupId) }
+            applications   = @{ includeApplications = @("All") }
             clientAppTypes = @("all")
         }
-        grantControls = @{
-            operator = "OR"
-            builtInControls = @("mfa")
-        }
-    } | ConvertTo-Json -Depth 10
-    
-    $caTempFile = [System.IO.Path]::GetTempFileName()
-    [System.IO.File]::WriteAllText($caTempFile, $caPolicy)
-    
-    try {
-        $newPolicy = az rest `
-            --method POST `
-            --uri "https://graph.microsoft.com/v1.0/identity/conditionalAccess/policies" `
-            --headers "Content-Type=application/json" `
-            --body "@$caTempFile" 2>&1
-        
-        if ($LASTEXITCODE -eq 0) {
-            $policyResult = $newPolicy | ConvertFrom-Json
-            Write-Host "  Created Conditional Access policy: $($policyResult.id)" -ForegroundColor Green
-            Write-Host "  State: enabledForReportingButNotEnforced (report-only mode)" -ForegroundColor Yellow
-            Write-Host ""
-            Write-Host "  ╔══════════════════════════════════════════════════════════════════╗" -ForegroundColor Yellow
-            Write-Host "  ║  IMPORTANT: Policy is in REPORT-ONLY mode for safety.           ║" -ForegroundColor Yellow
-            Write-Host "  ║  To enforce MFA, change state to 'enabled' in Entra portal:     ║" -ForegroundColor Yellow
-            Write-Host "  ║  Protection > Conditional Access > '$caPolicyName'              ║" -ForegroundColor Yellow
-            Write-Host "  ╚══════════════════════════════════════════════════════════════════╝" -ForegroundColor Yellow
-        } else {
-            Write-Warning "  Failed to create Conditional Access policy."
-            Write-Warning "  This may require Entra ID P1 license or additional permissions."
-            Write-Host ""
-            Write-Host "  Manual steps:" -ForegroundColor Yellow
-            Write-Host "    1. Go to Entra admin center > Protection > Conditional Access" -ForegroundColor Gray
-            Write-Host "    2. Create new policy: '$caPolicyName'" -ForegroundColor Gray
-            Write-Host "    3. Users: Include 'All users', Exclude '$securityGroupName'" -ForegroundColor Gray
-            Write-Host "    4. Target resources: All cloud apps" -ForegroundColor Gray
-            Write-Host "    5. Grant: Require multifactor authentication" -ForegroundColor Gray
-            Write-Host "    6. Enable policy" -ForegroundColor Gray
-        }
+        grantControls = @{ operator = "OR"; builtInControls = @("mfa") }
     }
-    finally {
-        Remove-Item $caTempFile -ErrorAction SilentlyContinue
-    }
+    Write-Host "  Created Conditional Access policy in report-only mode: $($policy.id)" -ForegroundColor Yellow
 }
-
 Write-Host ""
 
 # ============================================================================
@@ -614,17 +345,8 @@ foreach ($user in $testUsers) {
 }
 Write-Host ""
 
-# Display passwords (only if they were generated, not from Key Vault)
-Write-Host "Passwords (SAVE THESE — displayed only once):" -ForegroundColor Red
-foreach ($user in $testUsers) {
-    Write-Host "  $($user.MailNickname): $($passwords[$user.MailNickname])" -ForegroundColor White
-}
-Write-Host ""
-
-Write-Host "GitHub Secrets to configure:" -ForegroundColor Yellow
-foreach ($user in $testUsers) {
-    Write-Host "  $($user.GithubSecretHint) = <password for $($user.MailNickname)>" -ForegroundColor White
-}
+Write-Host "Passwords are not shown. New ones are in Key Vault $kvName unless -SkipKeyVault was given."
+Write-Host "GitHub secrets to configure: $($testUsers.GithubSecretHint -join ', ')" -ForegroundColor Yellow
 Write-Host ""
 
 # ============================================================================
@@ -640,14 +362,13 @@ Write-Host "   - Entra Admin Center > Protection > Conditional Access" -Foregrou
 Write-Host "   - Select '$caPolicyName'" -ForegroundColor Gray
 Write-Host "   - Review report-only insights, then change state to 'On'" -ForegroundColor Gray
 Write-Host ""
-Write-Host "2. Add passwords to GitHub Secrets (production environment):" -ForegroundColor White
+Write-Host "2. Copy each password from Key Vault to GitHub without displaying it:" -ForegroundColor White
+$gitHubEnvironment = if ($Environment -eq 'dev') { 'development' } else { 'production' }
 foreach ($user in $testUsers) {
-    Write-Host "   gh secret set $($user.GithubSecretHint) --env production" -ForegroundColor Gray
+    Write-Host "   az keyvault secret show --vault-name $kvName --name $($user.KeyVaultSecretName) --subscription <id> --query value -o tsv | gh secret set $($user.GithubSecretHint) --env $gitHubEnvironment" -ForegroundColor Gray
 }
 Write-Host ""
 Write-Host "3. Verify ROPC token acquisition:" -ForegroundColor White
-Write-Host "   # Switch to Azure subscription context for Key Vault access" -ForegroundColor Gray
-Write-Host "   az account set --subscription <subscription-id>" -ForegroundColor Gray
 Write-Host "   # Test with: curl -X POST https://login.microsoftonline.com/$($envConfig.TenantId)/oauth2/v2.0/token ..." -ForegroundColor Gray
 Write-Host ""
 Write-Host "Done!" -ForegroundColor Green

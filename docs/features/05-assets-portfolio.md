@@ -312,9 +312,21 @@ Requests change a value with an explicit operation:
 - `Assets.ProtectedValues` holds the full values as one JSON document. `Assets.ProtectedValueSuffixes` holds only the visible parts. Lists read the suffix column and never the full values.
 - **The full values are not yet encrypted at rest by the application.** The registered `UnencryptedSensitiveValueProtector` returns them unchanged. `ISensitiveValueProtector` is the single place that converts to and from the stored form; encryption is added there by replacing that one registration.
 - The earlier `Assets.AccountNumber` column keeps the values it had when `ProtectedValues` was added. The API does not read it, and replacing or clearing an account number empties it. It must be dropped before encryption is considered complete.
-- An account number written by an earlier API version after the migration is only in the earlier column. `scripts/sql/copy-late-asset-account-numbers.sql` copies it to the new columns. Run it in each environment after the new version is live and no instance of the earlier version is running, and before the values are encrypted. It can be repeated and prints `RowsFound`.
+- An account number written by an earlier API version after the migration is only in the earlier column. `scripts/sql/copy-late-asset-account-numbers.sql` copies it to the new columns. Follow the release steps below; run it in each environment after the new version is live and no instance of the earlier version is running, and before the values are encrypted. It can be repeated and prints `RowsFound`.
 - **The earlier column may be dropped only when a run of that script finds 0 rows.** An account number that was removed with the earlier version after the migration can't be recognized this way; it stays in `ProtectedValues` until it is cleared.
+- Reverting the `AddAssetTypeDetailsAndProtectedValues` migration writes an account number back only where `Assets.AccountNumber` is empty, so a number saved by an earlier API version after the migration stays. A number cleared with such a version after the migration comes back and must be cleared again.
 - Planned: application-level or column-level encryption with keys in Azure Key Vault.
+
+### Release steps for `AddAssetTypeDetailsAndProtectedValues`
+
+Stop the earlier version **before the migration starts**. If it is still running, a number removed with it comes back, and an older number saved with it can replace a newer one when the script runs.
+
+1. Before you merge or start the release, stop the Function App and check that no instance is running.
+2. Let the migration and the deployment run.
+3. Start the app when the deploy step has finished. The health check after it fails while the app is stopped, so run that check again.
+4. Run `scripts/sql/count-late-asset-account-numbers.sql`, which changes nothing, and expect `RowsFound` to be 0. Any other number means that an earlier version wrote after the migration. Check those assets with their owners before you run `copy-late-asset-account-numbers.sql`, because it overwrites the protected number.
+
+If other migrations of the same release also ask for a stopped app, stop it once for all of them. Try these steps in the development environment first. Deploying to a stopped app has not been tested yet.
 
 ### UI Pattern (planned with the reveal endpoint)
 
@@ -418,6 +430,22 @@ logged.
 [PortfolioSummaryDto](#portfoliosummarydto), added up in the database. As in the
 [dashboard](07-dashboard-reporting.md), money totals cover active assets only: `totalValue`, `totalAssets` and
 `byType` leave disposed assets out, and `disposedAssets` counts them.
+
+#### Breaking Changes
+
+A client written for the earlier API must change these requests:
+
+| Request | Before | Now |
+|---------|--------|-----|
+| `GET /api/assets` | An array of all assets | One page, `{ "items": [...], "nextCursor": "..." }`, of 50 assets by default; see [Lists and Pages](#lists-and-pages) |
+| `GET /api/assets?includeDisposed=true` | Adds disposed assets | Refused with `400`, like every unknown parameter; use `disposed=all` |
+| `GET /api/assets` with an invalid `type` or `ownerUserId` | The value is ignored | Refused with `400` |
+| `PUT` and `DELETE /api/assets/{id}` | No version | `If-Match` is required, otherwise `428`; see [Versions](#versions) |
+| `POST /api/assets`, `PUT /api/assets/{id}` | `accountNumber` at the top level | Refused with `400`; send it in `sensitive`, see [Sensitive Field Handling](#sensitive-field-handling) |
+| `PUT /api/assets/{id}` without an account number | Removes the number | Keeps it; to remove it, send `"op": "clear"` in `sensitive.accountNumber` |
+| Dates and amounts outside the documented limits | Not checked | Refused with `400` |
+| Every asset response | `accountNumber` in full | `sensitive.accountNumber`, masked |
+| MemoryPack bodies | | The members changed, so use the regenerated types |
 
 #### Versions
 

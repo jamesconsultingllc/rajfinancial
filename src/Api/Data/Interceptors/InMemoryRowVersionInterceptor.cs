@@ -8,10 +8,6 @@ namespace RajFinancial.Api.Data.Interceptors;
 ///     Gives assets a new row version on every save in the Development in-memory database, which does
 ///     not generate one as SQL Server does.
 /// </summary>
-/// <remarks>
-///     That database also keeps each entity type apart, so changing an asset to a depreciable type
-///     needs SQL Server.
-/// </remarks>
 internal sealed class InMemoryRowVersionInterceptor : SaveChangesInterceptor
 {
     private const int ROW_VERSION_BYTES = 8;

@@ -3,6 +3,8 @@ using System.Diagnostics.Metrics;
 using System.Reflection;
 using System.Text.Json;
 using Microsoft.Extensions.AI;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace RajFinancial.Api.Services.Ai.Telemetry;
 
@@ -31,8 +33,10 @@ internal sealed class TelemetryAIFunction : AIFunction
     private readonly AIFunction _inner;
     private readonly IAiTelemetryRedactor _redactor;
     private readonly string _scope;
+    private readonly ILogger _logger;
 
-    internal TelemetryAIFunction(AIFunction inner, IAiTelemetryRedactor redactor, string scope)
+    internal TelemetryAIFunction(AIFunction inner, IAiTelemetryRedactor redactor, string scope,
+        ILogger? logger = null)
     {
         ArgumentNullException.ThrowIfNull(inner);
         ArgumentNullException.ThrowIfNull(redactor);
@@ -40,6 +44,7 @@ internal sealed class TelemetryAIFunction : AIFunction
         _inner = inner;
         _redactor = redactor;
         _scope = scope;
+        _logger = logger ?? NullLogger.Instance;
     }
 
     /// <summary>The wrapped tool. Exposed for tests + diagnostics; not part of the public surface.</summary>
@@ -68,9 +73,7 @@ internal sealed class TelemetryAIFunction : AIFunction
     {
         ArgumentNullException.ThrowIfNull(arguments);
 
-        using var activity = AiToolTelemetry.ActivitySource.StartActivity(
-            AiToolTelemetry.SpanName,
-            ActivityKind.Internal);
+        using var span = AiTelemetrySources.StartSpan(_logger, AiToolTelemetry.SpanName, out var activity);
 
         if (activity is not null)
         {
@@ -129,8 +132,9 @@ internal sealed class TelemetryAIFunction : AIFunction
                 { AiToolTelemetry.TagToolOutcome, outcome },
             };
 
-            AiToolTelemetry.ToolInvocations.Add(1, tags);
-            AiToolTelemetry.ToolDurationMs.Record(stopwatch.Elapsed.TotalMilliseconds, tags);
+            AiTelemetrySources.Emit(_logger, () => AiToolTelemetry.ToolInvocations?.Add(1, tags));
+            AiTelemetrySources.Emit(_logger,
+                () => AiToolTelemetry.ToolDurationMs?.Record(stopwatch.Elapsed.TotalMilliseconds, tags));
 
             if (activity is not null)
             {
@@ -143,14 +147,28 @@ internal sealed class TelemetryAIFunction : AIFunction
         }
     }
 
+    private const string UNDECLARED_COUNT_TAG = "tool.arguments.undeclared_count";
+
     private void EmitRedactedArgumentEvent(Activity activity, AIFunctionArguments arguments)
     {
+        // The model chooses the argument names, so only those the tool declares become tag keys.
+        var declared = _inner.JsonSchema.ValueKind == JsonValueKind.Object
+            && _inner.JsonSchema.TryGetProperty("properties", out var properties)
+            && properties.ValueKind == JsonValueKind.Object
+                ? properties.EnumerateObject().Select(p => p.Name).ToHashSet(StringComparer.Ordinal)
+                : [];
         var tags = new ActivityTagsCollection();
+        var undeclared = 0;
         foreach (var kvp in arguments)
         {
-            var safe = _redactor.Redact(_inner.Name, kvp.Key, kvp.Value);
-            tags[kvp.Key] = safe;
+            if (declared.Contains(kvp.Key))
+                tags[kvp.Key] = _redactor.Redact(_inner.Name, kvp.Key, kvp.Value);
+            else
+                undeclared++;
         }
+
+        if (undeclared > 0)
+            tags[UNDECLARED_COUNT_TAG] = undeclared;
 
         activity.AddEvent(new ActivityEvent(AiToolTelemetry.EventArgsRedacted, tags: tags));
     }
