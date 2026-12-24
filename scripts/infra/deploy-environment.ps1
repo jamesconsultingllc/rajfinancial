@@ -52,10 +52,13 @@ function Invoke-Az {
 # Configuration
 # ============================================================================
 
+. (Join-Path $scriptDir "azure-subscription.ps1")
+$subscription = Get-AzureSubscription -Environment $Environment
+
 $config = @{
     dev = @{
-        SubscriptionId = "3f3156c6-94bc-4752-a9d7-0d43fe99c92a"  # Visual Studio Enterprise
-        SubscriptionTenantId = "a2bc6fb5-fba9-40b4-9ecc-2acf61cae876"  # Azure subscription tenant
+        SubscriptionId = $subscription.Id
+        SubscriptionTenantId = $subscription.TenantId  # Azure subscription tenant
         ResourceGroup = "raj-financial-dev-rg"
         EntraTenantId = "496527a2-41f8-4297-a979-c916e7255a22"  # Entra External ID tenant
         EntraTenantDomain = "rajfinancialdev.onmicrosoft.com"
@@ -65,8 +68,8 @@ $config = @{
         }
     }
     prod = @{
-        SubscriptionId = "3f3156c6-94bc-4752-a9d7-0d43fe99c92a"  # Visual Studio Enterprise (or separate prod sub)
-        SubscriptionTenantId = "a2bc6fb5-fba9-40b4-9ecc-2acf61cae876"  # Azure subscription tenant
+        SubscriptionId = $subscription.Id
+        SubscriptionTenantId = $subscription.TenantId  # Azure subscription tenant
         ResourceGroup = "raj-financial-prod-rg"
         EntraTenantId = "cc4d96fb-ebb5-4aef-8ac3-1d4f947dd2b6"  # Entra External ID tenant
         EntraTenantDomain = "rajfinancialprod.onmicrosoft.com"
@@ -127,10 +130,7 @@ if (-not $SkipInfra) {
         Invoke-Az account set --subscription $envConfig.SubscriptionId
     }
     # Confirm where the CLI is pointing before anything is written.
-    $current = Invoke-Az account show --output json | Out-String | ConvertFrom-Json
-    if ($current.id -ne $envConfig.SubscriptionId -or $current.tenantId -ne $envConfig.SubscriptionTenantId) {
-        throw "The Azure CLI is on subscription '$($current.id)' in tenant '$($current.tenantId)', not '$($envConfig.SubscriptionId)' in '$($envConfig.SubscriptionTenantId)'. Nothing was deployed."
-    }
+    Assert-AzureSubscription -Expected $subscription
     Write-Host "  ✓ Using subscription: $($envConfig.SubscriptionId)" -ForegroundColor Green
 
     $infraDir = Join-Path $scriptDir ".." ".." "infra"
@@ -209,6 +209,9 @@ if (-not $SkipInfra) {
         --output json
 
     $outputs = $deployment | ConvertFrom-Json
+    if (-not $outputs.properties) {
+        throw "The deployment answered with no result. Check $deploymentName in the Azure portal."
+    }
     Write-Host "  ✓ Infrastructure deployed successfully" -ForegroundColor Green
     Write-Host ""
     Write-Host "  Resources created:" -ForegroundColor Cyan
@@ -238,7 +241,7 @@ if (-not $SkipInfra -and -not $SkipSqlAccess) {
     $sqlAccessScript = Join-Path $scriptDir "configure-sql-access.ps1"
     if (Test-Path $sqlAccessScript) {
         $global:LASTEXITCODE = 0
-        & $sqlAccessScript -Environment $Environment -SubscriptionId $envConfig.SubscriptionId
+        & $sqlAccessScript -Environment $Environment
         if ($LASTEXITCODE -ne 0) {
             throw "Configuring SQL database access failed."
         }
