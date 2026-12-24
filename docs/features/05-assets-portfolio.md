@@ -381,11 +381,41 @@ public enum AssetDocumentType
 
 | Method | Route | Description |
 |--------|-------|-------------|
-| `GET` | `/api/assets` | List all assets (optional `?type=Vehicle&disposed=false`) |
+| `GET` | `/api/assets` | One page of assets, see [Lists and Pages](#lists-and-pages) |
+| `GET` | `/api/assets/summary` | Counts and totals, see [Summary](#summary) |
 | `GET` | `/api/assets/{id}` | Get asset detail with metadata |
 | `POST` | `/api/assets` | Create asset (includes metadata by type) |
 | `PUT` | `/api/assets/{id}` | Update asset + metadata |
 | `DELETE` | `/api/assets/{id}` | Delete asset (cascades to AssetContactLink + Documents) |
+
+#### Lists and Pages
+
+`GET /api/assets` returns `{ "items": [...], "nextCursor": "..." }`. `nextCursor` is missing on the last page.
+All query parameters are optional:
+
+| Parameter | Values | Default |
+|-----------|--------|---------|
+| `ownerUserId` | A user ID | The caller |
+| `type` | Name or number of an `AssetType` | All types |
+| `disposed` | `false` (active assets), `true` (disposed assets) or `all` | `false` |
+| `sort` | `name` or `-name`; assets with the same name are ordered by ID | `name` |
+| `limit` | 1 to 200 | 50 |
+| `cursor` | `nextCursor` of the previous page, with the same filters and sort | The first page |
+
+A parameter that is unknown, repeated or empty, or has another value, is refused with `400` and never
+ignored. Assets that are added, changed or removed between two pages do not make a page repeat or skip any
+other asset. If the last asset of a page has itself changed or been deleted, its cursor is refused with
+`ASSET_CURSOR_INVALID`: start again from the first page.
+
+The cursor is opaque. It holds the ID and the version of the last asset, never its name, because URLs are
+logged.
+
+#### Summary
+
+`GET /api/assets/summary` takes only `ownerUserId` and has the same access rules as the list. It returns
+[PortfolioSummaryDto](#portfoliosummarydto), added up in the database. As in the
+[dashboard](07-dashboard-reporting.md), money totals cover active assets only: `totalValue`, `totalAssets` and
+`byType` leave disposed assets out, and `disposedAssets` counts them.
 
 #### Versions
 
@@ -417,10 +447,13 @@ An error body has `code`, `message` and, for a rejected body, `details`: the mes
 | Status | Code | When |
 |--------|------|------|
 | `400` | `VALIDATION_FAILED` | The asset ID is not a GUID, or the body is missing, cannot be read or breaks a rule below; see `details` |
+| `400` | `ASSET_QUERY_PARAMETER_UNKNOWN` | The query has a parameter that is not supported; the message lists the supported ones |
+| `400` | `ASSET_QUERY_VALUE_INVALID` | A query parameter has an unsupported value; its name is the key in `details` |
+| `400` | `ASSET_CURSOR_INVALID` | See [Lists and Pages](#lists-and-pages) |
 | `400` | `ASSET_VERSION_INVALID` | See [Versions](#versions) |
 | `401` | `AUTH_REQUIRED` | Not signed in |
 | `404` | `ASSET_NOT_FOUND` | The asset does not exist, or the caller may not see or change it |
-| `404` | `USER_NOT_FOUND` | The caller may not see the assets of `ownerUserId` in the list |
+| `404` | `USER_NOT_FOUND` | The caller may not see the assets of `ownerUserId` in the list or the summary |
 | `412` | `ASSET_VERSION_STALE` | See [Versions](#versions) |
 | `428` | `ASSET_VERSION_REQUIRED` | See [Versions](#versions) |
 
@@ -467,7 +500,7 @@ Defined in [04-contacts-beneficiaries.md](04-contacts-beneficiaries.md) — incl
 public interface IAssetService
 {
     // CRUD
-    Task<IEnumerable<AssetSummaryDto>> GetAssetsAsync(string userId, AssetType? filterType = null, bool? isDisposed = null);
+    Task<AssetPageDto> GetAssetsAsync(Guid requestingUserId, Guid ownerUserId, AssetListQuery query);
     Task<AssetDto> GetAssetByIdAsync(string userId, Guid assetId);
     Task<AssetDto> CreateAssetAsync(string userId, CreateAssetRequest request);
     Task<AssetDto> UpdateAssetAsync(string userId, Guid assetId, UpdateAssetRequest request, string expectedVersion);
@@ -486,7 +519,7 @@ public interface IAssetService
     Task<DepreciationScheduleDto> GetDepreciationScheduleAsync(string userId, Guid assetId);
 
     // Portfolio summary
-    Task<PortfolioSummaryDto> GetPortfolioSummaryAsync(string userId);
+    Task<PortfolioSummaryDto> GetSummaryAsync(Guid requestingUserId, Guid ownerUserId);
 }
 ```
 
@@ -547,16 +580,17 @@ public sealed record AssetSummaryDto
 ```csharp
 public sealed record PortfolioSummaryDto
 {
-    public decimal TotalValue { get; init; }
-    public int TotalAssets { get; init; }
-    public int DisposedAssets { get; init; }
-    public Dictionary<AssetType, AssetTypeSummary> ByType { get; init; } = new();
+    public required double TotalValue { get; init; }
+    public required int TotalAssets { get; init; }
+    public required int DisposedAssets { get; init; }
+    public required AssetTypeSummaryDto[] ByType { get; init; }  // types without active assets are left out
 }
 
-public sealed record AssetTypeSummary
+public sealed record AssetTypeSummaryDto
 {
-    public int Count { get; init; }
-    public decimal TotalValue { get; init; }
+    public required AssetType Type { get; init; }
+    public required int Count { get; init; }
+    public required double TotalValue { get; init; }
 }
 ```
 
