@@ -12,6 +12,15 @@ namespace RajFinancial.Api.Validators.Assets;
 /// </summary>
 internal static class AssetTypeDetailRules
 {
+    private const string UNKNOWN_FIELD = "The sensitive block accepts only accountNumber, routingNumber, ein and vin";
+    private const string UNKNOWN_MEMBER = "A protected value accepts only op and value";
+
+    private static readonly HashSet<string> ResponseMembers = new(StringComparer.OrdinalIgnoreCase)
+    {
+        nameof(SensitiveValueDto.HasValue),
+        nameof(SensitiveValueDto.Masked)
+    };
+
     /// <summary>
     ///     Requires metadata, when present, to belong to the asset type and to satisfy the validator of
     ///     that type.
@@ -61,12 +70,38 @@ internal static class AssetTypeDetailRules
                 if (changes is null)
                     return;
 
+                RefuseUnknownMembers(context, changes);
+
                 var type = assetType(context.InstanceToValidate);
                 RequireType(context, changes.RoutingNumber, nameof(changes.RoutingNumber), type, AssetType.BankAccount);
                 RequireType(context, changes.Ein, nameof(changes.Ein), type, AssetType.Business);
                 RequireType(context, changes.Vin, nameof(changes.Vin), type, AssetType.Vehicle);
             });
     }
+
+    // A misspelled member must not pass for "keep". The members of a response are allowed, so a client
+    // can send back what it received.
+    private static void RefuseUnknownMembers<T>(ValidationContext<T> context, AssetSensitiveChanges changes)
+    {
+        if (changes.UnrecognizedMembers is { Count: > 0 })
+            AddUnknownMember(context, context.PropertyPath, UNKNOWN_FIELD);
+
+        (string Name, SensitiveFieldChange? Change)[] fields =
+        [
+            (nameof(changes.AccountNumber), changes.AccountNumber),
+            (nameof(changes.RoutingNumber), changes.RoutingNumber),
+            (nameof(changes.Ein), changes.Ein),
+            (nameof(changes.Vin), changes.Vin)
+        ];
+        foreach (var (name, change) in fields)
+        {
+            if (change?.UnrecognizedMembers?.Keys.All(ResponseMembers.Contains) == false)
+                AddUnknownMember(context, $"{context.PropertyPath}.{name}", UNKNOWN_MEMBER);
+        }
+    }
+
+    private static void AddUnknownMember<T>(ValidationContext<T> context, string path, string message) =>
+        context.AddFailure(new ValidationFailure(path, message) { ErrorCode = AssetErrorCodes.SensitiveMemberUnknown });
 
     private static void RequireType<T>(
         ValidationContext<T> context, SensitiveFieldChange? change, string field, AssetType actual, AssetType required)

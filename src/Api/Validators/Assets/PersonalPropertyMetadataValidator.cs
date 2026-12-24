@@ -16,6 +16,7 @@ internal sealed class PersonalPropertyMetadataValidator : AbstractValidator<Pers
         RuleFor(x => x.SerialNumber).OptionalText(MetadataRules.CodeMaxLength);
         RuleFor(x => x.Brand).OptionalText(MetadataRules.NameMaxLength);
         RuleFor(x => x.ModelNumber).OptionalText(MetadataRules.CodeMaxLength);
+        RuleFor(x => x.LastAppraisalDate).StorableDate();
         RuleFor(x => x.AppraiserName).OptionalText(MetadataRules.NameMaxLength);
         RuleFor(x => x.InsuredValue).UpTo(MetadataRules.MaxAmount);
     }

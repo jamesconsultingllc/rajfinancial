@@ -14,12 +14,15 @@ internal static class SensitiveValueMask
     /// <summary>How many characters of a VIN stay visible.</summary>
     public const int VinVisibleCharacters = 6;
 
+    /// <summary>Nothing of a value shorter than this is shown.</summary>
+    public const int MinimumLengthToShow = 8;
+
     private const string DEFAULT_MASK = "••••";
     private const string VIN_MASK = "•••••••••••";
 
     /// <summary>
-    ///     Reduces full values to their visible suffixes. A value no longer than the suffix leaves an
-    ///     empty text: it exists, but nothing of it is shown.
+    ///     Reduces full values to their visible suffixes. A value that is too short leaves an empty
+    ///     text: it exists, but nothing of it is shown.
     /// </summary>
     public static SensitiveValueSet ToSuffixes(SensitiveValueSet values) => new()
     {
@@ -47,7 +50,8 @@ internal static class SensitiveValueMask
         if (value is null)
             return null;
 
-        return value.Length > visible ? value[^visible..] : string.Empty;
+        var text = value.Trim();
+        return text.Length >= MinimumLengthToShow ? text[^visible..] : string.Empty;
     }
 
     private static SensitiveValueDto Render(string? suffix, string mask) =>

@@ -20,6 +20,7 @@ internal sealed class CollectibleMetadataValidator : AbstractValidator<Collectib
         RuleFor(x => x.Grade).OptionalText(MetadataRules.CodeMaxLength);
         RuleFor(x => x.Edition).OptionalText(MetadataRules.NameMaxLength);
         RuleFor(x => x.Artist).OptionalText(MetadataRules.NameMaxLength);
+        RuleFor(x => x.LastAppraisalDate).StorableDate();
         RuleFor(x => x.AppraiserName).OptionalText(MetadataRules.NameMaxLength);
         RuleFor(x => x.InsuredValue).UpTo(MetadataRules.MaxAmount);
     }

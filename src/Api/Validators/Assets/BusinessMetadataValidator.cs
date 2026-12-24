@@ -24,6 +24,7 @@ internal sealed class BusinessMetadataValidator : AbstractValidator<BusinessMeta
         RuleFor(x => x.NaicsCode).Format(NAICS_PATTERN, "a 6-digit code");
         RuleFor(x => x.DunsNumber).Format(DUNS_PATTERN, "a 9-digit number");
         RuleFor(x => x.Industry).OptionalText(MetadataRules.NameMaxLength);
+        RuleFor(x => x.FoundedDate).StorableDate();
         RuleFor(x => x.AnnualRevenue).UpTo(MetadataRules.MaxAmount);
         RuleFor(x => x.NumberOfEmployees).UpTo(MetadataRules.MaxCount);
         RuleFor(x => x.Registrations).MaxItems(MAX_REGISTRATIONS);
