@@ -240,6 +240,57 @@ public sealed class AssetServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task GetDepreciationSchedule_agrees_with_the_asset_detail()
+    {
+        var asset = await SeedDepreciableAssetAsync(OwnerId, "Car", 30000, 5000, 60,
+            new DateTime(2025, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+
+        var schedule = await service.GetDepreciationScheduleAsync(OwnerId, asset.Id);
+        var detail = await service.GetAssetByIdAsync(OwnerId, asset.Id);
+
+        schedule!.BookValue.Should().Be(detail!.BookValue);
+        schedule.AccumulatedDepreciation.Should().Be(detail.AccumulatedDepreciation);
+        schedule.Years.Should().HaveCount(5);
+        schedule.Years[^1].ClosingBookValue.Should().Be(5000);
+    }
+
+    [Fact]
+    public async Task GetDepreciationSchedule_of_an_asset_that_does_not_depreciate_is_refused()
+    {
+        var asset = await SeedAssetAsync(OwnerId, "Painting");
+
+        var act = () => service.GetDepreciationScheduleAsync(OwnerId, asset.Id);
+
+        (await act.Should().ThrowAsync<BusinessRuleException>())
+            .Which.ErrorCode.Should().Be(AssetErrorCodes.NotDepreciable);
+    }
+
+    [Fact]
+    public async Task GetDepreciationSchedule_of_a_missing_asset_is_null()
+    {
+        var result = await service.GetDepreciationScheduleAsync(OwnerId, Guid.NewGuid());
+
+        result.Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task GetDepreciationSchedule_without_access_is_the_same_not_found(bool depreciable)
+    {
+        var asset = depreciable
+            ? await SeedDepreciableAssetAsync(OwnerId, "Car", 30000, 5000, 60,
+                new DateTime(2025, 1, 1, 0, 0, 0, DateTimeKind.Utc))
+            : await SeedAssetAsync(OwnerId, "Painting");
+
+        var act = () => service.GetDepreciationScheduleAsync(StrangerId, asset.Id);
+
+        var denied = (await act.Should().ThrowAsync<NotFoundException>()).Which;
+        denied.Message.Should().Be(NotFoundException.Asset(asset.Id).Message);
+        denied.ErrorCode.Should().Be(NotFoundException.Asset(asset.Id).ErrorCode);
+    }
+
+    [Fact]
     public async Task GetAssetById_NotFound_ReturnsNull()
     {
         var result = await service.GetAssetByIdAsync(OwnerId, Guid.NewGuid());

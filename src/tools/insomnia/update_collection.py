@@ -136,6 +136,20 @@ new_resources = [
         "parentId": "fld_assets",
         **req_defaults()
     },
+    # GET /assets/{id}/depreciation
+    {
+        "_id": "req_assets_depreciation",
+        "_type": "request",
+        "name": "GET /assets/{id}/depreciation (Depreciation Schedule)",
+        "description": "Depreciation of an asset, one row per calendar year. 404 as for the asset detail; 422 when no schedule can be calculated.",
+        "method": "GET",
+        "url": "{{ _.endpoint }}/assets/{{ _.asset_id }}/depreciation",
+        "headers": [{"name": "Accept", "value": "application/json"}],
+        "authentication": oauth2_auth(),
+        "body": {},
+        "parentId": "fld_assets",
+        **req_defaults()
+    },
     # POST /assets (Real Estate)
     {
         "_id": "req_assets_create",
