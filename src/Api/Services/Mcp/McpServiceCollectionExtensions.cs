@@ -37,10 +37,10 @@ internal static class McpServiceCollectionExtensions
                 options.MetadataAddress,
                 new OpenIdConnectConfigurationRetriever(),
                 new HttpDocumentRetriever { RequireHttps = true }));
-        services.AddSingleton(provider => new McpTokenValidator(
-            options,
+        services.AddSingleton(provider => new McpSigningKeys(
             provider.GetRequiredKeyedService<IConfigurationManager<OpenIdConnectConfiguration>>(SigningKeysKey),
-            provider.GetRequiredService<McpRefusalLog>()));
+            provider.GetRequiredService<TimeProvider>()));
+        services.AddSingleton<McpTokenValidator>();
         services.TryAddSingleton(TimeProvider.System);
         services.AddSingleton<McpRefusalLog>();
         services.AddSingleton<McpAdmission>();

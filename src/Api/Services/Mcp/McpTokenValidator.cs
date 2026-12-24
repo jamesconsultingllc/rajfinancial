@@ -35,7 +35,7 @@ internal sealed record McpCaller(string ObjectId, string ClientId);
 /// </summary>
 internal sealed class McpTokenValidator(
     McpOptions options,
-    IConfigurationManager<OpenIdConnectConfiguration> signingKeys,
+    McpSigningKeys signingKeys,
     McpRefusalLog refusals)
 {
     private const int MAXIMUM_TOKEN_CHARACTERS = 16 * 1024;
@@ -79,7 +79,7 @@ internal sealed class McpTokenValidator(
     /// </summary>
     private async Task<ClaimsPrincipal?> VerifyAsync(string token, CancellationToken cancellationToken)
     {
-        var configuration = await signingKeys.GetConfigurationAsync(cancellationToken);
+        var configuration = await signingKeys.GetAsync(cancellationToken);
         if (!VerifyIssuer(configuration))
         {
             return null;
@@ -93,7 +93,7 @@ internal sealed class McpTokenValidator(
         {
             // The issuer may have rotated its keys since they were cached.
             signingKeys.RequestRefresh();
-            configuration = await signingKeys.GetConfigurationAsync(cancellationToken);
+            configuration = await signingKeys.GetAsync(cancellationToken);
             return VerifyIssuer(configuration) ? Validate(token, configuration) : null;
         }
     }

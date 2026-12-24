@@ -1074,12 +1074,114 @@ public class McpEndpointTests
         host.Logs.Entries.Should().NotContain(e => e.Level >= LogLevel.Error);
     }
 
+    [Fact]
+    public async Task A_discovery_document_that_is_not_json_is_unavailable_signing_keys()
+    {
+        var documents = new UnreadableDocuments("marker");
+        await using var host = await McpTestHost.StartAsync(replace: services =>
+            services.AddKeyedSingleton(McpServiceCollectionExtensions.SigningKeysKey, Keys(documents)));
+
+        var response = await host.PostAsync(McpTestHost.Token());
+
+        response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        Refusals(host).Should().ContainSingle().Which.Should().Contain(" Reason=signing_keys_unavailable ");
+    }
+
+    [Fact]
+    public async Task A_document_that_never_loaded_is_not_fetched_for_every_request()
+    {
+        var time = new ManualTime();
+        var documents = new UnreadableDocuments("marker");
+        await using var host = await McpTestHost.StartAsync(replace: services =>
+        {
+            services.AddSingleton<TimeProvider>(time);
+            services.AddKeyedSingleton(McpServiceCollectionExtensions.SigningKeysKey, Keys(documents));
+        });
+
+        var together = await Task.WhenAll(
+            Enumerable.Range(0, 10).Select(_ => host.PostAsync(McpTestHost.Token())));
+        time.Advance(TimeSpan.FromSeconds(4));
+        var after = await host.PostAsync(McpTestHost.Token());
+
+        together.Append(after).Should().OnlyContain(r => r.StatusCode == HttpStatusCode.ServiceUnavailable);
+        documents.Fetches.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task A_first_load_that_failed_is_tried_again_after_a_few_seconds()
+    {
+        var time = new ManualTime();
+        var keys = new Mock<IConfigurationManager<OpenIdConnectConfiguration>>();
+        keys.SetupSequence(k => k.GetConfigurationAsync(It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("The document could not be read."))
+            .ReturnsAsync(McpTestHost.Discovery(McpTestHost.Issuer));
+        await using var host = await McpTestHost.StartAsync(replace: services =>
+        {
+            services.AddSingleton<TimeProvider>(time);
+            services.AddKeyedSingleton(McpServiceCollectionExtensions.SigningKeysKey, keys.Object);
+        });
+
+        var first = await host.PostAsync(McpTestHost.Token());
+        var during = await host.PostAsync(McpTestHost.Token());
+        time.Advance(TimeSpan.FromSeconds(5));
+        var later = await host.PostAsync(McpTestHost.Token());
+
+        first.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        during.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        later.StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task A_first_load_that_the_request_gave_up_on_does_not_hold_up_the_next_one()
+    {
+        var calls = 0;
+        var keys = new Mock<IConfigurationManager<OpenIdConnectConfiguration>>();
+        keys.Setup(k => k.GetConfigurationAsync(It.IsAny<CancellationToken>()))
+            .Returns<CancellationToken>(async cancellationToken =>
+            {
+                if (Interlocked.Increment(ref calls) == 1)
+                {
+                    await Task.Delay(TimeSpan.FromMinutes(1), cancellationToken);
+                }
+
+                return McpTestHost.Discovery(McpTestHost.Issuer);
+            });
+        await using var host = await McpTestHost.StartAsync(
+            settings => settings["Mcp:TimeoutSeconds"] = "1",
+            services => services.AddKeyedSingleton(McpServiceCollectionExtensions.SigningKeysKey, keys.Object));
+
+        var first = await host.PostAsync(McpTestHost.Token());
+        var second = await host.PostAsync(McpTestHost.Token());
+
+        first.StatusCode.Should().Be(HttpStatusCode.GatewayTimeout);
+        second.StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
     private static string WithHeaderMember(string token, string member, JsonNode value)
     {
         var parts = token.Split('.');
         var header = JsonNode.Parse(Base64UrlEncoder.Decode(parts[0]))!.AsObject();
         header[member] = value;
         return $"{Base64UrlEncoder.Encode(header.ToJsonString())}.{parts[1]}.{parts[2]}";
+    }
+
+    private static IConfigurationManager<OpenIdConnectConfiguration> Keys(IDocumentRetriever documents) =>
+        new ConfigurationManager<OpenIdConnectConfiguration>(
+            "https://issuer.example.test/v2.0/.well-known/openid-configuration",
+            new OpenIdConnectConfigurationRetriever(),
+            documents);
+
+    private sealed class UnreadableDocuments(string document) : IDocumentRetriever
+    {
+        private int fetches;
+
+        public int Fetches => fetches;
+
+        public Task<string> GetDocumentAsync(string address, CancellationToken cancel)
+        {
+            Interlocked.Increment(ref fetches);
+            return Task.FromResult(document);
+        }
     }
 
     private static List<string> Refusals(McpTestHost host) => host.Logs.Entries
