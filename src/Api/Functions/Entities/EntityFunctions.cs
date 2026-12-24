@@ -101,7 +101,6 @@ public partial class EntityFunctions(
         var entity = await entityService.GetEntityByIdAsync(userId, entityId);
 
         activity?.SetTag(EntityTelemetry.EntityTypeTag, entity.Type.ToString());
-        activity?.SetTag(EntityTelemetry.EntitySlugTag, entity.Slug);
 
         return await context.CreateSerializedResponseAsync(
             req, HttpStatusCode.OK, entity, serializationFactory);
@@ -133,7 +132,7 @@ public partial class EntityFunctions(
         var entity = await entityService.CreateEntityAsync(userId, request);
 
         activity?.SetTag(EntityTelemetry.EntityIdTag, entity.Id.ToString());
-        activity?.SetTag(EntityTelemetry.EntitySlugTag, entity.Slug);
+        activity?.SetTag(EntityTelemetry.EntityTypeTag, entity.Type.ToString());
 
         return await context.CreateSerializedResponseAsync(
             req, HttpStatusCode.Created, entity, serializationFactory);
@@ -168,7 +167,6 @@ public partial class EntityFunctions(
         var entity = await entityService.UpdateEntityAsync(userId, entityId, request);
 
         activity?.SetTag(EntityTelemetry.EntityTypeTag, entity.Type.ToString());
-        activity?.SetTag(EntityTelemetry.EntitySlugTag, entity.Slug);
 
         return await context.CreateSerializedResponseAsync(
             req, HttpStatusCode.OK, entity, serializationFactory);
