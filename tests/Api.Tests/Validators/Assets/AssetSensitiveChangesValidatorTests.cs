@@ -69,9 +69,9 @@ public sealed class AssetSensitiveChangesValidatorTests
     {
         var changes = Change(field, SensitiveFieldOperation.Replace, value);
 
-        foreach (var failures in new[] { Create(type, changes), Update(type, changes) })
+        var results = new[] { Create(type, changes), Update(type, changes) };
+        foreach (var failure in results.Select(failures => failures.Should().ContainSingle().Subject))
         {
-            var failure = failures.Should().ContainSingle().Subject;
             failure.ErrorCode.Should().Be(code);
             failure.PropertyName.Should().StartWith($"{nameof(UpdateAssetRequest.Sensitive)}.{field}");
             if (!string.IsNullOrWhiteSpace(value))

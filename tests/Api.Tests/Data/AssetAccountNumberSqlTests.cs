@@ -1,4 +1,5 @@
 using System.Data;
+using System.Text;
 using FluentAssertions;
 using Microsoft.Data.SqlClient;
 using RajFinancial.Api.Services.AssetService.Sensitive;
@@ -15,6 +16,7 @@ public sealed class AssetAccountNumberSqlTests(SqlServerTestDatabase database) :
 {
     private const string BEFORE_PROTECTED_VALUES = "20260514024732_AddUserProfileSubscriptionTier";
     private const string LATE_NUMBERS_SCRIPT = "scripts/sql/copy-late-asset-account-numbers.sql";
+    private const string COUNT_SCRIPT = "scripts/sql/count-late-asset-account-numbers.sql";
     private const int NOT_JSON_ERROR = 50001;
 
     private readonly Guid ownerId = Guid.NewGuid();
@@ -35,8 +37,57 @@ public sealed class AssetAccountNumberSqlTests(SqlServerTestDatabase database) :
         // Down cannot tell these from a number that this version stored.
         ("Cleared by the earlier version", "TEST-OLD-0007", "[AccountNumber] = NULL", "TEST-OLD-0007"),
         ("Blanked by the earlier version", "TEST-OLD-0008", "[AccountNumber] = N''", "TEST-OLD-0008"),
-        ("Overwritten with spaces by the earlier version", "TEST-OLD-0009", "[AccountNumber] = N'   '", "TEST-OLD-0009")
+        ("Overwritten with spaces by the earlier version", "TEST-OLD-0009", "[AccountNumber] = N'   '", "TEST-OLD-0009"),
+        ("Overwritten with a tab by the earlier version", "TEST-OLD-0010", "[AccountNumber] = NCHAR(9)", "TEST-OLD-0010")
     ];
+
+    /// <summary>
+    ///     A short and a long number next to each character that <see cref="string.Trim()"/> removes, and
+    ///     a number with that character inside, which Trim keeps.
+    /// </summary>
+    private static readonly string[] PaddedNumbers =
+    [
+        .. Enumerable.Range(char.MinValue, char.MaxValue + 1).Select(code => (char)code).Where(char.IsWhiteSpace)
+            .SelectMany(space => new[]
+            {
+                $"{space}1234", $"1234{space}{space}{space}{space}", $"{space}TEST-1234{space}", $"TEST-1{space}34"
+            }),
+        "\t \u00A01234\u00A0 \t"
+    ];
+
+    private static readonly string[] BlankNumbers = [string.Empty, "   ", "\t", "\u00A0", " \t\r\n\u00A0\u3000"];
+
+    [SqlServerFact]
+    public async Task Up_shows_no_more_of_a_padded_number_than_the_application()
+    {
+        await AddOwnerAsync();
+        await database.MigrateToAsync(BEFORE_PROTECTED_VALUES);
+        try
+        {
+            await InsertNumbersAsync([.. PaddedNumbers, .. BlankNumbers]);
+
+            await database.MigrateToAsync(null);
+
+            await ShouldFollowTheMaskAsync();
+        }
+        finally
+        {
+            await database.MigrateToAsync(null);
+        }
+    }
+
+    [SqlServerFact]
+    public async Task The_script_shows_no_more_of_a_padded_number_than_the_application()
+    {
+        await AddOwnerAsync();
+        await InsertNumbersAsync([.. PaddedNumbers, .. BlankNumbers]);
+
+        (await RunScriptAsync(COUNT_SCRIPT)).Should().Be(PaddedNumbers.Length);
+        (await RunLateNumbersScriptAsync()).Should().Be(PaddedNumbers.Length);
+
+        await ShouldFollowTheMaskAsync();
+        (await RunLateNumbersScriptAsync()).Should().Be(0);
+    }
 
     [SqlServerFact]
     public async Task Down_keeps_a_number_of_the_earlier_version_and_restores_the_others()
@@ -84,7 +135,11 @@ public sealed class AssetAccountNumberSqlTests(SqlServerTestDatabase database) :
         await InsertAsync("No details");
         var before = await ReadAsync("AccountNumber", "ProtectedValues", "ProtectedValueSuffixes", "RowVersion");
 
+        (await RunScriptAsync(COUNT_SCRIPT)).Should().Be(6);
+        (await ReadAsync("AccountNumber", "ProtectedValues", "ProtectedValueSuffixes", "RowVersion"))
+            .Should().BeEquivalentTo(before, "counting changes nothing");
         (await RunLateNumbersScriptAsync()).Should().Be(6);
+        (await RunScriptAsync(COUNT_SCRIPT)).Should().Be(0);
 
         var after = await ReadAsync("AccountNumber", "ProtectedValues", "ProtectedValueSuffixes", "RowVersion");
         string[] copied =
@@ -126,11 +181,34 @@ public sealed class AssetAccountNumberSqlTests(SqlServerTestDatabase database) :
 
     private static (string, string?) Suffixes(string suffix) => ("ProtectedValueSuffixes", $$"""{"accountNumber":"{{suffix}}"}""");
 
-    private async Task<int> RunLateNumbersScriptAsync()
+    private async Task InsertNumbersAsync(string[] numbers)
+    {
+        foreach (var (number, index) in numbers.Select((number, index) => (number, index)))
+            await InsertAsync($"Number {index}", ("AccountNumber", number));
+    }
+
+    /// <summary>Checks the rows of <see cref="PaddedNumbers"/> and <see cref="BlankNumbers"/>.</summary>
+    private async Task ShouldFollowTheMaskAsync()
+    {
+        var rows = await ReadAsync("AccountNumber", "ProtectedValues", "ProtectedValueSuffixes");
+
+        rows.Should().HaveCount(PaddedNumbers.Length + BlankNumbers.Length);
+        foreach (var row in rows.Values)
+        {
+            var values = SensitiveValueSet.FromJson(row[1]);
+            values.AccountNumber.Should().Be(string.IsNullOrWhiteSpace(row[0]) ? null : row[0]);
+            SensitiveValueSet.FromJson(row[2]).Should().BeEquivalentTo(
+                SensitiveValueMask.ToSuffixes(values), "the number has the characters {0}", Convert.ToHexString(Encoding.BigEndianUnicode.GetBytes(row[0]!)));
+        }
+    }
+
+    private Task<int> RunLateNumbersScriptAsync() => RunScriptAsync(LATE_NUMBERS_SCRIPT);
+
+    private async Task<int> RunScriptAsync(string script)
     {
         await using var connection = await database.OpenConnectionAsync();
         await using var command = connection.CreateCommand();
-        command.CommandText = await File.ReadAllTextAsync(Path.Combine(FindRepositoryRoot(), LATE_NUMBERS_SCRIPT));
+        command.CommandText = await File.ReadAllTextAsync(Path.Join(FindRepositoryRoot(), script));
         return (int)(await command.ExecuteScalarAsync())!;
     }
 
@@ -192,7 +270,7 @@ public sealed class AssetAccountNumberSqlTests(SqlServerTestDatabase database) :
     private static string FindRepositoryRoot()
     {
         var directory = new DirectoryInfo(AppContext.BaseDirectory);
-        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, LATE_NUMBERS_SCRIPT)))
+        while (directory is not null && !File.Exists(Path.Join(directory.FullName, LATE_NUMBERS_SCRIPT)))
             directory = directory.Parent;
 
         return directory?.FullName ?? throw new InvalidOperationException($"{LATE_NUMBERS_SCRIPT} was not found.");

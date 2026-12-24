@@ -60,6 +60,18 @@ internal static partial class AssetChanges
         }
     }
 
+    /// <summary>
+    ///     Writes the depreciation details of a request. An asset that stops being depreciable loses its
+    ///     details.
+    /// </summary>
+    public static void SetDepreciation(this DepreciableAsset asset, UpdateAssetRequest request, bool isDepreciable)
+    {
+        asset.DepreciationMethod = isDepreciable ? request.DepreciationMethod!.Value : DepreciationMethod.None;
+        asset.SalvageValue = isDepreciable ? request.SalvageValue.ToMoney() : null;
+        asset.UsefulLifeMonths = isDepreciable ? request.UsefulLifeMonths : null;
+        asset.InServiceDate = isDepreciable ? request.InServiceDate : null;
+    }
+
     private static PreconditionException Stale() => new(AssetErrorCodes.VersionStale, VERSION_STALE_MESSAGE);
 
     [LoggerMessage(
