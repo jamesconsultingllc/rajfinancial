@@ -19,14 +19,19 @@ function matches(pattern: string, address: string) {
 const isExcluded = (address: string) => fallback.exclude.some((pattern) => matches(pattern, address));
 
 const pages = [...read("src/App.tsx").matchAll(/<Route\s+path="(\/[^"]*)"/g)].map((match) =>
-  match[1].replace(/:\w+/g, "example").replace("*", "example"),
+  match[1].replace(/:\w+/g, "example").replaceAll("*", "example"),
+);
+
+const settingsPages = [...read("src/pages/Settings.tsx").matchAll(/\bid: "([a-z-]+)"/g)].map(
+  (match) => `/settings/${match[1]}`,
 );
 
 describe("static hosting", () => {
   it("returns the app for every page address", () => {
     expect(fallback.rewrite).toBe("/index.html");
+    expect(settingsPages).toContain("/settings/profile");
     expect(pages).toEqual(expect.arrayContaining(["/assets", "/contacts", "/admin/dashboard"]));
-    expect([...pages, "/assets/new", "/assets/example/edit"].filter(isExcluded)).toEqual([]);
+    expect([...pages, ...settingsPages, "/assets/new", "/assets/example/edit"].filter(isExcluded)).toEqual([]);
   });
 
   it("keeps a missing built file a 404, also from before the files moved out of /assets", () => {
