@@ -13,6 +13,7 @@ internal static class McpRefusalReason
     public const string NoToken = "no_token";
     public const string InvalidToken = "invalid_token";
     public const string TokenExpired = "token_expired";
+    public const string TokenCheckFailed = "token_check_failed";
     public const string SigningKeysUnavailable = "signing_keys_unavailable";
     public const string IssuerMismatch = "issuer_mismatch";
     public const string NotAUser = "not_a_user";

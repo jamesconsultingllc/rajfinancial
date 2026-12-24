@@ -1,5 +1,6 @@
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
+using System.Text.Json;
 using Microsoft.IdentityModel.Protocols;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using Microsoft.IdentityModel.Tokens;
@@ -50,10 +51,10 @@ internal sealed class McpTokenValidator(
     public async Task<(McpTokenOutcome Outcome, McpCaller? Caller)> ValidateAsync(
         string token, CancellationToken cancellationToken)
     {
-        ClaimsPrincipal? principal;
+        Verification verified;
         try
         {
-            principal = await VerifyAsync(token, cancellationToken);
+            verified = await VerifyAsync(token, cancellationToken);
         }
         catch (Exception ex) when (ex is SecurityTokenException or ArgumentException)
         {
@@ -68,21 +69,22 @@ internal sealed class McpTokenValidator(
                 McpTokenOutcome.Unavailable, McpRefusalReason.SigningKeysUnavailable, ex.GetType().Name);
         }
 
-        return principal is null
+        if (verified.FailureType is { } failureType)
+        {
+            return RefuseUnverified(McpTokenOutcome.Invalid, McpRefusalReason.TokenCheckFailed, failureType);
+        }
+
+        return verified.Principal is null
             ? RefuseUnverified(McpTokenOutcome.Unavailable, McpRefusalReason.IssuerMismatch)
-            : Authorize(principal);
+            : Authorize(verified.Principal);
     }
 
-    /// <summary>
-    ///     The token's claims once its signature and lifetime are verified, or <c>null</c> when the keys
-    ///     come from a document of another issuer and nothing was verified.
-    /// </summary>
-    private async Task<ClaimsPrincipal?> VerifyAsync(string token, CancellationToken cancellationToken)
+    private async Task<Verification> VerifyAsync(string token, CancellationToken cancellationToken)
     {
         var configuration = await signingKeys.GetAsync(cancellationToken);
         if (!VerifyIssuer(configuration))
         {
-            return null;
+            return default;
         }
 
         try
@@ -94,7 +96,7 @@ internal sealed class McpTokenValidator(
             // The issuer may have rotated its keys since they were cached.
             signingKeys.RequestRefresh();
             configuration = await signingKeys.GetAsync(cancellationToken);
-            return VerifyIssuer(configuration) ? Validate(token, configuration) : null;
+            return VerifyIssuer(configuration) ? Validate(token, configuration) : default;
         }
     }
 
@@ -147,7 +149,7 @@ internal sealed class McpTokenValidator(
         return false;
     }
 
-    private ClaimsPrincipal Validate(string token, OpenIdConnectConfiguration configuration)
+    private Verification Validate(string token, OpenIdConnectConfiguration configuration)
     {
         var parameters = new TokenValidationParameters
         {
@@ -162,14 +164,19 @@ internal sealed class McpTokenValidator(
         };
         try
         {
-            return handler.ValidateToken(token, parameters, out _);
+            return new Verification(handler.ValidateToken(token, parameters, out _));
         }
-        // For a header member of the wrong JSON type the library throws exceptions of other kinds, a
-        // JsonException or a NullReferenceException among them. The keys are loaded by now, so
-        // whatever fails here is the token's fault.
-        catch (Exception ex) when (ex is not (SecurityTokenException or ArgumentException))
+        // A header member of the wrong JSON type: the token's fault.
+        catch (JsonException)
         {
             throw new SecurityTokenMalformedException("The token could not be read.");
+        }
+        // The library throws other kinds for some tokens, a NullReferenceException among them, and so
+        // does a fault of our own, a disposed key for one. They cannot be told apart here, so the
+        // token is refused and the kind of failure is recorded under a reason of its own.
+        catch (Exception ex) when (ex is not (SecurityTokenException or ArgumentException))
+        {
+            return new Verification(FailureType: ex.GetType().Name);
         }
     }
 
@@ -192,4 +199,8 @@ internal sealed class McpTokenValidator(
         refusals.Record(reason, callerHash, clientId);
         return (outcome, null);
     }
+
+    // The claims of a verified token, or the kind of failure that stopped the check. Neither when the
+    // keys come from a document of another issuer and nothing was checked.
+    private readonly record struct Verification(ClaimsPrincipal? Principal = null, string? FailureType = null);
 }

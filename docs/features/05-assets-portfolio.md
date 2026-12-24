@@ -672,12 +672,17 @@ level in `AGENTS.md`.
 
 A refusal has one of these fixed reasons:
 `host_not_allowed`, `origin_not_allowed`, `method_not_allowed`, `no_token`,
-`invalid_token`, `token_expired`, `signing_keys_unavailable`, `issuer_mismatch`,
-`not_a_user`, `wrong_tenant`, `unknown_client`, `missing_scope`, `rate_limited`,
+`invalid_token`, `token_expired`, `token_check_failed`, `signing_keys_unavailable`,
+`issuer_mismatch`, `not_a_user`, `wrong_tenant`, `unknown_client`, `missing_scope`, `rate_limited`,
 `rate_limit_unavailable`, `unsupported_media_type`, `body_too_large`, `not_one_message`,
 `unreadable_message`, `protocol_refused`, `protocol_error`, `unknown_tool` or `timed_out`.
 
-Once the token's signature is verified, each refusal writes one Warning. The first eight
+`token_check_failed` means that the check of a token stopped on an unexpected failure, whose
+type is in `errorType`: a token the library cannot cope with, or a fault on the server. It
+answers 401 as a bad token does. A fault that the library catches itself while it checks a
+signature still shows as `invalid_token`.
+
+Once the token's signature is verified, each refusal writes one Warning. The first nine
 reasons come before that, and so can `timed_out`, when the time runs out before the call is
 admitted (token check and rate limit). Anyone can cause these. Each such refusal is counted in
 `mcp.refusals.anonymous.count`, tagged with its reason, and each instance writes at most one

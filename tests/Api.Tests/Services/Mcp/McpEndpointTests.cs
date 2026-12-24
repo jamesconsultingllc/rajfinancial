@@ -1056,13 +1056,14 @@ public class McpEndpointTests
     }
 
     [Theory]
-    [InlineData("kid", "[1]")]
-    [InlineData("x5t", "[1]")]
-    [InlineData("cty", "[1]")]
-    [InlineData("kid", "[null]")]
-    [InlineData("x5t", "[null]")]
-    [InlineData("cty", "[null]")]
-    public async Task A_token_header_member_of_the_wrong_type_is_an_invalid_token(string member, string value)
+    [InlineData("kid", "[1]", "invalid_token")]
+    [InlineData("x5t", "[1]", "invalid_token")]
+    [InlineData("cty", "[1]", "invalid_token")]
+    [InlineData("kid", "[null]", "token_check_failed")]
+    [InlineData("x5t", "[null]", "token_check_failed")]
+    [InlineData("cty", "[null]", "token_check_failed")]
+    public async Task A_token_header_member_of_the_wrong_type_is_an_invalid_token(
+        string member, string value, string reason)
     {
         await using var host = await McpTestHost.StartAsync();
 
@@ -1070,8 +1071,40 @@ public class McpEndpointTests
 
         response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
         response.Headers.WwwAuthenticate.ToString().Should().Contain("error=\"invalid_token\"");
-        Refusals(host).Should().ContainSingle().Which.Should().Contain(" Reason=invalid_token ");
+        Refusals(host).Should().ContainSingle().Which.Should().Contain($" Reason={reason} ");
         host.Logs.Entries.Should().NotContain(e => e.Level >= LogLevel.Error);
+    }
+
+    [Fact]
+    public async Task A_fault_while_a_token_is_checked_is_recorded_apart_from_a_bad_token()
+    {
+        var counted = new ConcurrentBag<(string Meter, string Reason)>();
+        using var listener = ListenToAnonymousRefusals(counted);
+        await using var host = await McpTestHost.StartAsync(replace: services =>
+            services.AddKeyedSingleton<IConfigurationManager<OpenIdConnectConfiguration>>(
+                McpServiceCollectionExtensions.SigningKeysKey,
+                new StaticConfigurationManager<OpenIdConnectConfiguration>(DisposedKeyDiscovery())));
+
+        var good = await host.PostAsync(McpTestHost.Token());
+        var junk = await host.PostAsync("not-a-token");
+
+        new[] { good, junk }.Should().OnlyContain(r => r.StatusCode == HttpStatusCode.Unauthorized);
+        var lines = Refusals(host);
+        lines.Should().HaveCount(2);
+        lines.Should().ContainSingle(line => line.Contains(" Reason=token_check_failed ")
+                                             && line.Contains(" ErrorType=ObjectDisposedException "));
+        lines.Should().ContainSingle(line => line.Contains(" Reason=invalid_token "));
+        counted.Select(refusal => refusal.Reason).Should().Contain(["token_check_failed", "invalid_token"]);
+        host.Logs.Entries.Should().NotContain(e => e.Level >= LogLevel.Error);
+    }
+
+    private static OpenIdConnectConfiguration DisposedKeyDiscovery()
+    {
+        var rsa = RSA.Create(2048);
+        var discovery = new OpenIdConnectConfiguration { Issuer = McpTestHost.Issuer };
+        discovery.SigningKeys.Add(new RsaSecurityKey(rsa) { KeyId = "mcp-test-key" });
+        rsa.Dispose();
+        return discovery;
     }
 
     [Fact]
