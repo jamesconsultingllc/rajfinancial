@@ -1,4 +1,6 @@
 using System.Reflection;
+using System.Text.Json.Serialization;
+using MemoryPack;
 using RajFinancial.Shared.Contracts.Assets;
 using RajFinancial.Shared.Contracts.Entities;
 using RajFinancial.Shared.Contracts.Entities.Business;
@@ -30,4 +32,17 @@ public class EntitySensitiveDataInvariantsTests
             .Where(p => p.Name.EndsWith("Ein", StringComparison.Ordinal))
             .Select(p => p.Name)
             .Should().Equal("RetiredEin");
+
+    [Theory]
+    [InlineData(typeof(BusinessEntityMetadata))]
+    [InlineData(typeof(TrustEntityMetadata))]
+    public void Metadata_ShouldKeepTheStoredEinOutOfEveryContract(Type metadata)
+    {
+        var stored = metadata.GetProperty("LegacyEin", BindingFlags.Instance | BindingFlags.NonPublic)!;
+
+        stored.GetMethod!.IsAssembly.Should().BeTrue();
+        stored.SetMethod!.IsAssembly.Should().BeTrue();
+        stored.IsDefined(typeof(JsonIgnoreAttribute)).Should().BeTrue();
+        stored.IsDefined(typeof(MemoryPackIgnoreAttribute)).Should().BeTrue();
+    }
 }

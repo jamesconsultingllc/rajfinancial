@@ -1,4 +1,4 @@
-﻿@api @entities @security
+@api @entities @security
 Feature: Entity CRUD Operations
     As an authenticated user
     I want to create and manage financial entities (Personal, Business, Trust)
@@ -123,6 +123,7 @@ Feature: Entity CRUD Operations
         Examples:
             | Member                                               |
             | "business":{"ein":"12-3456789"}                      |
+            | "business":{"legacyEin":"12-3456789"}                |
             | "ein":"12-3456789"                                   |
             | "sensitive":{"eim":{"op":"replace","value":"12-3456789"}} |
             | "sensitive":{"ein":{"op":"replace","value":"••••6789"}} |

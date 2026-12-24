@@ -32,11 +32,7 @@ public sealed class EntitySensitiveValues(ISensitiveValueProtector protector)
             });
         }
 
-        var current = entity.ProtectedValues is null
-            ? SensitiveValueSet.Empty
-            : SensitiveValueSet.FromJson(protector.Unprotect(entity.ProtectedValues));
-
-        var updated = current with
+        Store(entity, Read(entity) with
         {
             Ein = change.Op switch
             {
@@ -46,11 +42,48 @@ public sealed class EntitySensitiveValues(ISensitiveValueProtector protector)
                 _ => throw new InvalidOperationException(
                     "A change to a protected value reached the service without validation.")
             }
-        };
+        });
 
-        var json = updated.ToJson();
+        // The earlier copy must not outlive a replaced or cleared EIN.
+        if (entity.Business is not null)
+            entity.Business.LegacyEin = null;
+        if (entity.Trust is not null)
+            entity.Trust.LegacyEin = null;
+    }
+
+    /// <summary>
+    ///     Protects an EIN that an earlier API version left in the metadata, before that metadata is
+    ///     replaced. An entity that already has a protected EIN keeps it.
+    /// </summary>
+    /// <returns>
+    ///     The EIN that the new metadata must carry because it differs from the protected one, so that
+    ///     <c>copy-late-entity-eins.sql</c> still lists the entity; otherwise <c>null</c>.
+    /// </returns>
+    public string? MoveLegacyEin(Entity entity, string? legacyEin)
+    {
+        ArgumentNullException.ThrowIfNull(entity);
+
+        if (string.IsNullOrWhiteSpace(legacyEin))
+            return null;
+
+        var current = Read(entity);
+        if (current.Ein is not null)
+            return string.Equals(current.Ein, legacyEin, StringComparison.Ordinal) ? null : legacyEin;
+
+        Store(entity, current with { Ein = legacyEin });
+        return null;
+    }
+
+    private SensitiveValueSet Read(Entity entity) =>
+        entity.ProtectedValues is null
+            ? SensitiveValueSet.Empty
+            : SensitiveValueSet.FromJson(protector.Unprotect(entity.ProtectedValues));
+
+    private void Store(Entity entity, SensitiveValueSet values)
+    {
+        var json = values.ToJson();
         entity.ProtectedValues = json is null ? null : protector.Protect(json);
-        entity.ProtectedValueSuffixes = SensitiveValueMask.ToSuffixes(updated).ToJson();
+        entity.ProtectedValueSuffixes = SensitiveValueMask.ToSuffixes(values).ToJson();
     }
 
     internal static EntitySensitiveDto ToDto(string? suffixesJson) =>

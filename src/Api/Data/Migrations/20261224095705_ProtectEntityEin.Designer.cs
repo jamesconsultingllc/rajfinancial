@@ -474,6 +474,9 @@ namespace RajFinancial.Api.Data.Migrations
 
                             b1.Property<string>("Industry");
 
+                            b1.Property<string>("LegacyEin")
+                                .HasJsonPropertyName("Ein");
+
                             b1.Property<string>("NaicsCode");
 
                             b1.Property<int?>("NumberOfEmployees");
@@ -545,6 +548,9 @@ namespace RajFinancial.Api.Data.Migrations
                             b1.Property<int?>("IncomeTreatment");
 
                             b1.Property<string>("Jurisdiction");
+
+                            b1.Property<string>("LegacyEin")
+                                .HasJsonPropertyName("Ein");
 
                             b1.Property<string>("OtherTypeDescription");
 

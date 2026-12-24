@@ -1,4 +1,4 @@
-﻿using RajFinancial.Shared.Contracts.Entities;
+using RajFinancial.Shared.Contracts.Entities;
 using RajFinancial.Shared.Contracts.Entities.Business;
 using RajFinancial.Shared.Contracts.Entities.Trust;
 using RajFinancial.Shared.Entities;
@@ -45,16 +45,17 @@ internal static class EntityMapper
     };
 
     // The metadata of an entity just saved is the object the request carried, so the retired
-    // request-only member is cleared here as well as refused by the validators.
+    // request-only member is cleared here as well as refused by the validators. No serializer writes
+    // LegacyEin; it is cleared so that a response object never holds it.
     private static BusinessEntityMetadata? Returnable(BusinessEntityMetadata? metadata) =>
-        metadata is null or { RetiredEin: null, UnrecognizedMembers: null }
+        metadata is null or { RetiredEin: null, UnrecognizedMembers: null, LegacyEin: null }
             ? metadata
-            : metadata with { RetiredEin = null, UnrecognizedMembers = null };
+            : metadata with { RetiredEin = null, UnrecognizedMembers = null, LegacyEin = null };
 
     private static TrustEntityMetadata? Returnable(TrustEntityMetadata? metadata) =>
-        metadata is null or { RetiredEin: null, UnrecognizedMembers: null }
+        metadata is null or { RetiredEin: null, UnrecognizedMembers: null, LegacyEin: null }
             ? metadata
-            : metadata with { RetiredEin = null, UnrecognizedMembers = null };
+            : metadata with { RetiredEin = null, UnrecognizedMembers = null, LegacyEin = null };
 
     public static EntityRoleDto ToRoleDto(this EntityRole role) => new()
     {

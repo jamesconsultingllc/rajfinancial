@@ -290,10 +290,16 @@ public partial class EntityService(
             switch (entity.Type)
             {
                 case EntityType.Business when request.Business is not null:
-                    entity.Business = request.Business;
+                    entity.Business = request.Business with
+                    {
+                        LegacyEin = sensitiveValues.MoveLegacyEin(entity, entity.Business?.LegacyEin)
+                    };
                     break;
                 case EntityType.Trust when request.Trust is not null:
-                    entity.Trust = request.Trust;
+                    entity.Trust = request.Trust with
+                    {
+                        LegacyEin = sensitiveValues.MoveLegacyEin(entity, entity.Trust?.LegacyEin)
+                    };
                     break;
             }
 

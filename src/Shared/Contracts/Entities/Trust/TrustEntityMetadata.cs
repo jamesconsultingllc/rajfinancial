@@ -1,4 +1,4 @@
-﻿using System.Text.Json;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 using MemoryPack;
 
@@ -77,6 +77,15 @@ public sealed partial record TrustEntityMetadata
     [JsonPropertyName("ein")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? RetiredEin { get; init; }
+
+    /// <summary>
+    ///     An EIN that an earlier API version stored in the metadata JSON as <c>Ein</c>. Read from the
+    ///     database only, so it can be moved to the protected values or removed. It is internal, so no
+    ///     serializer binds or writes it.
+    /// </summary>
+    [MemoryPackIgnore]
+    [JsonIgnore]
+    internal string? LegacyEin { get; set; }
 
     /// <summary>Date the trust was established.</summary>
     public DateTimeOffset? TrustDate { get; init; }

@@ -1,4 +1,4 @@
-﻿using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using RajFinancial.Shared.Entities;
 using RajFinancial.Shared.Entities.Users;
@@ -11,6 +11,8 @@ namespace RajFinancial.Api.Data.Configurations;
 /// </summary>
 public class EntityConfiguration : IEntityTypeConfiguration<Entity>
 {
+    private const string LEGACY_EIN_JSON_NAME = "Ein";
+
     public void Configure(EntityTypeBuilder<Entity> builder)
     {
         builder.ToTable("Entities");
@@ -28,9 +30,11 @@ public class EntityConfiguration : IEntityTypeConfiguration<Entity>
         // Type-specific metadata stored as JSON columns.
         // Nested collections of complex types inside JSON-owned entities
         // must be declared with OwnsMany so EF treats them as part of the JSON document.
+        // The JSON name Ein is the one an earlier API version writes.
         builder.OwnsOne(e => e.Business, b =>
         {
             b.ToJson();
+            b.Property(x => x.LegacyEin).HasJsonPropertyName(LEGACY_EIN_JSON_NAME);
             b.Ignore(x => x.RetiredEin);
             b.Ignore(x => x.UnrecognizedMembers);
             b.OwnsMany(x => x.Registrations);
@@ -38,6 +42,7 @@ public class EntityConfiguration : IEntityTypeConfiguration<Entity>
         builder.OwnsOne(e => e.Trust, t =>
         {
             t.ToJson();
+            t.Property(x => x.LegacyEin).HasJsonPropertyName(LEGACY_EIN_JSON_NAME);
             t.Ignore(x => x.RetiredEin);
             t.Ignore(x => x.UnrecognizedMembers);
         });

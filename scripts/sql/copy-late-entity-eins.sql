@@ -6,15 +6,23 @@
 -- How:  Invoke-Sqlcmd -InputFile scripts/sql/copy-late-entity-eins.sql -AbortOnError -ErrorAction Stop ...
 --
 -- Why an EIN in the metadata means an earlier version wrote the row: the ProtectEntityEin migration
--- removes every EIN from it, and this version never writes one there.
--- A row is copied only while it has no protected EIN, so a newer value is never overwritten. A row
--- whose two values differ is listed by ID for a person to decide, and is left as it is.
+-- removes every EIN from it, and this version never adds one there. It empties the metadata value when
+-- an EIN is replaced or cleared, so a cleared EIN is not copied back.
+-- A row is copied only while it has no protected EIN, so a protected value is never overwritten. A row
+-- whose two values differ is listed by ID for a person to decide, and is left as it is. "Entities that
+-- the script lists" in docs/features/12-entity-structure.md says how to resolve it.
 -- The script reads ProtectedValues as JSON, so it stops when the stored form is no longer JSON.
 -- It must run before the values are encrypted. It never prints an EIN.
 
 SET XACT_ABORT ON;
 SET NOCOUNT ON;
 BEGIN TRANSACTION;
+
+-- The characters that .NET's string.Trim() removes. TRIM() without a list removes spaces only.
+DECLARE @whiteSpace nvarchar(25) = CONCAT(
+    NCHAR(9), NCHAR(10), NCHAR(11), NCHAR(12), NCHAR(13), NCHAR(32), NCHAR(133), NCHAR(160), NCHAR(5760),
+    NCHAR(8192), NCHAR(8193), NCHAR(8194), NCHAR(8195), NCHAR(8196), NCHAR(8197), NCHAR(8198), NCHAR(8199),
+    NCHAR(8200), NCHAR(8201), NCHAR(8202), NCHAR(8232), NCHAR(8233), NCHAR(8239), NCHAR(8287), NCHAR(12288));
 
 DECLARE @late TABLE (
     [Id] uniqueidentifier NOT NULL PRIMARY KEY,
@@ -27,10 +35,10 @@ SELECT [e].[Id], COALESCE([b].[value], [t].[value]),
 FROM [Entities] AS [e] WITH (UPDLOCK, HOLDLOCK)
 OUTER APPLY (SELECT TOP (1) [j].[value] FROM OPENJSON([e].[Business]) AS [j]
              WHERE [j].[key] COLLATE Latin1_General_BIN2 = N'Ein' AND [j].[type] = 1
-               AND LEN(LTRIM([j].[value])) > 0) AS [b]
+               AND LEN(TRIM(@whiteSpace FROM [j].[value] COLLATE Latin1_General_BIN2)) > 0) AS [b]
 OUTER APPLY (SELECT TOP (1) [j].[value] FROM OPENJSON([e].[Trust]) AS [j]
              WHERE [j].[key] COLLATE Latin1_General_BIN2 = N'Ein' AND [j].[type] = 1
-               AND LEN(LTRIM([j].[value])) > 0) AS [t]
+               AND LEN(TRIM(@whiteSpace FROM [j].[value] COLLATE Latin1_General_BIN2)) > 0) AS [t]
 WHERE COALESCE([b].[value], [t].[value]) IS NOT NULL;
 
 IF EXISTS (SELECT 1 FROM [Entities] AS [e] INNER JOIN @late AS [late] ON [late].[Id] = [e].[Id]
@@ -50,11 +58,10 @@ SET [ProtectedValues] = JSON_MODIFY(ISNULL([e].[ProtectedValues], N'{}'), '$.ein
     [ProtectedValueSuffixes] = JSON_MODIFY(
         ISNULL([e].[ProtectedValueSuffixes], N'{}'),
         '$.ein',
-        CASE WHEN LEN(LTRIM(RTRIM([late].[Ein]))) >= 8
-             THEN RIGHT(LTRIM(RTRIM([late].[Ein])), 4)
-             ELSE N'' END)
+        CASE WHEN LEN([t].[Trimmed]) >= 8 THEN RIGHT([t].[Trimmed], 4) ELSE N'' END)
 FROM [Entities] AS [e]
 INNER JOIN @late AS [late] ON [late].[Id] = [e].[Id]
+CROSS APPLY (SELECT TRIM(@whiteSpace FROM [late].[Ein] COLLATE Latin1_General_BIN2) AS [Trimmed]) AS [t]
 WHERE [late].[Conflicting] = 0;
 
 IF EXISTS (SELECT 1 FROM @late AS [late]
@@ -71,6 +78,15 @@ SET [Business] = JSON_MODIFY([e].[Business], '$.Ein', NULL),
 FROM [Entities] AS [e]
 INNER JOIN @late AS [late] ON [late].[Id] = [e].[Id]
 WHERE [late].[Conflicting] = 0;
+
+-- Only the rows left for a person may still hold an EIN in the metadata.
+IF EXISTS (SELECT 1 FROM [Entities] AS [e]
+           CROSS APPLY (SELECT [key], [value] FROM OPENJSON([e].[Business])
+                        UNION ALL SELECT [key], [value] FROM OPENJSON([e].[Trust])) AS [j]
+           WHERE [j].[key] COLLATE Latin1_General_BIN2 = N'Ein'
+             AND LEN(TRIM(@whiteSpace FROM [j].[value] COLLATE Latin1_General_BIN2)) > 0
+             AND NOT EXISTS (SELECT 1 FROM @late AS [late] WHERE [late].[Id] = [e].[Id] AND [late].[Conflicting] = 1))
+    THROW 50003, 'An EIN is still in the metadata after the removal, for example because the key is stored twice. Nothing was copied.', 1;
 
 COMMIT TRANSACTION;
 

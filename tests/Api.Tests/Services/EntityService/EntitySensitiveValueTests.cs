@@ -1,4 +1,4 @@
-﻿using System.Text.Json;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 using FluentAssertions;
 using MemoryPack;
@@ -181,6 +181,7 @@ public sealed class EntitySensitiveValueTests : IDisposable
         { "full-width mask", """{"name":"Sample","type":"Business","sensitive":{"ein":{"op":"replace","value":"＊＊-＊＊＊6789"}}}""" },
         { "letter mask", """{"name":"Sample","type":"Business","sensitive":{"ein":{"op":"replace","value":"XX-XXX6789"}}}""" },
         { "replace without a value", """{"name":"Sample","type":"Business","sensitive":{"ein":{"op":"replace"}}}""" },
+        { "name of the stored member", """{"name":"Sample","type":"Business","business":{"legacyEin":"<ein>"}}""" },
         { "value without replace", """{"name":"Sample","type":"Business","sensitive":{"ein":{"value":"<ein>"}}}""" },
     };
 
@@ -194,7 +195,8 @@ public sealed class EntitySensitiveValueTests : IDisposable
         var packed = () => ReadAsync<CreateEntityRequest>(body, memoryPack: true, new CreateEntityRequestValidator());
 
         var binaryCanCarry = !name.Contains("top level") && !name.Contains("another name")
-                             && !name.Contains("inside metadata") && !name.Contains("unknown name");
+                             && !name.Contains("inside metadata") && !name.Contains("unknown name")
+                             && !name.Contains("stored member");
         foreach (var read in binaryCanCarry ? new Func<Task>[] { create, update, packed } : [create, update])
         {
             var error = (await read.Should().ThrowAsync<ValidationException>(name)).Which;
@@ -220,10 +222,89 @@ public sealed class EntitySensitiveValueTests : IDisposable
     }
 
     [Fact]
-    public void Formatting_the_metadata_does_not_show_a_retired_value()
+    public void Formatting_the_metadata_does_not_show_an_EIN()
     {
-        new BusinessEntityMetadata { RetiredEin = EIN }.ToString().Should().NotContain(EIN);
-        new TrustEntityMetadata { RetiredEin = EIN }.ToString().Should().NotContain(EIN);
+        new BusinessEntityMetadata { RetiredEin = EIN, LegacyEin = EIN }.ToString().Should().NotContain(EIN);
+        new TrustEntityMetadata { RetiredEin = EIN, LegacyEin = EIN }.ToString().Should().NotContain(EIN);
+    }
+
+    [Fact]
+    public async Task An_EIN_in_the_stored_metadata_is_in_no_response()
+    {
+        var created = await CreateAsync(EntityType.Business, "98-7654321");
+        var trust = await CreateAsync(EntityType.Trust, "98-7654321");
+        (await db.Entities.SingleAsync(e => e.Id == created.Id)).Business!.LegacyEin = EIN;
+        (await db.Entities.SingleAsync(e => e.Id == trust.Id)).Trust!.LegacyEin = EIN;
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+
+        var list = await service.GetEntitiesAsync(Owner, Owner);
+        foreach (var id in new[] { created.Id, trust.Id })
+        {
+            var detail = await service.GetEntityByIdAsync(Owner, id);
+            var updated = await service.UpdateEntityAsync(Owner, id, new UpdateEntityRequest { Name = "Sample" });
+
+            (detail.Business?.LegacyEin ?? detail.Trust?.LegacyEin).Should().BeNull();
+            foreach (var text in Payloads(updated, detail, list.ToArray()))
+                text.Should().NotContain(EIN).And.NotContain(DIGITS).And.NotContainEquivalentOf("legacyEin");
+        }
+
+        (await db.Entities.AsNoTracking().SingleAsync(e => e.Id == created.Id)).Business!.LegacyEin.Should().Be(EIN);
+    }
+
+    [Theory]
+    [MemberData(nameof(MetadataWithAStoredEin))]
+    public void No_serializer_writes_or_binds_an_EIN_of_the_stored_metadata(object metadata)
+    {
+        var type = metadata.GetType();
+        var packed = MemoryPackSerializer.Serialize(type, metadata);
+
+        JsonSerializer.Serialize(metadata, type, Json).Should().NotContain(EIN).And.NotContainEquivalentOf("legacyEin");
+        System.Text.Encoding.UTF8.GetString(packed).Should().NotContain(EIN);
+        System.Text.Encoding.Unicode.GetString(packed).Should().NotContain(EIN);
+        LegacyEinOf(MemoryPackSerializer.Deserialize(type, packed)).Should().BeNull();
+        LegacyEinOf(JsonSerializer.Deserialize($$"""{"legacyEin":"{{EIN}}","LegacyEin":"{{EIN}}"}""", type, Json)).Should().BeNull();
+    }
+
+    public static TheoryData<object> MetadataWithAStoredEin() =>
+        new(new BusinessEntityMetadata { LegacyEin = EIN }, new TrustEntityMetadata { LegacyEin = EIN });
+
+    private static string? LegacyEinOf(object? metadata) => metadata switch
+    {
+        BusinessEntityMetadata business => business.LegacyEin,
+        TrustEntityMetadata trust => trust.LegacyEin,
+        _ => throw new ArgumentException("Not entity metadata.", nameof(metadata))
+    };
+
+    [Theory]
+    [InlineData("""{"name":"Sample","sensitive":{"ein":{"op":9}}}""", EntityErrorCodes.SensitiveOperationInvalid)]
+    [InlineData("""{"name":"Sample","sensitive":{"ein":{"op":"replace"}}}""", EntityErrorCodes.SensitiveValueRequired)]
+    [InlineData("""{"name":"Sample","sensitive":{"ein":{"value":"x"}}}""", EntityErrorCodes.SensitiveValueUnexpected)]
+    [InlineData("""{"name":"Sample","sensitive":{"ein":{"op":"replace","value":"••••6789"}}}""", EntityErrorCodes.SensitiveValueMasked)]
+    [InlineData("""{"name":"Sample","sensitive":{"ein":{"op":"replace","value":"1"}}}""", EntityErrorCodes.EinInvalid)]
+    [InlineData("""{"name":"Sample","sensitive":{"eim":{}}}""", EntityErrorCodes.SensitiveMemberUnknown)]
+    [InlineData("""{"name":"Sample","sensitive":{"ein":{"vale":"x"}}}""", EntityErrorCodes.SensitiveMemberUnknown)]
+    [InlineData("""{"name":"Sample","ein":"x"}""", EntityErrorCodes.SensitiveValueMisplaced)]
+    [InlineData("""{"name":"Sample","business":{"ein":"x"}}""", EntityErrorCodes.SensitiveValueMisplaced)]
+    [InlineData("""{"name":"Sample","trust":{"ein":"x"}}""", EntityErrorCodes.SensitiveValueMisplaced)]
+    public void A_refused_change_has_an_error_code_of_the_entity(string body, string code)
+    {
+        var request = JsonSerializer.Deserialize<UpdateEntityRequest>(body, Json)!;
+
+        new UpdateEntityRequestValidator().Validate(request).Errors.Select(error => error.ErrorCode).Should().Equal(code);
+    }
+
+    [Fact]
+    public void Creating_with_another_operation_has_an_error_code_of_the_entity()
+    {
+        var request = new CreateEntityRequest
+        {
+            Name = "Sample", Type = EntityType.Business,
+            Sensitive = new EntitySensitiveChanges { Ein = new SensitiveFieldChange { Op = SensitiveFieldOperation.Clear } }
+        };
+
+        new CreateEntityRequestValidator().Validate(request).Errors.Select(error => error.ErrorCode)
+            .Should().Equal(EntityErrorCodes.SensitiveOperationInvalid);
     }
 
     private Task<EntityDto> CreateAsync(EntityType type, string ein = EIN) =>

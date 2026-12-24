@@ -1,4 +1,4 @@
-﻿# 12 — Entity Structure & Multi-Entity Architecture
+# 12 — Entity Structure & Multi-Entity Architecture
 
 > Core Entity model (Personal, Business, Trust), entity-scoped sub-features, unified role system, navigation restructure, cloud storage integration, alert system, financial statements, inter-entity transfers, and household aggregation.
 
@@ -858,14 +858,106 @@ The EIN of a business or trust is a protected value. It is not part of the `busi
 Storage: `Entities.ProtectedValues` holds the value and `Entities.ProtectedValueSuffixes` its last four
 characters. The application does not encrypt these columns.
 
-Migration `ProtectEntityEin` moves each stored EIN from the metadata JSON into these columns, and stops without
-changes if a copy would differ. Its way down writes each EIN back into the metadata. It stops, rather than drop a
-value, while an entity without business or trust metadata holds an EIN.
+Migration `ProtectEntityEin` moves each stored EIN from the metadata JSON into these columns. It stops without
+changes if a copy would differ, or if an EIN is still in the metadata afterwards.
 
-An earlier API version that is still running after the migration writes an EIN back into the metadata, where this
-version does not read it, and saving that entity's metadata can drop it. Stop the earlier version before migrating
-where that is possible. Run `scripts/sql/copy-late-entity-eins.sql` in each environment after the new version is
-live and no instance of the earlier version is running, and before the values are encrypted. It can be repeated.
-It prints `RowsFound` and `RowsToReview`, and lists the entities whose two values differ. An EIN that was cleared
-with this version can come back if an earlier instance wrote it again, and one removed with the earlier version
-can't be recognized.
+### While an earlier API version is still running
+
+The earlier version writes an EIN to `Ein` in the metadata JSON. This version doesn't return that value, but it
+does look after it:
+
+- Saving the metadata of the entity moves the EIN to `ProtectedValues`. If a different EIN is already protected,
+  both are kept, and the script below lists the entity.
+- Replacing or clearing the EIN also removes the one in the metadata.
+
+Run `scripts/sql/copy-late-entity-eins.sql` in each environment after the new version is live and no instance of
+the earlier version is running, and before the values are encrypted. It moves the EINs that are still in the
+metadata, and it can be repeated. It prints `RowsFound` and `RowsToReview`, and lists the entities whose two
+values differ. An EIN that the earlier version writes after it was cleared with this version counts as a new
+one. An EIN that was removed with the earlier version stays in `ProtectedValues` until it is cleared.
+
+### Entities that the script lists
+
+A listed entity has one EIN in `ProtectedValues` and a different one in its metadata, or different ones in its
+business and trust metadata. The script leaves it as it is. Ask the owner which number is right, and don't copy
+either number into a ticket, a log or a chat.
+
+The simplest way is to save the right number again: `PUT /api/entities/{id}` with
+`"sensitive": { "ein": { "op": "replace", "value": "..." } }` stores it and removes the others. If that isn't
+possible, change the row directly. List the entities:
+
+```sql
+-- Entities with two different EINs
+SELECT DISTINCT [e].[Id]
+FROM [Entities] AS [e]
+CROSS APPLY OPENJSON([e].[ProtectedValues]) AS [p]
+CROSS APPLY (SELECT [key], [value] FROM OPENJSON([e].[Business])
+             UNION ALL SELECT [key], [value] FROM OPENJSON([e].[Trust])) AS [j]
+WHERE [p].[key] = N'ein' AND [j].[key] = N'Ein' AND LEN([j].[value]) > 0
+  AND CONVERT(varbinary(max), [j].[value]) <> CONVERT(varbinary(max), [p].[value]);
+```
+
+If the protected number is right, remove the other one:
+
+```sql
+-- One entity: keep the protected EIN
+UPDATE [Entities]
+SET [Business] = JSON_MODIFY([Business], '$.Ein', NULL), [Trust] = JSON_MODIFY([Trust], '$.Ein', NULL)
+WHERE [Id] = @id;
+```
+
+If the number in the metadata is right, remove the protected one and run the script again, which then moves the
+number and stores its visible part:
+
+```sql
+-- One entity: keep the late EIN
+UPDATE [Entities]
+SET [ProtectedValues] = JSON_MODIFY([ProtectedValues], '$.ein', NULL),
+    [ProtectedValueSuffixes] = JSON_MODIFY([ProtectedValueSuffixes], '$.ein', NULL)
+WHERE [Id] = @id;
+```
+
+Run the script once more at the end. `RowsToReview` must be 0.
+
+The migration and the script stop when a metadata text holds the key `Ein` twice. No API version writes such a
+text, so it comes from a change made by hand. This query lists the entities:
+
+```sql
+-- Entities whose metadata has the key stored twice
+SELECT [e].[Id]
+FROM [Entities] AS [e]
+WHERE (SELECT COUNT(*) FROM OPENJSON([e].[Business]) WHERE [key] = N'Ein') > 1
+   OR (SELECT COUNT(*) FROM OPENJSON([e].[Trust]) WHERE [key] = N'Ein') > 1;
+```
+
+`JSON_MODIFY([Business], '$.Ein', NULL)` removes the first of the two, and the same for `[Trust]`. Leave the right
+number, then run the migration or the script again.
+
+### Reverting ProtectEntityEin
+
+Going back to an earlier API version doesn't need this: the columns can stay. Reverting the migration writes each
+EIN back into the metadata and then drops the columns. It locks the `Entities` table until it is done, so writes
+wait. An EIN that is only in the metadata stays there. When run as a generated script, use `Invoke-Sqlcmd` with
+`-AbortOnError -ErrorAction Stop`, so that nothing runs after an error.
+
+It stops before it changes anything in two cases, because the value it doesn't write back is lost with the column:
+
+- **The metadata holds a different EIN.** That one is usually newer, but not if both versions saved at the same
+  moment, so the migration doesn't choose. Resolve the entities as described in
+  [Entities that the script lists](#entities-that-the-script-lists).
+- **The entity has no metadata to write the EIN into.** An EIN can be saved for a business or trust before its
+  metadata is. The migration doesn't add metadata itself, because it would have to make up a formation type or a
+  trust category. This query lists the entities:
+
+```sql
+-- Entities with an EIN and no metadata
+SELECT [e].[Id], [e].[Type]
+FROM [Entities] AS [e]
+CROSS APPLY OPENJSON([e].[ProtectedValues]) AS [j]
+WHERE [j].[key] = N'ein' AND [j].[value] IS NOT NULL
+  AND NOT (([e].[Type] = N'Business' AND [e].[Business] IS NOT NULL)
+        OR ([e].[Type] = N'Trust' AND [e].[Trust] IS NOT NULL));
+```
+
+Ask the owner for the formation type or the trust category and save it with `PUT /api/entities/{id}`, in
+`business` or `trust`. If the EIN isn't needed any more, clear it instead. Then revert again.
