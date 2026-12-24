@@ -12,6 +12,7 @@ using RajFinancial.Api.Services.Ai.Abstractions;
 using RajFinancial.Api.Services.Ai.Safety;
 using RajFinancial.Api.Tests.Services.Ai.Fakes;
 using RajFinancial.Shared.Contracts.Ai;
+using RajFinancial.Api.Tests.Observability;
 
 namespace RajFinancial.Api.Tests.Services.Ai.Safety;
 
@@ -107,6 +108,7 @@ public class CapabilityEnforcingChatClientTests
     private sealed class CapturingMeterListener : IDisposable
     {
         private readonly MeterListener _listener;
+        private readonly TelemetryTestScope _scope = new();
         public List<(string Name, long Value, KeyValuePair<string, object?>[] Tags)> Counters { get; } = [];
 
         public CapturingMeterListener()
@@ -122,7 +124,10 @@ public class CapabilityEnforcingChatClientTests
                 },
             };
             _listener.SetMeasurementEventCallback<long>((inst, val, tags, _) =>
-                Counters.Add((inst.Name, val, tags.ToArray())));
+            {
+                if (_scope.IsCurrent)
+                    Counters.Add((inst.Name, val, tags.ToArray()));
+            });
             _listener.Start();
         }
 
@@ -320,13 +325,15 @@ public class CapabilityEnforcingChatClientTests
     public async Task GetResponseAsync_starts_CapabilityCheck_activity_on_reject_and_allow()
     {
         var captured = new List<Activity>();
+        var scope = new TelemetryTestScope();
         using var listener = new ActivityListener
         {
             ShouldListenTo = source => source.Name == "RajFinancial.Api.Ai",
-            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllData,
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) =>
+                scope.IsCurrent ? ActivitySamplingResult.AllData : ActivitySamplingResult.None,
             ActivityStopped = activity =>
             {
-                if (activity.OperationName == AiSafetyTelemetry.SpanCapabilityCheck)
+                if (scope.IsCurrent && activity.OperationName == AiSafetyTelemetry.SpanCapabilityCheck)
                 {
                     captured.Add(activity);
                 }

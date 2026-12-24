@@ -28,6 +28,7 @@ using RajFinancial.Api.Services.Ai.Telemetry;
 using RajFinancial.Api.Tests.Middleware;
 using RajFinancial.Api.Tests.Services.Ai.Fakes;
 using RajFinancial.Shared.Contracts.Ai;
+using RajFinancial.Api.Tests.Observability;
 
 namespace RajFinancial.Api.Tests.Functions.Ai;
 
@@ -366,6 +367,7 @@ public class AiAskMultimodalFunctionTests
     public async Task Observer_IO_failure_after_a_write_does_not_trigger_a_middleware_replacement(
         bool malformed, bool failLogger, bool failStop, string expected)
     {
+        var telemetry = new TelemetryTestScope();
         var logger = new Mock<ILogger<AiAskMultimodalFunction>>();
         if (failLogger) logger.Setup(l => l.IsEnabled(LogLevel.Information)).Throws(new IOException(Marker));
         var (function, request, context) = await CreateAskAsync(AnsweringFactory(), allowAttachments: true,
@@ -378,6 +380,7 @@ public class AiAskMultimodalFunctionTests
         using var listener = new MeterListener();
         listener.SetMeasurementEventCallback<long>((instrument, value, tags, _) =>
         {
+            if (!telemetry.IsCurrent) return;
             if (instrument == DiagnosticFailures)
             {
                 faults.Add(value);
@@ -435,6 +438,7 @@ public class AiAskMultimodalFunctionTests
     [InlineData(false)]
     public async Task Activity_observer_IO_failure_keeps_the_refusal_and_restores_the_parent(bool failStart)
     {
+        var telemetry = new TelemetryTestScope();
         var factory = new Mock<IChatClientFactory>(MockBehavior.Strict);
         var (function, request, context) = await CreateAskAsync(factory.Object);
         using var parent = new Activity(nameof(Activity_observer_IO_failure_keeps_the_refusal_and_restores_the_parent)).Start();
@@ -443,6 +447,7 @@ public class AiAskMultimodalFunctionTests
         using var meter = new MeterListener();
         meter.SetMeasurementEventCallback<long>((_, _, tags, _) =>
         {
+            if (!telemetry.IsCurrent) return;
             currentAtMeasurement = Activity.Current;
             outcomes.Add(tags.ToArray().ToDictionary());
         });
@@ -452,15 +457,18 @@ public class AiAskMultimodalFunctionTests
         using var listener = new ActivityListener
         {
             ShouldListenTo = source => source.Name == ObservabilityDomains.Ai,
-            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllData,
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) =>
+                telemetry.IsCurrent ? ActivitySamplingResult.AllData : ActivitySamplingResult.None,
             ActivityStarted = activity =>
             {
+                if (!telemetry.IsCurrent) return;
                 if (!failStart || activity.OperationName != AiAskMultimodalTelemetry.SpanName) return;
                 faults++;
                 throw new IOException(Marker);
             },
             ExceptionRecorder = (Activity activity, Exception _, ref TagList _) =>
             {
+                if (!telemetry.IsCurrent) return;
                 if (failStart || activity.OperationName != AiAskMultimodalTelemetry.SpanName) return;
                 faults++;
                 throw new IOException(Marker);
@@ -485,6 +493,7 @@ public class AiAskMultimodalFunctionTests
     [InlineData(false)]
     public async Task Failed_parent_restoration_observer_keeps_the_refusal_and_restores_the_parent(bool throughFunction)
     {
+        var telemetry = new TelemetryTestScope();
         var factory = new Mock<IChatClientFactory>(MockBehavior.Strict);
         var (function, request, context) = await CreateAskAsync(factory.Object);
         using var parent = new Activity(nameof(Failed_parent_restoration_observer_keeps_the_refusal_and_restores_the_parent)).Start();
@@ -493,6 +502,7 @@ public class AiAskMultimodalFunctionTests
         using var meter = new MeterListener();
         meter.SetMeasurementEventCallback<long>((instrument, value, _, _) =>
         {
+            if (!telemetry.IsCurrent) return;
             if (instrument == DiagnosticFailures) faults.Add(value);
             else currentAtMeasurement = Activity.Current;
         });
@@ -555,6 +565,7 @@ public class AiAskMultimodalFunctionTests
     public async Task Non_IO_observer_failures_are_counted_without_replacing_a_refusal_or_written_answer(
         bool refusal, NonIoObserver observer)
     {
+        var telemetry = new TelemetryTestScope();
         var factory = new Mock<IChatClientFactory>(MockBehavior.Strict);
         var functionLog = new Mock<ILogger<AiAskMultimodalFunction>>();
         var gateLog = new Mock<ILogger<AiAskAttachmentGate>>();
@@ -568,9 +579,11 @@ public class AiAskMultimodalFunctionTests
         using var spans = new ActivityListener
         {
             ShouldListenTo = source => source.Name == ObservabilityDomains.Ai,
-            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllData,
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) =>
+                telemetry.IsCurrent ? ActivitySamplingResult.AllData : ActivitySamplingResult.None,
             ActivityStarted = activity =>
             {
+                if (!telemetry.IsCurrent) return;
                 if (observer == NonIoObserver.Span && activity.OperationName == AiAskMultimodalTelemetry.SpanName)
                     throw new InvalidOperationException(Marker);
             },
@@ -581,6 +594,7 @@ public class AiAskMultimodalFunctionTests
         using var meter = new MeterListener();
         meter.SetMeasurementEventCallback<long>((instrument, value, tags, _) =>
         {
+            if (!telemetry.IsCurrent) return;
             if (instrument == DiagnosticFailures)
             {
                 faults.Add(value);
@@ -737,6 +751,7 @@ public class AiAskMultimodalFunctionTests
     private static async Task<(Exception Error, object? Status, Dictionary<string, object?> Outcome, int Writes, long Faults)>
         AskWithFailingCitationWarningAsync(CitationReply reply, Exception failure)
     {
+        var telemetry = new TelemetryTestScope();
         var logger = new FailingWarningLogger<AiMultimodalAskService>(failure);
         var text = reply switch
         {
@@ -752,6 +767,7 @@ public class AiAskMultimodalFunctionTests
         using var meter = new MeterListener();
         meter.SetMeasurementEventCallback<long>((instrument, value, tags, _) =>
         {
+            if (!telemetry.IsCurrent) return;
             if (instrument == DiagnosticFailures) faults.Add(value);
             else outcomes.Add(tags.ToArray().ToDictionary());
         });
@@ -815,9 +831,11 @@ public class AiAskMultimodalFunctionTests
 
     private static MeterListener CaptureOutcomes(List<Dictionary<string, object?>> outcomes, bool fail = false)
     {
+        var telemetry = new TelemetryTestScope();
         var listener = new MeterListener();
         listener.SetMeasurementEventCallback<long>((_, _, tags, _) =>
         {
+            if (!telemetry.IsCurrent) return;
             outcomes.Add(tags.ToArray().ToDictionary());
             if (fail) throw new IOException(Marker);
         });
@@ -860,6 +878,7 @@ public class AiAskMultimodalFunctionTests
     public async Task Ask_failures_preserve_stage_without_exposing_request_data_to_exception_middleware(
         bool failResolution, bool timeout, string expectedStage)
     {
+        var telemetry = new TelemetryTestScope();
         Exception failure = timeout ? new TaskCanceledException(Marker) : new HttpRequestException(Marker);
         var client = new Mock<IChatClient>();
         client.Setup(c => c.GetResponseAsync(It.IsAny<IEnumerable<ChatMessage>>(), It.IsAny<ChatOptions>(),
@@ -873,7 +892,10 @@ public class AiAskMultimodalFunctionTests
         using var listener = CaptureAskSpans(spans);
         var outcomes = new List<long>();
         using var meter = new MeterListener();
-        meter.SetMeasurementEventCallback<long>((_, value, _, _) => outcomes.Add(value));
+        meter.SetMeasurementEventCallback<long>((_, value, _, _) =>
+        {
+            if (telemetry.IsCurrent) outcomes.Add(value);
+        });
         meter.EnableMeasurementEvents(Requests);
         meter.Start();
         using var invocation = new Activity(nameof(Ask_failures_preserve_stage_without_exposing_request_data_to_exception_middleware)).Start();
@@ -955,12 +977,15 @@ public class AiAskMultimodalFunctionTests
     // This collection runs alone, so this listener alone decides whether the Ask span exists or is recorded.
     private static ActivityListener SampleAskSpans(ActivitySamplingResult sampling, List<Activity> asks)
     {
+        var telemetry = new TelemetryTestScope();
         var listener = new ActivityListener
         {
             ShouldListenTo = source => source.Name == ObservabilityDomains.Ai,
-            Sample = (ref ActivityCreationOptions<ActivityContext> _) => sampling,
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) =>
+                telemetry.IsCurrent ? sampling : ActivitySamplingResult.None,
             ActivityStarted = activity =>
             {
+                if (!telemetry.IsCurrent) return;
                 if (activity.OperationName == AiAskMultimodalTelemetry.SpanName) asks.Add(activity);
             },
         };
@@ -1030,10 +1055,12 @@ public class AiAskMultimodalFunctionTests
 
     private static ActivityListener CaptureMiddlewareSpans()
     {
+        var telemetry = new TelemetryTestScope();
         var listener = new ActivityListener
         {
             ShouldListenTo = source => source.Name == MiddlewareTelemetry.SourceName,
-            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllData,
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) =>
+                telemetry.IsCurrent ? ActivitySamplingResult.AllData : ActivitySamplingResult.None,
         };
         ActivitySource.AddActivityListener(listener);
         return listener;
@@ -1041,12 +1068,15 @@ public class AiAskMultimodalFunctionTests
 
     private static ActivityListener CaptureAskSpans(List<Activity> spans, bool failStop = false)
     {
+        var telemetry = new TelemetryTestScope();
         var listener = new ActivityListener
         {
             ShouldListenTo = source => source.Name == ObservabilityDomains.Ai,
-            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllData,
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) =>
+                telemetry.IsCurrent ? ActivitySamplingResult.AllData : ActivitySamplingResult.None,
             ActivityStopped = activity =>
             {
+                if (!telemetry.IsCurrent) return;
                 if (activity.OperationName != AiAskMultimodalTelemetry.SpanName) return;
                 spans.Add(activity);
                 if (failStop) throw new IOException(Marker);

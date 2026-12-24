@@ -11,6 +11,7 @@ using RajFinancial.Shared.Entities;
 using RajFinancial.Shared.Entities.Access;
 using RajFinancial.Shared.Entities.Assets;
 using RajFinancial.Shared.Entities.Users;
+using RajFinancial.Api.Tests.Observability;
 
 namespace RajFinancial.Api.Tests.Data.Interceptors;
 
@@ -23,6 +24,7 @@ namespace RajFinancial.Api.Tests.Data.Interceptors;
 public sealed class BusinessEventsInterceptorTests : IDisposable
 {
     private readonly MeterListener listener;
+    private readonly TelemetryTestScope scope = new();
     private readonly List<CapturedMeasurement> captured = [];
 
     // Allow-list of business-event counter instruments emitted by
@@ -431,7 +433,8 @@ public sealed class BusinessEventsInterceptorTests : IDisposable
         ReadOnlySpan<KeyValuePair<string, object?>> tags,
         object? state)
     {
-        captured.Add(new CapturedMeasurement(instrument.Name, measurement, tags.ToArray()));
+        if (scope.IsCurrent)
+            captured.Add(new CapturedMeasurement(instrument.Name, measurement, tags.ToArray()));
     }
 
     private static bool IsBusinessEventInstrument(Instrument instrument) =>
