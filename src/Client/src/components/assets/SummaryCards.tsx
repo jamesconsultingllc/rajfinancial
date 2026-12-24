@@ -58,8 +58,8 @@ export function SummaryCards({ allAssets, list, fallback }: SummaryCardsProps) {
     setRetrying(current);
     const results = await Promise.all([read.totals ? refetch() : undefined, read.list ? list.refetch() : undefined]);
     setRetrying(undefined);
-    setAttempts((count) => count + 1);
-    if (results.every((result) => !result?.isError)) setRecovered(read.totals ? "totals" : "list");
+    if (results.some((result) => result?.isError)) setAttempts((count) => count + 1);
+    else setRecovered(read.totals ? "totals" : "list");
   }
 
   const failure = failed && (
@@ -73,10 +73,11 @@ export function SummaryCards({ allAssets, list, fallback }: SummaryCardsProps) {
       <p role="status" className="sr-only">{retrying ? t("editor.retrying") : ""}</p>
     </div>
   );
-  if (!summary || summary.totalAssets === 0) return failure || null;
+  const shown = !!summary && summary.totalAssets > 0;
+  if (!shown && !failure) return null;
 
   const needsAttention = allAssets?.filter((asset) => !asset.hasBeneficiaries).length;
-  const cards = [
+  const cards = !shown ? [] : [
     { label: t("summary.totalValue"), value: formatCurrency(summary.totalValue), accent: true },
     { label: t("summary.count"), value: String(summary.totalAssets) },
     { label: t("summary.topCategory"), value: topCategory(summary.byType) },
@@ -85,10 +86,11 @@ export function SummaryCards({ allAssets, list, fallback }: SummaryCardsProps) {
     ]),
   ];
 
+  // The warning keeps its place whether or not there are totals, so focus stays on its button.
   return (
     <div className="space-y-3">
     {failure}
-    <div ref={totals} role="group" aria-label={t("summary.label")} tabIndex={-1}
+    {shown && <div ref={totals} role="group" aria-label={t("summary.label")} tabIndex={-1}
       className={cn("grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 rounded-lg", RING)}>
       {cards.map((c) => (
         <Card key={c.label} className="bg-card border-border/50">
@@ -106,7 +108,7 @@ export function SummaryCards({ allAssets, list, fallback }: SummaryCardsProps) {
           </CardContent>
         </Card>
       ))}
-    </div>
+    </div>}
     </div>
   );
 }

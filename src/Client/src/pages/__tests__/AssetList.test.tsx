@@ -318,6 +318,43 @@ describe("a list that could not be read again", () => {
     expect(screen.getByRole("group", { name: "Totals" })).toHaveFocus();
   });
 
+  it("does not say the old warning again once everything is read", async () => {
+    const { user } = await reread(true);
+    listFails = summaryFails = false;
+    const said: string[] = [];
+    const watch = new MutationObserver((changes) => changes.forEach((change) => change.addedNodes.forEach((node) => {
+      if (node instanceof HTMLElement && node.getAttribute("role") === "alert") said.push(node.textContent ?? "");
+    })));
+    watch.observe(document.body, { childList: true, subtree: true });
+
+    await user.click(again());
+    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+    watch.disconnect();
+
+    expect(said).toEqual([]);
+  });
+
+  it("keeps the button where it is when totals that were never read arrive and the list still fails", async () => {
+    summaryFails = true;
+    const client = createQueryClient({ retry: false });
+    open("/assets", client);
+    const user = userEvent.setup();
+    await screen.findByRole("link", { name: "Asset 2" });
+    listFails = true;
+    await act(() => client.invalidateQueries({ queryKey: ["assets", "list"] }));
+    await waitFor(() => expect(screen.getByRole("alert"))
+      .toHaveTextContent("Your totals could not be loaded, and this list may be out of date."));
+    summaryFails = false;
+    const button = again();
+
+    await user.click(button);
+
+    await screen.findByText("Total Assets Value");
+    await waitFor(() => expect(button).toHaveAccessibleName("Try again"));
+    expect(button).toBeInTheDocument();
+    expect(button).toHaveFocus();
+  });
+
   it("keeps its warning when only the totals could be read again", async () => {
     const { user } = await reread(true);
     summaryFails = false;
