@@ -1,12 +1,25 @@
-import { describe, expect, it, vi } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import i18n from "@/lib/i18n";
 import userEvent from "@testing-library/user-event";
+import { AUTH_PROFILE_QUERY_KEY } from "@/hooks/use-auth-profile";
+import { ThemeProvider } from "@/hooks/use-theme";
+import { apiClient } from "@/services/api-client";
 import { createMockUseAuth, createTestWrapper, setMockAuthState } from "@/test/msal-mocks";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { MemoryRouter } from "react-router-dom";
 import { DashboardLayout } from "../DashboardLayout";
 
+vi.mock("@/services/api-client", () => ({ apiClient: vi.fn() }));
 vi.mock("@/auth/useAuth", () => ({ useAuth: () => createMockUseAuth()() }));
-vi.mock("@/hooks/use-auth-profile", () => ({ useAuthProfile: () => ({ profile: null, isLoading: false }) }));
+
+const mockApiClient = vi.mocked(apiClient);
+
+// The profile stays on its way unless a test says otherwise.
+beforeEach(() => {
+  mockApiClient.mockReset();
+  mockApiClient.mockImplementation(() => new Promise(() => {}));
+});
 
 function renderAt(path: string) {
   setMockAuthState({ isAuthenticated: true, roles: ["Client"] });
@@ -80,5 +93,51 @@ describe("DashboardLayout", () => {
   it("does not make main a scroll container, so a sticky bar can stick", () => {
     renderAt("/assets");
     expect(screen.getByRole("main").className).not.toMatch(/overflow/);
+  });
+});
+
+function renderLayout() {
+  setMockAuthState({ isAuthenticated: true, roles: ["Client"], name: "Token Name" });
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <ThemeProvider>
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter>
+          <DashboardLayout>content</DashboardLayout>
+        </MemoryRouter>
+      </QueryClientProvider>
+    </ThemeProvider>,
+  );
+  return queryClient;
+}
+
+const header = () => within(screen.getByRole("banner"));
+
+describe("DashboardLayout header name", () => {
+  it("shows the token's name until the profile has loaded", () => {
+    renderLayout();
+
+    expect(header().getByText("Token Name")).toBeInTheDocument();
+  });
+
+  it("shows the saved name once loaded, and a newly saved one", async () => {
+    mockApiClient.mockResolvedValue({ displayName: "Saved Name" });
+
+    const queryClient = renderLayout();
+
+    expect(await header().findByText("Saved Name")).toBeInTheDocument();
+    expect(header().queryByText("Token Name")).not.toBeInTheDocument();
+
+    queryClient.setQueryData(AUTH_PROFILE_QUERY_KEY, { displayName: "Newer Name" });
+    expect(await header().findByText("Newer Name")).toBeInTheDocument();
+  });
+
+  it("keeps the token's name when no name is saved", async () => {
+    mockApiClient.mockResolvedValue({ displayName: "" });
+
+    const queryClient = renderLayout();
+
+    await waitFor(() => expect(queryClient.getQueryData(AUTH_PROFILE_QUERY_KEY)).toBeDefined());
+    expect(header().getByText("Token Name")).toBeInTheDocument();
   });
 });

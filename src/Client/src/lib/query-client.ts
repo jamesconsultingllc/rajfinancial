@@ -1,5 +1,5 @@
 import { type DefaultOptions, QueryClient } from "@tanstack/react-query";
-import { shouldThrowApiError } from "./should-throw-api-error";
+import { shouldThrowApiError, shouldThrowQueryError } from "./query-errors";
 
 /** What every query and change does unless it says otherwise; the page tests use the same. */
 export const queryDefaults: DefaultOptions = {
@@ -9,7 +9,7 @@ export const queryDefaults: DefaultOptions = {
     refetchOnWindowFocus: false,
     refetchOnMount: false,
     retry: 1,
-    throwOnError: shouldThrowApiError,
+    throwOnError: shouldThrowQueryError,
   },
   mutations: {
     throwOnError: shouldThrowApiError,

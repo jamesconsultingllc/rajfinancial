@@ -1,6 +1,6 @@
 import { useInfiniteQuery, useQuery, useMutation, useQueryClient, type InfiniteData, type QueryClient } from "@tanstack/react-query";
 import { apiClient } from "@/services/api-client";
-import { shouldThrowApiError } from "@/lib/should-throw-api-error";
+import { shouldThrowApiError } from "@/lib/query-errors";
 import { ApiError } from "@/types/api";
 import type {
   AssetDto, AssetDetailDto, AssetPage, CreateAssetRequest, DisposeAssetRequest, PortfolioSummary, UpdateAssetRequest,

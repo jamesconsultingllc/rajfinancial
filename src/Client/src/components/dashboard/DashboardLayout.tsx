@@ -166,7 +166,7 @@ export function DashboardLayout({ children, fill }: {
   const showProfileIncompleteBanner = !isProfileLoading && profile != null && profile.displayName === "";
 
   const displayUser = {
-    name: user?.name ?? "User",
+    name: profile?.displayName || user?.name || "User",
     email: user?.email ?? "",
     initials: user?.initials ?? "U",
   };
@@ -365,7 +365,7 @@ export function DashboardLayout({ children, fill }: {
                     </AvatarFallback>
                   </Avatar>
                   {!sidebarCollapsed && (
-                    <span className="hidden lg:block text-sm font-medium text-foreground">
+                    <span className="hidden lg:block max-w-48 truncate text-sm font-medium text-foreground">
                       {displayUser.name}
                     </span>
                   )}
@@ -375,7 +375,7 @@ export function DashboardLayout({ children, fill }: {
                 <DropdownMenuLabel>
                   <div className="flex flex-col">
                     <div className="flex items-center gap-2">
-                      <span>{displayUser.name}</span>
+                      <span className="min-w-0 [overflow-wrap:anywhere]">{displayUser.name}</span>
                       {showAdminBadge && (
                         <Badge
                           data-testid="admin-badge"

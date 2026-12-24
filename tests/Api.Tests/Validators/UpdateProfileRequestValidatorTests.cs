@@ -30,6 +30,18 @@ public class UpdateProfileRequestValidatorTests
         result.IsValid.Should().BeTrue();
     }
 
+    [Fact]
+    public void OmittedFields_Pass()
+    {
+        // A field left out of the request is left unchanged.
+        var request = new UpdateProfileRequest
+        {
+            DisplayName = null, Locale = null, Timezone = null, Currency = null
+        };
+
+        validator.Validate(request).IsValid.Should().BeTrue();
+    }
+
     // =========================================================================
     // DisplayName
     // =========================================================================
