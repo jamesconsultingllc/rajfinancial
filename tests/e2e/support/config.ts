@@ -7,7 +7,19 @@
 import * as dotenv from "dotenv";
 import * as path from "path";
 
-dotenv.config({ path: path.resolve(__dirname, "../.env") });
+// Every option is passed so no DOTENV_* variable can change how the file loads.
+const loaded = dotenv.config({
+  path: path.resolve(__dirname, "../.env"),
+  encoding: "utf8",
+  fast: false,
+  override: false,
+  debug: false,
+  quiet: true,
+});
+// A missing file is normal. dotenv's own error names the path, so it is not kept.
+if (loaded.error && (loaded.error as NodeJS.ErrnoException).code !== "ENOENT") {
+  throw new Error("Could not load the e2e .env file.");
+}
 
 export interface TestUserConfig {
   email: string;

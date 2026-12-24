@@ -24,4 +24,10 @@ public class ValidationException(
 
     /// <summary>The stable error code of the response.</summary>
     public string ErrorCode { get; init; } = MiddlewareErrorCodes.ValidationFailed;
+
+    /// <summary>
+    ///     What the log calls this failure when <see cref="ErrorCode"/> alone would not tell two cases
+    ///     apart. The client still gets <see cref="ErrorCode"/>.
+    /// </summary>
+    public string? LogCode { get; init; }
 }
