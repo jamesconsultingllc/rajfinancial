@@ -112,7 +112,11 @@ const adminNavSections: NavSection[] = [
  * (admin badge, profile completion status).
  * Responsive sidebar collapses on mobile with overlay.
  */
-export function DashboardLayout({ children }: { children: React.ReactNode }) {
+export function DashboardLayout({ children, fill }: {
+  children: React.ReactNode;
+  /** The page is a full-height column ending in its own bar, such as a form's actions. */
+  fill?: boolean;
+}) {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const location = useLocation();
@@ -297,7 +301,7 @@ export function DashboardLayout({ children }: { children: React.ReactNode }) {
                 <button className="flex items-center gap-2 p-1.5 rounded-lg hover:bg-secondary transition-colors">
                   <Avatar className="w-8 h-8">
                     <AvatarImage />
-                    <AvatarFallback className="bg-primary/20 text-primary text-xs font-semibold">
+                    <AvatarFallback className="bg-primary/20 text-foreground dark:text-primary text-xs font-semibold">
                       {displayUser.initials}
                     </AvatarFallback>
                   </Avatar>
@@ -347,7 +351,7 @@ export function DashboardLayout({ children }: { children: React.ReactNode }) {
         </header>
 
         {/* Page content */}
-        <main id="main-content" ref={main} tabIndex={-1} className="flex-1 p-4 md:p-6 focus:outline-none">
+        <main id="main-content" ref={main} tabIndex={-1} className={cn("flex-1 p-4 md:p-6 focus:outline-none", fill && "flex flex-col pb-0 md:pb-0")}>
           {showProfileIncompleteBanner && (
             <Alert
               data-testid="profile-incomplete-banner"

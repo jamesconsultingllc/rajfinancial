@@ -1,3 +1,4 @@
+import type { RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import {
@@ -5,16 +6,20 @@ import {
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
+import { useReturnFocus } from "@/hooks/use-return-focus";
 import { useDeleteAsset } from "@/services/asset-service";
 
 /** Confirms and deletes `asset`; open while there is one. */
-export function DeleteAssetDialog({ asset, onClose, onDeleted }: {
+export function DeleteAssetDialog({ asset, onClose, onDeleted, returnFocusTo }: {
   asset: { id: string; name: string } | null;
   onClose: () => void;
   onDeleted?: () => void;
+  /** Where focus goes on closing, when the control that opened the dialog is gone. */
+  returnFocusTo?: RefObject<HTMLElement>;
 }) {
   const { t } = useTranslation("assets");
   const deleteAsset = useDeleteAsset();
+  const returnFocus = useReturnFocus(returnFocusTo);
 
   function confirm() {
     if (!asset) return;
@@ -30,7 +35,7 @@ export function DeleteAssetDialog({ asset, onClose, onDeleted }: {
 
   return (
     <AlertDialog open={!!asset} onOpenChange={(open) => { if (!open) onClose(); }}>
-      <AlertDialogContent>
+      <AlertDialogContent {...returnFocus}>
         <AlertDialogHeader>
           <AlertDialogTitle>{t("deleteDialog.title")}</AlertDialogTitle>
           <AlertDialogDescription>

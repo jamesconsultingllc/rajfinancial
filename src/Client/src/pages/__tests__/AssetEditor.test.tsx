@@ -355,6 +355,22 @@ describe("editing", () => {
     expect(await screen.findByRole("heading", { name: "Edit Emergency savings" })).toBeInTheDocument();
   });
 
+  it("returns focus to the control that opened a dialog", async () => {
+    await open();
+    const user = userEvent.setup();
+    const menu = screen.getByRole("button", { name: "More actions" });
+    await user.click(menu);
+    await user.click(screen.getByRole("menuitem", { name: "Delete" }));
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(menu).toHaveFocus());
+
+    await user.type(textbox(/^Name/), "x");
+    const cancel = screen.getByRole("link", { name: "Cancel" });
+    await user.click(cancel);
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(cancel).toHaveFocus());
+  });
+
   it("has no axe violations", async () => {
     const { container } = await open();
     expect(await axe(container)).toHaveNoViolations();

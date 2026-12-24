@@ -1,4 +1,5 @@
 import { useTranslation } from "react-i18next";
+import { useReturnFocus } from "@/hooks/use-return-focus";
 import type { Blocker } from "react-router-dom";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
@@ -9,12 +10,13 @@ import { OUTLINE_BUTTON, PRIMARY_BUTTON } from "./styles";
 
 export function LeaveDialog({ blocker }: { blocker: Blocker }) {
   const { t } = useTranslation("assets");
+  const returnFocus = useReturnFocus();
   return (
     <AlertDialog
       open={blocker.state === "blocked"}
       onOpenChange={(open) => { if (!open && blocker.state === "blocked") blocker.reset(); }}
     >
-      <AlertDialogContent>
+      <AlertDialogContent {...returnFocus}>
         <AlertDialogHeader>
           <AlertDialogTitle>{t("editor.leave.title")}</AlertDialogTitle>
           <AlertDialogDescription className="text-foreground">{t("editor.leave.description")}</AlertDialogDescription>

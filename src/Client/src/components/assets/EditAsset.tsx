@@ -85,6 +85,15 @@ function LoadedAsset({ asset, initialFocus }: { asset: AssetDetailDto; initialFo
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [managing, setManaging] = useState(false);
   const leave = useRef<() => void>();
+  const menuButton = useRef<HTMLButtonElement>(null);
+  const manageButton = useRef<HTMLButtonElement>(null);
+  const wasManaging = useRef(false);
+
+  // The beneficiary dialog has no trigger of its own to hand focus back to.
+  useEffect(() => {
+    if (wasManaging.current && !managing) manageButton.current?.focus();
+    wasManaging.current = managing;
+  }, [managing]);
 
   return (
     <>
@@ -97,7 +106,7 @@ function LoadedAsset({ asset, initialFocus }: { asset: AssetDetailDto; initialFo
           return (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button type="button" variant="ghost" size="icon" aria-label={t("actions.moreActions")} className={FOCUS}>
+                <Button ref={menuButton} type="button" variant="ghost" size="icon" aria-label={t("actions.moreActions")} className={FOCUS}>
                   <MoreHorizontal aria-hidden="true" />
                 </Button>
               </DropdownMenuTrigger>
@@ -117,7 +126,7 @@ function LoadedAsset({ asset, initialFocus }: { asset: AssetDetailDto; initialFo
               </p>
               <p className="mt-1">{t("editor.beneficiariesNote")}</p>
             </div>
-            <Button type="button" variant="outline" className={OUTLINE_BUTTON} onClick={() => setManaging(true)}>
+            <Button ref={manageButton} type="button" variant="outline" className={OUTLINE_BUTTON} onClick={() => setManaging(true)}>
               {t("editor.manageBeneficiaries")}
             </Button>
           </div>
@@ -126,6 +135,7 @@ function LoadedAsset({ asset, initialFocus }: { asset: AssetDetailDto; initialFo
       <DeleteAssetDialog
         asset={confirmingDelete ? asset : null}
         onClose={() => setConfirmingDelete(false)}
+        returnFocusTo={menuButton}
         onDeleted={() => {
           leave.current?.();
           navigate("/assets", { state: { focusAssetId: asset.id } });

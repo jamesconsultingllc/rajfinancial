@@ -16,7 +16,7 @@ export default function AssetEditor() {
   const type = params.get("type");
 
   return (
-    <DashboardLayout>
+    <DashboardLayout fill>
       {id
         ? <EditAsset key={id} id={id} initialFocus={(state as { focusField?: string } | null)?.focusField} />
         : isAssetType(type) ? <NewAsset type={type} /> : <ChooseType />}
