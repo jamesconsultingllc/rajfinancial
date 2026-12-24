@@ -15,6 +15,7 @@ describe("static hosting", () => {
   it("returns the app for every page address", () => {
     expect(fallback.rewrite).toBe("/index.html");
     expect(pageFolders).toContain("assets");
+    expect(exclusions.filter((pattern) => pattern.startsWith("/assets"))).toHaveLength(1);
     expect(pageFolders.filter((folder) => excludedFolders.includes(folder))).toEqual([]);
   });
 
@@ -24,6 +25,6 @@ describe("static hosting", () => {
   });
 
   it("keeps built files from before the move a 404", () => {
-    expect(exclusions).toContain("/assets/*.{js,css,png}");
+    expect(exclusions).toContain("/assets/*.{js,css,map,png,jpg,jpeg,gif,svg,webp,ico,woff,woff2}");
   });
 });
