@@ -36,7 +36,7 @@ vi.mock("@/auth/AuthProvider", () => ({
   msalInstance: { loginRedirect },
 }));
 
-const pages = ["Index", "Dashboard", "AdminDashboard", "Settings", "Assets", "Contacts", "NotFound"];
+const pages = ["Index", "Dashboard", "AdminDashboard", "Settings", "Assets", "AssetEditor", "Contacts", "NotFound"];
 let App: ComponentType;
 let imports: string[];
 let onImport: (() => Promise<void>) | undefined;
@@ -101,6 +101,8 @@ describe("page downloads", () => {
     ["/dashboard", "Advisor"],
     ["/portfolio", "Advisor"],
     ["/assets", "Advisor"],
+    ["/assets/new", "Advisor"],
+    ["/assets/abc/edit", "Advisor"],
     ["/contacts", "Advisor"],
     ["/admin/dashboard", "Client"],
     ["/admin/users", "Client"],
@@ -217,6 +219,8 @@ describe("page downloads", () => {
     ["/dashboard", "Client", "Dashboard"],
     ["/portfolio", "Client", "Dashboard"],
     ["/assets", "Client", "Assets"],
+    ["/assets/new", "Client", "AssetEditor"],
+    ["/assets/abc/edit", "Client", "AssetEditor"],
     ["/contacts", "Client", "Contacts"],
     ["/settings/appearance", "Advisor", "Settings"],
     ["/profile", "Advisor", "Settings"],

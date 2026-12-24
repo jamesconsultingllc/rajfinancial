@@ -1,5 +1,6 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
+import { useTranslation } from "react-i18next";
 import { Logo } from "@/components/Logo";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { Button } from "@/components/ui/button";
@@ -115,6 +116,8 @@ export function DashboardLayout({ children }: { children: React.ReactNode }) {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const location = useLocation();
+  const { t } = useTranslation("routes");
+  const main = useRef<HTMLElement>(null);
   const navigate = useNavigate();
   const { user, logout, isAdmin } = useAuth();
   const { profile, isLoading: isProfileLoading } = useAuthProfile();
@@ -133,6 +136,18 @@ export function DashboardLayout({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="min-h-screen bg-background flex">
+      <a
+        href="#main-content"
+        className="sr-only bg-background text-foreground underline focus:not-sr-only focus:fixed focus:start-2 focus:top-2 focus:z-[60] focus:p-3"
+        onClick={(event) => {
+          // Move focus without adding a hash entry that the router would treat as navigation.
+          event.preventDefault();
+          main.current?.focus();
+        }}
+      >
+        {t("skip")}
+      </a>
+
       {/* Mobile overlay */}
       {mobileOpen && (
         <div
@@ -147,7 +162,8 @@ export function DashboardLayout({ children }: { children: React.ReactNode }) {
         className={cn(
           "fixed inset-y-0 left-0 z-50 flex flex-col bg-sidebar-background border-r border-sidebar-border transition-all duration-300",
           sidebarCollapsed ? "w-16" : "w-64",
-          mobileOpen ? "translate-x-0" : "-translate-x-full md:translate-x-0"
+          // Off-screen links must not stay in the tab order on small screens.
+          mobileOpen ? "translate-x-0" : "-translate-x-full max-md:invisible md:translate-x-0"
         )}
       >
         {/* Sidebar header */}
@@ -175,11 +191,13 @@ export function DashboardLayout({ children }: { children: React.ReactNode }) {
               )}
               <div className="space-y-1">
                 {section.items.map((item) => {
-                  const isActive = location.pathname === item.path;
+                  const isActive = location.pathname === item.path
+                    || (item.path === "/assets" && location.pathname.startsWith("/assets/"));
                   return (
                     <Link
                       key={item.path}
                       to={item.path}
+                      aria-current={isActive ? "page" : undefined}
                       onClick={() => setMobileOpen(false)}
                       className={cn(
                         "flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors",
@@ -238,7 +256,7 @@ export function DashboardLayout({ children }: { children: React.ReactNode }) {
       </aside>
 
       {/* Main content area */}
-      <div className={cn("flex-1 flex flex-col transition-all duration-300", sidebarCollapsed ? "md:ml-16" : "md:ml-64")}>
+      <div className={cn("flex-1 min-w-0 flex flex-col transition-all duration-300", sidebarCollapsed ? "md:ml-16" : "md:ml-64")}>
         {/* Top bar */}
         <header className="sticky top-0 z-30 h-16 bg-card/90 backdrop-blur-xl border-b border-border/30 flex items-center px-4 md:px-6 gap-4">
           {/* Mobile menu button */}
@@ -329,7 +347,7 @@ export function DashboardLayout({ children }: { children: React.ReactNode }) {
         </header>
 
         {/* Page content */}
-        <main className="flex-1 p-4 md:p-6 overflow-auto">
+        <main id="main-content" ref={main} tabIndex={-1} className="flex-1 p-4 md:p-6 focus:outline-none">
           {showProfileIncompleteBanner && (
             <Alert
               data-testid="profile-incomplete-banner"

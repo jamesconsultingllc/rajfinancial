@@ -161,8 +161,22 @@
   }
   */
 
+  /* Keep focused fields clear of the sticky top bar and the form's action bar (WCAG 2.4.11). */
   html {
-    scroll-behavior: smooth;
+    scroll-padding-block: 5rem 7rem;
+  }
+
+  /* The action bar is not sticky on short screens. */
+  @media (max-height: 30rem) {
+    html {
+      scroll-padding-bottom: 1rem;
+    }
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    html {
+      scroll-behavior: smooth;
+    }
   }
 
   body {

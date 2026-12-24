@@ -2,9 +2,9 @@ import { Toaster } from "@/components/ui/toaster";
 import { Toaster as Sonner } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
+import { createBrowserRouter, Navigate, Outlet, RouterProvider, type RouteObject } from "react-router-dom";
 import { HelmetProvider } from "react-helmet-async";
-import { type ComponentType, type PropsWithChildren, lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { type ComponentType, type PropsWithChildren, type ReactNode, lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { I18nextProvider, useTranslation } from "react-i18next";
 import i18n from "@/lib/i18n";
 import { ThemeProvider } from "@/hooks/use-theme";
@@ -139,6 +139,7 @@ const Dashboard = lazyPage(() => import("./pages/Dashboard"));
 const AdminDashboard = lazyPage(() => import("./pages/AdminDashboard"));
 const Settings = lazyPage(() => import("./pages/Settings"));
 const Assets = lazyPage(() => import("./pages/Assets"));
+const AssetEditor = lazyPage(() => import("./pages/AssetEditor"));
 const Contacts = lazyPage(() => import("./pages/Contacts"));
 const NotFound = lazyPage(() => import("./pages/NotFound"));
 
@@ -174,6 +175,51 @@ const queryClient = new QueryClient({
   },
 });
 
+const client = (page: ReactNode) => <ProtectedRoute policy="RequireClient">{page}</ProtectedRoute>;
+const signedIn = (page: ReactNode) => <ProtectedRoute policy="RequireAuthenticated">{page}</ProtectedRoute>;
+const admin = (page: ReactNode) => <ProtectedRoute policy="RequireAdministrator">{page}</ProtectedRoute>;
+
+const routes: RouteObject[] = [
+  {
+    element: (
+      <ApiErrorBoundary>
+        <Outlet />
+      </ApiErrorBoundary>
+    ),
+    children: [
+      // Public routes
+      { path: "/", element: <Index /> },
+
+      // Protected client routes
+      { path: "/dashboard", element: client(<Dashboard />) },
+      { path: "/portfolio", element: client(<Dashboard />) },
+      { path: "/assets", element: client(<Assets />) },
+      { path: "/assets/new", element: client(<AssetEditor key="new" />) },
+      { path: "/assets/:id/edit", element: client(<AssetEditor key="edit" />) },
+      { path: "/contacts", element: client(<Contacts />) },
+
+      // Settings routes
+      { path: "/settings/:tab", element: signedIn(<Settings />) },
+      { path: "/settings", element: <Navigate to="/settings/profile" replace /> },
+      { path: "/profile", element: <Navigate to="/settings/profile" replace /> },
+
+      // Admin routes
+      { path: "/admin/dashboard", element: admin(<AdminDashboard />) },
+      { path: "/admin/users", element: admin(<AdminDashboard />) },
+      { path: "/admin/*", element: admin(<AdminDashboard />) },
+
+      // Catch-all
+      { path: "*", element: <NotFound /> },
+    ],
+  },
+];
+
+function AppRouter() {
+  // Created on first render, not at import, so the router reads the address as it is then.
+  const [router] = useState(() => createBrowserRouter(routes));
+  return <RouterProvider router={router} />;
+}
+
 /**
  * Root application component.
  *
@@ -184,7 +230,7 @@ const queryClient = new QueryClient({
  * 4. ThemeProvider — Custom dark/light theme context
  * 5. QueryClientProvider — TanStack React Query for data fetching
  * 6. TooltipProvider — Radix tooltip context
- * 7. BrowserRouter — Client-side routing
+ * 7. RouterProvider — Client-side routing (a data router, so pages can block navigation)
  *
  * Public routes (landing page) are accessible without auth.
  * Dashboard routes require authentication via ProtectedRoute.
@@ -198,88 +244,7 @@ const App = () => (
           <TooltipProvider>
             <Toaster />
             <Sonner />
-            <BrowserRouter>
-              <ApiErrorBoundary>
-                <Routes>
-                {/* Public routes */}
-                <Route path="/" element={<Index />} />
-
-                {/* Protected client routes */}
-                <Route
-                  path="/dashboard"
-                  element={
-                    <ProtectedRoute policy="RequireClient">
-                      <Dashboard />
-                    </ProtectedRoute>
-                  }
-                />
-                <Route
-                  path="/portfolio"
-                  element={
-                    <ProtectedRoute policy="RequireClient">
-                      <Dashboard />
-                    </ProtectedRoute>
-                  }
-                />
-                <Route
-                  path="/assets"
-                  element={
-                    <ProtectedRoute policy="RequireClient">
-                      <Assets />
-                    </ProtectedRoute>
-                  }
-                />
-                <Route
-                  path="/contacts"
-                  element={
-                    <ProtectedRoute policy="RequireClient">
-                      <Contacts />
-                    </ProtectedRoute>
-                  }
-                />
-                {/* Settings routes */}
-                <Route
-                  path="/settings/:tab"
-                  element={
-                    <ProtectedRoute policy="RequireAuthenticated">
-                      <Settings />
-                    </ProtectedRoute>
-                  }
-                />
-                <Route path="/settings" element={<Navigate to="/settings/profile" replace />} />
-                <Route path="/profile" element={<Navigate to="/settings/profile" replace />} />
-
-                {/* Admin routes */}
-                <Route
-                  path="/admin/dashboard"
-                  element={
-                    <ProtectedRoute policy="RequireAdministrator">
-                      <AdminDashboard />
-                    </ProtectedRoute>
-                  }
-                />
-                <Route
-                  path="/admin/users"
-                  element={
-                    <ProtectedRoute policy="RequireAdministrator">
-                      <AdminDashboard />
-                    </ProtectedRoute>
-                  }
-                />
-                <Route
-                  path="/admin/*"
-                  element={
-                    <ProtectedRoute policy="RequireAdministrator">
-                      <AdminDashboard />
-                    </ProtectedRoute>
-                  }
-                />
-
-                {/* Catch-all */}
-                <Route path="*" element={<NotFound />} />
-                </Routes>
-              </ApiErrorBoundary>
-            </BrowserRouter>
+            <AppRouter />
           </TooltipProvider>
         </QueryClientProvider>
       </ThemeProvider>
