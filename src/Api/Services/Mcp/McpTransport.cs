@@ -77,7 +77,8 @@ internal sealed class McpTransport(McpProtocolPipeline protocol, McpRefusalLog r
             return;
         }
 
-        if (response.StatusCode >= StatusCodes.Status400BadRequest)
+        // Some errors the server answers carry an HTTP error status too; those are on record already.
+        if (response.StatusCode >= StatusCodes.Status400BadRequest && !call.Recorded)
         {
             refusals.Record(McpRefusalReason.ProtocolRefused, subjectHash, caller.ClientId);
         }

@@ -101,6 +101,10 @@ internal static class McpServiceCollectionExtensions
                 {
                     refusals.Record(
                         McpRefusalReason.ProtocolError, call?.SubjectHash, call?.ClientId, ex.GetType().Name);
+                    if (call is not null)
+                    {
+                        call.Recorded = true;
+                    }
                 }
 
                 throw;

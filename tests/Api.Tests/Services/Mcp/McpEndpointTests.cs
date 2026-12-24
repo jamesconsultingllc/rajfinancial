@@ -667,6 +667,30 @@ public class McpEndpointTests
             .Contain(" Reason=protocol_error ").And.NotContain("marker");
     }
 
+    [Theory]
+    [InlineData("nothing/here", "nothing", " Reason=protocol_error ")]
+    [InlineData("tools/call", "nothing", " Reason=unknown_tool ")]
+    public async Task A_refusal_under_the_newest_protocol_revision_is_recorded_once(
+        string method, string name, string reason)
+    {
+        await using var host = await McpTestHost.StartAsync();
+
+        await host.PostAsync(McpTestHost.Token(), change: request =>
+        {
+            request.Headers.Remove("MCP-Protocol-Version");
+            request.Headers.Add("MCP-Protocol-Version", "2026-07-28");
+            request.Headers.Add("Mcp-Method", method);
+            request.Headers.Add("Mcp-Name", name);
+            var body = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"" + method + "\",\"params\":{\"name\":\"" + name
+                       + "\",\"_meta\":{\"io.modelcontextprotocol/protocolVersion\":\"2026-07-28\","
+                       + "\"io.modelcontextprotocol/clientCapabilities\":{},"
+                       + "\"io.modelcontextprotocol/clientInfo\":{\"name\":\"test\",\"version\":\"1\"}}}}";
+            request.Content = new StringContent(body, Encoding.UTF8, "application/json");
+        });
+
+        Refusals(host).Should().ContainSingle().Which.Should().Contain(reason);
+    }
+
     [Fact]
     public async Task A_notification_is_accepted()
     {
