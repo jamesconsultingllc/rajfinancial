@@ -127,7 +127,7 @@ public sealed class ErrorTextRedactionTests : IDisposable
     }
 
     [Fact]
-    public async Task A_failing_tool_leaves_no_exception_text_on_the_tool_span()
+    public async Task A_failing_tool_leaves_no_exception_text_or_call_id_on_the_tool_span()
     {
         var tool = AIFunctionFactory.Create(
             string () => throw new InvalidOperationException(MARKER, new IOException(MARKER)), "synthetic_tool");
@@ -227,7 +227,7 @@ public sealed class ErrorTextRedactionTests : IDisposable
         public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null,
             CancellationToken cancellationToken = default) =>
             Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, ++calls == 1
-                ? [new FunctionCallContent("call-1", "synthetic_tool")]
+                ? [new FunctionCallContent(MARKER, "synthetic_tool")]
                 : [new TextContent("done")])));
 
         public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages,
