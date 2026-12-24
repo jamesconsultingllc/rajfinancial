@@ -278,8 +278,11 @@ public class AiMultimodalAskServiceTests
         span.GetTagItem(AiAskMultimodalTelemetry.TagFailureStage).Should().Be(AiAskMultimodalTelemetry.ClientResolution);
         span.StatusDescription.Should().Be(nameof(InvalidOperationException));
         var failure = span.Events.Should().ContainSingle(e => e.Name == ExceptionEventName).Which;
-        failure.Tags.Should().ContainSingle().Which.Should().BeEquivalentTo(
-            new KeyValuePair<string, object?>(MiddlewareTelemetry.ExceptionTypeTag, typeof(InvalidOperationException).FullName));
+        failure.Tags.Where(tag => tag.Key != "exception.stacktrace").Should().BeEquivalentTo(
+        [
+            new KeyValuePair<string, object?>(MiddlewareTelemetry.ExceptionTypeTag, typeof(InvalidOperationException).FullName),
+            new KeyValuePair<string, object?>("exception.message", typeof(InvalidOperationException).FullName),
+        ]);
         span.TagObjects.Concat(span.Events.SelectMany(e => e.Tags))
             .Should().NotContain(t => t.Value != null && t.Value.ToString()!.Contains(marker));
     }

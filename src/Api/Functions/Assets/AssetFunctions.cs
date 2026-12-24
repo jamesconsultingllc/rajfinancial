@@ -133,7 +133,7 @@ public partial class AssetFunctions(
                      ?? throw new UnauthorizedException("User ID not found");
 
         if (!Guid.TryParse(id, out var assetId))
-            throw new ValidationException(INVALID_ASSET_ID_MESSAGE);
+            throw new ValidationException(INVALID_ASSET_ID_MESSAGE) { LogCode = "INVALID_ASSET_ID" };
 
         using var activity = AssetsTelemetry.ActivitySource.StartActivity(AssetsTelemetry.ActivityGetById);
         activity?.SetTag(AssetsTelemetry.TagAssetId, assetId);
@@ -240,7 +240,7 @@ public partial class AssetFunctions(
                      ?? throw new UnauthorizedException("User ID not found");
 
         if (!Guid.TryParse(id, out var assetId))
-            throw new ValidationException(INVALID_ASSET_ID_MESSAGE);
+            throw new ValidationException(INVALID_ASSET_ID_MESSAGE) { LogCode = "INVALID_ASSET_ID" };
 
         var request = await context.GetValidatedBodyAsync<UpdateAssetRequest>();
 
@@ -294,7 +294,7 @@ public partial class AssetFunctions(
                      ?? throw new UnauthorizedException("User ID not found");
 
         if (!Guid.TryParse(id, out var assetId))
-            throw new ValidationException(INVALID_ASSET_ID_MESSAGE);
+            throw new ValidationException(INVALID_ASSET_ID_MESSAGE) { LogCode = "INVALID_ASSET_ID" };
 
         using var activity = AssetsTelemetry.ActivitySource.StartActivity(AssetsTelemetry.ActivityDelete);
         activity?.SetTag(AssetsTelemetry.TagAssetId, assetId);

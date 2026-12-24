@@ -11,7 +11,7 @@
 When a symptom is reported, go in this order. **Stop at the first step that gives you the answer.**
 
 1. **Application Insights — Failures & Performance blades.** Application Map shows which component is slow/erroring. KQL + sample traces usually resolve it.
-2. **Live Metrics (App Insights).** Real-time CPU, memory, dependency calls, failures. Useful when lag between event and KQL ingestion hurts.
+2. **Not Live Metrics.** It is off for the worker, because its stream does not follow our rules for error text (see [ADR 0003](adr/0003-layered-exception-recording.md)). Do not turn it back on during an incident. Use alerts and KQL, which lag by a few minutes, or go on with the next steps, which are immediate.
 3. **`/api/health/ready`** on the affected instance — returns 503 with a JSON payload showing the overall status (per-check detail is Development-only; Production returns overall status + duration only to avoid leaking internal dependency names).
 4. **`dotnet-counters`** — 10-second attach, see runtime counters (CPU, GC, thread pool, our domain counters). No redeploy.
 5. **`dotnet-trace`** — 30-second attach, capture EventPipe trace for deep analysis in PerfView / Speedscope. No redeploy.

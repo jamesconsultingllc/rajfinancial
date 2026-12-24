@@ -147,14 +147,28 @@ internal sealed class TelemetryAIFunction : AIFunction
         }
     }
 
+    private const string UNDECLARED_COUNT_TAG = "tool.arguments.undeclared_count";
+
     private void EmitRedactedArgumentEvent(Activity activity, AIFunctionArguments arguments)
     {
+        // The model chooses the argument names, so only those the tool declares become tag keys.
+        var declared = _inner.JsonSchema.ValueKind == JsonValueKind.Object
+            && _inner.JsonSchema.TryGetProperty("properties", out var properties)
+            && properties.ValueKind == JsonValueKind.Object
+                ? properties.EnumerateObject().Select(p => p.Name).ToHashSet(StringComparer.Ordinal)
+                : [];
         var tags = new ActivityTagsCollection();
+        var undeclared = 0;
         foreach (var kvp in arguments)
         {
-            var safe = _redactor.Redact(_inner.Name, kvp.Key, kvp.Value);
-            tags[kvp.Key] = safe;
+            if (declared.Contains(kvp.Key))
+                tags[kvp.Key] = _redactor.Redact(_inner.Name, kvp.Key, kvp.Value);
+            else
+                undeclared++;
         }
+
+        if (undeclared > 0)
+            tags[UNDECLARED_COUNT_TAG] = undeclared;
 
         activity.AddEvent(new ActivityEvent(AiToolTelemetry.EventArgsRedacted, tags: tags));
     }

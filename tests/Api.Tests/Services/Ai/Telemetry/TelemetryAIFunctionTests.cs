@@ -195,6 +195,26 @@ public class TelemetryAIFunctionTests
     }
 
     [Fact]
+    public async Task Argument_names_the_tool_does_not_declare_are_counted_not_recorded()
+    {
+        using var activities = new CapturingActivityListener();
+
+        var inner = AIFunctionFactory.Create((int pageNumber) => "ok", name: "txn.page");
+        var subject = new TelemetryAIFunction(inner, Redactor(), AiToolScopes.Diagnostics);
+
+        await subject.InvokeAsync(new AIFunctionArguments
+        {
+            ["pageNumber"] = 1,
+            ["synthetic model text"] = "synthetic value",
+            [" "] = "synthetic value",
+        });
+
+        var ev = activities.Activities.Single().Events.Single(e => e.Name == "tool.arguments.redacted");
+        ev.Tags.ToDictionary(t => t.Key, t => t.Value).Should().BeEquivalentTo(
+            new Dictionary<string, object?> { ["pageNumber"] = "1", ["tool.arguments.undeclared_count"] = 2 });
+    }
+
+    [Fact]
     public void Forwards_metadata_to_inner_unchanged()
     {
         var inner = AIFunctionFactory.Create((int x) => x, name: "diag.identity", description: "d");
