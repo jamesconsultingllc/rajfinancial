@@ -28,7 +28,7 @@ internal static class ApplicationServicesRegistration
         services.AddScoped<IUserProfileService, UserProfileService>();
         services.AddScoped<IAuthorizationService, AuthorizationService>();
         services.AddScoped<IClientManagementService, ClientManagementService>();
-        services.AddSingleton<ISensitiveValueProtector, PassThroughSensitiveValueProtector>();
+        services.AddSingleton<ISensitiveValueProtector, UnencryptedSensitiveValueProtector>();
         services.AddSingleton<AssetSensitiveValues>();
         services.AddScoped<IAssetService, AssetService>();
         services.AddScoped<

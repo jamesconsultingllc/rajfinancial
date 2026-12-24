@@ -219,7 +219,7 @@ public sealed class AssetServiceTypeDetailTests : IDisposable
         return await action(new AssetServiceImpl(
             db,
             authorization.Object,
-            new AssetSensitiveValues(protector ?? new PassThroughSensitiveValueProtector()),
+            new AssetSensitiveValues(protector ?? new UnencryptedSensitiveValueProtector()),
             NullLogger<AssetServiceImpl>.Instance));
     }
 

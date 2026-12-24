@@ -291,7 +291,8 @@ Requests change a value with an explicit operation:
 - A value that contains a mask character (`•`, `●`, `∙`, `·`, `*`) is rejected.
 - A new routing number, EIN or VIN is accepted only on its own asset type. A type change keeps stored values until they are cleared, and `clear` works on every type.
 - Formats: account number up to 100 characters; routing number 9 digits with a valid ABA checksum; EIN `XX-XXXXXXX`; VIN 17 letters and digits without I, O and Q.
-- Protected values are not accepted inside `metadata`. Custom fields of type Other named after one are rejected too.
+- Protected values are not accepted inside `metadata`.
+- Custom fields of type Other are checked for protected values: names such as account, policy, routing, tax ID or VIN, and whole values that are a routing number (valid checksum), an EIN with its hyphen or a VIN. The error says which `sensitive` field to use. This guards against mistakes; it is not a guarantee, and other free-text fields are not checked.
 
 ### Reveal Endpoint (planned, not available)
 
@@ -305,7 +306,7 @@ Requests change a value with an explicit operation:
 ### Storage
 
 - `Assets.ProtectedValues` holds the full values as one JSON document. `Assets.ProtectedValueSuffixes` holds only the visible parts. Lists read the suffix column and never the full values.
-- **The full values are not yet encrypted at rest by the application.** `ISensitiveValueProtector` is the single place that converts to and from the stored form; encryption is added there.
+- **The full values are not yet encrypted at rest by the application.** The registered `UnencryptedSensitiveValueProtector` returns them unchanged. `ISensitiveValueProtector` is the single place that converts to and from the stored form; encryption is added there by replacing that one registration.
 - The earlier `Assets.AccountNumber` column keeps the values it had when `ProtectedValues` was added. The API does not read it, and replacing or clearing an account number empties it. It must be dropped before encryption is considered complete.
 - Planned: application-level or column-level encryption with keys in Azure Key Vault.
 

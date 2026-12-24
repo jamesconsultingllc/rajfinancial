@@ -53,7 +53,7 @@ public sealed class AssetServiceTests : IDisposable
             .ReturnsAsync(AccessDecision.Deny());
 
         service = new Api.Services.AssetService.AssetService(
-            dbContext, authMock.Object, new AssetSensitiveValues(new PassThroughSensitiveValueProtector()), logger.Object);
+            dbContext, authMock.Object, new AssetSensitiveValues(new UnencryptedSensitiveValueProtector()), logger.Object);
     }
 
     public void Dispose()
