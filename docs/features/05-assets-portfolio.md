@@ -682,7 +682,7 @@ The token must also be of the directory that owns the user IDs: exactly one `tid
 | 415 | Not `application/json` |
 | 429 | Over the rate limit (30 a minute and 300 an hour per user and client by default), with `Retry-After` |
 | 500 | A fault of the server |
-| 503 | The rate-limit store or the signing keys are unavailable, or the discovery document names another issuer (it is then asked for again); nothing runs. After a first load of the document fails, no request fetches it for five seconds. |
+| 503 | The rate-limit store or the signing keys are unavailable, or the discovery document names another issuer (it is then asked for again); nothing runs. Until the document has loaded, all requests wait for one fetch of it, which is given ten seconds. After a first load of the document fails, no request fetches it for five seconds. |
 | 504 | The call passed the time limit (30 seconds by default, 40 at most) |
 
 ### Settings
@@ -741,7 +741,7 @@ subscription tier `unknown`.
 - The MCP C# SDK must be at 2.5.x. The endpoint is built and tested on 2.4.1.
 - The two switched-on scenarios of `McpEndpoint.feature` must pass on a real Functions host
   at the commit being turned on; CI runs with the endpoint off and skips them (see the
-  integration test README). Last result: 2026-12-24 at `e372a44f`, 2 of 2 passed on a local
+  integration test README). Last result: 2026-12-24 at `98fdce72`, 2 of 2 passed on a local
   Functions host with Azurite and LocalDB. They cover a call without a token (401 with the
   challenge) and the public metadata. Neither sends a token. **Run again after the SDK
   update and any later change.**
