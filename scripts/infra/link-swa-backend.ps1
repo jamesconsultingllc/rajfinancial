@@ -29,7 +29,8 @@ param(
 $ErrorActionPreference = 'Stop'
 
 # Configuration
-$subscriptionId = '3f3156c6-94bc-4752-a9d7-0d43fe99c92a'
+. (Join-Path $PSScriptRoot 'azure-subscription.ps1')
+$subscriptionId = (Get-AzureSubscription -Environment $Environment).Id
 $swaResourceGroup = 'rajfinancial'
 $swaName = 'rajfinancial'
 
@@ -60,7 +61,8 @@ $existingBackends = $null
 $existingBackendsRaw = az staticwebapp backends show `
     --name $swaName `
     --resource-group $swaResourceGroup `
-    --subscription $subscriptionId 2>&1
+    --subscription $subscriptionId `
+    --output json 2>&1
 
 try {
     $existingBackendsText = $existingBackendsRaw -join "`n"

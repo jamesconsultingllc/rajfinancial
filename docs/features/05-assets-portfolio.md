@@ -314,19 +314,50 @@ Requests change a value with an explicit operation:
 - The earlier `Assets.AccountNumber` column keeps the values it had when `ProtectedValues` was added. The API does not read it, and replacing or clearing an account number empties it. It must be dropped before encryption is considered complete.
 - An account number written by an earlier API version after the migration is only in the earlier column. `scripts/sql/copy-late-asset-account-numbers.sql` copies it to the new columns. Follow the release steps below; run it in each environment after the new version is live and no instance of the earlier version is running, and before the values are encrypted. It can be repeated and prints `RowsFound`.
 - **The earlier column may be dropped only when a run of that script finds 0 rows.** An account number that was removed with the earlier version after the migration can't be recognized this way; it stays in `ProtectedValues` until it is cleared.
-- Reverting the `AddAssetTypeDetailsAndProtectedValues` migration writes an account number back only where `Assets.AccountNumber` is empty, so a number saved by an earlier API version after the migration stays. A number cleared with such a version after the migration comes back and must be cleared again.
+- Reverting the `AddAssetTypeDetailsAndProtectedValues` migration writes an account number back only where `Assets.AccountNumber` is empty, so a number saved by an earlier API version after the migration stays. A number cleared with such a version after the migration comes back and must be cleared again. If `ProtectEntityEin` is in the database too, it has to be reverted first: see [Reverting the asset and entity EIN migrations](#reverting-the-asset-and-entity-ein-migrations).
 - Planned: application-level or column-level encryption with keys in Azure Key Vault.
 
 ### Release steps for `AddAssetTypeDetailsAndProtectedValues`
 
 Stop the earlier version **before the migration starts**. If it is still running, a number removed with it comes back, and an older number saved with it can replace a newer one when the script runs.
 
-1. Before you merge or start the release, stop the Function App and check that no instance is running.
-2. Let the migration and the deployment run.
-3. Start the app when the deploy step has finished. The health check after it fails while the app is stopped, so run that check again.
-4. Run `scripts/sql/count-late-asset-account-numbers.sql`, which changes nothing, and expect `RowsFound` to be 0. Any other number means that an earlier version wrote after the migration. Check those assets with their owners before you run `copy-late-asset-account-numbers.sql`, because it overwrites the protected number.
+1. Follow [Releasing while the Function App is stopped](12-entity-structure.md#releasing-while-the-function-app-is-stopped) to its end. The release isn't done until `Integration Tests (Dev)` has run.
+2. As soon as the app has been started in those steps, run `scripts/sql/count-late-asset-account-numbers.sql`, which changes nothing, and expect `RowsFound` to be 0. Any other number means that an earlier version wrote after the migration. Check those assets with their owners before you run `copy-late-asset-account-numbers.sql`, because it overwrites the protected number.
 
-If other migrations of the same release also ask for a stopped app, stop it once for all of them. Try these steps in the development environment first. Deploying to a stopped app has not been tested yet.
+If other migrations of the same release also ask for a stopped app, stop it once for all of them.
+
+### Reverting the asset and entity EIN migrations
+
+An earlier API version runs with the added columns in place, but it doesn't read them:
+
+- A version from before `ProtectEntityEin` shows no protected EIN of an entity. Revert `ProtectEntityEin` first, before that version starts, if it has to show or use the EINs, or if it is going to stay: see [Reverting ProtectEntityEin](12-entity-structure.md#reverting-protectentityein).
+- A version from before `AddAssetTypeDetailsAndProtectedValues` shows only what is in `Assets.AccountNumber`. Account numbers saved since the migration, the other protected values and the type details are unavailable in it.
+
+The values stay in the database, and this version shows them again when it returns. Look for values written in the meantime then: run `scripts/sql/copy-late-entity-eins.sql` and `scripts/sql/count-late-asset-account-numbers.sql`, and ask the owners about each difference before you run `copy-late-asset-account-numbers.sql`, which overwrites the protected number. Revert when the earlier version needs the values, or when the columns have to go.
+
+EF Core reverts the newest migration first, so the order is fixed. The asset migrations can't be reverted while `ProtectEntityEin` is still applied.
+
+| Order | Migration | What the revert does |
+|-------|-----------|----------------------|
+| 1 | `AddEntityRowVersion` | Drops the versions of the entities. A version that a client read before is stale afterwards |
+| 2 | `ProtectEntityEin` | Writes each EIN back into the entity's metadata, then drops the columns. It stops without changes when an EIN can't be written back |
+| 3 | `AddAssetNameIndex` | Drops the index. No data is lost |
+| 4 | `AddAssetRowVersion` | Drops the versions of the assets. A version that a client read before is stale afterwards |
+| 5 | `AddAssetTypeDetailsAndProtectedValues` | Writes account numbers back where `Assets.AccountNumber` is empty, then drops the columns. Where `Assets.AccountNumber` holds a different number, that one stays and **the protected account number is lost**. **The type details (`metadata`) and the protected routing numbers, EINs, VINs and other values without an earlier column are lost** |
+
+1. While the app is still running, resolve what would stop a revert or lose a value:
+   - The entities that would stop the revert of `ProtectEntityEin`: see [Reverting ProtectEntityEin](12-entity-structure.md#reverting-protectentityein).
+   - If you revert the asset migrations too, run `scripts/sql/count-late-asset-account-numbers.sql`, which changes nothing, and expect `RowsFound` to be 0. Any other number means that `Assets.AccountNumber` holds a number that is missing from the protected value or differs from it. The revert keeps the one in `Assets.AccountNumber` and drops the protected one without a message. Ask the owners of those assets which number is right. A `PUT` replaces the whole asset, so read it first with `GET /api/assets/{id}`, and send all its fields back to `PUT /api/assets/{id}` with its version in `If-Match` and the number in `sensitive.accountNumber` with `"op": "replace"`, or with `"op": "clear"` if there is none. Both empty the earlier column. Then run the script again.
+2. Stop the Function App and check that no instance is running. This version doesn't work without the columns.
+3. Repeat the checks of step 1, because data can have changed until the app stopped. If something has to be changed through the API, start the app, change it, and go on from step 2 again.
+4. Take a backup, or note the restore point, just before the first revert. It is the only copy of the values that the reverts drop. **If the app is started again before the reverts are done, go back to step 2 and take a new one**: data saved in between isn't in the old one.
+5. Revert `AddEntityRowVersion` and `ProtectEntityEin`, by going back to `AddAssetNameIndex`, and check that both succeeded. If `ProtectEntityEin` stopped, it changed nothing, but `AddEntityRowVersion` is already reverted. Resolve what it reports. If you need the app for that, apply the migrations again before you start it, and go back to step 2 afterwards. You can end here and go on with step 7: the version before `ProtectEntityEin` works with the asset columns.
+6. Revert the three asset migrations, by going back to `AddUserProfileSubscriptionTier`.
+7. Deploy the API version that matches the remaining migrations, then start the app.
+
+The backup, and any database restored from it, holds full account numbers and EINs that the application doesn't encrypt. Give access only to the people who do the revert, and delete it when it is no longer needed.
+
+When you run a generated script, use `Invoke-Sqlcmd` with `-AbortOnError -ErrorAction Stop`, so that nothing runs after an error. Try the steps on a copy of the database first.
 
 ### UI Pattern (planned with the reveal endpoint)
 
@@ -574,14 +605,23 @@ The asset detail and the schedule use the same calculation.
 - A disposed asset books nothing from the month of disposal on. Its schedule ends there, above the salvage
   value when it was disposed early, and has no years when it was disposed in or before the month it was
   placed in service.
-- `monthlyDepreciation` is the constant monthly rate for `StraightLine` and the amount of the last month
-  booked for `DecliningBalance`. It is 0 once the asset is fully depreciated or disposed. Before any month
+- `monthlyDepreciation` is the constant monthly rate for `StraightLine`. For `DecliningBalance` it is the amount
+  of the last month booked: the rounded running total after that month less the one before it. It is 0 once the asset is fully depreciated or disposed. Before any month
   is booked, `StraightLine` already gives its rate and `DecliningBalance` gives 0.
 - A date in the future gives the planned schedule, with nothing booked yet.
 - The useful life is at most 1200 months, so there are at most 101 years.
 
 The detail's `accumulatedDepreciation`, `bookValue`, `monthlyDepreciation` and `depreciationPercentComplete`
 are `null` when no schedule can be calculated.
+
+`Macrs` is accepted when an asset is created or updated, but it is not calculated. Such an asset shows:
+
+- `isDepreciable: true` and `depreciationMethod` `Macrs`, with the salvage value, useful life and in-service date
+  as stored
+- `null` for the four values above, so no book value. A client must not show that as 0
+- `currentValue`, `purchasePrice` and `marketValue` as for any other asset. `currentValue` is the value the user
+  entered, not a book value
+- `422` `ASSET_DEPRECIATION_METHOD_UNSUPPORTED` instead of a schedule
 
 #### Errors
 

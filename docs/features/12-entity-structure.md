@@ -60,6 +60,35 @@ public partial class Entity
 }
 ```
 
+### Versions
+
+Every entity response carries `version`, and a single-entity response also sends it as the `ETag`, in quotes.
+`PUT` and `DELETE /api/entities/{id}` must send the version the change is based on: `If-Match: "<version>"`.
+
+| Status | Code | When |
+|---|---|---|
+| `428` | `ENTITY_VERSION_REQUIRED` | `If-Match` is missing |
+| `400` | `ENTITY_VERSION_INVALID` | `If-Match` is not one quoted version as the API returned it (`*`, weak tags and lists are refused) |
+| `412` | `ENTITY_VERSION_STALE` | The entity has changed since that version: nothing is written, reload it before trying again |
+| `409` | `ENTITY_CONCURRENT_CHANGE` | Another request changed the entity while a role or child change was being saved: reload the entity before trying again |
+
+A `412` does not prove that an own change failed. When a change was saved but its answer was lost, sending it
+again also gives `412`. A `409` can hide a saved change in the same way. Reload the entity, its roles and its children
+and compare them before sending the change again, or a role can be added twice.
+
+`version` is opaque text.
+
+A single-entity response includes the roles and the number of child entities, so assigning or removing a
+role, and creating or deleting a child, give the entity (for a child, its parent) a new version. Those requests
+take no `If-Match` for it. When two of them are based on the same state of one entity, one is saved and the
+other gets `409`, which also keeps the ownership and beneficial-interest totals at 100 or less.
+
+In MemoryPack, `sensitive` and `version` are the last two members of `EntityDto` and `EntityDetailDto`. **This breaks
+readers generated before them**: they refuse a body with more members than they know. A client that reads entities in
+MemoryPack must be built with the regenerated types and released together with the API, as for
+[assets](05-assets-portfolio.md#breaking-changes). The website makes no entity request yet. The DTOs keep the
+default MemoryPack layout because the TypeScript generator doesn't support the version-tolerant one.
+
 ### EntityType Enum
 
 ```csharp
@@ -881,14 +910,49 @@ one. An EIN that was removed with the earlier version stays in `ProtectedValues`
 Stop the earlier version **before the migration starts**. If it is still running, an EIN saved with it at the same
 moment as a save with this version can be lost, or can replace a newer one, and the script can't report it.
 
+1. Follow [Releasing while the Function App is stopped](#releasing-while-the-function-app-is-stopped) to its end.
+2. As soon as the app has been started in those steps, run `scripts/sql/copy-late-entity-eins.sql` and expect
+   `RowsFound` to be 0. Any other number means that an earlier version wrote after the migration: check those
+   entities with their owners.
+
+### Releasing while the Function App is stopped
+
+The deploy job of `.github/workflows/azure-functions.yml` ends with a health check, which fails while the app is
+stopped. A health check by hand doesn't change that result, and `Integration Tests (Dev)` runs only after a successful
+`Deploy to Dev`. So the deploy job has to run again once the app is started.
+
 1. Before you merge or start the release, stop the Function App and check that no instance is running.
-2. Let the migration and the deployment run.
-3. Start the app when the deploy step has finished. The health check after it fails while the app is stopped, so
-   run that check again.
-4. Run `scripts/sql/copy-late-entity-eins.sql` straight away and expect `RowsFound` to be 0. Any other number means
-   that an earlier version wrote after the migration: check those entities with their owners.
+2. Let the workflow run. `Migrate Dev DB` and the step `Deploy to Azure Functions` of `Deploy to Dev` must succeed. The
+   step `Health check and warmup` then fails, as expected. **If the migration or the deploy step fails, leave the app
+   stopped**: it still holds the earlier version. Fix the cause and run the failed jobs again. Until the migration has
+   succeeded, merge nothing else to `develop`, and don't start the app after a run in which `Migrate Dev DB` was
+   skipped: that run can deploy the new code on the old schema.
+3. Start the app. If you do so within about a minute after the deploy step, the health check can still succeed. Then
+   go to step 5.
+4. When the run has ended, open it in GitHub Actions and choose **Re-run failed jobs**. That deploys the same package
+   again, checks the health, and then runs `Integration Tests (Dev)`. The migration doesn't run again. Do it within
+   a day, because the package is kept that long. After that, start the workflow by hand on `develop` for `dev`.
+5. The release is done when the last attempt shows both `Deploy to Dev` and `Integration Tests (Dev)` as successful,
+   not as skipped.
+6. The failed first attempt reports itself in a CI-failure issue. Close it, if it is about nothing else.
+
+Production works the same way, with `Migrate Prod DB` and `Deploy to Prod`. It has no integration test job, so the
+release is done when `Deploy to Prod` has succeeded.
 
 Try these steps in the development environment first. Deploying to a stopped app has not been tested yet.
+
+### Release steps for `AddEntityRowVersion`
+
+The migration adds one column, which SQL Server fills for every existing row. No data changes, and an earlier API
+version keeps working against the new schema, so this migration needs no stop of its own. Release steps for
+`ProtectEntityEin` above still apply if that migration is part of the same release.
+
+- An earlier API version ignores `If-Match`. While it still runs, its changes are not checked.
+- Once this version runs, a client that changes or deletes an entity without `If-Match` gets `428`. The website
+  makes no such change; check any other client before the release.
+
+Reverting it drops the column, and reverting `ProtectEntityEin` reverts it too. This API version needs the column,
+so stop it first. Versions read before a revert are stale after the column is added again.
 
 ### Entities that the script lists
 
@@ -896,7 +960,8 @@ A listed entity has one EIN in `ProtectedValues` and a different one in its meta
 business and trust metadata. The script leaves it as it is. Ask the owner which number is right, and don't copy
 either number into a ticket, a log or a chat.
 
-The simplest way is to save the right number again: `PUT /api/entities/{id}` with
+The simplest way is to save the right number again: `PUT /api/entities/{id}`, with the entity's version in
+`If-Match` and its `name` (both from `GET /api/entities/{id}`; the name is required, other fields left out stay) and
 `"sensitive": { "ein": { "op": "replace", "value": "..." } }` stores it and removes the others. If that isn't
 possible, change the row directly. List the entities:
 
@@ -949,10 +1014,29 @@ number, then run the migration or the script again.
 
 ### Reverting ProtectEntityEin
 
-Going back to an earlier API version doesn't need this: the columns can stay. Reverting the migration writes each
-EIN back into the metadata and then drops the columns. It locks the `Entities` table until it is done, so writes
-wait. An EIN that is only in the metadata stays there. When run as a generated script, use `Invoke-Sqlcmd` with
+An API version from before this migration runs with the columns in place, but it doesn't read them. **Every protected
+EIN is unavailable in it**: the entity looks as if it had none. An EIN entered there goes into the metadata. The
+protected values stay in the database, and this version shows them again when it returns. Run the
+[script](#while-an-earlier-api-version-is-still-running) then, because the two can differ.
+
+- For a short return to that version, the columns can stay if nobody needs the EINs meanwhile.
+- **Revert `ProtectEntityEin` first, before that version starts,** if it has to show or use the EINs, or if it is
+  going to stay.
+
+Reverting the migration writes each EIN back into the metadata and then drops the columns. It locks the `Entities` table until it is done, so writes
+wait. An EIN that is only in the metadata stays there. It reverts the later migrations first, `AddEntityRowVersion`
+among them, and they stay reverted when it stops, so this API version can't run against the database until they
+are applied again. When run as a generated script, use `Invoke-Sqlcmd` with
 `-AbortOnError -ErrorAction Stop`, so that nothing runs after an error.
+
+Resolve the entities described below first, while the app is running. Then stop the Function App, check that no
+instance is running and run the queries again. Take a backup, or note the restore point, just before the revert. If
+the app is started again before the revert is done, stop it and take a new one. This version doesn't work without the
+columns, so deploy the version before it, then start the app. The backup holds full account numbers and EINs that the
+application doesn't encrypt: restrict access to it and delete it when it is no longer needed.
+
+To revert the asset migrations as well, revert this one first and follow
+[Reverting the asset and entity EIN migrations](05-assets-portfolio.md#reverting-the-asset-and-entity-ein-migrations).
 
 It stops before it changes anything in two cases, because the value it doesn't write back is lost with the column:
 
@@ -973,5 +1057,14 @@ WHERE [j].[key] = N'ein' AND [j].[value] IS NOT NULL
         OR ([e].[Type] = N'Trust' AND [e].[Trust] IS NOT NULL));
 ```
 
-Ask the owner for the formation type or the trust category and save it with `PUT /api/entities/{id}`, in
-`business` or `trust`. If the EIN isn't needed any more, clear it instead. Then revert again.
+Ask the owner for the formation type or the trust category. If the EIN isn't needed any more, clear it instead of
+saving metadata. Read the entity's version with `GET /api/entities/{id}`, then send `PUT /api/entities/{id}` with
+`If-Match: "<version>"`, its `name`, and the type in `business` or `trust`, or `"sensitive": { "ein": { "op": "clear" } }`.
+
+**After a revert that has stopped**, `AddEntityRowVersion` is already reverted, and the API can't run. For any
+change with a `PUT`, also of a different EIN:
+
+1. Apply the migrations again.
+2. Start this API version and make the change.
+3. Stop the app and check that no instance is running.
+4. Take a new backup, then revert again.

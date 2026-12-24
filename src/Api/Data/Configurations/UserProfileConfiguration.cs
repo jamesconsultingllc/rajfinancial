@@ -30,6 +30,8 @@ public class UserProfileConfiguration : IEntityTypeConfiguration<UserProfile>
             .HasMaxLength(16)
             .HasDefaultValue(SubscriptionTier.Premium)
             .IsRequired();
-        builder.Property(e => e.PreferencesJson).HasColumnType("nvarchar(max)");
+        // A concurrency token, so that a write from a stale copy of the row is refused: it holds
+        // the marker that says whether the token's name claim may still replace the display name.
+        builder.Property(e => e.PreferencesJson).HasColumnType("nvarchar(max)").IsConcurrencyToken();
     }
 }

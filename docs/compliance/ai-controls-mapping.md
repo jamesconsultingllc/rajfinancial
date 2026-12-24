@@ -92,9 +92,12 @@ These checks are defense in depth. They do not replace the boundary:
 Each `CallerOwned` tool needs its own tests that a caller who holds a grant on
 another person's records, and an administrator, still get only their own records.
 
-Rejections return `AI_ENTITY_SCOPE_VIOLATION`. Logs record only a fixed
-reason code (for example `caller_owned_forbidden_argument`), never argument
-names or values. Evidence: `tests/Api.Tests/Services/Ai/Safety/CallerOwnedScopeTests.cs`;
+Rejections return `AI_ENTITY_SCOPE_VIOLATION` with a fixed message that does
+not say why. The reason is one of a fixed set of codes (for example
+`caller_owned_forbidden_argument`), never an argument name or value. It is kept
+internal: it is in the log, in the `error.type` tag of the safety counters and
+in the exception's `ReasonCode`, and not in the response, the answer to the
+model or a span. Evidence: `tests/Api.Tests/Services/Ai/Safety/CallerOwnedScopeTests.cs`;
 `tests/Architecture.Tests/AiSafetyArchitectureTests.cs::Production_code_names_CallerOwned_only_in_reviewed_files`
 and `tests/Architecture.Tests/AssetAiToolsArchitectureTests.cs`.
 

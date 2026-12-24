@@ -113,15 +113,13 @@ public sealed class AssetSortTests : IAsyncLifetime
             .UseSqlServer("Server=unused.invalid").Options);
         var sortBy = (AssetSortBy)sort;
 
-        foreach (var date in new DateTimeOffset?[] { Early, null })
-        {
-            var text = sql.Assets
-                .After(new AssetPosition(Guid.NewGuid(), "Name", 1m, date), sortBy, descending)
-                .InOrder(sortBy, descending)
-                .ToQueryString();
+        var queries = new DateTimeOffset?[] { Early, null }.Select(date => sql.Assets
+            .After(new AssetPosition(Guid.NewGuid(), "Name", 1m, date), sortBy, descending)
+            .InOrder(sortBy, descending)
+            .ToQueryString());
 
+        foreach (var text in queries)
             text.Should().Contain("ORDER BY").And.Contain("WHERE");
-        }
     }
 
     // Missing dates last in both directions, equal sort values by ID in the direction of the sort.

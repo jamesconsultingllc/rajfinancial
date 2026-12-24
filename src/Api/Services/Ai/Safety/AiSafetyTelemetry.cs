@@ -49,9 +49,9 @@ namespace RajFinancial.Api.Services.Ai.Safety;
 /// reviewers should reject PRs that introduce ad-hoc tag names without
 /// updating these remarks. <b>Tool-invocation</b> safety counters (those
 /// emitted from <c>SafetyAIFunction</c> on a per-tool-call basis) MUST tag
-/// both <c>tool.name</c> and <c>tool.scope</c> because the registry permits
-/// the same tool name to exist in multiple scopes; without scope,
-/// dashboards silently aggregate unrelated tools. <b>Request-level</b>
+/// both <c>tool.name</c> and <c>tool.scope</c>. The registry keeps a tool name
+/// unique across all scopes, ignoring case, so the name identifies the tool;
+/// the scope lets dashboards group and filter by area. <b>Request-level</b>
 /// counters that fire before any tool resolves (e.g.,
 /// <see cref="ProviderCapabilityRejected"/> from
 /// <c>CapabilityEnforcingChatClient</c>, and <see cref="BypassAttempt"/>

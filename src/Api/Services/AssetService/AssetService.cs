@@ -70,7 +70,7 @@ public partial class AssetService(
             await AuthorizeReadAsync(requestingUserId, ownerUserId, assetId: null);
             activity?.SetTag(AssetsTelemetry.TagOwnerUserId, ownerUserId);
 
-            return await db.GetSummaryAsync(ownerUserId, cancellationToken);
+            return (await db.GetSummaryAsync(ownerUserId, cancellationToken)).ToDto();
         }
         catch (Exception ex)
         {

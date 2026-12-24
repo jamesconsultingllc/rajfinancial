@@ -17,6 +17,10 @@ namespace RajFinancial.Shared.Contracts.Auth;
 ///         Only user-editable fields are exposed. Fields like email and role
 ///         are synced from Entra claims and cannot be changed via this endpoint.
 ///     </para>
+///     <para>
+///         A field that is left out or null is left unchanged, so a client sends
+///         only what the user edited.
+///     </para>
 /// </remarks>
 /// <example>
 ///     <code>
@@ -36,23 +40,23 @@ public sealed partial record UpdateProfileRequest
     ///     The user's display name (max 200 characters).
     /// </summary>
     [MemoryPackOrder(0)]
-    public required string DisplayName { get; init; }
+    public string? DisplayName { get; init; }
 
     /// <summary>
     ///     ISO locale code (e.g., "en-US", "es-MX").
     /// </summary>
     [MemoryPackOrder(1)]
-    public required string Locale { get; init; }
+    public string? Locale { get; init; }
 
     /// <summary>
     ///     IANA timezone identifier (e.g., "America/New_York").
     /// </summary>
     [MemoryPackOrder(2)]
-    public required string Timezone { get; init; }
+    public string? Timezone { get; init; }
 
     /// <summary>
     ///     ISO 4217 currency code (e.g., "USD", "EUR").
     /// </summary>
     [MemoryPackOrder(3)]
-    public required string Currency { get; init; }
+    public string? Currency { get; init; }
 }

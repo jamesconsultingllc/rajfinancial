@@ -1,3 +1,4 @@
+using RajFinancial.Api.Services.Versioning;
 using System.Diagnostics;
 using System.Net;
 using Microsoft.Azure.Functions.Worker;
@@ -203,7 +204,7 @@ public partial class AssetFunctions(
             LogAssetByIdReturned(asset.Id, userId);
 
             return await context.CreateSerializedResponseAsync(
-                req, HttpStatusCode.OK, asset, serializationFactory, AssetVersion.ToEntityTag(asset.Version));
+                req, HttpStatusCode.OK, asset, serializationFactory, RecordVersion.ToEntityTag(asset.Version));
         }
         catch (Exception ex)
         {
@@ -304,7 +305,7 @@ public partial class AssetFunctions(
             LogAssetCreated(asset.Id, userId);
 
             return await context.CreateSerializedResponseAsync(
-                req, HttpStatusCode.Created, asset, serializationFactory, AssetVersion.ToEntityTag(asset.Version));
+                req, HttpStatusCode.Created, asset, serializationFactory, RecordVersion.ToEntityTag(asset.Version));
         }
         catch (Exception ex)
         {
@@ -351,7 +352,7 @@ public partial class AssetFunctions(
         if (!Guid.TryParse(id, out var assetId))
             throw new ValidationException(INVALID_ASSET_ID_MESSAGE) { LogCode = "INVALID_ASSET_ID" };
 
-        var expectedVersion = AssetPreconditions.RequireVersion(req);
+        var expectedVersion = VersionPreconditions.RequireAssetVersion(req);
         var request = await context.GetValidatedBodyAsync<UpdateAssetRequest>();
 
         using var activity = AssetsTelemetry.ActivitySource.StartActivity(AssetsTelemetry.ActivityUpdate);
@@ -367,7 +368,7 @@ public partial class AssetFunctions(
             LogAssetUpdated(assetId, userId);
 
             return await context.CreateSerializedResponseAsync(
-                req, HttpStatusCode.OK, asset, serializationFactory, AssetVersion.ToEntityTag(asset.Version));
+                req, HttpStatusCode.OK, asset, serializationFactory, RecordVersion.ToEntityTag(asset.Version));
         }
         catch (Exception ex)
         {
@@ -411,7 +412,7 @@ public partial class AssetFunctions(
         if (!Guid.TryParse(id, out var assetId))
             throw new ValidationException(INVALID_ASSET_ID_MESSAGE) { LogCode = "INVALID_ASSET_ID" };
 
-        var expectedVersion = AssetPreconditions.RequireVersion(req);
+        var expectedVersion = VersionPreconditions.RequireAssetVersion(req);
 
         using var activity = AssetsTelemetry.ActivitySource.StartActivity(AssetsTelemetry.ActivityDelete);
         activity?.SetTag(AssetsTelemetry.TagAssetId, assetId);

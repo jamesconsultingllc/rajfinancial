@@ -156,6 +156,26 @@ public class AuthenticationMiddlewareTests
         context.Items[FunctionContextKeys.UserId].Should().Be("user-alt-123");
     }
 
+    // The last claim and the missing email make the middleware write every line that names the user.
+    [Fact]
+    public async Task Invoke_WithNonGuidSubjectOrUnknownRole_LogsNeitherValue()
+    {
+        var context = new TestFunctionContext();
+        var claims = new List<Claim>
+        {
+            new("http://schemas.microsoft.com/identity/claims/objectidentifier", "qzmk-typed-subject"),
+            new("roles", "qzmk-typed-role"),
+            new("tid", "qzmk-typed-tenant")
+        };
+        context.Items[FunctionContextKeys.ClaimsPrincipal] =
+            new ClaimsPrincipal(new ClaimsIdentity(claims, "Bearer"));
+
+        await middleware.Invoke(context, _ => Task.CompletedTask);
+
+        loggerMock.Invocations.Where(i => i.Method.Name == nameof(ILogger.Log)).Select(i => i.Arguments[2]!.ToString())
+            .Should().HaveCount(3).And.NotContain(line => line!.Contains("qzmk"));
+    }
+
     [Fact]
     public async Task Invoke_WithEmailsClaim_ExtractsEmail()
     {
@@ -242,7 +262,8 @@ public class AuthenticationMiddlewareTests
     public async Task Invoke_WithAuthenticatedUser_LogsDebugMessage()
     {
         var context = new TestFunctionContext();
-        var principal = CreatePrincipal(objectId: "user-for-log", roles: ["Client"]);
+        var userId = Guid.NewGuid().ToString();
+        var principal = CreatePrincipal(objectId: userId, roles: ["Client"]);
         context.Items[FunctionContextKeys.ClaimsPrincipal] = principal;
 
         await middleware.Invoke(context, _ => Task.CompletedTask);
@@ -251,7 +272,7 @@ public class AuthenticationMiddlewareTests
             x => x.Log(
                 LogLevel.Debug,
                 It.IsAny<EventId>(),
-                It.Is<It.IsAnyType>((v, t) => v.ToString()!.Contains("user-for-log")),
+                It.Is<It.IsAnyType>((v, t) => v.ToString() == $"Authenticated user: {userId}, Role: Client"),
                 null,
                 It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
             Times.Once);

@@ -1,3 +1,4 @@
+using RajFinancial.Api.Services.Versioning;
 using System.Buffers.Text;
 using System.Diagnostics.CodeAnalysis;
 
@@ -46,7 +47,7 @@ internal sealed record AssetCursor(AssetSortBy SortBy, bool Descending, Guid Ass
             (AssetSortBy)(bytes[1] / DIRECTIONS),
             bytes[1] % DIRECTIONS == 1,
             new Guid(bytes.AsSpan(ID_OFFSET, ID_BYTES)),
-            AssetVersion.Format(bytes[VERSION_OFFSET..]));
+            RecordVersion.Format(bytes[VERSION_OFFSET..]));
         if (decoded.Encode() != text)
             return false;
 

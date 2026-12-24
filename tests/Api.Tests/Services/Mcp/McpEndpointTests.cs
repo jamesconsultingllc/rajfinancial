@@ -514,10 +514,10 @@ public class McpEndpointTests
     public async Task Overlapping_calls_of_two_users_each_see_only_their_own_records()
     {
         const int callsPerUserAndTool = 8;
-        // Every call is held twice: once it has its caller and before its tool starts, and a list
-        // also inside the tool's read. Nothing goes on until all of them are there at once.
+        // Every call is held twice: once it has its caller and before its tool starts, and again
+        // inside the tool's read. Nothing goes on until all of them are there at once.
         var beforeTools = new Gate(4 * callsPerUserAndTool);
-        var insideReads = new Gate(2 * callsPerUserAndTool);
+        var insideReads = new Gate(4 * callsPerUserAndTool);
         await using var host = await McpTestHost.StartAsync(replace: services =>
         {
             services.Configure<McpServerOptions>(server => server.Filters.Request.CallToolFilters.Add(
@@ -1430,6 +1430,12 @@ public class McpEndpointTests
             await gate.ArriveAsync(cancellationToken);
             return await inner.GetOwnPageAsync(userId, type, skip, take, cancellationToken);
         }
+
+        public async Task<AssetSummary> GetOwnSummaryAsync(Guid userId, CancellationToken cancellationToken)
+        {
+            await gate.ArriveAsync(cancellationToken);
+            return await inner.GetOwnSummaryAsync(userId, cancellationToken);
+        }
     }
 
     /// <summary>A document without the token's key until a refresh is asked for.</summary>
@@ -1451,6 +1457,9 @@ public class McpEndpointTests
         public Task<AssetValuePage> GetOwnPageAsync(
             Guid userId, AssetType? type, int skip, int take, CancellationToken cancellationToken) =>
             throw new InvalidOperationException("The database could not be reached.");
+
+        public Task<AssetSummary> GetOwnSummaryAsync(Guid userId, CancellationToken cancellationToken) =>
+            throw new InvalidOperationException("The database could not be reached.");
     }
 
     private sealed class SlowValueReader : IAssetValueReader
@@ -1469,6 +1478,12 @@ public class McpEndpointTests
             {
                 Stopped.TrySetResult();
             }
+        }
+
+        public async Task<AssetSummary> GetOwnSummaryAsync(Guid userId, CancellationToken cancellationToken)
+        {
+            await Task.Delay(TimeSpan.FromMinutes(1), cancellationToken);
+            throw new InvalidOperationException("The call was not stopped.");
         }
     }
 }

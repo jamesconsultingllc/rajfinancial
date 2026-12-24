@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.Net;
-using System.Text.Json;
 using Microsoft.Azure.Functions.Worker;
 using Microsoft.Azure.Functions.Worker.Http;
 using Microsoft.Extensions.Logging;
@@ -81,7 +80,7 @@ public partial class ProfileFunctions(
 
         LogProfileMeReturning(userIdGuid.Value);
 
-        var prefs = ParsePreferences(profile.PreferencesJson);
+        var prefs = UserPreferencesJson.Read(profile.PreferencesJson);
         var responseDto = new UserProfileResponse
         {
             UserId = profile.Id.ToString(),
@@ -139,7 +138,7 @@ public partial class ProfileFunctions(
                 "PROFILE_NOT_FOUND", "User profile has not been provisioned");
         }
 
-        var updatedPrefs = ParsePreferences(profile.PreferencesJson);
+        var updatedPrefs = UserPreferencesJson.Read(profile.PreferencesJson);
         var responseDto = new UserProfileResponse
         {
             UserId = profile.Id.ToString(),
@@ -154,38 +153,6 @@ public partial class ProfileFunctions(
 
         return await context.CreateSerializedResponseAsync(
             req, HttpStatusCode.OK, responseDto, serializationFactory);
-    }
-
-    /// <summary>
-    /// Parses locale, timezone, and currency from the user's PreferencesJson.
-    /// Returns defaults ("en-US", "America/New_York", "USD") if missing or malformed.
-    /// </summary>
-    private static (string Locale, string Timezone, string Currency) ParsePreferences(string? preferencesJson)
-    {
-        const string defaultLocale = "en-US";
-        const string defaultTimezone = "America/New_York";
-        const string defaultCurrency = "USD";
-
-        if (string.IsNullOrWhiteSpace(preferencesJson))
-        {
-            return (defaultLocale, defaultTimezone, defaultCurrency);
-        }
-
-        try
-        {
-            using var doc = JsonDocument.Parse(preferencesJson);
-            var root = doc.RootElement;
-
-            var locale = root.TryGetProperty("locale", out var l) ? l.GetString() ?? defaultLocale : defaultLocale;
-            var timezone = root.TryGetProperty("timezone", out var t) ? t.GetString() ?? defaultTimezone : defaultTimezone;
-            var currency = root.TryGetProperty("currency", out var c) ? c.GetString() ?? defaultCurrency : defaultCurrency;
-
-            return (locale, timezone, currency);
-        }
-        catch (JsonException)
-        {
-            return (defaultLocale, defaultTimezone, defaultCurrency);
-        }
     }
 
     [LoggerMessage(EventId = 4100, Level = LogLevel.Warning, Message = "ProfileMe called without UserIdGuid in context")]

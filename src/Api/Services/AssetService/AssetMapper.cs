@@ -1,3 +1,4 @@
+using RajFinancial.Api.Services.Versioning;
 using System.Linq.Expressions;
 using RajFinancial.Api.Services.AssetService.Sensitive;
 using RajFinancial.Api.Middleware.Exception;
@@ -67,7 +68,18 @@ internal static class AssetMapper
         CreatedAt = asset.CreatedAt.UtcDateTime,
         UpdatedAt = asset.UpdatedAt?.UtcDateTime,
         Metadata = AssetMetadataJson.Deserialize(asset.MetadataJson),
-        Version = AssetVersion.Format(asset.RowVersion),
+        Version = RecordVersion.Format(asset.RowVersion),
+    };
+
+    /// <summary>Maps a summary to its DTO, whose amounts are <see cref="double"/>.</summary>
+    public static PortfolioSummaryDto ToDto(this AssetSummary summary) => new()
+    {
+        TotalValue = summary.TotalValue.FromMoney(),
+        TotalAssets = summary.TotalAssets,
+        DisposedAssets = summary.DisposedAssets,
+        ByType = summary.ByType
+            .Select(t => new AssetTypeSummaryDto { Type = t.Type, Count = t.Count, TotalValue = t.TotalValue.FromMoney() })
+            .ToArray()
     };
 
     /// <summary>
@@ -122,7 +134,7 @@ internal static class AssetMapper
             CreatedAt = asset.CreatedAt.UtcDateTime,
             UpdatedAt = asset.UpdatedAt?.UtcDateTime,
             Metadata = AssetMetadataJson.Deserialize(asset.MetadataJson),
-            Version = AssetVersion.Format(asset.RowVersion),
+            Version = RecordVersion.Format(asset.RowVersion),
         };
     }
 

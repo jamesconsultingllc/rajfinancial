@@ -39,28 +39,24 @@ internal static class AssetReadTools
     internal static async Task<AssetAiSummary> SummaryAsync(
         VerifiedCaller caller, IServiceProvider services, CancellationToken cancellationToken)
     {
-        var owner = caller.ObjectId;
-        var summary = await Service(services).GetSummaryAsync(owner, owner, cancellationToken);
+        var summary = await services.GetRequiredService<IAssetValueReader>()
+            .GetOwnSummaryAsync(caller.ObjectId, cancellationToken);
 
         return new AssetAiSummary(
             summary.TotalAssets,
-            Money(summary.TotalValue),
+            summary.TotalValue,
             summary.ByType
-                .Select(t => new AssetAiTypeTotal(t.Type.ToString(), t.Count, Money(t.TotalValue)))
+                .Select(t => new AssetAiTypeTotal(t.Type.ToString(), t.Count, t.TotalValue))
                 .ToList());
     }
-
-    private static decimal Money(double value) => Math.Round((decimal)value, 2);
 
     private static string? Date(DateTimeOffset? value) =>
         value?.UtcDateTime.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
-    private static IAssetService Service(IServiceProvider services) => services.GetRequiredService<IAssetService>();
-
-    /// <summary>A type by its name; anything else is an error, so a bad filter never widens a list.</summary>
+    /// <summary>A type by its name; anything else, also an empty text, is an error, so a bad filter never widens a list.</summary>
     private static AssetType? ParseType(string? name)
     {
-        if (string.IsNullOrEmpty(name))
+        if (name is null)
         {
             return null;
         }

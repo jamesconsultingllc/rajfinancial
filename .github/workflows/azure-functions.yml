@@ -38,9 +38,10 @@ on:
       # PR-only: architecture-test changes must run those tests, but on their
       # own must not start a post-merge migrate/deploy run.
       - 'tests/Architecture.Tests/**'
-      # PR-only: tests/Api.Tests runs the deployment scripts against a fake
-      # Azure CLI, so a script-only change must run them.
-      - 'scripts/infra/**'
+      # PR-only: identifier copies that the architecture tests compare with the parameter files,
+      # and the scripts that tests/Api.Tests runs against a fake Azure CLI.
+      - 'infra/parameters/dev.bicepparam'
+      - 'scripts/**'
       # PR-only: routes.json, allowlist and fixture changes must run the
       # MemoryPack viewer tripwire/fixture tests (tests/Api.Tests), but a
       # tool-only change must not start a post-merge migrate/deploy run.
@@ -68,7 +69,7 @@ env:
   DOTNET_VERSION: '10.0.x'
   # dotnet-ef must equal the Microsoft.EntityFrameworkCore.Design version in the
   # API project (keep scripts/dev-up.ps1 in step); the build job fails if they drift.
-  DOTNET_EF_VERSION: '10.0.2'
+  DOTNET_EF_VERSION: '10.0.16'
   API_PROJECT_PATH: 'src/Api/RajFinancial.Api.csproj'
   SHARED_PROJECT_PATH: 'src/Shared/RajFinancial.Shared.csproj'
   UNIT_TEST_PROJECT: 'tests/Api.Tests/RajFinancial.Api.Tests.csproj'
