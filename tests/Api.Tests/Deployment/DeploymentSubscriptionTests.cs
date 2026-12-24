@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Text.RegularExpressions;
 using FluentAssertions;
 
@@ -24,6 +23,8 @@ public sealed partial class DeploymentSubscriptionTests : IDisposable
             if ($env:FAKE_AZ_FAIL -and $line -match $env:FAKE_AZ_FAIL) { $global:LASTEXITCODE = 1; return }
             if ($env:FAKE_AZ_EMPTY -and $line -match $env:FAKE_AZ_EMPTY) { return }
             if ($env:FAKE_AZ_GARBLED -and $line -match $env:FAKE_AZ_GARBLED) { return 'WARNING: not JSON' }
+            # The real CLI prints the what-if preview itself, whatever the output format.
+            if ($line -match '^deployment sub what-if') { return 'WHAT-IF-PREVIEW' }
             $format = if ($line -match '(--output|-o) (\S+)') { $Matches[2] } else { $env:FAKE_AZ_DEFAULT_OUTPUT }
             $result = switch -Regex ($line) {
                 '^account set' { if (-not $env:FAKE_AZ_IGNORE_SET) { $global:active = $args[3] }; break }
@@ -32,24 +33,24 @@ public sealed partial class DeploymentSubscriptionTests : IDisposable
                 '^group exists' { 'false'; break }
                 '^deployment sub create' { '{ "properties": { "outputs": {} } }'; break }
                 '^sql server show' { '{ "fullyQualifiedDomainName": "sql.invalid" }'; break }
-                '^account get-access-token' { 'fake-token'; break }
             }
             if (-not $result -or $format -eq 'none') { return }
             if ($format -eq 'table') { 'Result'; '--------'; return }
             $result
         }
         function global:winget { Add-Content -LiteralPath $env:FAKE_AZ_LOG -Value "winget $($args -join ' ')" }
+        # Only the current (Go) sqlcmd knows --version.
         if ($env:FAKE_SQLCMD -ne 'missing') {
             function global:sqlcmd {
-                Add-Content -LiteralPath $env:FAKE_AZ_LOG -Value 'sqlcmd'
-                $global:LASTEXITCODE = 0
+                if ($args[0] -ne '--version') { Add-Content -LiteralPath $env:FAKE_AZ_LOG -Value 'sqlcmd' }
+                $global:LASTEXITCODE = if ($env:FAKE_SQLCMD -eq 'legacy' -and $args[0] -eq '--version') { 1 } else { 0 }
             }
         }
         """;
 
     private const string OTHER_ID = "00000000-0000-0000-0000-000000000000";
 
-    private static readonly string Root = FindRoot();
+    private static readonly string Root = ScriptRunner.Root;
     private readonly string work = Directory.CreateTempSubdirectory("deploy-script-").FullName;
 
     private string Infra => Path.Join(work, "scripts", "infra");
@@ -78,8 +79,10 @@ public sealed partial class DeploymentSubscriptionTests : IDisposable
         var run = await Deploy(environment);
 
         run.ExitCode.Should().Be(0, run.Output);
+        run.Output.Should().Contain($"Resource Group: raj-financial-{environment}-rg");
         var resourceCalls = run.Calls.Where(c => ResourceCall().IsMatch(c)).ToArray();
-        resourceCalls.Should().HaveCount(3)
+        // Production is previewed with what-if before it is changed.
+        resourceCalls.Should().HaveCount(environment == "prod" ? 4 : 3)
             .And.OnlyContain(c => c.Contains($"--subscription {Subscription}"));
         Array.IndexOf(run.Calls, "account show --output json")
             .Should().BeInRange(0, Array.IndexOf(run.Calls, resourceCalls[0]) - 1);
@@ -93,7 +96,7 @@ public sealed partial class DeploymentSubscriptionTests : IDisposable
         var run = await Deploy("prod", defaultOutput: format);
 
         run.ExitCode.Should().Be(0, run.Output);
-        run.Calls.Where(c => ResourceCall().IsMatch(c)).Should().HaveCount(3);
+        run.Calls.Where(c => ResourceCall().IsMatch(c)).Should().HaveCount(4);
     }
 
     [Theory]
@@ -112,20 +115,23 @@ public sealed partial class DeploymentSubscriptionTests : IDisposable
     }
 
     [Theory]
-    [InlineData("^account show --query", null)]
-    [InlineData("^account show --output", null)]
-    [InlineData("^group exists", null)]
-    [InlineData("^deployment sub create", null)]
-    [InlineData(null, "^account show --output")]
-    [InlineData(null, "^group exists")]
-    [InlineData(null, "^deployment sub create")]
-    public async Task Unusable_answer_from_a_successful_call_fails_the_deployment(string? empty, string? garbled)
+    [InlineData("^account show --query", null, "Not logged into Azure CLI")]
+    [InlineData("^account show --output", null, null)]
+    [InlineData("^group exists", null, null)]
+    [InlineData("^deployment sub create", null, "The deployment answered with no result")]
+    [InlineData(null, "^account show --output", null)]
+    [InlineData(null, "^group exists", null)]
+    [InlineData(null, "^deployment sub create", null)]
+    public async Task Unusable_answer_from_a_successful_call_fails_the_deployment(
+        string? empty, string? garbled, string? message)
     {
         var run = await Deploy("prod", empty: empty, garbled: garbled);
 
         run.ExitCode.Should().NotBe(0, run.Output);
         run.Calls[^1].Should().MatchRegex(empty ?? garbled!);
         run.Output.Should().NotContain("Deployment Complete");
+        if (message is not null)
+            run.Output.Should().Contain(message);
     }
 
     [Theory]
@@ -136,12 +142,10 @@ public sealed partial class DeploymentSubscriptionTests : IDisposable
         var run = await ConfigureSqlAccess(environment);
 
         run.ExitCode.Should().Be(0, run.Output);
-        run.Calls.Should().HaveCount(4);
+        run.Calls.Should().HaveCount(3);
         run.Calls[0].Should().Be("account show --output json");
         run.Calls[1].Should().StartWith("sql server show ").And.Contain($"--subscription {Subscription}");
-        run.Calls[2].Should().StartWith("account get-access-token ").And
-            .Contain($"--subscription {Subscription}");
-        run.Calls[3].Should().Be("sqlcmd");
+        run.Calls[2].Should().Be("sqlcmd");
     }
 
     [Theory]
@@ -161,6 +165,86 @@ public sealed partial class DeploymentSubscriptionTests : IDisposable
     }
 
     [Theory]
+    [InlineData("dev")]
+    [InlineData("prod")]
+    public async Task Deployment_runs_the_real_database_access_script(string environment)
+    {
+        var run = await Deploy(environment, skipSql: false);
+
+        run.ExitCode.Should().Be(0, run.Output);
+        run.Output.Should().ContainAll("SQL Access Configured", "Deployment Complete");
+        run.Calls.Should().Contain("sqlcmd")
+            .And.Contain(c => c.StartsWith("sql server show ") && c.Contains($"--subscription {Subscription}"));
+    }
+
+    [Fact]
+    public async Task Production_infrastructure_is_only_previewed_without_the_apply_switch()
+    {
+        var run = await Deploy("prod", apply: false);
+
+        run.ExitCode.Should().Be(0, run.Output);
+        run.Calls.Should().Contain(c => c.StartsWith("deployment sub what-if"))
+            .And.NotContain(c => c.StartsWith("deployment sub create") || c.StartsWith("group create"));
+        run.Output.Should().ContainAll("WHAT-IF-PREVIEW", "check-production-settings", "-Apply")
+            .And.NotContain("Deployment Complete");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Blank_preview_stops_before_production_is_changed(bool apply)
+    {
+        var run = await Deploy("prod", empty: "^deployment sub what-if", apply: apply);
+
+        run.ExitCode.Should().NotBe(0, run.Output);
+        run.Calls[^1].Should().StartWith("deployment sub what-if ");
+        run.Calls.Should().NotContain(c => c.StartsWith("deployment sub create") || c.StartsWith("group create"));
+        run.Output.Should().Contain("What-if printed nothing").And.NotContain("Review the changes above");
+    }
+
+    [Fact]
+    public async Task Production_is_previewed_before_it_is_changed()
+    {
+        var run = await Deploy("prod");
+
+        var preview = Array.FindIndex(run.Calls, c => c.StartsWith("deployment sub what-if"));
+        preview.Should().BeGreaterThan(-1).And.BeLessThan(
+            Array.FindIndex(run.Calls, c => c.StartsWith("group create")));
+        run.Output.Should().Contain("WHAT-IF-PREVIEW");
+    }
+
+    [Theory]
+    [InlineData("dev")]
+    [InlineData("prod")]
+    public async Task Old_sqlcmd_stops_the_deployment_before_any_write(string environment)
+    {
+        var run = await Deploy(environment, skipSql: false, sqlcmd: "legacy");
+
+        run.ExitCode.Should().NotBe(0, run.Output);
+        run.Calls.Should().NotContain(c => ResourceCall().IsMatch(c));
+        run.Output.Should().Contain("-SkipSqlAccess");
+    }
+
+    [Fact]
+    public async Task Old_sqlcmd_does_not_matter_when_database_access_is_skipped()
+    {
+        var run = await Deploy("dev", sqlcmd: "legacy");
+
+        run.ExitCode.Should().Be(0, run.Output);
+    }
+
+    [Fact]
+    public async Task Database_access_script_refuses_an_old_sqlcmd()
+    {
+        var run = await ConfigureSqlAccess("dev", sqlcmd: "legacy");
+
+        run.ExitCode.Should().NotBe(0, run.Output);
+        run.Calls.Should().Equal("account show --output json");
+        run.Output.Should().Contain("-SkipSqlAccess");
+    }
+
+    [Theory]
+    [InlineData("^deployment sub what-if")]
     [InlineData("^group exists")]
     [InlineData("^group create")]
     [InlineData("^deployment sub create")]
@@ -189,10 +273,10 @@ public sealed partial class DeploymentSubscriptionTests : IDisposable
 
     private Task<Result> Deploy(string environment, string? failing = null, bool ignoreSet = false,
         bool skipSql = true, string? tenant = null, string defaultOutput = "json", string? empty = null,
-        string? garbled = null) =>
+        string? garbled = null, bool apply = true, string? sqlcmd = null) =>
         Run(environment,
             $"& '{Path.Join(Infra, "deploy-environment.ps1")}' -Environment {environment} -SkipEntra " +
-            $"{(skipSql ? "-SkipSqlAccess" : "")}",
+            $"{(skipSql ? "-SkipSqlAccess" : "")} {(apply && environment == "prod" ? "-Apply" : "")}",
             new()
             {
                 ["FAKE_AZ_FAIL"] = failing,
@@ -201,6 +285,7 @@ public sealed partial class DeploymentSubscriptionTests : IDisposable
                 ["FAKE_AZ_IGNORE_SET"] = ignoreSet ? "1" : null,
                 ["FAKE_AZ_TENANT"] = tenant ?? Tenant,
                 ["FAKE_AZ_DEFAULT_OUTPUT"] = defaultOutput,
+                ["FAKE_SQLCMD"] = sqlcmd,
             });
 
     private Task<Result> ConfigureSqlAccess(string environment, string? subscription = null,
@@ -221,62 +306,22 @@ public sealed partial class DeploymentSubscriptionTests : IDisposable
     private async Task<Result> Run(string environment, string command, Dictionary<string, string?> settings)
     {
         await File.WriteAllTextAsync(LogFile, "");
-        var start = new ProcessStartInfo("pwsh") { RedirectStandardOutput = true, RedirectStandardError = true };
-        foreach (var argument in new[]
-                 {
-                     "-NoProfile", "-NonInteractive", "-Command",
-                     // Stop, so a fake that fails to load can never fall through to the real CLI.
-                     $"$ErrorActionPreference = 'Stop'; . '{Path.Join(work, "fake-az.ps1")}'; {command}"
-                 })
-            start.ArgumentList.Add(argument);
-        foreach (var (name, value) in settings)
-            start.Environment[name] = value;
-        start.Environment["FAKE_AZ_LOG"] = LogFile;
-        // Even a mistake cannot reach a real tool or sign-in: nothing is on the path, and the Azure
-        // CLI would find an empty profile.
-        start.Environment["PATH"] = work;
-        start.Environment["AZURE_CONFIG_DIR"] = Directory.CreateDirectory(Path.Join(work, "azure")).FullName;
+        settings["FAKE_AZ_LOG"] = LogFile;
         // Not a secret: the script only checks that a value of this length is present.
-        start.Environment[$"AI_MERCHANT_HASH_SECRET_{environment.ToUpperInvariant()}"] = new string('x', 40);
-        start.Environment["NO_COLOR"] = "1";
+        settings[$"AI_MERCHANT_HASH_SECRET_{environment.ToUpperInvariant()}"] = new string('x', 40);
 
-        using var process = Process.Start(start)!;
-        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(2));
-        var output = process.StandardOutput.ReadToEndAsync(timeout.Token);
-        var errors = process.StandardError.ReadToEndAsync(timeout.Token);
-        try
-        {
-            await process.WaitForExitAsync(timeout.Token);
-            // A pipe read may ignore its token, so the wait for both reads is cancelled too.
-            await Task.WhenAll(output, errors).WaitAsync(timeout.Token);
-        }
-        catch (OperationCanceledException)
-        {
-            process.Kill(entireProcessTree: true);
-            throw new TimeoutException("The deployment script did not finish in time.");
-        }
+        var run = await ScriptRunner.Run(work, command, Path.Join(work, "fake-az.ps1"), settings);
 
-        return new Result(process.ExitCode, await output + await errors, await File.ReadAllLinesAsync(LogFile));
+        return new Result(run.ExitCode, run.Output, await File.ReadAllLinesAsync(LogFile));
     }
 
     private static string Subscription => SubscriptionSetting("Id");
 
-    private static string Tenant => SubscriptionSetting("TenantId");
+    private static string Tenant => SubscriptionSetting("SubscriptionTenantId");
 
     private static string SubscriptionSetting(string name) =>
         Regex.Match(File.ReadAllText(Path.Join(Root, "scripts", "infra", "azure-subscription.ps1")),
             $@"\b{name}\s*= ""([^""]+)""").Groups[1].Value;
-
-    private static string FindRoot()
-    {
-        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir != null; dir = dir.Parent)
-        {
-            if (File.Exists(Path.Join(dir.FullName, "infra", "main.bicep")))
-                return dir.FullName;
-        }
-
-        throw new DirectoryNotFoundException("Repository root not found above the test output.");
-    }
 
     [GeneratedRegex("^(group|deployment) ")]
     private static partial Regex ResourceCall();

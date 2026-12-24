@@ -163,7 +163,16 @@ internal sealed partial class ChatClientFactory : IChatClientFactory, IDisposabl
                     () => BuildPipeline(key.Item1, provider, effectiveOptions),
                     LazyThreadSafetyMode.ExecutionAndPublication));
 
-            return lazy.Value;
+            try
+            {
+                return lazy.Value;
+            }
+            catch
+            {
+                // Lazy keeps its exception: drop it so the next call builds again.
+                _clients.TryRemove(cacheKey, out _);
+                throw;
+            }
         }
     }
 
@@ -176,6 +185,20 @@ internal sealed partial class ChatClientFactory : IChatClientFactory, IDisposabl
                 $"IChatClientProvider for '{id}' returned a null IChatClient.");
         }
 
+        try
+        {
+            return Decorate(id, client, providerOptions);
+        }
+        catch
+        {
+            // Nothing else holds the provider's client yet.
+            client.Dispose();
+            throw;
+        }
+    }
+
+    private IChatClient Decorate(AiProviderId id, IChatClient client, AiProviderOptions providerOptions)
+    {
         // B2 AC2 (AB#649): install the capability-enforcing decorator
         // UNCONDITIONALLY (NOT gated on registry). A caller can supply
         // tools on the ChatOptions request directly even when the

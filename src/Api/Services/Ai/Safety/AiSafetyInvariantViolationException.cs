@@ -67,6 +67,22 @@ internal sealed class AiSafetyInvariantViolationException : BusinessRuleExceptio
         new(AiSafetyErrorCodes.CitationValidationFailed, AiSafetyClientMessages.CitationValidationFailed, failure);
 
     /// <summary>
+    /// Creates a tool-safety rejection whose client message is fixed by its error code, so no
+    /// caller can put a tool name or a reason into it. Those go to the log at the throw site.
+    /// </summary>
+    internal static AiSafetyInvariantViolationException ForCode(string errorCode) =>
+        new(errorCode, errorCode switch
+        {
+            AiSafetyErrorCodes.WriteRequiresPreview => AiSafetyClientMessages.WriteRequiresPreview,
+            AiSafetyErrorCodes.ConfirmTokenExpired => AiSafetyClientMessages.ConfirmTokenExpired,
+            AiSafetyErrorCodes.ConfirmInFlight => AiSafetyClientMessages.ConfirmInFlight,
+            AiSafetyErrorCodes.ConfirmExecutionIncomplete => AiSafetyClientMessages.ConfirmExecutionIncomplete,
+            AiSafetyErrorCodes.EntityScopeViolation => AiSafetyClientMessages.EntityScopeViolation,
+            _ => throw new ArgumentOutOfRangeException(nameof(errorCode), errorCode,
+                "No fixed client message for this error code."),
+        });
+
+    /// <summary>
     /// Structured citation-validation failure metadata when this exception
     /// was thrown for <see cref="AiSafetyErrorCodes.CitationValidationFailed"/>.
     /// Null for other safety invariant violations (streaming-rejected,

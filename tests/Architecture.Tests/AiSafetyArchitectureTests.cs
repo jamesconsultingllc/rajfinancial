@@ -106,6 +106,8 @@ public class AiSafetyArchitectureTests
         // never secret values)
         "BaseUrl",
         "ApiKeyEnvVar",
+        // Name of a telemetry instrument, a constant in this code (event 8290)
+        "Instrument",
         // Exception type metadata (FullName only, never .Message)
         "ExceptionType",
         ErrorType,

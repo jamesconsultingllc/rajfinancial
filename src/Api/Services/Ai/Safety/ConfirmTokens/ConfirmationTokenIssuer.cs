@@ -76,7 +76,7 @@ internal sealed partial class ConfirmationTokenIssuer : IConfirmationTokenIssuer
                 "Preview tools must always return a non-null structured payload.");
         }
 
-        using var activity = AiSafetyTelemetry.ActivitySource.StartActivity(AiSafetyTelemetry.SpanIssueToken);
+        using var span = AiSafetyTelemetry.StartSpan(_logger, AiSafetyTelemetry.SpanIssueToken, out var activity);
         activity?.SetTag(AiSafetyTelemetry.TagToolName, previewDescriptor.Name);
         activity?.SetTag(AiSafetyTelemetry.TagToolScope, previewDescriptor.Scope);
 
