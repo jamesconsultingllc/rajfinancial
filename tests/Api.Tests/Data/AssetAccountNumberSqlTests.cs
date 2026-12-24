@@ -16,6 +16,7 @@ public sealed class AssetAccountNumberSqlTests(SqlServerTestDatabase database) :
 {
     private const string BEFORE_PROTECTED_VALUES = "20260514024732_AddUserProfileSubscriptionTier";
     private const string LATE_NUMBERS_SCRIPT = "scripts/sql/copy-late-asset-account-numbers.sql";
+    private const string COUNT_SCRIPT = "scripts/sql/count-late-asset-account-numbers.sql";
     private const int NOT_JSON_ERROR = 50001;
 
     private readonly Guid ownerId = Guid.NewGuid();
@@ -81,6 +82,7 @@ public sealed class AssetAccountNumberSqlTests(SqlServerTestDatabase database) :
         await AddOwnerAsync();
         await InsertNumbersAsync([.. PaddedNumbers, .. BlankNumbers]);
 
+        (await RunScriptAsync(COUNT_SCRIPT)).Should().Be(PaddedNumbers.Length);
         (await RunLateNumbersScriptAsync()).Should().Be(PaddedNumbers.Length);
 
         await ShouldFollowTheMaskAsync();
@@ -133,7 +135,11 @@ public sealed class AssetAccountNumberSqlTests(SqlServerTestDatabase database) :
         await InsertAsync("No details");
         var before = await ReadAsync("AccountNumber", "ProtectedValues", "ProtectedValueSuffixes", "RowVersion");
 
+        (await RunScriptAsync(COUNT_SCRIPT)).Should().Be(6);
+        (await ReadAsync("AccountNumber", "ProtectedValues", "ProtectedValueSuffixes", "RowVersion"))
+            .Should().BeEquivalentTo(before, "counting changes nothing");
         (await RunLateNumbersScriptAsync()).Should().Be(6);
+        (await RunScriptAsync(COUNT_SCRIPT)).Should().Be(0);
 
         var after = await ReadAsync("AccountNumber", "ProtectedValues", "ProtectedValueSuffixes", "RowVersion");
         string[] copied =
@@ -196,11 +202,13 @@ public sealed class AssetAccountNumberSqlTests(SqlServerTestDatabase database) :
         }
     }
 
-    private async Task<int> RunLateNumbersScriptAsync()
+    private Task<int> RunLateNumbersScriptAsync() => RunScriptAsync(LATE_NUMBERS_SCRIPT);
+
+    private async Task<int> RunScriptAsync(string script)
     {
         await using var connection = await database.OpenConnectionAsync();
         await using var command = connection.CreateCommand();
-        command.CommandText = await File.ReadAllTextAsync(Path.Join(FindRepositoryRoot(), LATE_NUMBERS_SCRIPT));
+        command.CommandText = await File.ReadAllTextAsync(Path.Join(FindRepositoryRoot(), script));
         return (int)(await command.ExecuteScalarAsync())!;
     }
 
