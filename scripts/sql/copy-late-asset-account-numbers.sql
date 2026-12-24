@@ -12,10 +12,18 @@
 
 SET XACT_ABORT ON;
 SET NOCOUNT ON;
+
+-- The characters that .NET's string.Trim() removes. LTRIM, RTRIM and TRIM() without a list remove spaces only.
+DECLARE @whiteSpace nvarchar(25) = CONCAT(
+    NCHAR(9), NCHAR(10), NCHAR(11), NCHAR(12), NCHAR(13), NCHAR(32), NCHAR(133), NCHAR(160), NCHAR(5760),
+    NCHAR(8192), NCHAR(8193), NCHAR(8194), NCHAR(8195), NCHAR(8196), NCHAR(8197), NCHAR(8198), NCHAR(8199),
+    NCHAR(8200), NCHAR(8201), NCHAR(8202), NCHAR(8232), NCHAR(8233), NCHAR(8239), NCHAR(8287), NCHAR(12288));
+
 BEGIN TRANSACTION;
 
 IF EXISTS (SELECT 1 FROM [Assets] WITH (UPDLOCK, HOLDLOCK)
-           WHERE LEN(LTRIM([AccountNumber])) > 0 AND ISJSON(ISNULL([ProtectedValues], N'{}')) = 0)
+           WHERE LEN(TRIM(@whiteSpace FROM [AccountNumber] COLLATE Latin1_General_BIN2)) > 0
+             AND ISJSON(ISNULL([ProtectedValues], N'{}')) = 0)
     THROW 50001, 'ProtectedValues is not JSON. Nothing was copied.', 1;
 
 DECLARE @late TABLE ([Id] uniqueidentifier PRIMARY KEY);
@@ -23,7 +31,7 @@ DECLARE @late TABLE ([Id] uniqueidentifier PRIMARY KEY);
 -- The added character makes trailing spaces count in the comparison.
 INSERT INTO @late ([Id])
 SELECT [Id] FROM [Assets] WITH (UPDLOCK, HOLDLOCK)
-WHERE LEN(LTRIM([AccountNumber])) > 0
+WHERE LEN(TRIM(@whiteSpace FROM [AccountNumber] COLLATE Latin1_General_BIN2)) > 0
   AND ([ProtectedValues] IS NULL
        OR ISNULL(JSON_VALUE([ProtectedValues], '$.accountNumber'), N'') + N'|' COLLATE Latin1_General_BIN2
           <> [AccountNumber] + N'|' COLLATE Latin1_General_BIN2);
@@ -34,11 +42,12 @@ SET [ProtectedValues] = JSON_MODIFY(ISNULL([ProtectedValues], N'{}'), '$.account
     [ProtectedValueSuffixes] = JSON_MODIFY(
         ISNULL([ProtectedValueSuffixes], N'{}'),
         '$.accountNumber',
-        CASE WHEN LEN(LTRIM(RTRIM([AccountNumber]))) >= 8
-             THEN RIGHT(LTRIM(RTRIM([AccountNumber])), 4)
+        CASE WHEN LEN([number].[Trimmed]) >= 8
+             THEN RIGHT([number].[Trimmed], 4)
              ELSE N'' END)
 FROM [Assets] AS [asset]
-INNER JOIN @late AS [late] ON [late].[Id] = [asset].[Id];
+INNER JOIN @late AS [late] ON [late].[Id] = [asset].[Id]
+CROSS APPLY (SELECT TRIM(@whiteSpace FROM [AccountNumber] COLLATE Latin1_General_BIN2) AS [Trimmed]) AS [number];
 
 IF EXISTS (SELECT 1 FROM [Assets] AS [asset]
            INNER JOIN @late AS [late] ON [late].[Id] = [asset].[Id]

@@ -198,6 +198,7 @@ public partial class AssetService(
 
             var toDepreciable = request.DepreciationMethod.HasValue
                                 && request.DepreciationMethod != DepreciationMethod.None;
+            var loaded = asset;
             var isSwitch = toDepreciable != asset is DepreciableAsset;
             if (isSwitch)
                 asset = AssetTypeSwitcher.Begin(db, asset, toDepreciable);
@@ -217,21 +218,16 @@ public partial class AssetService(
                 asset.MetadataJson = AssetMetadataJson.Serialize(request.Metadata);
             sensitiveValues.Apply(asset, request.Sensitive);
 
-            if (asset is DepreciableAsset depreciable)
-            {
-                // An asset that stops being depreciable loses its depreciation details.
-                depreciable.DepreciationMethod = toDepreciable ? request.DepreciationMethod!.Value : DepreciationMethod.None;
-                depreciable.SalvageValue = toDepreciable ? request.SalvageValue.ToMoney() : null;
-                depreciable.UsefulLifeMonths = toDepreciable ? request.UsefulLifeMonths : null;
-                depreciable.InServiceDate = toDepreciable ? request.InServiceDate : null;
-            }
-
-            await db.SaveChangeAsync(logger, assetId);
+            (asset as DepreciableAsset)?.SetDepreciation(request, toDepreciable);
 
             if (isSwitch)
             {
-                AssetTypeSwitcher.Complete(db, asset);
+                await AssetTypeSwitcher.SaveAsync(db, logger, loaded, asset);
                 LogAssetTypeChanged(assetId, toDepreciable, asset.UserId);
+            }
+            else
+            {
+                await db.SaveChangeAsync(logger, assetId);
             }
 
             LogAssetUpdated(assetId, requestingUserId);

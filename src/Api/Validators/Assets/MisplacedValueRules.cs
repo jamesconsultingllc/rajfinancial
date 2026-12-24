@@ -29,13 +29,13 @@ internal static class MisplacedValueRules
     public static void NoMisplacedProtectedValue<T>(this IRuleBuilder<T, Dictionary<string, JsonElement>?> rule) =>
         rule.Custom((members, context) =>
         {
-            foreach (var name in members?.Keys ?? Enumerable.Empty<string>())
+            var misplaced = (members?.Keys ?? Enumerable.Empty<string>()).Where(ProtectedMembers.ContainsKey);
+            foreach (var (field, advice) in misplaced.Select(name => ProtectedMembers[name]))
             {
-                if (ProtectedMembers.TryGetValue(name, out var member))
-                    context.AddFailure(new ValidationFailure(member.Field, member.Advice)
-                    {
-                        ErrorCode = AssetErrorCodes.SensitiveValueMisplaced
-                    });
+                context.AddFailure(new ValidationFailure(field, advice)
+                {
+                    ErrorCode = AssetErrorCodes.SensitiveValueMisplaced
+                });
             }
         });
 }
