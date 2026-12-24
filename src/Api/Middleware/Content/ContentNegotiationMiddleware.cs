@@ -16,7 +16,8 @@ namespace RajFinancial.Api.Middleware.Content;
 /// This middleware provides dual serialization support:
 /// <list type="bullet">
 ///   <item><b>Development</b>: Uses JSON for easy debugging, unless the developer opts in with
-///   <c>Serialization:PreferMemoryPackInDevelopment</c> (see <see cref="SerializationFactory"/>)</item>
+///   <c>Serialization:PreferMemoryPackInDevelopment</c> (see <see cref="SerializationFactory"/>). An unset or
+///   unrecognised environment is not Development</item>
 ///   <item><b>Production</b>: Uses MemoryPack for 7-8x faster serialization and 60% smaller payloads</item>
 /// </list>
 /// </para>

@@ -48,6 +48,7 @@ function Test-Tool {
         [string]$Label,
         [string]$Command,
         [string]$MinVersion,
+        [string]$UnsupportedPattern,
         [switch]$Optional
     )
 
@@ -87,6 +88,12 @@ function Test-Tool {
         "  + {0,-30} installed (version not parsed; min {1})" -f $Label, $MinVersion |
             Write-Host -ForegroundColor Green
         $script:pass++
+        return
+    }
+
+    if ($UnsupportedPattern -and $ver -match $UnsupportedPattern) {
+        "  X {0,-30} {1} -- unsupported version" -f $Label, $ver | Write-Host -ForegroundColor Red
+        $script:fail++
         return
     }
 
@@ -151,7 +158,7 @@ Write-Host ""
 Test-Tool "Docker"                        docker  "24.0"
 Test-DockerCompose "2.20"
 Test-Tool ".NET SDK"                      dotnet  "10.0"
-Test-Tool "Node.js"                       node    "22.0"
+Test-Tool "Node.js"                       node    "22.13" -UnsupportedPattern '^23\.|-'  # matches "engines" in src/Client/package.json
 Test-Tool "PowerShell 7+"                 pwsh    "7.4"
 
 Write-Host ""

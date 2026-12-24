@@ -36,6 +36,11 @@ if (useUnsignedLocalValidator && !string.IsNullOrEmpty(Environment.GetEnvironmen
 
 var builder = FunctionsApplication.CreateBuilder(args);
 
+HostEnvironmentGuard.RefuseDevelopmentOnAppService(
+    builder.Environment,
+    Environment.GetEnvironmentVariable(EnvironmentVariableNames.WebsiteSiteName),
+    Console.Error);
+
 // ============================================================================
 // Security guard (post-builder) — also fail fast when the unsigned validator
 // is requested outside Development environments. This catches non-App-Service

@@ -120,17 +120,10 @@ public class ContentNegotiationExtensionsTests
 
     private static ISerializationFactory CreateSerializationFactory()
     {
-        var configData = new Dictionary<string, string?>
-        {
-            { "AZURE_FUNCTIONS_ENVIRONMENT", "Development" }
-        };
-
-        var configuration = new ConfigurationBuilder()
-            .AddInMemoryCollection(configData)
-            .Build();
+        var configuration = new ConfigurationBuilder().Build();
 
         var loggerMock = new Mock<ILogger<SerializationFactory>>();
-        return new SerializationFactory(configuration, loggerMock.Object);
+        return new SerializationFactory(configuration, TestHost.Named("Development"), loggerMock.Object);
     }
 
     public class TestDto

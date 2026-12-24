@@ -47,7 +47,7 @@ public class EntitySteps
     {
         this.fixture = fixture;
         this.authHelper = authHelper;
-        client = fixture.Client;
+        client = fixture.JsonClient;
     }
 
     // =========================================================================

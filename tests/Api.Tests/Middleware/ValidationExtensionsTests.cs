@@ -212,7 +212,8 @@ public class ValidationExtensionsTests
     private static TestFunctionContext CreateBinaryBodyContext(byte[] body, string contentType)
     {
         var configuration = new ConfigurationBuilder().Build();
-        var factory = new SerializationFactory(configuration, new Mock<ILogger<SerializationFactory>>().Object);
+        var factory = new SerializationFactory(
+            configuration, TestHost.Named("Production"), new Mock<ILogger<SerializationFactory>>().Object);
         var context = new TestFunctionContext()
             .WithServices(services => services.AddSingleton<ISerializationFactory>(factory));
         context.Items[FunctionContextKeys.RequestBodyBytes] = body;

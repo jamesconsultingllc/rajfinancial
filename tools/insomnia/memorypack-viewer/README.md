@@ -48,17 +48,15 @@ override it. To get MemoryPack from a local host, opt in by adding this to the
 With the switch on, a request gets `application/x-memorypack` only when its
 `Accept` header contains `application/x-memorypack` and does not contain
 `application/json`, so send `Accept: application/x-memorypack` alone. Every
-other request still gets JSON. The switch takes effect only when
-`AZURE_FUNCTIONS_ENVIRONMENT` is explicitly `Development` (Core Tools sets it)
-and the host is not Azure App Service; it is ignored everywhere else. Error
+other request still gets JSON. The switch takes effect only when the
+environment is `Development` (Core Tools sets it) and the host is not Azure App
+Service; it is ignored everywhere else. Error
 responses stay JSON either way. While the switch is on, the React client's
 successful responses are MemoryPack too. See
 [`docs/local-development.md`](../../../docs/local-development.md#memorypack-responses-locally).
 
-To receive MemoryPack from a deployed API instead, use an API host with
-`AZURE_FUNCTIONS_ENVIRONMENT` explicitly set to a non-`Development` value,
-such as `Production`. Verify the target host's app settings first: an unset
-value also defaults to `Development` and returns JSON.
+A deployed API (`Dev` or `Production`) needs no switch: it answers in MemoryPack
+by default.
 `Serialization:UseMemoryPackInProduction` must be true (the default), and
 requests must include `Accept: application/x-memorypack` and a real signed
 bearer token.

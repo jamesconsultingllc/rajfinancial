@@ -24,8 +24,8 @@ public partial class SerializationFactoryTests
     private const string JSON_THEN_MEMORYPACK = "application/json, application/x-memorypack";
 
     /// <summary>
-    /// Builds a factory from in-memory configuration. Pass <c>environment: null</c> to leave
-    /// <c>AZURE_FUNCTIONS_ENVIRONMENT</c> unset, and leave <paramref name="preferMemoryPackInDevelopment"/>
+    /// Builds a factory from in-memory configuration. Pass <c>environment: null</c> for a host
+    /// with no environment name, and leave <paramref name="preferMemoryPackInDevelopment"/>
     /// null to leave the Development switch unset.
     /// </summary>
     private SerializationFactory CreateFactory(
@@ -38,11 +38,6 @@ public partial class SerializationFactoryTests
         {
             { ConfigurationKeys.SerializationUseMemoryPackInProduction, useMemoryPackInProduction.ToString() }
         };
-
-        if (environment is not null)
-        {
-            configData[ConfigurationKeys.AzureFunctionsEnvironment] = environment;
-        }
 
         if (preferMemoryPackInDevelopment is { } prefer)
         {
@@ -58,7 +53,7 @@ public partial class SerializationFactoryTests
             .AddInMemoryCollection(configData)
             .Build();
 
-        return new SerializationFactory(configuration, loggerMock.Object);
+        return new SerializationFactory(configuration, TestHost.Named(environment ?? string.Empty), loggerMock.Object);
     }
 
     [Theory]
@@ -117,34 +112,33 @@ public partial class SerializationFactoryTests
 
     [Theory]
     [InlineData(null)]
-    [InlineData(JSON_ONLY)]
-    [InlineData(MEMORYPACK_ONLY)]
-    [InlineData(ANY_TYPE)]
-    public void GetPreferredContentType_WhenEnvironmentUnset_AndSwitchUnset_TreatsAsDevelopmentAndReturnsJson(string? accept)
+    [InlineData("")]
+    [InlineData(" ")]
+    [InlineData("Dev")]
+    [InlineData("Develop")]
+    [InlineData("Test")]
+    [InlineData("Production")]
+    public void GetPreferredContentType_WhenEnvironmentUnsetOrNotDevelopment_BehavesAsProduction(string? environment)
     {
-        var factory = CreateFactory(environment: null);
+        var factory = CreateFactory(environment);
 
-        factory.GetPreferredContentType(accept).Should().Be(SerializationFactory.JsonContentType);
+        factory.GetPreferredContentType(null).Should().Be(SerializationFactory.MemoryPackContentType);
+        factory.GetPreferredContentType(MEMORYPACK_ONLY).Should().Be(SerializationFactory.MemoryPackContentType);
+        factory.GetPreferredContentType(JSON_ONLY).Should().Be(SerializationFactory.JsonContentType);
     }
 
     [Theory]
-    [InlineData(null)]
-    [InlineData(JSON_ONLY)]
-    [InlineData(MEMORYPACK_ONLY)]
-    [InlineData(MEMORYPACK_THEN_JSON)]
-    [InlineData(ANY_TYPE)]
-    public void GetPreferredContentType_WhenEnvironmentUnset_AndSwitchTrue_IgnoresSwitchAndReturnsJson(string? accept)
+    [InlineData("development")]
+    [InlineData("DEVELOPMENT")]
+    public void GetPreferredContentType_DevelopmentNameIgnoresCase(string environment)
     {
-        // The opt-in fails closed: only an explicit Development value enables it, so a deployed
-        // app with AZURE_FUNCTIONS_ENVIRONMENT unset can't change its responses (see AB#1228).
-        var factory = CreateFactory(environment: null, preferMemoryPackInDevelopment: true);
+        var factory = CreateFactory(environment);
 
-        factory.GetPreferredContentType(accept).Should().Be(SerializationFactory.JsonContentType);
+        factory.GetPreferredContentType(MEMORYPACK_ONLY).Should().Be(SerializationFactory.JsonContentType);
     }
 
     [Theory]
     [InlineData("Development")]
-    [InlineData(null)]
     public void GetPreferredContentType_OnAppService_WhenSwitchTrue_IgnoresSwitchAndReturnsJson(string? environment)
     {
         var factory = CreateFactory(
