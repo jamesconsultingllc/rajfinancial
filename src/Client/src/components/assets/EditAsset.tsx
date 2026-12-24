@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { Helmet } from "react-helmet-async";
 import { Link, useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
-import { MoreHorizontal, Trash2 } from "lucide-react";
+import { Archive, ArchiveRestore, MoreHorizontal, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -17,8 +17,11 @@ import type { AssetDetailDto } from "@/types/assets";
 import { AssetForm } from "./AssetForm";
 import { BeneficiaryAssignmentDialog } from "./BeneficiaryAssignmentDialog";
 import { DeleteAssetDialog } from "./DeleteAssetDialog";
+import { DisposalNotice } from "./DisposalNotice";
+import { DisposeAssetDialog } from "./DisposeAssetDialog";
+import { RestoreAssetDialog } from "./RestoreAssetDialog";
 import { isAssetNotFound } from "./asset-form-mapping";
-import { FOCUS, OUTLINE_BUTTON } from "./styles";
+import { FOCUS, MENU_ITEM, OUTLINE_BUTTON } from "./styles";
 
 export function EditAsset({ id, initialFocus }: { id: string; initialFocus?: string }) {
   const { data: asset, error, refetch } = useAsset(id);
@@ -89,6 +92,8 @@ function LoadedAsset({ asset, initialFocus, refetch }: {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [disposal, setDisposal] = useState<"dispose" | "restore">();
+  const unsaved = useRef(false);
   const [managing, setManaging] = useState(false);
   const leave = useRef<() => void>();
   const menuButton = useRef<HTMLButtonElement>(null);
@@ -118,8 +123,10 @@ function LoadedAsset({ asset, initialFocus, refetch }: {
         initialType={opened.asset.type}
         initialFocus={opened.generation ? undefined : initialFocus}
         onLoadLatest={loadLatest}
-        headerActions={(allowLeave) => {
+        notice={opened.asset.isDisposed && <DisposalNotice asset={opened.asset} />}
+        headerActions={(allowLeave, dirty) => {
           leave.current = allowLeave;
+          unsaved.current = dirty;
           return (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
@@ -128,7 +135,16 @@ function LoadedAsset({ asset, initialFocus, refetch }: {
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
-                <DropdownMenuItem onSelect={() => setConfirmingDelete(true)}>
+                {opened.asset.isDisposed ? (
+                  <DropdownMenuItem className={MENU_ITEM} onSelect={() => setDisposal("restore")}>
+                    <ArchiveRestore className="mr-2 h-4 w-4" aria-hidden="true" /> {t("actions.restore")}
+                  </DropdownMenuItem>
+                ) : (
+                  <DropdownMenuItem className={MENU_ITEM} onSelect={() => setDisposal("dispose")}>
+                    <Archive className="mr-2 h-4 w-4" aria-hidden="true" /> {t("actions.dispose")}
+                  </DropdownMenuItem>
+                )}
+                <DropdownMenuItem className={MENU_ITEM} onSelect={() => setConfirmingDelete(true)}>
                   <Trash2 className="mr-2 h-4 w-4 text-destructive" aria-hidden="true" /> {t("actions.delete")}
                 </DropdownMenuItem>
               </DropdownMenuContent>
@@ -159,6 +175,22 @@ function LoadedAsset({ asset, initialFocus, refetch }: {
           navigate("/assets", { state: { focusAssetId: asset.id } });
           queryClient.removeQueries({ queryKey: ["assets", asset.id] });
         }}
+      />
+      <DisposeAssetDialog
+        asset={disposal === "dispose" ? opened.asset : null}
+        unsaved={unsaved.current}
+        onClose={() => setDisposal(undefined)}
+        onDisposed={loadLatest}
+        onLoadLatest={loadLatest}
+        returnFocusTo={menuButton}
+      />
+      <RestoreAssetDialog
+        asset={disposal === "restore" ? opened.asset : null}
+        unsaved={unsaved.current}
+        onClose={() => setDisposal(undefined)}
+        onRestored={loadLatest}
+        onLoadLatest={loadLatest}
+        returnFocusTo={menuButton}
       />
       {managing && (
         <BeneficiaryAssignmentDialog open onOpenChange={setManaging} asset={asset} />

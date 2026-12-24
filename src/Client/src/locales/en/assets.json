@@ -37,7 +37,9 @@
     "edit": "Edit",
     "updateValue": "Update Value",
     "manageBeneficiaries": "Manage Beneficiaries",
-    "delete": "Delete"
+    "delete": "Delete",
+    "dispose": "Mark as sold or disposed",
+    "restore": "Restore"
   },
   "beneficiaryStatus": {
     "assigned": "Assigned",
@@ -572,5 +574,45 @@
     "added_one": "{{count}} more asset loaded.",
     "added_other": "{{count}} more assets loaded.",
     "allShown": "All assets are shown."
+  },
+  "views": {
+    "label": "Show",
+    "active": "Active assets",
+    "disposed": "Sold or disposed",
+    "all": "All assets",
+    "noDisposed": "No sold or disposed assets",
+    "noActive": "No active assets",
+    "showActive": "Show active assets",
+    "showDisposed": "Show sold or disposed"
+  },
+  "disposal": {
+    "badge": "Sold or disposed",
+    "date": "Date",
+    "price": "Price (optional)",
+    "notes": "Notes (optional)",
+    "shownPrice": "Price",
+    "shownNotes": "Notes",
+    "description": "\"{{name}}\" will be left out of your totals. You can restore it later.",
+    "unsaved": "Your unsaved changes on this page will be lost.",
+    "cancel": "Cancel",
+    "saving": "Saving...",
+    "restoring": "Restoring...",
+    "disposed": "\"{{name}}\" is marked as sold or disposed",
+    "restored": "\"{{name}}\" is restored",
+    "restoreTitle": "Restore asset",
+    "restoreDescription": "Restore \"{{name}}\"? Its sale or disposal date, price and notes are permanently removed.",
+    "dateRequired": "Enter the date.",
+    "dateInvalid": "Enter a valid date.",
+    "dateInFuture": "The date cannot be in the future.",
+    "beforePurchase": "The date cannot be before the purchase date.",
+    "priceInvalid": "Enter an amount of zero or more.",
+    "notesTooLong": "Notes can be at most 2000 characters.",
+    "stale": "\"{{name}}\" changed after you opened it. Load the latest and check it first.",
+    "already": "\"{{name}}\" is already marked as sold or disposed. Load the latest to see it.",
+    "notDisposed": "\"{{name}}\" is not marked as sold or disposed. Load the latest to see it.",
+    "failed": "The change was not confirmed. Try again, or cancel.",
+    "signedOut": "The change was not made. Sign in again, then retry.",
+    "forbidden": "The change was not made. You don't have permission to change this asset.",
+    "notFound": "The change was not made. The asset no longer exists."
   }
 }

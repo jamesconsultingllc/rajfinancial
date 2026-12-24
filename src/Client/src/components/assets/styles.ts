@@ -22,3 +22,6 @@ export const DARK_TEXT = "dark:[&_.text-muted-foreground]:text-foreground";
 /** Darker than the shared destructive red in light mode, whose hover is below 4.5:1 with white. */
 export const DESTRUCTIVE_BUTTON =
   "bg-red-700 text-white hover:bg-red-800 dark:bg-destructive dark:text-destructive-foreground dark:hover:bg-destructive/90 aria-disabled:opacity-50";
+
+/** The shared menu highlight is gold; white text on it is too faint in light mode. */
+export const MENU_ITEM = "focus:text-foreground dark:focus:text-accent-foreground";

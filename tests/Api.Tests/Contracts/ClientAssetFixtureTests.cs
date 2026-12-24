@@ -10,6 +10,7 @@ using RajFinancial.Api.Configuration;
 using RajFinancial.Api.Middleware;
 using RajFinancial.Api.Middleware.Content;
 using RajFinancial.Api.Middleware.Exception;
+using RajFinancial.Api.Services.AssetService;
 using RajFinancial.Api.Services.AssetService.Sensitive;
 using RajFinancial.Api.Tests.Middleware;
 using RajFinancial.Api.Validators;
@@ -150,6 +151,40 @@ public sealed class ClientAssetFixtureTests
             errors[code] = await ToJsonAsync(new ApiErrorResponse { Code = code, Message = "Sample message" });
 
         AssertMatchesFixture("asset-errors.json", errors);
+    }
+
+    [Fact]
+    public async Task Disposal_requests_responses_and_errors_match_the_client_fixture()
+    {
+        var request = new DisposeAssetRequest
+        {
+            DisposalDate = SampleDate, DisposalPrice = 900.5, DisposalNotes = "Synthetic note"
+        };
+        (await new DisposeAssetRequestValidator().ValidateAsync(request)).Errors.Should().BeEmpty();
+        var disposed = Detail(AssetType.Vehicle) with
+        {
+            IsDisposed = true,
+            DisposalDate = request.DisposalDate,
+            DisposalPrice = request.DisposalPrice,
+            DisposalNotes = request.DisposalNotes
+        };
+        var tooEarly = FluentActions
+            .Invoking(() => AssetDisposalDates.CheckDisposalDate(SampleDate.AddDays(-1), SampleDate))
+            .Should().Throw<RajFinancial.Api.Middleware.ValidationException>().Which;
+
+        var fixtures = new JsonObject
+        {
+            ["request"] = await ToJsonAsync(request),
+            ["disposed"] = await ToJsonAsync(disposed),
+            [tooEarly.ErrorCode] = await ToJsonAsync(new ApiErrorResponse
+            {
+                Code = tooEarly.ErrorCode, Message = tooEarly.Message, Details = tooEarly.Errors
+            })
+        };
+        foreach (var code in new[] { AssetErrorCodes.AlreadyDisposed, AssetErrorCodes.NotDisposed })
+            fixtures[code] = await ToJsonAsync(new ApiErrorResponse { Code = code, Message = "Sample message" });
+
+        AssertMatchesFixture("disposal.json", fixtures);
     }
 
     private static AssetDto ListItem(AssetType type)

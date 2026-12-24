@@ -3,7 +3,7 @@ import { apiClient } from "@/services/api-client";
 import { shouldThrowApiError } from "@/lib/should-throw-api-error";
 import { ApiError } from "@/types/api";
 import type {
-  AssetDto, AssetDetailDto, AssetPage, CreateAssetRequest, PortfolioSummary, UpdateAssetRequest,
+  AssetDto, AssetDetailDto, AssetPage, CreateAssetRequest, DisposeAssetRequest, PortfolioSummary, UpdateAssetRequest,
 } from "@/types/assets";
 
 /** For update and delete: the `version` of the asset as it was read. */
@@ -62,11 +62,21 @@ export async function deleteAsset(id: string, options: AssetWriteOptions): Promi
   return write<void>(assetPath(id), "DELETE", undefined, options);
 }
 
+export async function disposeAsset(
+  id: string, data: DisposeAssetRequest, options: AssetWriteOptions,
+): Promise<AssetDetailDto> {
+  return write<AssetDetailDto>(`${assetPath(id)}/dispose`, "POST", data, options);
+}
+
+export async function restoreAsset(id: string, options: AssetWriteOptions): Promise<AssetDetailDto> {
+  return write<AssetDetailDto>(`${assetPath(id)}/restore`, "POST", undefined, options);
+}
+
 // --- TanStack Query hooks ---
 
 const LIST_KEY = ["assets", "list"];
 
-export function useAssets(params?: { type?: string }) {
+export function useAssets(params?: { type?: string; disposed?: "true" | "all" }) {
   return useInfiniteQuery({
     queryKey: [...LIST_KEY, params ?? {}],
     queryFn: ({ pageParam }) => getAssets({ ...params, cursor: pageParam }),
@@ -149,5 +159,24 @@ export function useDeleteAsset() {
       qc.removeQueries({ queryKey: ["assets", id], exact: true });
       return qc.invalidateQueries({ queryKey: ["assets"] });
     },
+  });
+}
+
+export function useDisposeAsset() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, data, version }: { id: string; data: DisposeAssetRequest; version: string }) =>
+      disposeAsset(id, data, { version }),
+    throwOnError: false,
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["assets"] }),
+  });
+}
+
+export function useRestoreAsset() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, version }: { id: string; version: string }) => restoreAsset(id, { version }),
+    throwOnError: false,
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["assets"] }),
   });
 }

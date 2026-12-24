@@ -1,0 +1,24 @@
+import { useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+
+/** For a dialog whose asset turned out to have changed: shows it as it is now, then closes. */
+export function useLoadLatest(onLoadLatest: (() => Promise<boolean>) | undefined, close: () => void) {
+  const queryClient = useQueryClient();
+  const [loading, setLoading] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
+
+  async function loadLatest() {
+    if (loading) return;
+    setLoading(true);
+    setLoadFailed(false);
+    // Without a reader of its own, the list behind reads the assets again.
+    const loaded = onLoadLatest
+      ? await onLoadLatest()
+      : await queryClient.invalidateQueries({ queryKey: ["assets"] }).then(() => true);
+    setLoading(false);
+    if (loaded) close();
+    else setLoadFailed(true);
+  }
+
+  return { loading, loadFailed, loadLatest, reset: () => setLoadFailed(false) };
+}

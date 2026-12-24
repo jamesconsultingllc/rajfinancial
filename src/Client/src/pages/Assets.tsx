@@ -16,10 +16,14 @@ import {
 import {
   Plus, MoreHorizontal, ChevronRight, AlertTriangle, Package,
   Pencil, DollarSign, Users, Trash2, CheckCircle2,
-  LayoutGrid, List,
+  LayoutGrid, List, Archive, ArchiveRestore,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { getAsset, useAssets } from "@/services/asset-service";
+import { getAsset, useAssets, useAssetSummary } from "@/services/asset-service";
+import { DisposeAssetDialog } from "@/components/assets/DisposeAssetDialog";
+import { RestoreAssetDialog } from "@/components/assets/RestoreAssetDialog";
+import { DisposedBadge } from "@/components/assets/DisposedBadge";
+import { type AssetView, ViewSelect } from "@/components/assets/ViewSelect";
 import { SummaryCards } from "@/components/assets/SummaryCards";
 import { type AssetFilter, TypeFilter } from "@/components/assets/TypeFilter";
 import { LoadMore } from "@/components/assets/LoadMore";
@@ -28,7 +32,7 @@ import {
   type AssetDto, type AssetType, ASSET_TYPE_LABELS, ASSET_TYPE_ICONS, formatCurrency,
 } from "@/types/assets";
 import { DeleteAssetDialog } from "@/components/assets/DeleteAssetDialog";
-import { LINK, OUTLINE_BUTTON, PRIMARY_BUTTON, RING, DARK_TEXT } from "@/components/assets/styles";
+import { LINK, OUTLINE_BUTTON, PRIMARY_BUTTON, RING, DARK_TEXT, MENU_ITEM } from "@/components/assets/styles";
 import { BeneficiaryAssignmentDialog } from "@/components/assets/BeneficiaryAssignmentDialog";
 
 function AssetIcon({ type }: { type: AssetType }) {
@@ -40,10 +44,14 @@ function AssetIcon({ type }: { type: AssetType }) {
   );
 }
 
-/** The shared highlight is gold; white text on it is too faint in light mode. */
-const MENU_ITEM = "focus:text-foreground dark:focus:text-accent-foreground";
-
 const editPath = (asset: AssetDto) => `/assets/${asset.id}/edit`;
+
+interface AssetActions {
+  onDelete: (asset: AssetDto, menuButton: HTMLElement | null) => void;
+  onDispose: (asset: AssetDto, menuButton: HTMLElement | null) => void;
+  onRestore: (asset: AssetDto, menuButton: HTMLElement | null) => void;
+  onManageBeneficiaries: (asset: AssetDto) => void;
+}
 
 /** Where the pages that add or edit an asset send focus and requests on return. */
 interface ReturnState {
@@ -60,11 +68,7 @@ function AssetLink({ asset, className }: { asset: AssetDto; className?: string }
   );
 }
 
-function ActionsMenu({ asset, onDelete, onManageBeneficiaries }: {
-  asset: AssetDto;
-  onDelete: (asset: AssetDto, menuButton: HTMLElement | null) => void;
-  onManageBeneficiaries: (asset: AssetDto) => void;
-}) {
+function ActionsMenu({ asset, onDelete, onDispose, onRestore, onManageBeneficiaries }: AssetActions & { asset: AssetDto }) {
   const { t } = useTranslation("assets");
   const trigger = useRef<HTMLButtonElement>(null);
   return (
@@ -88,6 +92,15 @@ function ActionsMenu({ asset, onDelete, onManageBeneficiaries }: {
         <DropdownMenuItem className={MENU_ITEM} onClick={() => onManageBeneficiaries(asset)}>
           <Users className="w-4 h-4 mr-2" /> {t("actions.manageBeneficiaries")}
         </DropdownMenuItem>
+        {asset.isDisposed ? (
+          <DropdownMenuItem className={MENU_ITEM} onClick={() => onRestore(asset, trigger.current)}>
+            <ArchiveRestore className="w-4 h-4 mr-2" aria-hidden="true" /> {t("actions.restore")}
+          </DropdownMenuItem>
+        ) : (
+          <DropdownMenuItem className={MENU_ITEM} onClick={() => onDispose(asset, trigger.current)}>
+            <Archive className="w-4 h-4 mr-2" aria-hidden="true" /> {t("actions.dispose")}
+          </DropdownMenuItem>
+        )}
         <DropdownMenuSeparator />
         <DropdownMenuItem
           className={cn("text-destructive dark:text-red-400", MENU_ITEM)}
@@ -112,11 +125,7 @@ function BeneficiaryStatus({ has }: { has: boolean }) {
   return <Badge variant="secondary" className="bg-primary/10 text-foreground border-0">{t("beneficiaryStatus.none")}</Badge>;
 }
 
-function AssetTable({ assets, onDelete, onManageBeneficiaries }: {
-  assets: AssetDto[];
-  onDelete: (asset: AssetDto, menuButton: HTMLElement | null) => void;
-  onManageBeneficiaries: (asset: AssetDto) => void;
-}) {
+function AssetTable({ assets, ...actions }: AssetActions & { assets: AssetDto[] }) {
   const { t } = useTranslation("assets");
   return (
     <div>
@@ -140,6 +149,7 @@ function AssetTable({ assets, onDelete, onManageBeneficiaries }: {
                     <div>
                       <AssetLink asset={asset} />
                       <p className="text-xs text-muted-foreground">{ASSET_TYPE_LABELS[asset.type]}</p>
+                      {asset.isDisposed && <DisposedBadge />}
                     </div>
                   </div>
                 </TableCell>
@@ -153,7 +163,7 @@ function AssetTable({ assets, onDelete, onManageBeneficiaries }: {
                   <BeneficiaryStatus has={asset.hasBeneficiaries} />
                 </TableCell>
                 <TableCell>
-                  <ActionsMenu asset={asset} onDelete={onDelete} onManageBeneficiaries={onManageBeneficiaries} />
+                  <ActionsMenu asset={asset} {...actions} />
                 </TableCell>
               </TableRow>
             ))}
@@ -164,11 +174,7 @@ function AssetTable({ assets, onDelete, onManageBeneficiaries }: {
   );
 }
 
-function CardGrid({ assets, onDelete, onManageBeneficiaries }: {
-  assets: AssetDto[];
-  onDelete: (asset: AssetDto, menuButton: HTMLElement | null) => void;
-  onManageBeneficiaries: (asset: AssetDto) => void;
-}) {
+function CardGrid({ assets, ...actions }: AssetActions & { assets: AssetDto[] }) {
   return (
     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
       {assets.map((asset) => (
@@ -181,10 +187,11 @@ function CardGrid({ assets, onDelete, onManageBeneficiaries }: {
                 <div className="min-w-0">
                   <AssetLink asset={asset} className="block truncate after:absolute after:inset-0" />
                   <p className="text-xs text-muted-foreground">{ASSET_TYPE_LABELS[asset.type]}</p>
+                  {asset.isDisposed && <DisposedBadge />}
                 </div>
               </div>
               <div className="relative z-10">
-                <ActionsMenu asset={asset} onDelete={onDelete} onManageBeneficiaries={onManageBeneficiaries} />
+                <ActionsMenu asset={asset} {...actions} />
               </div>
             </div>
             <div className="flex items-center justify-between mt-3">
@@ -231,6 +238,16 @@ function NoMatches({ onShowAll }: { onShowAll: () => void }) {
   );
 }
 
+/** A view with nothing in it, and the way to the assets that are elsewhere. */
+function NothingHere({ title, action, onAction }: { title: string; action: string; onAction: () => void }) {
+  return (
+    <div className="flex flex-col items-center gap-4 py-16 text-center">
+      <h2 className="text-lg font-semibold text-foreground">{title}</h2>
+      <Button type="button" variant="outline" className={OUTLINE_BUTTON} onClick={onAction}>{action}</Button>
+    </div>
+  );
+}
+
 function LoadFailed({ onRetry }: { onRetry: () => void }) {
   const { t } = useTranslation("assets");
   return (
@@ -270,24 +287,33 @@ export default function Assets() {
   });
   const [assetToDelete, setAssetToDelete] = useState<AssetDto | null>(null);
   // The menu item that asked is gone by the time the dialog closes.
-  const afterDelete = useRef<HTMLElement | null>(null);
-  const askToDelete = (asset: AssetDto, menuButton: HTMLElement | null) => {
-    afterDelete.current = menuButton;
-    setAssetToDelete(asset);
+  const afterAction = useRef<HTMLElement | null>(null);
+  const ask = (open: (asset: AssetDto) => void) => (asset: AssetDto, menuButton: HTMLElement | null) => {
+    afterAction.current = menuButton;
+    open(asset);
   };
+  // Outside the view of everything, a disposed or restored asset leaves the list.
+  const leftTheView = () => { if (view !== "all") afterAction.current = heading.current; };
   const [beneficiaryAsset, setBeneficiaryAsset] = useState<AssetDto | null>(null);
 
   useEffect(() => {
     localStorage.setItem("assets-view-mode", viewMode);
   }, [viewMode]);
 
-  const queryParams = activeFilter === "All" ? undefined : { type: activeFilter };
+  const [view, setView] = useState<AssetView>("active");
+  const [assetToDispose, setAssetToDispose] = useState<AssetDto | null>(null);
+  const [assetToRestore, setAssetToRestore] = useState<AssetDto | null>(null);
+  const summary = useAssetSummary().data;
+  const queryParams = {
+    ...(activeFilter === "All" ? {} : { type: activeFilter }),
+    ...(view === "active" ? {} : { disposed: view === "disposed" ? "true" as const : "all" as const }),
+  };
   const list = useAssets(queryParams);
   const { data, isLoading, isError, refetch } = list;
   const assets = data?.pages.flatMap((page) => page.items);
   const filteredAssets = assets ?? [];
-  const { added, loadMore } = useLoadMore(list, filteredAssets, activeFilter);
-  const everything = activeFilter === "All" && !!data && !list.hasNextPage;
+  const { added, loadMore } = useLoadMore(list, filteredAssets, `${activeFilter} ${view}`);
+  const everything = activeFilter === "All" && view === "active" && !!data && !list.hasNextPage;
 
   // With no further page the button is gone, so focus goes to the first asset that arrived.
   useEffect(() => {
@@ -316,6 +342,13 @@ export default function Assets() {
     navigate(location.pathname, { replace: true, state: null });
   }, [returned, data, navigate, location.pathname]);
 
+  const actions: AssetActions = {
+    onDelete: ask(setAssetToDelete),
+    onDispose: ask(setAssetToDispose),
+    onRestore: ask(setAssetToRestore),
+    onManageBeneficiaries: setBeneficiaryAsset,
+  };
+
   return (
     <DashboardLayout>
       <Helmet>
@@ -328,6 +361,7 @@ export default function Assets() {
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <h1 ref={heading} tabIndex={-1} className={cn("rounded-sm text-2xl font-bold text-foreground", RING)}>{t("page.heading")}</h1>
           <div className="flex flex-wrap items-center gap-3">
+            <ViewSelect value={view} onChange={setView} />
             <div className="flex border border-border rounded-lg overflow-hidden" role="group" aria-label={t("page.viewModeLabel")}>
               <button
                 onClick={() => setViewMode("card")}
@@ -371,12 +405,18 @@ export default function Assets() {
         ) : isError && !assets ? (
           <LoadFailed onRetry={() => refetch()} />
         ) : filteredAssets.length === 0 ? (
-          activeFilter === "All" ? <EmptyState /> : <NoMatches onShowAll={() => setActiveFilter("All")} />
+          activeFilter !== "All" ? (
+            <NoMatches onShowAll={() => setActiveFilter("All")} />
+          ) : view === "disposed" ? (
+            <NothingHere title={t("views.noDisposed")} action={t("views.showActive")} onAction={() => setView("active")} />
+          ) : view === "active" && !!summary?.disposedAssets ? (
+            <NothingHere title={t("views.noActive")} action={t("views.showDisposed")} onAction={() => setView("disposed")} />
+          ) : <EmptyState />
         ) : (
           viewMode === "table" ? (
-            <AssetTable assets={filteredAssets} onDelete={askToDelete} onManageBeneficiaries={setBeneficiaryAsset} />
+            <AssetTable assets={filteredAssets} {...actions} />
           ) : (
-            <CardGrid assets={filteredAssets} onDelete={askToDelete} onManageBeneficiaries={setBeneficiaryAsset} />
+            <CardGrid assets={filteredAssets} {...actions} />
           )
         )}
 
@@ -394,8 +434,21 @@ export default function Assets() {
       <DeleteAssetDialog
         asset={assetToDelete}
         onClose={() => setAssetToDelete(null)}
-        onDeleted={() => { afterDelete.current = heading.current; }}
-        returnFocusTo={afterDelete}
+        onDeleted={() => { afterAction.current = heading.current; }}
+        returnFocusTo={afterAction}
+      />
+
+      <DisposeAssetDialog
+        asset={assetToDispose}
+        onClose={() => setAssetToDispose(null)}
+        onDisposed={leftTheView}
+        returnFocusTo={afterAction}
+      />
+      <RestoreAssetDialog
+        asset={assetToRestore}
+        onClose={() => setAssetToRestore(null)}
+        onRestored={leftTheView}
+        returnFocusTo={afterAction}
       />
 
       {beneficiaryAsset && (

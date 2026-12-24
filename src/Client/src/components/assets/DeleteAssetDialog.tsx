@@ -1,5 +1,4 @@
-import { type RefObject, useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import type { RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import { AlertCircle } from "lucide-react";
 import { toast } from "sonner";
@@ -12,6 +11,7 @@ import { useReturnFocus } from "@/hooks/use-return-focus";
 import { useDeleteAsset } from "@/services/asset-service";
 import { cn } from "@/lib/utils";
 import { isAssetStale } from "./asset-form-mapping";
+import { useLoadLatest } from "./use-load-latest";
 import { DARK_TEXT, DESTRUCTIVE_BUTTON, FOCUS, OUTLINE_BUTTON } from "./styles";
 
 /** Confirms and deletes `asset`; open while there is one. */
@@ -30,26 +30,11 @@ export function DeleteAssetDialog({ asset, onClose, onDeleted, onLoadLatest, ret
 
   const deleting = deleteAsset.isPending;
   const stale = isAssetStale(deleteAsset.error);
-  const queryClient = useQueryClient();
-  const [loading, setLoading] = useState(false);
-  const [loadFailed, setLoadFailed] = useState(false);
+  const { loading, loadFailed, loadLatest, reset } = useLoadLatest(onLoadLatest, close);
   const busy = deleting || loading;
 
-  async function loadLatest() {
-    if (busy) return;
-    setLoading(true);
-    setLoadFailed(false);
-    // Without a reader of its own, the list behind reads the assets again.
-    const loaded = onLoadLatest
-      ? await onLoadLatest()
-      : await queryClient.invalidateQueries({ queryKey: ["assets"] }).then(() => true);
-    setLoading(false);
-    if (loaded) close();
-    else setLoadFailed(true);
-  }
-
   function close() {
-    setLoadFailed(false);
+    reset();
     deleteAsset.reset();
     onClose();
   }

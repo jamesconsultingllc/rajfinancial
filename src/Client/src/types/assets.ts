@@ -277,6 +277,12 @@ export interface AssetDto {
   version: string;
 }
 
+export interface DisposeAssetRequest {
+  disposalDate: string;
+  disposalPrice?: number;
+  disposalNotes?: string;
+}
+
 /** One page of the list; `nextCursor` is missing on the last one. */
 export interface AssetPage {
   items: AssetDto[];

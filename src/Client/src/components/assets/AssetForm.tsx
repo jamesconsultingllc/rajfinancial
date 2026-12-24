@@ -45,13 +45,15 @@ interface AssetFormProps {
   /** Field to focus instead of the heading. */
   initialFocus?: string;
   /** Menu beside the heading. Receives a way to leave without the warning. */
-  headerActions?: (leave: () => void) => ReactNode;
+  headerActions?: (leave: () => void, dirty: boolean) => ReactNode;
+  /** Shown under the heading. */
+  notice?: ReactNode;
   beneficiaries: ReactNode;
   /** Replaces the form with the stored asset as it is now; false if it could not be read. */
   onLoadLatest?: () => Promise<boolean>;
 }
 
-export function AssetForm({ asset: latest, initialType, initialFocus, headerActions, beneficiaries, onLoadLatest }: AssetFormProps) {
+export function AssetForm({ asset: latest, initialType, initialFocus, headerActions, notice, beneficiaries, onLoadLatest }: AssetFormProps) {
   const { t } = useTranslation("assets");
   const message = useMessage();
   const navigate = useNavigate();
@@ -253,7 +255,8 @@ export function AssetForm({ asset: latest, initialType, initialFocus, headerActi
           setAttempt((count) => count + 1);
         })}
       >
-        <AssetPageHeader title={title} actions={headerActions?.(allowNext)} />
+        <AssetPageHeader title={title} actions={headerActions?.(allowNext, isDirty)} />
+        {notice}
 
         {showSummary && (
           <FormErrorSummary
