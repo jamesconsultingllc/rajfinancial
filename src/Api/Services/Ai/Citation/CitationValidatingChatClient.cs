@@ -262,32 +262,31 @@ internal sealed partial class CitationValidatingChatClient : DelegatingChatClien
         // "reject" was misleading; the previous failure's reason code lives on
         // TagErrorType, and the retry's actual outcome is owned by the
         // subsequent ValidateResponse span.
-        using var activity = AiSafetyTelemetry.ActivitySource.StartActivity(
-            AiSafetyTelemetry.SpanCitationRetry,
-            ActivityKind.Internal);
-        activity?.SetTag(AiSafetyTelemetry.TagProviderKey, _providerId.ToString());
-        activity?.SetTag(AiSafetyTelemetry.TagSafetyInvariant, AiSafetyTelemetry.InvariantNumericTraceability);
-        activity?.SetTag(AiSafetyTelemetry.TagAiModel, ResolveModelTag(options));
-        activity?.SetTag(AiSafetyTelemetry.TagRetryAttempt, attempt);
-        activity?.SetTag(AiSafetyTelemetry.TagErrorType, failure.ReasonCode);
+        using (AiSafetyTelemetry.StartSpan(_logger, AiSafetyTelemetry.SpanCitationRetry, out var activity))
+        {
+            activity?.SetTag(AiSafetyTelemetry.TagProviderKey, _providerId.ToString());
+            activity?.SetTag(AiSafetyTelemetry.TagSafetyInvariant, AiSafetyTelemetry.InvariantNumericTraceability);
+            activity?.SetTag(AiSafetyTelemetry.TagAiModel, ResolveModelTag(options));
+            activity?.SetTag(AiSafetyTelemetry.TagRetryAttempt, attempt);
+            activity?.SetTag(AiSafetyTelemetry.TagErrorType, failure.ReasonCode);
 
-        AiSafetyTelemetry.CitationRetry?.Add(
-            1,
-            new KeyValuePair<string, object?>(AiSafetyTelemetry.TagProviderKey, _providerId.ToString()),
-            new KeyValuePair<string, object?>(
-                AiSafetyTelemetry.TagSafetyInvariant,
-                AiSafetyTelemetry.InvariantNumericTraceability));
+            AiSafetyTelemetry.Count(_logger, AiSafetyTelemetry.CitationRetry, new TagList
+            {
+                { AiSafetyTelemetry.TagProviderKey, _providerId.ToString() },
+                { AiSafetyTelemetry.TagSafetyInvariant, AiSafetyTelemetry.InvariantNumericTraceability },
+            });
 
-        var callerHash = _accessor.Current?.CallerSubjectHash;
-        LogCitationRetryAttempted(
-            attempt,
-            budget,
-            _providerId,
-            failure.Kind,
-            failure.ReasonCode,
-            failure.Category,
-            failure.LengthBucket,
-            callerHash);
+            var callerHash = _accessor.Current?.CallerSubjectHash;
+            LogCitationRetryAttempted(
+                attempt,
+                budget,
+                _providerId,
+                failure.Kind,
+                failure.ReasonCode,
+                failure.Category,
+                failure.LengthBucket,
+                callerHash);
+        }
     }
 
     public override IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
@@ -319,61 +318,60 @@ internal sealed partial class CitationValidatingChatClient : DelegatingChatClien
     [DoesNotReturn]
     private void RejectStreaming(ChatOptions? options)
     {
-        using var activity = AiSafetyTelemetry.ActivitySource.StartActivity(
-            AiSafetyTelemetry.SpanValidateResponse,
-            ActivityKind.Internal);
-        activity?.SetTag(AiSafetyTelemetry.TagProviderKey, _providerId.ToString());
-        activity?.SetTag(AiSafetyTelemetry.TagSafetyInvariant, AiSafetyTelemetry.InvariantNumericTraceability);
-        activity?.SetTag(AiSafetyTelemetry.TagOutcome, AiSafetyTelemetry.OutcomeReject);
-        activity?.SetTag(AiSafetyTelemetry.TagAiModel, ResolveModelTag(options));
+        using (AiSafetyTelemetry.StartSpan(_logger, AiSafetyTelemetry.SpanValidateResponse, out var activity))
+        {
+            activity?.SetTag(AiSafetyTelemetry.TagProviderKey, _providerId.ToString());
+            activity?.SetTag(AiSafetyTelemetry.TagSafetyInvariant, AiSafetyTelemetry.InvariantNumericTraceability);
+            activity?.SetTag(AiSafetyTelemetry.TagOutcome, AiSafetyTelemetry.OutcomeReject);
+            activity?.SetTag(AiSafetyTelemetry.TagAiModel, ResolveModelTag(options));
 
-        AiSafetyTelemetry.StreamingRejected?.Add(
-            1,
-            new KeyValuePair<string, object?>(
-                AiSafetyTelemetry.TagSafetyInvariant,
-                AiSafetyTelemetry.InvariantNumericTraceability),
-            new KeyValuePair<string, object?>(AiSafetyTelemetry.TagProviderKey, _providerId.ToString()));
+            AiSafetyTelemetry.Count(_logger, AiSafetyTelemetry.StreamingRejected, new TagList
+            {
+                { AiSafetyTelemetry.TagSafetyInvariant, AiSafetyTelemetry.InvariantNumericTraceability },
+                { AiSafetyTelemetry.TagProviderKey, _providerId.ToString() },
+            });
 
-        LogStreamingRejected(_providerId);
+            LogStreamingRejected(_providerId);
 
-        throw new AiSafetyInvariantViolationException(
-            AiSafetyErrorCodes.StreamingNotSupported,
-            "Streaming chat responses cannot be citation-validated. Use GetResponseAsync instead.");
+            throw new AiSafetyInvariantViolationException(
+                AiSafetyErrorCodes.StreamingNotSupported,
+                "Streaming chat responses cannot be citation-validated. Use GetResponseAsync instead.");
+        }
     }
 
     private void ValidateOrThrow(ChatResponse response, ChatOptions? options)
     {
-        using var activity = AiSafetyTelemetry.ActivitySource.StartActivity(
-            AiSafetyTelemetry.SpanValidateResponse,
-            ActivityKind.Internal);
-        activity?.SetTag(AiSafetyTelemetry.TagProviderKey, _providerId.ToString());
-        activity?.SetTag(AiSafetyTelemetry.TagSafetyInvariant, AiSafetyTelemetry.InvariantNumericTraceability);
-        activity?.SetTag(AiSafetyTelemetry.TagAiModel, ResolveModelTag(options));
-
-        var text = response.Text;
-        if (string.IsNullOrWhiteSpace(text))
+        using (AiSafetyTelemetry.StartSpan(_logger, AiSafetyTelemetry.SpanValidateResponse, out var activity))
         {
-            FailValidation(activity, AiCitationValidator.SchemaMismatch("empty_response"));
-            return;
+            activity?.SetTag(AiSafetyTelemetry.TagProviderKey, _providerId.ToString());
+            activity?.SetTag(AiSafetyTelemetry.TagSafetyInvariant, AiSafetyTelemetry.InvariantNumericTraceability);
+            activity?.SetTag(AiSafetyTelemetry.TagAiModel, ResolveModelTag(options));
+
+            var text = response.Text;
+            if (string.IsNullOrWhiteSpace(text))
+            {
+                FailValidation(activity, AiCitationValidator.SchemaMismatch("empty_response"));
+                return;
+            }
+
+            var payload = CitationResponseParser.StripCodeFence(text);
+
+            var shape = CitationResponseParser.ParseAndValidateShape(payload, out var parsed);
+            if (!shape.IsValid)
+            {
+                FailValidation(activity, shape);
+                return;
+            }
+
+            var result = AiCitationValidator.Validate(parsed!);
+            if (result.IsValid)
+            {
+                activity?.SetTag(AiSafetyTelemetry.TagOutcome, AiSafetyTelemetry.OutcomeAllow);
+                return;
+            }
+
+            FailValidation(activity, result);
         }
-
-        var payload = CitationResponseParser.StripCodeFence(text);
-
-        var shape = CitationResponseParser.ParseAndValidateShape(payload, out var parsed);
-        if (!shape.IsValid)
-        {
-            FailValidation(activity, shape);
-            return;
-        }
-
-        var result = AiCitationValidator.Validate(parsed!);
-        if (result.IsValid)
-        {
-            activity?.SetTag(AiSafetyTelemetry.TagOutcome, AiSafetyTelemetry.OutcomeAllow);
-            return;
-        }
-
-        FailValidation(activity, result);
     }
 
     private void FailValidation(Activity? activity, ValidationResult result)
@@ -390,12 +388,11 @@ internal sealed partial class CitationValidatingChatClient : DelegatingChatClien
         // skewed alerting. The bypass sentinel path (IsBypassed == true)
         // skips this method entirely, so a request that reaches
         // FailValidation by definition did not attempt a bypass.
-        AiSafetyTelemetry.CitationValidationFailed?.Add(
-            1,
-            new KeyValuePair<string, object?>(AiSafetyTelemetry.TagProviderKey, _providerId.ToString()),
-            new KeyValuePair<string, object?>(
-                AiSafetyTelemetry.TagSafetyInvariant,
-                AiSafetyTelemetry.InvariantNumericTraceability));
+        AiSafetyTelemetry.Count(_logger, AiSafetyTelemetry.CitationValidationFailed, new TagList
+        {
+            { AiSafetyTelemetry.TagProviderKey, _providerId.ToString() },
+            { AiSafetyTelemetry.TagSafetyInvariant, AiSafetyTelemetry.InvariantNumericTraceability },
+        });
 
         var callerHash = _accessor.Current?.CallerSubjectHash;
         LogCitationValidationFailed(

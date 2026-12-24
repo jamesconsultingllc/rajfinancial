@@ -45,7 +45,7 @@ internal sealed partial class AiAskMultimodalTelemetry(ILogger<AiMultimodalAskSe
     internal const string TagErrorCode = "ai.ask.multimodal.error_code";
     internal const string TagFailureStage = "ai.ask.multimodal.failure_stage";
 
-    internal static ActivitySource ActivitySource => AiTelemetrySources.ActivitySource;
+    internal static ActivitySource? ActivitySource => AiTelemetrySources.ActivitySource;
     private static Meter Meter => AiTelemetrySources.Meter;
 
     // Pull rather than push: a broken synchronous listener must not be called recursively.
@@ -94,7 +94,7 @@ internal sealed partial class AiAskMultimodalTelemetry(ILogger<AiMultimodalAskSe
             // Own the span before Start invokes synchronous listeners, even if a sink fails.
             Observe(() =>
             {
-                activity = ActivitySource.CreateActivity(SpanName, ActivityKind.Internal);
+                activity = ActivitySource?.CreateActivity(SpanName, ActivityKind.Internal);
                 activity?.Start();
             });
             activity?.SetTag(TagAttachmentCount, attachmentCount);

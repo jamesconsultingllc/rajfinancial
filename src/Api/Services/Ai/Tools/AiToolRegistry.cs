@@ -126,7 +126,7 @@ internal sealed partial class AiToolRegistry : IAiToolRegistry
             // AiSafetyClaimTypes.EntityIdArgument from the args dict, which Confirm
             // tools never carry (the bound entity is on the token entry).
             AIFunction guarded = BuildGuardedFunction(descriptor, raw, confirmToPartnerPreview, confirmTokenStore, safetyLogger, confirmLogger);
-            var wrapped = new TelemetryAIFunction(guarded, redactor, descriptor.Scope);
+            var wrapped = new TelemetryAIFunction(guarded, redactor, descriptor.Scope, registryLogger);
             allBuilder.Add(wrapped);
 
             // Confirm-kind tools are dispatched by the host through the
@@ -512,7 +512,7 @@ internal sealed partial class AiToolRegistry : IAiToolRegistry
             { AiSafetyTelemetry.TagToolScope, toolScope },
             { AiSafetyTelemetry.TagToolName, toolName },
         };
-        AiSafetyTelemetry.RegistrationViolation?.Add(1, tags);
+        AiSafetyTelemetry.Count(_registryLogger, AiSafetyTelemetry.RegistrationViolation, tags);
         LogRegistrationViolation(safetyInvariant, errorType, toolScope, toolName);
     }
 }

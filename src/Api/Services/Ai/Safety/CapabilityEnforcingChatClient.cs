@@ -131,9 +131,7 @@ internal sealed partial class CapabilityEnforcingChatClient : DelegatingChatClie
         // e.g., from a background timer). Tags use the low-cardinality closed
         // set documented in AiSafetyTelemetry's remarks; ai.model stays on
         // span tags only (high-cardinality, never a metric label).
-        using var activity = AiSafetyTelemetry.ActivitySource.StartActivity(
-            AiSafetyTelemetry.SpanCapabilityCheck,
-            ActivityKind.Internal);
+        using var span = AiSafetyTelemetry.StartSpan(_logger, AiSafetyTelemetry.SpanCapabilityCheck, out var activity);
         activity?.SetTag(AiSafetyTelemetry.TagProviderKey, _providerId.ToString());
         activity?.SetTag("ai.model", model);
 
@@ -148,17 +146,17 @@ internal sealed partial class CapabilityEnforcingChatClient : DelegatingChatClie
 
         activity?.SetTag(AiSafetyTelemetry.TagOutcome, AiSafetyTelemetry.OutcomeReject);
 
-        AiSafetyTelemetry.ProviderCapabilityRejected?.Add(
-            1,
-            new KeyValuePair<string, object?>(AiSafetyTelemetry.TagProviderKey, _providerId.ToString()),
-            new KeyValuePair<string, object?>(AiSafetyTelemetry.TagCapabilityMode, mode.ToString()));
+        AiSafetyTelemetry.Count(_logger, AiSafetyTelemetry.ProviderCapabilityRejected, new TagList
+        {
+            { AiSafetyTelemetry.TagProviderKey, _providerId.ToString() },
+            { AiSafetyTelemetry.TagCapabilityMode, mode.ToString() },
+        });
 
-        AiSafetyTelemetry.BypassAttempt?.Add(
-            1,
-            new KeyValuePair<string, object?>(
-                AiSafetyTelemetry.TagSafetyInvariant,
-                AiSafetyTelemetry.InvariantProviderCapability),
-            new KeyValuePair<string, object?>(AiSafetyTelemetry.TagProviderKey, _providerId.ToString()));
+        AiSafetyTelemetry.Count(_logger, AiSafetyTelemetry.BypassAttempt, new TagList
+        {
+            { AiSafetyTelemetry.TagSafetyInvariant, AiSafetyTelemetry.InvariantProviderCapability },
+            { AiSafetyTelemetry.TagProviderKey, _providerId.ToString() },
+        });
 
         LogProviderCapabilityRejected(_providerId, model, mode.ToString(), options.Tools.Count);
 

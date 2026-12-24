@@ -158,8 +158,8 @@ internal sealed partial class SafetyAIFunction : AIFunction
             { AiSafetyTelemetry.TagToolScope, _descriptor.Scope },
             { AiSafetyTelemetry.TagErrorType, reason },
         };
-        AiSafetyTelemetry.EntityScopeBlocked?.Add(1, tags);
-        AiSafetyTelemetry.BypassAttempt?.Add(1, tags);
+        AiSafetyTelemetry.Count(_logger, AiSafetyTelemetry.EntityScopeBlocked, tags);
+        AiSafetyTelemetry.Count(_logger, AiSafetyTelemetry.BypassAttempt, tags);
     }
 
     private AiRequestContext ResolveRequestContext(AIFunctionArguments arguments) =>

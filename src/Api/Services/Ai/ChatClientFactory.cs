@@ -163,7 +163,16 @@ internal sealed partial class ChatClientFactory : IChatClientFactory, IDisposabl
                     () => BuildPipeline(key.Item1, provider, effectiveOptions),
                     LazyThreadSafetyMode.ExecutionAndPublication));
 
-            return lazy.Value;
+            try
+            {
+                return lazy.Value;
+            }
+            catch
+            {
+                // Lazy keeps its exception: drop it so the next call builds again.
+                _clients.TryRemove(cacheKey, out _);
+                throw;
+            }
         }
     }
 

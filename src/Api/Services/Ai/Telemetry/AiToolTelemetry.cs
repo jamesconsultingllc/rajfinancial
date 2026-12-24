@@ -40,12 +40,16 @@ internal static class AiToolTelemetry
     internal const string EventArgsRedacted = "tool.arguments.redacted";
     internal const string EventToolException = "tool.exception";
 
-    internal static readonly ActivitySource ActivitySource = AiTelemetrySources.ActivitySource;
+    internal static ActivitySource? ActivitySource => AiTelemetrySources.ActivitySource;
     internal static readonly Meter Meter = AiTelemetrySources.Meter;
 
-    internal static readonly Counter<long>? ToolInvocations = AiTelemetrySources.TryCreate(() =>
+    internal static Counter<long>? ToolInvocations => ToolInvocationsDeferred.Value;
+
+    private static readonly Deferred<Counter<long>> ToolInvocationsDeferred = new(() =>
         Meter.CreateCounter<long>("ai.tool.invocations.count", description: "AI tool invocations."));
 
-    internal static readonly Histogram<double>? ToolDurationMs = AiTelemetrySources.TryCreate(() =>
+    internal static Histogram<double>? ToolDurationMs => ToolDurationMsDeferred.Value;
+
+    private static readonly Deferred<Histogram<double>> ToolDurationMsDeferred = new(() =>
         Meter.CreateHistogram<double>("ai.tool.duration.ms", unit: "ms", description: "AI tool invocation duration."));
 }

@@ -256,7 +256,7 @@ public class AiMultimodalAskServiceTests
         factory.Setup(f => f.GetClient(AiCapabilityProfile.Chat))
             .Callback(() =>
             {
-                using var activity = AiAskMultimodalTelemetry.ActivitySource.StartActivity("Test.ResolveClient");
+                using var activity = AiAskMultimodalTelemetry.ActivitySource!.StartActivity("Test.ResolveClient");
                 child = activity;
             })
             .Throws(new InvalidOperationException(marker));

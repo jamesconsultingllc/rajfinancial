@@ -60,9 +60,10 @@ public sealed class AiTelemetryColdStartTests
 
             published.Should().Contain(failing, "otherwise the publication was not cold");
             var instruments = new[] { typeof(AiToolTelemetry), typeof(AiSafetyTelemetry) }
-                .SelectMany(type => assembly.GetType(type.FullName!, true)!.GetFields(StaticMembers))
-                .Where(field => typeof(Instrument).IsAssignableFrom(field.FieldType));
-            instruments.Where(field => field.GetValue(null) is null).Select(field => field.Name)
+                .SelectMany(type => assembly.GetType(type.FullName!, true)!.GetProperties(StaticMembers))
+                .Where(property => typeof(Instrument).IsAssignableFrom(property.PropertyType))
+                .ToList();
+            instruments.Where(property => property.GetValue(null) is null).Select(property => property.Name)
                 .Should().Equal(unsetField);
         }
         finally
@@ -70,7 +71,7 @@ public sealed class AiTelemetryColdStartTests
             // Unloading alone does not unregister the copy's process-wide meter and source.
             foreach (var meter in meters) meter.Dispose();
             var source = assembly?.GetType(typeof(AiToolTelemetry).FullName!, true)!
-                .GetField(nameof(AiToolTelemetry.ActivitySource), StaticMembers);
+                .GetProperty(nameof(AiToolTelemetry.ActivitySource), StaticMembers);
             try
             {
                 (source?.GetValue(null) as ActivitySource)?.Dispose();
@@ -84,6 +85,38 @@ public sealed class AiTelemetryColdStartTests
         }
     }
 
+    [Fact]
+    public async Task A_listener_failing_as_the_source_is_created_does_not_fail_the_tool()
+    {
+        var isolated = new AssemblyLoadContext(nameof(AiTelemetryColdStartTests), isCollectible: true);
+        try
+        {
+            var assembly = isolated.LoadFromAssemblyPath(typeof(AiToolTelemetry).Assembly.Location);
+            var calls = 0;
+            var armed = false;
+            using var listener = new ActivityListener
+            {
+                ShouldListenTo = source =>
+                {
+                    if (!armed || source.Name != MeterName) return false;
+                    calls++;
+                    throw new InvalidOperationException("synthetic listener failure");
+                },
+            };
+            ActivitySource.AddActivityListener(listener);
+            armed = true;
+
+            (await InvokeToolAsync(assembly)).Should().Be("synthetic result");
+            (await InvokeToolAsync(assembly)).Should().Be("synthetic result");
+
+            calls.Should().Be(1, "a source that failed is not created again");
+        }
+        finally
+        {
+            isolated.Unload();
+        }
+    }
+
     private static async Task<object?> InvokeToolAsync(Assembly assembly)
     {
         var optionsType = assembly.GetType(typeof(AiTelemetryRedactorOptions).FullName!, true)!;
@@ -91,7 +124,7 @@ public sealed class AiTelemetryColdStartTests
             .Invoke(null, [Activator.CreateInstance(optionsType)]);
         var redactor = Create(assembly, typeof(DefaultAiTelemetryRedactor), options);
         var inner = AIFunctionFactory.Create(() => "synthetic result", "synthetic_tool");
-        var tool = (AIFunction)Create(assembly, typeof(TelemetryAIFunction), inner, redactor, "synthetic.scope");
+        var tool = (AIFunction)Create(assembly, typeof(TelemetryAIFunction), inner, redactor, "synthetic.scope", null);
 
         var result = await tool.InvokeAsync(new AIFunctionArguments());
         return result?.ToString();
