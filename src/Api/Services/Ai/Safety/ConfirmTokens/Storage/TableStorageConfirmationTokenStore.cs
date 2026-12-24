@@ -573,7 +573,7 @@ internal sealed partial class TableStorageConfirmationTokenStore : IConfirmation
     {
         // Best-effort cleanup: a single transient failure cannot stop the
         // whole sweep. Mirrors TableStorageRateLimitStore's per-batch swallow.
-        AiSafetyTelemetry.RecordConfirmCleanupBatchFailed();
+        AiSafetyTelemetry.RecordConfirmCleanupBatchFailed(_logger);
         LogCleanupBatchFailed(ex, batchSize);
     }
 

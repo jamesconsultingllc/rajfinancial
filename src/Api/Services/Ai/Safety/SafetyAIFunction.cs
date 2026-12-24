@@ -146,9 +146,7 @@ internal sealed partial class SafetyAIFunction : AIFunction
     {
         EmitBypassTelemetry(reason);
         LogEntityScopeViolation(_inner.Name, _descriptor.Scope, _descriptor.EntityScope.ToString(), callerSubjectHash, reason);
-        throw new AiSafetyInvariantViolationException(
-            AiSafetyErrorCodes.EntityScopeViolation,
-            $"Tool '{_inner.Name}' rejected: {reason}.");
+        throw AiSafetyInvariantViolationException.ForCode(AiSafetyErrorCodes.EntityScopeViolation);
     }
 
     private void EmitBypassTelemetry(string reason)
@@ -160,8 +158,8 @@ internal sealed partial class SafetyAIFunction : AIFunction
             { AiSafetyTelemetry.TagToolScope, _descriptor.Scope },
             { AiSafetyTelemetry.TagErrorType, reason },
         };
-        AiSafetyTelemetry.EntityScopeBlocked.Add(1, tags);
-        AiSafetyTelemetry.BypassAttempt.Add(1, tags);
+        AiSafetyTelemetry.Count(_logger, AiSafetyTelemetry.EntityScopeBlocked, tags);
+        AiSafetyTelemetry.Count(_logger, AiSafetyTelemetry.BypassAttempt, tags);
     }
 
     private AiRequestContext ResolveRequestContext(AIFunctionArguments arguments) =>

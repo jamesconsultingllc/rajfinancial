@@ -18,4 +18,10 @@ public class ValidationException(
     System.Exception? innerException = null) : System.Exception(message, innerException)
 {
     public Dictionary<string, object>? Errors { get; } = errors;
+
+    /// <summary>
+    ///     What the log calls this failure when the message alone would tell two cases apart. The
+    ///     client still gets <c>VALIDATION_FAILED</c>.
+    /// </summary>
+    public string? LogCode { get; init; }
 }
