@@ -43,28 +43,24 @@ $scriptDir = $PSScriptRoot
 # Configuration
 # ============================================================================
 
+# Tenant and app role identifiers come from the Bicep parameter files.
+. (Join-Path $scriptDir "entra-environment.ps1")
+$entra = Get-EntraEnvironment -Environment $Environment
+
 $config = @{
     dev = @{
         SubscriptionId = "3f3156c6-94bc-4752-a9d7-0d43fe99c92a"  # Visual Studio Enterprise
         SubscriptionTenantId = "a2bc6fb5-fba9-40b4-9ecc-2acf61cae876"  # Azure subscription tenant
         ResourceGroup = "raj-financial-dev-rg"
-        EntraTenantId = "496527a2-41f8-4297-a979-c916e7255a22"  # Entra External ID tenant
+        EntraTenantId = $entra.TenantId  # Entra External ID tenant
         EntraTenantDomain = "rajfinancialdev.onmicrosoft.com"
-        RoleGuids = @{
-            Client = "bc34bd6c-38b8-46a6-9d4c-d338afeea81f"
-            Administrator = "2202014c-e4b9-4ab9-9e6a-4cc53e13598f"
-        }
     }
     prod = @{
         SubscriptionId = "3f3156c6-94bc-4752-a9d7-0d43fe99c92a"  # Visual Studio Enterprise (or separate prod sub)
         SubscriptionTenantId = "a2bc6fb5-fba9-40b4-9ecc-2acf61cae876"  # Azure subscription tenant
         ResourceGroup = "raj-financial-prod-rg"
-        EntraTenantId = "cc4d96fb-ebb5-4aef-8ac3-1d4f947dd2b6"  # Entra External ID tenant
+        EntraTenantId = $entra.TenantId  # Entra External ID tenant
         EntraTenantDomain = "rajfinancialprod.onmicrosoft.com"
-        RoleGuids = @{
-            Client = "d4e5f6a7-b8c9-4d5e-a6b7-c8d9e0f1a2b3"
-            Administrator = "1a2b3c4d-5e6f-4a5b-8c9d-0e1f2a3b4c5d"
-        }
     }
 }
 

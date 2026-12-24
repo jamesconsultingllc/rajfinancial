@@ -149,7 +149,7 @@ Registers SPA and API applications in Entra External ID and optionally stores ID
 **Creates:**
 - SPA app with redirect URIs
 - API app with OAuth2 scopes
-- App roles (Client, Administrator)
+- App roles (Client, Administrator, Advisor)
 - Service principals
 
 **Stores in Key Vault:**
@@ -185,7 +185,9 @@ Adds GitHub OIDC credentials for passwordless CI/CD:
 
 ## App Role GUIDs
 
-These GUIDs are hardcoded and must match across all configuration files:
+`infra/parameters/<environment>.bicepparam` is the source of truth. The scripts read the tenant and
+role identifiers from it through `entra-environment.ps1`. The tables and config files here are
+copies, checked by `EntraIdentifierInvariantsTests`.
 
 ### Development
 
@@ -193,13 +195,15 @@ These GUIDs are hardcoded and must match across all configuration files:
 |------|------|
 | Client | `bc34bd6c-38b8-46a6-9d4c-d338afeea81f` |
 | Administrator | `2202014c-e4b9-4ab9-9e6a-4cc53e13598f` |
+| Advisor | `4e553302-8f00-43ff-a903-359adb9de807` |
 
 ### Production
 
 | Role | GUID |
 |------|------|
-| Client | `d4e5f6a7-b8c9-4d5e-a6b7-c8d9e0f1a2b3` |
-| Administrator | `1a2b3c4d-5e6f-4a5b-8c9d-0e1f2a3b4c5d` |
+| Client | `45b703ca-e11c-43b5-bb49-3d8843775793` |
+| Administrator | `073dcf8c-01ab-497e-9cf0-7c4422830793` |
+| Advisor | `fb5b3be7-e8b3-40df-8160-9ac5099b947b` |
 
 ## Post-Deployment Configuration
 

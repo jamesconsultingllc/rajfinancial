@@ -59,31 +59,23 @@ param(
 # Configuration
 # ============================================================================
 
-# App role GUIDs — MUST match register-entra-apps.ps1 and appsettings.json
-$roleGuids = @{
-    dev = @{
-        Client        = "bc34bd6c-38b8-46a6-9d4c-d338afeea81f"
-        Administrator = "2202014c-e4b9-4ab9-9e6a-4cc53e13598f"
-    }
-    prod = @{
-        Client        = "d4e5f6a7-b8c9-4d5e-a6b7-c8d9e0f1a2b3"
-        Administrator = "1a2b3c4d-5e6f-4a5b-8c9d-0e1f2a3b4c5d"
-    }
-}
+# Tenant and app role identifiers come from the Bicep parameter files.
+. (Join-Path $PSScriptRoot "entra-environment.ps1")
+$entra = Get-EntraEnvironment -Environment $Environment
 
 $config = @{
     dev = @{
-        TenantId       = "496527a2-41f8-4297-a979-c916e7255a22"
+        TenantId       = $entra.TenantId
         TenantDomain   = "rajfinancialdev.onmicrosoft.com"
         ApiAppName     = "rajfinancial-api-dev"
-        RoleGuids      = $roleGuids.dev
+        RoleGuids      = $entra.RoleGuids
         KeyVaultName   = "kv-rajfinancial-dev"
     }
     prod = @{
-        TenantId       = "cc4d96fb-ebb5-4aef-8ac3-1d4f947dd2b6"
+        TenantId       = $entra.TenantId
         TenantDomain   = "rajfinancialprod.onmicrosoft.com"
         ApiAppName     = "rajfinancial-api"
-        RoleGuids      = $roleGuids.prod
+        RoleGuids      = $entra.RoleGuids
         KeyVaultName   = "kv-rajfinancial-prod"
     }
 }

@@ -16,6 +16,7 @@
 # Role Model:
 #   - Client: Standard user who owns their data and can grant access to others
 #   - Administrator: Platform staff with system-wide access
+#   - Advisor: Financial advisors who manage client accounts
 #
 # Fine-grained access control (spouses, attorneys, CPAs viewing client data)
 # is handled through DataAccessGrant entities, NOT through app roles.
@@ -44,23 +45,13 @@ param(
 # Configuration
 # ============================================================================
 
-# Role GUIDs - these MUST match the values in appsettings.json / local.settings.json
-# Dev and Prod use different GUIDs for complete environment isolation
-$roleGuids = @{
-    dev = @{
-        Client = "bc34bd6c-38b8-46a6-9d4c-d338afeea81f"
-        Administrator = "2202014c-e4b9-4ab9-9e6a-4cc53e13598f"
-    }
-    prod = @{
-        # Production GUIDs - stable values for production environment
-        Client = "d4e5f6a7-b8c9-4d5e-a6b7-c8d9e0f1a2b3"
-        Administrator = "1a2b3c4d-5e6f-4a5b-8c9d-0e1f2a3b4c5d"
-    }
-}
+# Tenant and app role identifiers come from the Bicep parameter files.
+. (Join-Path $PSScriptRoot "entra-environment.ps1")
+$entra = Get-EntraEnvironment -Environment $Environment
 
 $config = @{
     dev = @{
-        TenantId = "496527a2-41f8-4297-a979-c916e7255a22"
+        TenantId = $entra.TenantId
         TenantDomain = "rajfinancialdev.onmicrosoft.com"
         SpaName = "rajfinancial-spa-dev"
         ApiName = "rajfinancial-api-dev"
@@ -72,10 +63,10 @@ $config = @{
         SpaLogoutUri = "https://localhost:5001/authentication/logout-callback"
         ApiAppIdUri = "api://rajfinancial-api-dev"
         UserFlowName = "SignUp_SignIn"
-        RoleGuids = $roleGuids.dev
+        RoleGuids = $entra.RoleGuids
     }
     prod = @{
-        TenantId = "cc4d96fb-ebb5-4aef-8ac3-1d4f947dd2b6"
+        TenantId = $entra.TenantId
         TenantDomain = "rajfinancialprod.onmicrosoft.com"
         SpaName = "rajfinancial-spa"
         ApiName = "rajfinancial-api"
@@ -85,7 +76,7 @@ $config = @{
         SpaLogoutUri = "https://app.rajfinancial.net/authentication/logout-callback"
         ApiAppIdUri = "api://rajfinancial-api"
         UserFlowName = "SignUp_SignIn"
-        RoleGuids = $roleGuids.prod
+        RoleGuids = $entra.RoleGuids
     }
 }
 
@@ -200,9 +191,10 @@ $apiOAuth2PermissionScopes = @(
 
 # Define App Roles
 # NOTE: These GUIDs MUST match the values in appsettings.json and local.settings.json
-# The simplified two-role model:
+# Every role the API knows about must be listed: the update below sends the whole collection.
 #   - Client: Standard user who owns their data
 #   - Administrator: Platform staff with system-wide access
+#   - Advisor: Financial advisors who manage client accounts
 # Fine-grained access (spouses, attorneys, CPAs) is handled via DataAccessGrant entities
 $apiAppRoles = @(
     @{
@@ -220,6 +212,14 @@ $apiAppRoles = @(
         id = $envConfig.RoleGuids.Administrator
         isEnabled = $true
         value = "Administrator"
+    },
+    @{
+        allowedMemberTypes = @("User")
+        description = "Financial advisors who manage client accounts and portfolios"
+        displayName = "Advisor"
+        id = $envConfig.RoleGuids.Advisor
+        isEnabled = $true
+        value = "Advisor"
     }
 ) | ConvertTo-Json -Depth 10 -Compress
 
@@ -630,6 +630,7 @@ Write-Host ""
 Write-Host "  App Roles:" -ForegroundColor Yellow
 Write-Host "    Client:        $($envConfig.RoleGuids.Client)"
 Write-Host "    Administrator: $($envConfig.RoleGuids.Administrator)"
+Write-Host "    Advisor:       $($envConfig.RoleGuids.Advisor)"
 Write-Host ""
 Write-Host "SPA Application:" -ForegroundColor Cyan
 Write-Host "  Display Name: $($envConfig.SpaName)"
@@ -671,7 +672,8 @@ $apiConfig = @"
   },
   "AppRoles": {
     "Client": "$($envConfig.RoleGuids.Client)",
-    "Administrator": "$($envConfig.RoleGuids.Administrator)"
+    "Administrator": "$($envConfig.RoleGuids.Administrator)",
+    "Advisor": "$($envConfig.RoleGuids.Advisor)"
   },
   "EntraExternalId": {
     "ServicePrincipalId": "<service-principal-id-from-above>"
@@ -700,6 +702,7 @@ $output = @{
         roles = @{
             Client = $envConfig.RoleGuids.Client
             Administrator = $envConfig.RoleGuids.Administrator
+            Advisor = $envConfig.RoleGuids.Advisor
         }
     }
     spa = @{
@@ -800,8 +803,6 @@ if ($UpdateBicepParams) {
 
         # Update the parameters
         $content = $content -replace "param entraExternalIdClientId = '[^']*'", "param entraExternalIdClientId = '$($apiApp.appId)'"
-        $content = $content -replace "param appRoleClient = '[^']*'", "param appRoleClient = '$($envConfig.RoleGuids.Client)'"
-        $content = $content -replace "param appRoleAdministrator = '[^']*'", "param appRoleAdministrator = '$($envConfig.RoleGuids.Administrator)'"
 
         $content | Out-File -FilePath $bicepParamPath -Encoding utf8 -NoNewline
         Write-Host "Updated: $bicepParamPath" -ForegroundColor Green
@@ -856,6 +857,7 @@ Write-Host ""
 Write-Host "App Roles:" -ForegroundColor Yellow
 Write-Host "  - Client: Standard users who own their financial data"
 Write-Host "  - Administrator: Platform staff with system-wide access"
+Write-Host "  - Advisor: Financial advisors who manage client accounts"
 Write-Host ""
 Write-Host "Note: Fine-grained access (spouses, CPAs, attorneys) is handled"
 Write-Host "through DataAccessGrant entities, NOT through app roles."
