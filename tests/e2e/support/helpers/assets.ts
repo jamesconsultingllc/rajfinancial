@@ -79,21 +79,32 @@ export async function listLoaded(world: CustomWorld) {
 
 /** Chooses which assets the list shows, and waits for them. */
 export async function showView(world: CustomWorld, view: ListView) {
-  await world.page.getByRole("combobox", exactly(assets.views.label)).selectOption({ label: assets.views[view] });
-  await listLoaded(world);
+  const choice = world.page.getByRole("combobox", exactly(assets.views.label));
+  // Choosing the view already shown changes nothing and is not announced, so leave it first.
+  if ((await choice.inputValue()) === view) await choice.selectOption(view === "all" ? "active" : "all");
+  await choice.selectOption(view);
+  // Filtering happens inside the page, where the network is idle at once: the announcement
+  // names the view only when its list is there.
+  await expect(world.page.getByTestId("list-status")).toContainText(assets.views[view]);
+  await expect(world.page.locator("main [data-asset-id], main h2").first()).toBeVisible();
 }
 
 /** Finds the asset in the list, loading further pages if need be. */
 export async function isListed(world: CustomWorld, name: string, view?: ListView): Promise<boolean> {
   const link = assetLink(world, name);
   const more = loadMore(world);
+  const reading = world.page.getByRole("button", exactly(assets.list.loadingMore));
+  const shown = world.page.locator("main [data-asset-id]");
   await expect(world.page.getByRole("link", exactly(assets.page.addAsset))).toBeVisible();
   await expect(world.page.getByRole("radio", { name: assets.filters.All })).toBeVisible();
   await listLoaded(world);
   if (view) await showView(world, view);
   while (!(await link.isVisible()) && (await more.isVisible())) {
+    const before = await shown.count();
     await more.click();
-    await world.page.waitForLoadState("networkidle");
+    // Until the page has arrived, the button is renamed; after the last one it is gone.
+    await expect.poll(async () =>
+      (await shown.count()) > before || (await more.or(reading).count()) === 0).toBe(true);
   }
   return link.isVisible();
 }
