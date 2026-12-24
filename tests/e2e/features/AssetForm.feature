@@ -21,6 +21,9 @@ Feature: Add and edit an asset on a full page
         And I change the current value to "26100"
         And I save the asset
         Then the Assets page shows "High-Yield Savings" with focus on it
+        And the card for "High-Yield Savings" shows "$26,100"
+        When I open the asset "High-Yield Savings"
+        Then the current value field holds "26,100.00"
 
     @requires-auth
     Scenario: Missing details are listed and linked

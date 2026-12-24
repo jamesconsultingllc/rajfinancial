@@ -68,6 +68,7 @@ vi.mock("@/services/asset-service", () => ({
   useDeleteAsset: () => ({
     mutate: vi.fn(),
     isPending: false,
+    reset: vi.fn(),
   }),
 }));
 

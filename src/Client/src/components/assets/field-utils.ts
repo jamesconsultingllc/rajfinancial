@@ -1,4 +1,8 @@
+import { createContext } from "react";
 import { useTranslation } from "react-i18next";
+
+/** True while a save is pending: fields keep focus but take no edits. */
+export const FormLockContext = createContext(false);
 
 export const fieldId = (path: string) => `asset-${path.replace(/\./g, "-")}`;
 

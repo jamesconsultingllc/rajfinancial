@@ -35,6 +35,19 @@ const isAmount = (value: string) => {
   return number === undefined || number >= 0;
 };
 
+/**
+ * The API validators do not check these. The bounds are the ones documented on
+ * `BusinessMetadata.OwnershipPercent` and `RetirementMetadata.VestingPercent`.
+ */
+function percentProblem(name: string, value: string) {
+  // "1,234" could be a thousand or a decimal comma.
+  if (value.includes(",")) return "errors.percentComma";
+  const number = parseNumber(value)!;
+  if (name === "ownershipPercent" && !(number > 0 && number <= 100)) return "errors.ownershipRange";
+  if (name === "vestedPercent" && !(number >= 0 && number <= 100)) return "errors.vestedRange";
+  return undefined;
+}
+
 /** `original` is the stored asset when editing. */
 export const createAssetFormSchema = (original?: AssetDetailDto) => fields.superRefine((raw, context) => {
   const values = raw as AssetFormValues;
@@ -111,7 +124,9 @@ export const createAssetFormSchema = (original?: AssetDetailDto) => fields.super
     } else if (field.type === "date") {
       if (parseDate(value) === null) fail(path, "errors.date");
     } else if (field.type === "number") {
-      if (!isAmount(value)) fail(path, "errors.number");
+      const problem = field.unit === "percent" ? percentProblem(field.name, value) : undefined;
+      if (problem) fail(path, problem);
+      else if (!isAmount(value)) fail(path, "errors.number");
       else if (field.step === "1" && !Number.isInteger(parseNumber(value))) fail(path, "errors.integer");
     }
   }

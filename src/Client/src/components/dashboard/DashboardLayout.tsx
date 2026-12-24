@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { Logo } from "@/components/Logo";
@@ -123,6 +123,38 @@ export function DashboardLayout({ children, fill }: {
   const { t } = useTranslation("routes");
   const main = useRef<HTMLElement>(null);
   const navigate = useNavigate();
+  const content = useRef<HTMLDivElement>(null);
+  const menuButton = useRef<HTMLButtonElement>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
+
+  /** Closes the small-screen drawer and leaves focus on the button that opens it. */
+  function closeDrawer() {
+    // Focus cannot move into an inert element, so this cannot wait for the effect.
+    content.current?.removeAttribute("inert");
+    setMobileOpen(false);
+    menuButton.current?.focus();
+  }
+
+  useEffect(() => {
+    content.current?.toggleAttribute("inert", mobileOpen);
+    if (!mobileOpen) return;
+    closeButton.current?.focus();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") closeDrawer();
+    };
+    // The drawer is the permanent sidebar on wider screens, where nothing may stay inert.
+    const wide = window.matchMedia("(min-width: 768px)");
+    const onWidth = (event: MediaQueryListEvent) => {
+      if (event.matches) setMobileOpen(false);
+    };
+    document.addEventListener("keydown", onKeyDown);
+    wide.addEventListener("change", onWidth);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      wide.removeEventListener("change", onWidth);
+    };
+  }, [mobileOpen]);
+
   const { user, logout, isAdmin } = useAuth();
   const { profile, isLoading: isProfileLoading } = useAuthProfile();
 
@@ -140,7 +172,7 @@ export function DashboardLayout({ children, fill }: {
 
   return (
     <div className="min-h-screen bg-background flex">
-      <a
+      {!mobileOpen && <a
         href="#main-content"
         className="sr-only bg-background text-foreground underline focus:not-sr-only focus:fixed focus:start-2 focus:top-2 focus:z-[60] focus:p-3"
         onClick={(event) => {
@@ -150,13 +182,13 @@ export function DashboardLayout({ children, fill }: {
         }}
       >
         {t("skip")}
-      </a>
+      </a>}
 
       {/* Mobile overlay */}
       {mobileOpen && (
         <div
           className="fixed inset-0 z-40 bg-background/80 backdrop-blur-sm md:hidden"
-          onClick={() => setMobileOpen(false)}
+          onClick={closeDrawer}
         />
       )}
 
@@ -164,10 +196,13 @@ export function DashboardLayout({ children, fill }: {
       <aside
         data-testid="sidebar"
         className={cn(
-          "fixed inset-y-0 left-0 z-50 flex flex-col bg-sidebar-background border-r border-sidebar-border transition-all duration-300",
+          "fixed inset-y-0 left-0 z-50 flex flex-col bg-sidebar-background border-r border-sidebar-border duration-300 motion-reduce:transition-none",
           sidebarCollapsed ? "w-16" : "w-64",
           // Off-screen links must not stay in the tab order on small screens.
-          mobileOpen ? "translate-x-0" : "-translate-x-full max-md:invisible md:translate-x-0"
+          // Visibility must change at once on opening, so that focus can move in.
+          mobileOpen
+            ? "translate-x-0 transition-[transform,width]"
+            : "-translate-x-full max-md:invisible md:translate-x-0 transition-all"
         )}
       >
         {/* Sidebar header */}
@@ -178,6 +213,17 @@ export function DashboardLayout({ children, fill }: {
             </div>
           ) : (
             <Logo size="sm" />
+          )}
+          {mobileOpen && (
+            <button
+              ref={closeButton}
+              type="button"
+              onClick={closeDrawer}
+              aria-label={t("closeMenu")}
+              className="ml-auto rounded-md p-1.5 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold-dark dark:focus-visible:ring-ring md:hidden"
+            >
+              <X className="w-5 h-5" aria-hidden="true" />
+            </button>
           )}
         </div>
 
@@ -202,7 +248,7 @@ export function DashboardLayout({ children, fill }: {
                       key={item.path}
                       to={item.path}
                       aria-current={isActive ? "page" : undefined}
-                      onClick={() => setMobileOpen(false)}
+                      onClick={() => { if (mobileOpen) closeDrawer(); }}
                       className={cn(
                         "flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors",
                         isActive
@@ -226,6 +272,7 @@ export function DashboardLayout({ children, fill }: {
         <div className={cn("p-2 border-t border-sidebar-border space-y-1", sidebarCollapsed && "flex flex-col items-center")}>
           <Link
             to="/settings"
+            onClick={() => { if (mobileOpen) closeDrawer(); }}
             className={cn(
               "flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors",
               location.pathname.startsWith("/settings")
@@ -252,7 +299,7 @@ export function DashboardLayout({ children, fill }: {
         {/* Collapse button - desktop only */}
         <button
           onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
-          aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+          aria-label={t(sidebarCollapsed ? "expandSidebar" : "collapseSidebar")}
           className="hidden md:flex absolute -right-3 top-20 w-6 h-6 rounded-full bg-card border border-border items-center justify-center text-muted-foreground hover:text-foreground transition-colors"
         >
           <ChevronLeft className={cn("w-3.5 h-3.5 transition-transform", sidebarCollapsed && "rotate-180")} aria-hidden="true" />
@@ -260,15 +307,16 @@ export function DashboardLayout({ children, fill }: {
       </aside>
 
       {/* Main content area */}
-      <div className={cn("flex-1 min-w-0 flex flex-col transition-all duration-300", sidebarCollapsed ? "md:ml-16" : "md:ml-64")}>
+      <div ref={content} className={cn("flex-1 min-w-0 flex flex-col transition-all duration-300", sidebarCollapsed ? "md:ml-16" : "md:ml-64")}>
         {/* Top bar */}
         <header className="sticky top-0 z-30 h-16 bg-card/90 backdrop-blur-xl border-b border-border/30 flex items-center px-4 md:px-6 gap-4">
           {/* Mobile menu button */}
           <button
+            ref={menuButton}
             data-testid="mobile-menu-toggle"
             onClick={() => setMobileOpen(!mobileOpen)}
             className="md:hidden text-foreground p-1.5"
-            aria-label={mobileOpen ? "Close menu" : "Open menu"}
+            aria-label={t(mobileOpen ? "closeMenu" : "openMenu")}
           >
             {mobileOpen ? <X className="w-5 h-5" aria-hidden="true" /> : <Menu className="w-5 h-5" aria-hidden="true" />}
           </button>

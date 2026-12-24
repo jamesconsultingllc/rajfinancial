@@ -255,6 +255,43 @@ describe("the add form", () => {
     expect(createAsset).toHaveBeenCalledTimes(1);
   });
 
+  it("does not take edits while a save is pending, and keeps focus", async () => {
+    let fail: (error: unknown) => void = () => {};
+    vi.mocked(createAsset).mockReturnValue(new Promise((_, reject) => { fail = reject; }));
+    renderAt("/assets/new?type=Vehicle");
+    const user = userEvent.setup();
+    await user.type(textbox(/^Name/), "Truck");
+    await user.type(textbox(/^Current value/), "50");
+    await user.type(textbox(/^Make/), "Ford");
+    await user.type(textbox(/^Model/), "F-150");
+    await user.type(textbox(/^Year/), "2020{Enter}");
+    await screen.findByRole("button", { name: "Saving..." });
+    expect(textbox(/^Year/)).toHaveFocus();
+
+    await user.type(textbox(/^Name/), " two");
+    await user.type(textbox(/^Description/), "late");
+    expect(textbox(/^Name/)).toHaveValue("Truck");
+    expect(textbox(/^Name/)).toHaveAttribute("readonly");
+    expect(textbox(/^Description/)).toHaveValue("");
+
+    const type = screen.getByRole("combobox", { name: /Asset type/ });
+    await user.click(type);
+    expect(screen.queryByRole("option")).not.toBeInTheDocument();
+    act(() => type.focus());
+    await user.keyboard("{ArrowDown}o");
+    expect(screen.queryByRole("option")).not.toBeInTheDocument();
+    expect(type).toHaveTextContent("Vehicle");
+    expect(type).toHaveAttribute("aria-disabled", "true");
+
+    const calendar = screen.getByRole("button", { name: "Choose purchase date" });
+    await user.click(calendar);
+    expect(screen.queryByRole("grid")).not.toBeInTheDocument();
+    expect(calendar).toHaveAttribute("aria-disabled", "true");
+
+    await act(async () => fail(new Error("boom")));
+    await waitFor(() => expect(textbox(/^Name/)).not.toHaveAttribute("readonly"));
+  });
+
   it("keeps shared values and each type's details when the type changes", async () => {
     const { router } = renderAt("/assets/new?type=Vehicle");
     const user = userEvent.setup();
@@ -432,6 +469,35 @@ describe("editing", () => {
     expect(await screen.findByRole("heading", { name: "This asset could not be loaded." })).toBeInTheDocument();
     await userEvent.setup().click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByRole("heading", { name: "Edit Emergency savings" })).toBeInTheDocument();
+  });
+
+  it("stays open while deleting, then offers a retry after a failure", async () => {
+    let fail: (error: unknown) => void = () => {};
+    vi.mocked(deleteAsset).mockReturnValueOnce(new Promise((_, reject) => { fail = reject; }));
+    await open();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "More actions" }));
+    await user.click(screen.getByRole("menuitem", { name: "Delete" }));
+    const dialog = screen.getByRole("alertdialog");
+    const confirm = within(dialog).getByRole("button", { name: "Delete" });
+    await user.click(confirm);
+
+    expect(within(dialog).getByRole("status")).toHaveTextContent("Deleting Emergency savings");
+    expect(confirm).toHaveFocus();
+    expect(confirm).toHaveAttribute("aria-disabled", "true");
+    await user.click(confirm);
+    await user.keyboard("{Escape}");
+    const cancel = within(dialog).getByRole("button", { name: "Cancel" });
+    expect(cancel).toHaveAttribute("aria-disabled", "true");
+    await user.click(cancel);
+    expect(screen.getByRole("alertdialog")).toBeInTheDocument();
+    expect(deleteAsset).toHaveBeenCalledTimes(1);
+
+    await act(async () => fail(new Error("boom")));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent('"Emergency savings" was not deleted');
+    await user.click(within(dialog).getByRole("button", { name: "Try again" }));
+    expect(await screen.findByRole("heading", { name: "Assets list" })).toBeInTheDocument();
+    expect(deleteAsset).toHaveBeenCalledTimes(2);
   });
 
   it("returns focus to the control that opened a dialog", async () => {
