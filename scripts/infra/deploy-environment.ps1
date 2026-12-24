@@ -99,13 +99,14 @@ if (-not (Get-Command az -ErrorAction SilentlyContinue)) {
 }
 
 # Check if logged in
-$account = az account show 2>$null | ConvertFrom-Json
-if (-not $account) {
+# Every az call that is read names its format: the user's default may be table or none.
+$userName = az account show --query user.name --output tsv 2>$null
+if ($LASTEXITCODE -ne 0 -or -not $userName) {
     Write-Error "Not logged into Azure CLI. Run: az login"
     exit 1
 }
 
-Write-Host "  ✓ Azure CLI authenticated as: $($account.user.name)" -ForegroundColor Green
+Write-Host "  ✓ Azure CLI authenticated as: $userName" -ForegroundColor Green
 
 # ============================================================================
 # Step 1: Deploy Azure Infrastructure
@@ -189,7 +190,7 @@ if (-not $SkipInfra) {
     $deploymentName = "rajfinancial-$Environment-$(Get-Date -Format 'yyyyMMddHHmmss')"
 
     # Check if resource group exists
-    $rgExists = (Invoke-Az group exists --name $envConfig.ResourceGroup --subscription $envConfig.SubscriptionId | Out-String).Trim()
+    $rgExists = (Invoke-Az group exists --name $envConfig.ResourceGroup --subscription $envConfig.SubscriptionId --output json | Out-String).Trim()
     if ($rgExists -notin 'true', 'false') {
         throw "Could not tell whether resource group $($envConfig.ResourceGroup) exists."
     }
