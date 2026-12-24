@@ -49,6 +49,7 @@ internal sealed class McpTestHost : IAsyncDisposable
     internal const string Audience = "mcp-test-audience";
     internal const string ClientId = "mcp-test-client";
     internal const string AllowedOrigin = "https://allowed.example.test";
+    internal const string TenantId = "5c1f6a52-7d0e-4b39-9a2c-1f4e8d6b3a70";
 
     private static readonly RSA Key = RSA.Create(2048);
     private static readonly RsaSecurityKey SigningKey = new(Key) { KeyId = "mcp-test-key" };
@@ -86,6 +87,7 @@ internal sealed class McpTestHost : IAsyncDisposable
         ["Ai:ProviderCapabilities:Ollama:0:StructuredOutputMode"] = "JsonModeWithValidationRetry",
         ["Ai:Safety:Confirm:Storage:Type"] = "InMemory",
         ["EntraExternalId:ClientId"] = "api-test-client",
+        ["EntraExternalId:TenantId"] = TenantId,
         ["EntraExternalId:ValidAudiences:0"] = "api://api-test-audience",
     };
 
@@ -121,11 +123,9 @@ internal sealed class McpTestHost : IAsyncDisposable
         services.AddScoped<ApplicationDbContext>(_ => NewContext());
         services.AddMcpEndpoint(configuration);
 
-        var discovery = new OpenIdConnectConfiguration { Issuer = Issuer };
-        discovery.SigningKeys.Add(SigningKey);
         services.AddKeyedSingleton<IConfigurationManager<OpenIdConnectConfiguration>>(
             McpServiceCollectionExtensions.SigningKeysKey,
-            new StaticConfigurationManager<OpenIdConnectConfiguration>(discovery));
+            new StaticConfigurationManager<OpenIdConnectConfiguration>(Discovery(Issuer)));
         services.AddSingleton<IRateLimitStore>(RateLimit);
         replace?.Invoke(services);
 
@@ -142,6 +142,14 @@ internal sealed class McpTestHost : IAsyncDisposable
         Address = new Uri(new Uri(addresses.Addresses.Single()), "api/mcp");
         Http = new HttpClient { BaseAddress = Address };
         Http.DefaultRequestHeaders.Host = CanonicalHost;
+    }
+
+    /// <summary>A discovery document that names <paramref name="issuer"/> and holds the test key.</summary>
+    public static OpenIdConnectConfiguration Discovery(string issuer)
+    {
+        var discovery = new OpenIdConnectConfiguration { Issuer = issuer };
+        discovery.SigningKeys.Add(SigningKey);
+        return discovery;
     }
 
     private static TestFunctionContext FunctionContextFor(HttpContext http)
@@ -192,9 +200,11 @@ internal sealed class McpTestHost : IAsyncDisposable
     public static string Token(
         Guid? user = null, string? audience = Audience, string? issuer = Issuer, string? scope = "Assets.Read",
         string? clientId = ClientId, string? objectId = "", string? tokenType = null, TimeSpan? lifetime = null,
-        SecurityKey? key = null)
+        SecurityKey? key = null, string? tenant = TenantId, string? secondTenant = null)
     {
         var claims = new List<Claim>();
+        if (tenant is not null) claims.Add(new Claim("tid", tenant));
+        if (secondTenant is not null) claims.Add(new Claim("tid", secondTenant));
         if (scope is not null) claims.Add(new Claim("scp", scope));
         if (clientId is not null) claims.Add(new Claim("azp", clientId));
         if (objectId is not null)

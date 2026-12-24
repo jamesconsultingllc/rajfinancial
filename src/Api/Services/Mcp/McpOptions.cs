@@ -29,6 +29,11 @@ internal sealed class McpOptions
 
     public required string Issuer { get; init; }
 
+    /// <summary>
+    ///     The directory that owns the user IDs (<c>EntraExternalId:TenantId</c>); a token must be of it.
+    /// </summary>
+    public required Guid TenantId { get; init; }
+
     /// <summary>Discovery document that holds the issuer's signing keys.</summary>
     public required string MetadataAddress { get; init; }
 
@@ -80,6 +85,13 @@ internal sealed class McpOptions
             throw Invalid("Audience", "must not be an audience of the API itself");
         }
 
+        if (!Guid.TryParse(configuration[$"{EntraExternalIdOptions.SectionName}:TenantId"], out var tenant)
+            || tenant == Guid.Empty)
+        {
+            throw new InvalidOperationException(
+                $"{SectionName}:Enabled needs {EntraExternalIdOptions.SectionName}:TenantId to be the directory's ID.");
+        }
+
         var clients = List(section, "AllowedClientIds");
         if (clients.Count == 0)
         {
@@ -106,6 +118,7 @@ internal sealed class McpOptions
             ResourceUrl = section["ResourceUrl"]!,
             AuthorizationServer = HttpsUrl(section, "AuthorizationServer").OriginalString,
             Issuer = Required(section, "Issuer"),
+            TenantId = tenant,
             MetadataAddress = HttpsUrl(section, "MetadataAddress").OriginalString,
             Audience = audience,
             AllowedClientIds = clients.ToHashSet(StringComparer.Ordinal),

@@ -30,8 +30,8 @@ internal sealed record McpCaller(string ObjectId, string ClientId);
 
 /// <summary>
 ///     The MCP endpoint's own authentication policy, separate from the API's: its issuer, its
-///     audience, one read scope, a list of client applications and a signed-in user. There is no
-///     unsigned or development variant.
+///     audience, one read scope, a list of client applications and a signed-in user of the API's own
+///     directory. There is no unsigned or development variant.
 /// </summary>
 internal sealed partial class McpTokenValidator(
     McpOptions options,
@@ -39,6 +39,7 @@ internal sealed partial class McpTokenValidator(
     ILogger<McpTokenValidator> logger)
 {
     private const int MAXIMUM_TOKEN_CHARACTERS = 16 * 1024;
+    private const string ISSUER_MISMATCH = "issuer_mismatch";
     private static readonly TimeSpan ClockSkew = TimeSpan.FromMinutes(2);
 
     private readonly JwtSecurityTokenHandler handler = new()
@@ -54,6 +55,11 @@ internal sealed partial class McpTokenValidator(
         try
         {
             var configuration = await signingKeys.GetConfigurationAsync(cancellationToken);
+            if (!IsOfTheIssuer(configuration))
+            {
+                return Refuse(McpTokenOutcome.Unavailable, ISSUER_MISMATCH);
+            }
+
             try
             {
                 principal = Validate(token, configuration);
@@ -62,7 +68,13 @@ internal sealed partial class McpTokenValidator(
             {
                 // The issuer may have rotated its keys since they were cached.
                 signingKeys.RequestRefresh();
-                principal = Validate(token, await signingKeys.GetConfigurationAsync(cancellationToken));
+                configuration = await signingKeys.GetConfigurationAsync(cancellationToken);
+                if (!IsOfTheIssuer(configuration))
+                {
+                    return Refuse(McpTokenOutcome.Unavailable, ISSUER_MISMATCH);
+                }
+
+                principal = Validate(token, configuration);
             }
         }
         catch (Exception ex) when (ex is SecurityTokenException or ArgumentException)
@@ -81,6 +93,12 @@ internal sealed partial class McpTokenValidator(
             return Refuse(McpTokenOutcome.Invalid, "not_a_user");
         }
 
+        // The object id names a user of one directory only, so the token must be of that one.
+        if (!Guid.TryParse(Single(principal, "tid"), out var tenant) || tenant != options.TenantId)
+        {
+            return Refuse(McpTokenOutcome.Invalid, "wrong_tenant");
+        }
+
         var clientId = Single(principal, "azp");
         if (clientId is null || !options.AllowedClientIds.Contains(clientId))
         {
@@ -92,6 +110,10 @@ internal sealed partial class McpTokenValidator(
             ? (McpTokenOutcome.Accepted, new McpCaller(user.ToString("D"), clientId))
             : Refuse(McpTokenOutcome.InsufficientScope, "missing_scope");
     }
+
+    // The keys must come from the configured issuer's own document, or nothing is verified.
+    private bool IsOfTheIssuer(OpenIdConnectConfiguration configuration) =>
+        string.Equals(configuration.Issuer, options.Issuer, StringComparison.Ordinal);
 
     private ClaimsPrincipal Validate(string token, OpenIdConnectConfiguration configuration) =>
         handler.ValidateToken(

@@ -8,6 +8,8 @@ using FluentAssertions;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.IdentityModel.Protocols;
+using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using Microsoft.IdentityModel.Tokens;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
@@ -86,6 +88,10 @@ public class McpEndpointTests
     [InlineData("Mcp:RequestsPerMinute", "0")]
     [InlineData("Mcp:RequestsPerHour", "-1")]
     [InlineData("Ai:Tools:Assets:Enabled", "false")]
+    [InlineData("EntraExternalId:TenantId", null)]
+    [InlineData("EntraExternalId:TenantId", " ")]
+    [InlineData("EntraExternalId:TenantId", "contoso")]
+    [InlineData("EntraExternalId:TenantId", "00000000-0000-0000-0000-000000000000")]
     public void Turning_it_on_without_complete_settings_stops_the_host(string key, string? value)
     {
         var settings = McpTestHost.Settings();
@@ -141,6 +147,11 @@ public class McpEndpointTests
             { "not an object id", McpTestHost.Token(objectId: "someone") },
             { "an empty object id", McpTestHost.Token(objectId: Guid.Empty.ToString()) },
             { "an app-only token", McpTestHost.Token(tokenType: "app") },
+            { "no tenant", McpTestHost.Token(tenant: null) },
+            { "another tenant", McpTestHost.Token(tenant: Guid.NewGuid().ToString()) },
+            { "not a tenant id", McpTestHost.Token(tenant: "contoso") },
+            { "a second tenant", McpTestHost.Token(secondTenant: Guid.NewGuid().ToString()) },
+            { "the tenant twice", McpTestHost.Token(secondTenant: McpTestHost.TenantId) },
         };
     }
 
@@ -187,6 +198,38 @@ public class McpEndpointTests
 
         response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
         response.Headers.WwwAuthenticate.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("https://other.example.test/v2.0")]
+    [InlineData("https://issuer.example.test/v2.0/")]
+    [InlineData("")]
+    public async Task Keys_from_a_document_of_another_issuer_verify_nothing(string documentIssuer)
+    {
+        await using var host = await McpTestHost.StartAsync(replace: services =>
+            services.AddKeyedSingleton<IConfigurationManager<OpenIdConnectConfiguration>>(
+                McpServiceCollectionExtensions.SigningKeysKey,
+                new StaticConfigurationManager<OpenIdConnectConfiguration>(McpTestHost.Discovery(documentIssuer))));
+
+        var response = await host.PostAsync(McpTestHost.Token());
+
+        response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        response.Headers.WwwAuthenticate.Should().BeEmpty();
+        host.RateLimit.Consumed.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task A_refreshed_document_of_another_issuer_verifies_nothing_either()
+    {
+        var keys = new RotatingKeys(McpTestHost.Discovery("https://other.example.test/v2.0"));
+        await using var host = await McpTestHost.StartAsync(replace: services =>
+            services.AddKeyedSingleton<IConfigurationManager<OpenIdConnectConfiguration>>(
+                McpServiceCollectionExtensions.SigningKeysKey, keys));
+
+        var response = await host.PostAsync(McpTestHost.Token());
+
+        response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        keys.Refreshed.Should().BeTrue();
     }
 
     // ------------------------------------------------------------------
@@ -591,6 +634,20 @@ public class McpEndpointTests
             await gate.ArriveAsync(cancellationToken);
             return await inner.GetOwnPageAsync(userId, type, skip, take, cancellationToken);
         }
+    }
+
+    /// <summary>A document without the token's key until a refresh is asked for.</summary>
+    private sealed class RotatingKeys(OpenIdConnectConfiguration refreshed)
+        : IConfigurationManager<OpenIdConnectConfiguration>
+    {
+        public bool Refreshed { get; private set; }
+
+        public Task<OpenIdConnectConfiguration> GetConfigurationAsync(CancellationToken cancel) =>
+            Task.FromResult(Refreshed
+                ? refreshed
+                : new OpenIdConnectConfiguration { Issuer = McpTestHost.Issuer });
+
+        public void RequestRefresh() => Refreshed = true;
     }
 
     private sealed class SlowValueReader : IAssetValueReader
