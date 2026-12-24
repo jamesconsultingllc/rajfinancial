@@ -1,7 +1,6 @@
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
 using OllamaSharp;
-using RajFinancial.Api.Configuration;
 using RajFinancial.Api.Services.Ai.Abstractions;
 using RajFinancial.Shared.Contracts.Ai;
 
@@ -116,9 +115,7 @@ internal sealed partial class OllamaChatClientProvider(
     /// </summary>
     internal static IChatClient BuildPipeline(IChatClient inner, AiProviderOptions options) =>
         new ChatClientBuilder(inner)
-            .UseOpenTelemetry(
-                loggerFactory: null,
-                sourceName: ObservabilityDomains.Ai)
+            .UseProviderTelemetry()
             .ConfigureOptions(o => o.ModelId ??= options.Model)
             .Build();
 }

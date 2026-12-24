@@ -136,9 +136,7 @@ internal sealed partial class AnthropicChatClientProvider(
     /// </remarks>
     internal static IChatClient BuildPipeline(IChatClient inner, AiProviderOptions options) =>
         new ChatClientBuilder(inner)
-            .UseOpenTelemetry(
-                loggerFactory: null,
-                sourceName: ObservabilityDomains.Ai)
+            .UseProviderTelemetry()
             .ConfigureOptions(o => o.ModelId ??= options.Model)
             .Build();
 }
