@@ -98,6 +98,10 @@ export function useDeleteAsset() {
   return useMutation({
     mutationFn: (id: string) => deleteAsset(id),
     throwOnError: false,
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["assets"] }),
+    onSuccess: (_result, id) => {
+      // Otherwise going Forward to its page would show it again from the cache.
+      qc.removeQueries({ queryKey: ["assets", id], exact: true });
+      return qc.invalidateQueries({ queryKey: ["assets"] });
+    },
   });
 }

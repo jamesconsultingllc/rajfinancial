@@ -64,6 +64,85 @@ describe("an unchanged save", () => {
   });
 });
 
+describe("changing only the name", () => {
+  const OFFSET = "2024-06-10T15:00:00-05:00";
+  /** Every date the API sent becomes one with an offset and a time of day, every optional text blank. */
+  const awkward = <T,>(value: T): T => JSON.parse(
+    JSON.stringify(value).replace(/"\d{4}-\d{2}-\d{2}T[^"]*"/g, `"${OFFSET}"`),
+  ) as T;
+
+  it.each(ASSET_TYPES)("leaves every other %s value exactly as stored", type => {
+    const asset = awkward(stored(type));
+    const values = { ...edit(asset), name: "Renamed" };
+    const request = toRequest(values, asset);
+    expect(request).toEqual({ ...awkward(fixtures[type].request), name: "Renamed" });
+    expect(JSON.stringify(request)).not.toMatch(/•|accountNumber|"sensitive"/);
+  });
+
+  it("keeps blank stored text as it was", () => {
+    const asset = stored("Vehicle");
+    asset.description = "";
+    asset.location = "";
+    if (asset.metadata?.type === "Vehicle") Object.assign(asset.metadata, { color: "", licensePlate: "  " });
+    const request = toRequest(edit(asset), asset);
+    expect(request.description).toBe("");
+    expect(metadataOf(request)).toMatchObject({ color: "", licensePlate: "  " });
+  });
+
+  it("keeps depreciation details stored without a method", () => {
+    const asset = stored("Vehicle");
+    asset.depreciationMethod = "None";
+    asset.inServiceDate = OFFSET;
+    expect(toRequest(edit(asset), asset)).toMatchObject({
+      depreciationMethod: "None", salvageValue: 100, usefulLifeMonths: 60, inServiceDate: OFFSET,
+    });
+  });
+});
+
+describe("switching between personal property and collectible", () => {
+  const shared = {
+    customCategory: "Sample", serialNumber: "TEST-1", appraiserName: "Test Appraiser",
+    lastAppraisalDate: "2025-03-14T00:00:00Z", insuredValue: 500,
+  };
+
+  it.each([
+    ["PersonalProperty", "Collectible"],
+    ["Collectible", "PersonalProperty"],
+  ] as const)("keeps what both have, from %s to %s", (from, to) => {
+    const asset = stored(from);
+    const values = { ...edit(asset), type: to };
+    const metadata = metadataOf(toRequest(values, asset));
+    expect(metadata).toMatchObject({ type: to, category: "Other", ...shared });
+    expect(metadata.condition).toBe(metadataOf(fixtures[from].request).condition);
+    expect(metadata).not.toHaveProperty(from === "Collectible" ? "provenance" : "brand");
+    expect(removedDetailsType(values, asset)).toBe(from);
+  });
+
+  it("does not warn when everything stored is kept", () => {
+    const asset = stored("PersonalProperty");
+    asset.metadata = { type: "PersonalProperty", category: "Other", ...shared };
+    const values = { ...edit(asset), type: "Collectible" as const };
+    expect(removedDetailsType(values, asset)).toBeUndefined();
+    expect(metadataOf(toRequest(values, asset))).toEqual({ type: "Collectible", category: "Other", ...shared });
+  });
+
+  it("warns when the category cannot be carried over", () => {
+    const asset = stored("PersonalProperty");
+    asset.metadata = { type: "PersonalProperty", category: "Jewelry", insuredValue: 500 };
+    const values = { ...edit(asset), type: "Collectible" as const };
+    expect(removedDetailsType(values, asset)).toBe("PersonalProperty");
+    expect(metadataOf(toRequest(values, asset))).toEqual({ type: "Collectible", insuredValue: 500 });
+  });
+
+  it("warns about depreciation values a type without depreciation discards", () => {
+    const asset = stored("Vehicle");
+    asset.metadata = undefined;
+    asset.sensitive = undefined;
+    asset.depreciationMethod = "None";
+    expect(removedDetailsType({ ...edit(asset), type: "Other" }, asset)).toBe("Vehicle");
+  });
+});
+
 describe("protected values", () => {
   it("replaces a number only when a new one is typed", () => {
     const asset = stored("Vehicle");
@@ -102,6 +181,14 @@ describe("protected values", () => {
     const result = createAssetFormSchema(asset).safeParse(values);
     expect(result.success ? [] : result.error.issues.map(i => [i.path.join("."), i.message]))
       .toEqual([["sensitive.ein.value", "errors.sensitive.empty"]]);
+  });
+
+  it("refuses a masked number typed as the new one", () => {
+    const asset = stored("Investment");
+    const values = edit(asset);
+    values.sensitive.accountNumber = { op: "replace", value: "••••1234" };
+    const result = createAssetFormSchema(asset).safeParse(values);
+    expect(result.success ? [] : result.error.issues.map(i => i.message)).toEqual(["errors.sensitive.masked"]);
   });
 
   it("requires a policy number for a new policy", () => {

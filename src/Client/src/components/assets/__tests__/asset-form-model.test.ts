@@ -69,7 +69,11 @@ describe("asset form mapping", () => {
   it.each(ASSET_TYPES)("sends a %s to a request and reads it back unchanged", type => {
     const values = sample(type);
     const blank = fromAsset(undefined, type).sensitive;
-    expect(fromAsset(asAsset(values), type)).toEqual({ ...values, sensitive: blank });
+    const read = fromAsset(asAsset(values), type);
+    // Personal property and collectibles also fill each other's shared fields, ready for a switch.
+    expect({ ...read, details: { ...read.details, PersonalProperty: {}, Collectible: {} } })
+      .toEqual({ ...values, sensitive: blank, details: { ...values.details, PersonalProperty: {}, Collectible: {} } });
+    expect(read.details[type]).toEqual(values.details[type]);
   });
 
   it("sends numbers as numbers and details as metadata", () => {

@@ -62,14 +62,9 @@ function fieldText(field: FieldDef, value: unknown): string {
  * Protected values start blank: the form only has their masked form.
  */
 export function fromAsset(asset: StoredAsset | undefined, type: AssetType): AssetFormValues {
-  const metadata = (asset?.metadata ?? {}) as unknown as Metadata;
-  const details: AssetFormValues["details"] = Object.fromEntries(ASSET_TYPES.map(candidate => [
-    candidate,
-    Object.fromEntries(fieldsFor(candidate).map(field => [
-      field.name,
-      asset?.type === candidate ? fieldText(field, readMetadata(candidate, field.name, metadata)) : "",
-    ])),
-  ]));
+  const details: AssetFormValues["details"] = Object.fromEntries(
+    ASSET_TYPES.map(candidate => [candidate, detailTexts(candidate, carriedDetails(candidate, asset))]),
+  );
   const sensitive = Object.fromEntries(
     SENSITIVE_NAMES.map(name => [name, { op: "keep", value: "" }]),
   ) as AssetFormValues["sensitive"];
@@ -111,16 +106,18 @@ function detailValue(field: FieldDef, text: string, stored: unknown): unknown {
 }
 
 /**
- * Stored metadata is the starting point while the type is unchanged, so that what
- * the form does not show goes back as it was.
+ * Stored metadata is the starting point, and only what the person changed is
+ * rebuilt from the form, so that everything else goes back exactly as it was.
  */
 function requestMetadata(values: AssetFormValues, original?: StoredAsset): AssetMetadata | undefined {
   const { type } = values;
-  const stored = (original?.type === type ? original.metadata ?? {} : {}) as unknown as Metadata;
+  const stored = carriedDetails(type, original);
+  const initial: AssetFormValues = { ...values, details: { ...values.details, [type]: detailTexts(type, stored) } };
   const metadata: Metadata = { ...stored };
   delete metadata.type;
   const firsts: Record<string, Metadata> = {};
   const filledLists = new Set<string>();
+  const changedLists = new Set<string>();
 
   for (const field of fieldsFor(type)) {
     const [key, inner] = metadataPath(type, field.name);
@@ -131,15 +128,20 @@ function requestMetadata(values: AssetFormValues, original?: StoredAsset): Asset
       target = firsts[key];
     }
     const leaf = inner ?? key;
-    delete target[leaf];
-    if (!text.trim() || !isFieldShown(type, field.name, values)) continue;
-    target[leaf] = detailValue(field, text, readMetadata(type, field.name, stored));
+    const shown = isFieldShown(type, field.name, values);
+    const filled = shown && !!text.trim();
     // A holding type alone does not make a new holding, and an unchanged one does not keep an emptied one.
     const holdingType = leaf === "holdingType" && text === readMetadata(type, field.name, stored);
-    if (inner && !holdingType) filledLists.add(key);
+    if (inner && filled && !holdingType) filledLists.add(key);
+    // Unchanged, and not hidden by a change to another field.
+    if (text === initial.details[type][field.name] && (shown || !isFieldShown(type, field.name, initial))) continue;
+    if (inner) changedLists.add(key);
+    delete target[leaf];
+    if (filled) target[leaf] = detailValue(field, text, readMetadata(type, field.name, stored));
   }
 
   for (const [key, first] of Object.entries(firsts)) {
+    if (!changedLists.has(key)) continue;
     const rest = (stored[key] as Metadata[] | undefined)?.slice(1) ?? [];
     const entries = filledLists.has(key) ? [first, ...rest] : rest;
     if (entries.length || (stored[key] as unknown[] | undefined)?.length === 0) metadata[key] = entries;
@@ -183,29 +185,36 @@ export function toRequest(values: AssetFormValues, original?: StoredAsset): Crea
   const kept = original?.type === type ? original : undefined;
   const depreciable = DEPRECIATION_TYPES.includes(type);
   const depreciating = depreciable && values.depreciationMethod !== "None";
+  // Without a method the form does not show these, so untouched ones stay as stored.
+  const idle = depreciable && !depreciating && values.depreciationMethod === (original?.depreciationMethod ?? "None")
+    ? original : undefined;
+  const text = (value: string, stored: string | undefined) =>
+    value === (stored ?? "") ? stored : value || undefined;
 
   const request: CreateAssetRequest = {
     name: values.name,
     type,
     currentValue: requestNumber(values.currentValue, original?.currentValue)!,
-    description: values.description || undefined,
+    description: text(values.description, original?.description),
     location: original?.location,
     purchasePrice: requestNumber(values.purchasePrice, original?.purchasePrice),
     purchaseDate: requestDate(values.purchaseDate, original?.purchaseDate),
     marketValue: requestNumber(values.marketValue, original?.marketValue),
     lastValuationDate: requestDate(values.lastValuationDate, original?.lastValuationDate),
-    institutionName: sharesInstitution(type) ? values.institutionName || undefined : kept?.institutionName,
+    institutionName: sharesInstitution(type)
+      ? text(values.institutionName, original?.institutionName)
+      : kept?.institutionName,
     depreciationMethod: depreciating
       ? values.depreciationMethod as DepreciationMethod
-      : depreciable ? undefined : kept?.depreciationMethod,
+      : depreciable ? idle?.depreciationMethod : kept?.depreciationMethod,
     usefulLifeMonths: depreciable
-      ? depreciating ? parseNumber(values.usefulLifeMonths) : undefined
+      ? depreciating ? parseNumber(values.usefulLifeMonths) : idle?.usefulLifeMonths
       : kept?.usefulLifeMonths,
     salvageValue: depreciable
-      ? depreciating ? requestNumber(values.salvageValue, original?.salvageValue) : undefined
+      ? depreciating ? requestNumber(values.salvageValue, original?.salvageValue) : idle?.salvageValue
       : kept?.salvageValue,
     inServiceDate: depreciable
-      ? depreciating ? requestDate(values.inServiceDate, original?.inServiceDate) : undefined
+      ? depreciating ? requestDate(values.inServiceDate, original?.inServiceDate) : idle?.inServiceDate
       : kept?.inServiceDate,
     metadata: requestMetadata(values, original),
     sensitive: sensitiveChanges(values, original),
@@ -235,18 +244,39 @@ export function isRequired(
   return Object.values(values?.details[type] ?? {}).some(text => text.trim());
 }
 
-const storedDetails = (asset: StoredAsset) =>
-  Object.keys(asset.metadata ?? {}).filter(key => key !== "type");
+/** What personal property and collectible details have in common. */
+const ITEM_TYPES: AssetType[] = ["PersonalProperty", "Collectible"];
+const ITEM_KEYS = [
+  "category", "customCategory", "condition", "serialNumber", "appraiserName", "lastAppraisalDate", "insuredValue",
+];
 
-/** The stored type, when saving the form would drop details that only it has. */
+/** The stored details that saving the asset as `type` starts from. */
+function carriedDetails(type: AssetType, original?: StoredAsset): Metadata {
+  const metadata = (original?.metadata ?? {}) as unknown as Metadata;
+  if (!original || original.type === type) return metadata;
+  if (!ITEM_TYPES.includes(type) || !ITEM_TYPES.includes(original.type)) return {};
+  const categories = fieldsFor(type).find(field => field.name === "category")?.options?.map(option => option.value) ?? [];
+  return Object.fromEntries(Object.entries(metadata).filter(([key, value]) =>
+    ITEM_KEYS.includes(key) && (key !== "category" || categories.includes(String(value)))));
+}
+
+function detailTexts(type: AssetType, metadata: Metadata): Record<string, string> {
+  return Object.fromEntries(fieldsFor(type).map(field =>
+    [field.name, fieldText(field, readMetadata(type, field.name, metadata))]));
+}
+
+/** The stored type, when saving the form would discard something stored for it. */
 export function removedDetailsType(values: AssetFormValues, original?: StoredAsset): AssetType | undefined {
   if (!original || original.type === values.type) return undefined;
-  const losesDetails = storedDetails(original).length > 0;
+  const carried = carriedDetails(values.type, original);
+  const losesDetails = Object.entries(original.metadata ?? {}).some(([key, value]) =>
+    key !== "type" && hasValue(value) && !(Array.isArray(value) && !value.length) && !(key in carried));
   const losesInstitution = !sharesInstitution(values.type) && !!original.institutionName;
   const losesProtected = SENSITIVE_NAMES.some(name =>
     isStored(name, original) && offers(original.type, name) && !offers(values.type, name));
   const losesDepreciation = !DEPRECIATION_TYPES.includes(values.type)
-    && !!original.depreciationMethod && original.depreciationMethod !== "None";
+    && ((original.depreciationMethod ?? "None") !== "None"
+      || [original.usefulLifeMonths, original.salvageValue, original.inServiceDate].some(hasValue));
   return losesDetails || losesInstitution || losesProtected || losesDepreciation ? original.type : undefined;
 }
 
