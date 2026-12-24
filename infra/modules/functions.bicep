@@ -69,9 +69,16 @@ param foundryEndpoint string
 @minLength(1)
 param foundryChatModelDeploymentName string
 
-@description('Enable the /api/testing/seed-contact endpoint (dev only). Required by integration tests that seed contacts via the API. Must remain false in production — the API itself fails closed in IsProduction(), but defense in depth lives here too.')
+@description('Enable the /api/testing/seed-contact endpoint (dev only). Required by integration tests that seed contacts via the API. Must remain false in production — the API itself refuses it outside Development and Dev, but defense in depth lives here too.')
 param enableContactTestSeeding bool = false
 
+
+@description('AZURE_FUNCTIONS_ENVIRONMENT of the Function App. Dev is the deployed development app: it behaves as non-Development and allows contact test seeding. Development is deliberately not allowed: it is for local hosts only.')
+@allowed([
+  'Production'
+  'Dev'
+])
+param functionsEnvironment string = 'Production'
 
 @description('Tags to apply to resources')
 param tags object
@@ -165,6 +172,12 @@ resource functionApp 'Microsoft.Web/sites@2023-12-01' = {
         {
           name: 'FUNCTIONS_WORKER_RUNTIME'
           value: 'dotnet-isolated'
+        }
+        // The API treats every value except Development as non-Development, and unset as
+        // Production; set it anyway so each deployed app states what it is.
+        {
+          name: 'AZURE_FUNCTIONS_ENVIRONMENT'
+          value: functionsEnvironment
         }
         {
           name: 'WEBSITE_RUN_FROM_PACKAGE'
