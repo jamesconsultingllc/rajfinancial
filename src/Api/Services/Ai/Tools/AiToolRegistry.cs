@@ -25,6 +25,11 @@ namespace RajFinancial.Api.Services.Ai.Tools;
 ///   <see cref="EntityScopeRequirement.Unknown"/>; enforces <see cref="AiToolKind.WritePreview"/>
 ///   ↔ <see cref="AiToolKind.Confirm"/> pairing; forbids <see cref="EntityScopeRequirement.None"/>
 ///   outside <see cref="AiToolKind.Diagnostic"/>.</item>
+///   <item>For <see cref="EntityScopeRequirement.CallerOwned"/> tools, rejects (after the
+///   factory runs, since the schema lives on the built <see cref="AIFunction"/>) any input
+///   schema that is not closed, names an owner at any nesting level, or cannot be
+///   inspected, and any method without a <see cref="VerifiedCaller"/> parameter.
+///   <see cref="CallerOwnedTool"/> builds closed schemas.</item>
 ///   <item>Invokes each descriptor's <c>Factory</c> exactly once with the root
 ///   <see cref="IServiceProvider"/>. A factory returning <c>null</c> is a fatal
 ///   configuration bug and throws.</item>
@@ -111,6 +116,11 @@ internal sealed partial class AiToolRegistry : IAiToolRegistry
             {
                 throw new InvalidOperationException(
                     $"AI tool factory produced AIFunction.Name='{raw.Name}' but was registered as '{descriptor.Name}'.");
+            }
+
+            if (descriptor.EntityScope == EntityScopeRequirement.CallerOwned)
+            {
+                ValidateCallerOwnedSchema(descriptor, raw);
             }
 
             // Composition order locked by AGENTS.md observability rules: telemetry is the
@@ -342,8 +352,9 @@ internal sealed partial class AiToolRegistry : IAiToolRegistry
                 descriptor.Name,
                 $"AI tool '{descriptor.Name}' has EntityScope=Unknown. Set EntityScope explicitly to one of " +
                 $"{nameof(EntityScopeRequirement.None)} (Diagnostic only), " +
-                $"{nameof(EntityScopeRequirement.RequiresEntityClaim)}, or " +
-                $"{nameof(EntityScopeRequirement.RequiresHouseholdClaim)}.");
+                $"{nameof(EntityScopeRequirement.RequiresEntityClaim)}, " +
+                $"{nameof(EntityScopeRequirement.RequiresHouseholdClaim)}, or " +
+                $"{nameof(EntityScopeRequirement.CallerOwned)}.");
         }
 
         if (descriptor.EntityScope == EntityScopeRequirement.None
@@ -408,6 +419,39 @@ internal sealed partial class AiToolRegistry : IAiToolRegistry
                 $"AI tool '{descriptor.Name}' has Kind={descriptor.Kind} but specifies PreviewPayloadType. " +
                 $"PreviewPayloadType is only valid on Kind=WritePreview.");
         }
+    }
+
+    /// <summary>
+    /// A caller-owned tool must never let the model name its target, so its input
+    /// schema must be closed and may not declare a property named like an owner,
+    /// user, entity or household (any casing, any nesting). A schema the inspector
+    /// cannot fully walk is also rejected. Runtime enforcement in <see cref="SafetyAIFunction"/> /
+    /// <see cref="AiConfirmFunction"/> still applies; this check surfaces the
+    /// mistake at startup instead of on the first call. The method behind the tool
+    /// must also take a <see cref="VerifiedCaller"/>: a tool that ignores the caller
+    /// cannot limit itself to the caller's records.
+    /// </summary>
+    private void ValidateCallerOwnedSchema(AiToolDescriptor descriptor, AIFunction raw)
+    {
+        var reason = CallerOwnedSchemaInspector.Inspect(raw.JsonSchema)
+            ?? (raw.UnderlyingMethod?.GetParameters().Any(p => p.ParameterType == typeof(VerifiedCaller)) == true
+                ? null
+                : AiSafetyTelemetry.ErrorTypeCallerOwnedCallerParameterMissing);
+        if (reason is null)
+        {
+            return;
+        }
+
+        LogRegistrationViolationAndThrow(
+            AiSafetyTelemetry.InvariantEntityScope,
+            reason,
+            descriptor.Scope,
+            descriptor.Name,
+            $"AI tool '{descriptor.Name}' has EntityScope={nameof(EntityScopeRequirement.CallerOwned)} but its input " +
+            "schema names an owner or another person, is not closed, or could not be inspected, or its method " +
+            $"takes no {nameof(VerifiedCaller)} " +
+            $"({reason}). Build the tool with {nameof(CallerOwnedTool)}.{nameof(CallerOwnedTool.Create)}, use typed " +
+            $"parameters, and take the owner from {nameof(VerifiedCaller)} only.");
     }
 
     private void ValidateWritePreviewPair(

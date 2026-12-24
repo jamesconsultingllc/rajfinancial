@@ -165,6 +165,24 @@ internal static class AiSafetyTelemetry
     internal const string ErrorTypeConfirmScopeMismatch = "confirm_scope_mismatch";
     internal const string ErrorTypeConfirmDoubleReferenced = "confirm_double_referenced";
     internal const string ErrorTypeOrphanConfirm = "orphan_confirm";
+    internal const string ErrorTypeCallerOwnedSchemaOwnerArgument = "caller_owned_schema_owner_argument";
+    internal const string ErrorTypeCallerOwnedSchemaUncheckable = "caller_owned_schema_uncheckable";
+    internal const string ErrorTypeCallerOwnedSchemaOpen = "caller_owned_schema_open";
+    internal const string ErrorTypeCallerOwnedCallerParameterMissing = "caller_owned_caller_parameter_missing";
+
+    // Closed set of error.type / reason values emitted when a
+    // EntityScopeRequirement.CallerOwned tool is rejected at invocation or
+    // confirm time. Fixed codes only; argument names and values are never
+    // part of the reason.
+    internal const string ErrorTypeCallerNotAuthenticated = "caller_not_authenticated";
+    internal const string ErrorTypeCallerObjectIdInvalid = "caller_object_id_invalid";
+    internal const string ErrorTypeCallerSubjectMismatch = "caller_subject_mismatch";
+    internal const string ErrorTypeCallerOwnedForbiddenArgument = "caller_owned_forbidden_argument";
+    internal const string ErrorTypeCallerOwnedArgumentUncheckable = "caller_owned_argument_uncheckable";
+    internal const string ErrorTypeCallerOwnedArgumentUndeclared = "caller_owned_argument_undeclared";
+    internal const string ErrorTypeCallerOwnedArgumentTypeMismatch = "caller_owned_argument_type_mismatch";
+    internal const string ErrorTypeCallerOwnedArgumentEmbeddedJson = "caller_owned_argument_embedded_json";
+    internal const string ErrorTypeCallerOwnedEntityBound = "caller_owned_entity_bound";
 
     /// <summary>
     /// Activity-only tag identifying the dispatch outcome inside
@@ -187,6 +205,11 @@ internal static class AiSafetyTelemetry
     /// <item><description><c>"ToolBindingMismatch"</c> — a successfully-claimed token
     /// was issued for a Confirm tool whose partner WritePreview differs from this
     /// tool's partner WritePreview (cross-tool replay defense).</description></item>
+    /// <item><description><c>"CallerOwnedRejected"</c> — pre-store rejection of a
+    /// caller-owned Confirm tool whose caller could not be verified or whose
+    /// arguments name another target. Surfaces as <c>EntityScopeViolation</c>,
+    /// not through the anti-enum surface: it is decided before any token
+    /// lookup, so it reveals nothing about the token.</description></item>
     /// </list>
     /// All MissingArgument / MalformedPayloadHash / PayloadHashRecomputeMismatch /
     /// ToolBindingMismatch / NotFound / CallerMismatch / HashMismatch outcomes are
