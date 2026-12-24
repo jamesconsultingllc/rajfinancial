@@ -23,7 +23,7 @@ import { AssetPageHeader } from "./AssetPageHeader";
 import { FormActionBar } from "./FormActionBar";
 import { FormErrorSummary } from "./FormErrorSummary";
 import { LeaveDialog } from "./LeaveDialog";
-import { fieldId, useMessage } from "./field-utils";
+import { fieldId, FormLockContext, useMessage } from "./field-utils";
 import {
   ASSET_TYPES, detailGroup, fieldsFor, isFieldShown, QUIET_PURCHASE_TYPES, TYPE_LAYOUT,
 } from "./asset-form-layout";
@@ -198,6 +198,7 @@ export function AssetForm({ asset, initialType, initialFocus, headerActions, ben
 
   return (
     <FormProvider {...form}>
+      <FormLockContext.Provider value={saving}>
       <Helmet>
         <title>{t("page.editorTitle", { title: pageTitle })}</title>
       </Helmet>
@@ -293,6 +294,7 @@ export function AssetForm({ asset, initialType, initialFocus, headerActions, ben
         />
       </form>
       <LeaveDialog blocker={blocker} />
+      </FormLockContext.Provider>
     </FormProvider>
   );
 }

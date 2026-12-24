@@ -56,11 +56,13 @@
     "description": "Are you sure you want to delete \"{{name}}\"? This action cannot be undone. All associated beneficiary assignments will also be removed.",
     "cancel": "Cancel",
     "deleting": "Deleting...",
-    "confirm": "Delete"
+    "confirm": "Delete",
+    "progress": "Deleting {{name}}...",
+    "failed": "\"{{name}}\" was not deleted. Try again, or cancel.",
+    "retry": "Try again"
   },
   "toast": {
     "deleted": "\"{{name}}\" has been deleted",
-    "deleteFailed": "Failed to delete asset. Please try again.",
     "updated": "Changes saved",
     "updateFailed": "Failed to update asset",
     "added": "Asset added",
@@ -466,6 +468,9 @@
     },
     "currentValue": "Enter a current value of 0 or more.",
     "number": "Enter a number of 0 or more.",
+    "percentComma": "Enter a percentage without commas, with a dot for decimals.",
+    "ownershipRange": "Enter a share above 0 and up to 100.",
+    "vestedRange": "Enter a vested percentage from 0 to 100.",
     "integer": "Enter a whole number.",
     "date": "Enter a date as MM/DD/YYYY.",
     "usefulLife": "Enter the useful life in months, or set the method to None.",

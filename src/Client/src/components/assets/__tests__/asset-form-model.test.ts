@@ -160,6 +160,31 @@ describe("asset form schema", () => {
     expect(errorsOf({ ...sample("Other"), purchaseDate: text })).toEqual({ purchaseDate: "errors.date" });
   });
 
+  const withDetail = (type: AssetType, name: string, text: string) => {
+    const values = sample(type);
+    values.details[detailGroup(type)][name] = text;
+    return errorsOf(values)[`details.${detailGroup(type)}.${name}`];
+  };
+
+  it("keeps a business stake above 0 and up to 100", () => {
+    for (const text of ["0", "100.01", "125"]) {
+      expect(withDetail("Business", "ownershipPercent", text)).toBe("errors.ownershipRange");
+    }
+    for (const text of ["0.01", "100"]) expect(withDetail("Business", "ownershipPercent", text)).toBeUndefined();
+  });
+
+  it("keeps vesting between 0 and 100", () => {
+    expect(withDetail("Retirement", "vestedPercent", "101")).toBe("errors.vestedRange");
+    for (const text of ["0", "100"]) expect(withDetail("Retirement", "vestedPercent", text)).toBeUndefined();
+  });
+
+  it.each([
+    ["Business", "ownershipPercent"], ["Retirement", "vestedPercent"], ["BankAccount", "interestRate"],
+  ] as const)("refuses a comma in %s %s, which could mean a decimal point", (type, name) => {
+    expect(withDetail(type, name, "1,234")).toBe("errors.percentComma");
+    expect(withDetail(type, name, "12,5")).toBe("errors.percentComma");
+  });
+
   it("requires a useful life only when a depreciation method is chosen", () => {
     const values = sample("Vehicle");
     values.salvageValue = "-1";

@@ -1,5 +1,5 @@
 /** One labelled field of the asset form: the label, help, control, unit and error. */
-import { useState } from "react";
+import { type SyntheticEvent, useContext, useState } from "react";
 import { useController, useFormContext } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { AlertCircle, CalendarIcon } from "lucide-react";
@@ -15,7 +15,7 @@ import { FieldInfo } from "@/components/ui/field-info";
 import { formatNumber, parseDate, parseNumber } from "./asset-form-values";
 import type { FieldWidth } from "./asset-form-layout";
 import type { AssetFormValues } from "./asset-form-schema";
-import { fieldId, useMessage } from "./field-utils";
+import { fieldId, FormLockContext, useMessage } from "./field-utils";
 import { CONTROL, FOCUS } from "./styles";
 
 const SPAN: Record<FieldWidth, string> = {
@@ -53,6 +53,11 @@ export function AssetField({
   const { control } = useFormContext<AssetFormValues>();
   const { field, fieldState } = useController({ control, name: path as "name" });
   const value = (field.value as string | undefined) ?? "";
+  const locked = useContext(FormLockContext);
+  // Refuses to open a list without disabling the control, which would drop focus.
+  const hold = (event: SyntheticEvent) => {
+    if (locked) event.preventDefault();
+  };
 
   const id = fieldId(path);
   const label = t(`fields.${name}`);
@@ -75,7 +80,7 @@ export function AssetField({
 
   /** Adds thousands separators once a number is typed in full. */
   function tidy() {
-    if (kind === "money" || grouped) {
+    if (!locked && (kind === "money" || grouped)) {
       const number = parseNumber(value);
       if (number !== undefined && number >= 0) {
         const next = formatNumber(number, kind === "money" ? "money" : "grouped");
@@ -100,7 +105,7 @@ export function AssetField({
           value={value}
           // Radix reports "" while it syncs its hidden native select; that is not a choice.
           onValueChange={(next) => {
-            if (!next) return;
+            if (!next || locked) return;
             field.onChange(next);
             onSelected?.(next);
           }}
@@ -109,6 +114,12 @@ export function AssetField({
             {...aria}
             ref={field.ref}
             onBlur={field.onBlur}
+            aria-disabled={locked || undefined}
+            onPointerDown={hold}
+            onClick={hold}
+            onKeyDown={(event) => {
+              if (event.key !== "Tab") hold(event);
+            }}
             aria-labelledby={`${id}-label ${id}`}
             className={cn(classes, "text-left [&>svg]:shrink-0 [&>svg]:opacity-100")}
           >
@@ -121,7 +132,7 @@ export function AssetField({
           </SelectContent>
         </Select>
       ) : kind === "textarea" ? (
-        <Textarea {...aria} {...field} value={value} rows={3} className={classes} />
+        <Textarea {...aria} {...field} value={value} rows={3} readOnly={locked} className={classes} />
       ) : (
         <div className="relative">
           {kind === "money" && (
@@ -133,6 +144,7 @@ export function AssetField({
             {...aria}
             {...field}
             value={value}
+            readOnly={locked}
             onBlur={tidy}
             type="text"
             autoComplete="off"
@@ -152,7 +164,7 @@ export function AssetField({
             </span>
           )}
           {kind === "date" && (
-            <CalendarButton value={value} label={t("editor.chooseDate", { field: inSentence })} onChoose={field.onChange} />
+            <CalendarButton value={value} locked={locked} label={t("editor.chooseDate", { field: inSentence })} onChoose={field.onChange} />
           )}
         </div>
       )}
@@ -169,8 +181,9 @@ export function AssetField({
   );
 }
 
-function CalendarButton({ value, label, onChoose }: {
+function CalendarButton({ value, locked, label, onChoose }: {
   value: string;
+  locked: boolean;
   label: string;
   onChoose: (text: string) => void;
 }) {
@@ -184,6 +197,10 @@ function CalendarButton({ value, label, onChoose }: {
         <button
           type="button"
           aria-label={label}
+          aria-disabled={locked || undefined}
+          onClick={(event) => {
+            if (locked) event.preventDefault();
+          }}
           className={cn(
             "absolute right-1 top-1/2 inline-flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-md text-foreground focus-visible:outline-none focus-visible:ring-2",
             FOCUS,
