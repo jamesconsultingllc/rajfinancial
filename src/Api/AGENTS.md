@@ -327,6 +327,13 @@ public async Task<IActionResult> DeleteOrder(Guid id)
 
 ---
 
+## Environment gates
+
+- Read the environment through `IHostEnvironment`, never `AZURE_FUNCTIONS_ENVIRONMENT` directly.
+- Gate Development-only behaviour on `IsDevelopment()`. Never gate a safeguard on `IsProduction()`: an
+  unknown name must get the Production behaviour.
+- Bicep sets `AZURE_FUNCTIONS_ENVIRONMENT` on deployed apps (`functionsEnvironment`: `Production` or `Dev`).
+
 ## Error Handling (Backend)
 
 - Never expose stack traces to clients

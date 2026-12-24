@@ -59,6 +59,8 @@ param foundryLocation = 'eastus2'
 // (AI_MERCHANT_HASH_SECRET_PROD) at infra-deploy time.
 param aiTelemetryMerchantHashSecret = readEnvironmentVariable('AI_MERCHANT_HASH_SECRET_PROD', '')
 
+param functionsEnvironment = 'Production'
+
 param tags = {
   Project: 'RAJ Financial'
   Environment: 'prod'

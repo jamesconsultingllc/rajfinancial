@@ -1058,11 +1058,8 @@ public class AiAskMultimodalFunctionTests
 
     private static SerializationFactory ProductionFactory()
     {
-        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
-        {
-            ["AZURE_FUNCTIONS_ENVIRONMENT"] = "Production",
-        }).Build();
-        return new SerializationFactory(configuration, NullLogger<SerializationFactory>.Instance);
+        var configuration = new ConfigurationBuilder().Build();
+        return new SerializationFactory(configuration, TestHost.Named("Production"), NullLogger<SerializationFactory>.Instance);
     }
 
     private static async Task<(AiAskMultimodalFunction, HttpRequestData, TestFunctionContext)> CreateAskAsync(
