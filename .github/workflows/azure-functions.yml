@@ -307,7 +307,9 @@ jobs:
   # so the report is viewable even when scenarios fail. Requires secrets configured at the
   # repo or environment level: TEST_*_EMAIL, TEST_*_PASSWORD, SQL_CONNECTION_STRING, ENTRA_*.
   integration-test-dev:
-    if: ${{ needs.deploy-dev.result == 'success' }}
+    # Without a status function GitHub adds success(), which is false whenever migrate-dev was skipped
+    # (no migration changed), so these tests would not run after most deploys.
+    if: ${{ !cancelled() && needs.deploy-dev.result == 'success' }}
     # Windows, not Linux: standard Linux runners may run on AWS, and the Azure SQL firewall admits only Azure IPs. See AGENTS.md#ci-runners.
     runs-on: windows-latest
     name: Integration Tests (Dev)
