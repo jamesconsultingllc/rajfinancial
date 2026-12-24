@@ -38,7 +38,8 @@ internal static class McpServiceCollectionExtensions
         services.AddSingleton(provider => new McpTokenValidator(
             options,
             provider.GetRequiredKeyedService<IConfigurationManager<OpenIdConnectConfiguration>>(SigningKeysKey),
-            provider.GetRequiredService<ILogger<McpTokenValidator>>()));
+            provider.GetRequiredService<McpRefusalLog>()));
+        services.AddSingleton<McpRefusalLog>();
         services.AddSingleton<McpAdmission>();
         services.AddSingleton<McpTransport>();
         services.AddSingleton<McpEndpoint>();
@@ -47,9 +48,20 @@ internal static class McpServiceCollectionExtensions
         services.AddRouting();
         services.AddMcpServer()
             .WithHttpTransport(transport => transport.Stateless = true);
-        services.AddOptions<McpServerOptions>().Configure<IAiToolRegistry, ILoggerFactory>(
-            (server, registry, loggers) =>
+        services.AddOptions<McpServerOptions>().Configure<IAiToolRegistry, ILoggerFactory, McpRefusalLog>(
+            (server, registry, loggers, refusals) =>
             {
+                // The SDK answers a call of a tool that does not exist itself; it is only recorded here.
+                server.Filters.Request.CallToolFilters.Add(next => (request, cancellationToken) =>
+                {
+                    if (request.MatchedPrimitive is null)
+                    {
+                        var call = request.Services?.GetService<McpCallContext>();
+                        refusals.RecordUnknownTool(call?.SubjectHash, call?.ClientId);
+                    }
+
+                    return next(request, cancellationToken);
+                });
                 server.ServerInfo = new Implementation { Name = "rajfinancial", Version = "1.0.0" };
                 // Tools run in the invocation's own scope.
                 server.ScopeRequests = false;

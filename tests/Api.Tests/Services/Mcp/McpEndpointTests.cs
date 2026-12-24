@@ -1,4 +1,6 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Diagnostics.Metrics;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
@@ -13,6 +15,7 @@ using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using Microsoft.IdentityModel.Tokens;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
+using Moq;
 using RajFinancial.Api.Configuration;
 using RajFinancial.Api.Services.Ai.Safety;
 using RajFinancial.Api.Services.Ai.Tools;
@@ -601,6 +604,193 @@ public class McpEndpointTests
         audit.Should().Contain(line => line.Contains("assets_list") && line.Contains("success")
                                        && line.Contains(McpTestHost.ClientId));
         audit.Should().Contain(line => line.Contains("assets_list") && line.Contains("error"));
+    }
+
+    // ------------------------------------------------------------------
+    // What is written down about a refusal
+    // ------------------------------------------------------------------
+
+    [Theory]
+    [InlineData("host_not_allowed")]
+    [InlineData("origin_not_allowed")]
+    [InlineData("method_not_allowed")]
+    [InlineData("no_token")]
+    [InlineData("invalid_token")]
+    [InlineData("signing_keys_unavailable")]
+    [InlineData("issuer_mismatch")]
+    [InlineData("not_a_user")]
+    [InlineData("wrong_tenant")]
+    [InlineData("unknown_client")]
+    [InlineData("missing_scope")]
+    [InlineData("rate_limited")]
+    [InlineData("rate_limit_unavailable")]
+    [InlineData("unsupported_media_type")]
+    [InlineData("body_too_large")]
+    [InlineData("not_one_message")]
+    [InlineData("protocol_refused")]
+    [InlineData("unknown_tool")]
+    [InlineData("timed_out")]
+    public async Task Every_refusal_records_its_fixed_reason_once(string reason)
+    {
+        await using var host = await StartRefusingAsync(reason);
+
+        using var response = await SendRefusedAsync(host, reason);
+
+        Refusals(host).Should().ContainSingle().Which.Should().Contain($" Reason={reason} ");
+    }
+
+    [Theory]
+    [InlineData("missing_scope")]
+    [InlineData("not_a_user")]
+    [InlineData("wrong_tenant")]
+    [InlineData("unknown_client")]
+    [InlineData("rate_limited")]
+    public async Task A_refusal_of_a_verified_token_names_the_caller_hash_and_the_client(string reason)
+    {
+        var user = Guid.NewGuid();
+        var client = reason == "unknown_client" ? Guid.NewGuid().ToString() : McpTestHost.ClientId;
+        var token = McpTestHost.Token(
+            user,
+            clientId: client,
+            scope: reason == "missing_scope" ? "Assets.Write" : "Assets.Read",
+            tokenType: reason == "not_a_user" ? "app" : null,
+            tenant: reason == "wrong_tenant" ? Guid.NewGuid().ToString() : McpTestHost.TenantId);
+        await using var host = await StartRefusingAsync(reason);
+        if (reason == "rate_limited")
+        {
+            host.RateLimit.Decide = () => RateLimitDecision.RejectWindow(RateLimitWindow.Hour, TimeSpan.FromSeconds(1));
+        }
+
+        await host.PostAsync(token);
+
+        Refusals(host).Should().ContainSingle().Which.Should()
+            .Contain($"CallerHash={CallerSubjectHasher.Hash(user.ToString())} ")
+            .And.Contain($"ClientId={client} ")
+            .And.NotContain(user.ToString());
+    }
+
+    [Fact]
+    public async Task A_token_whose_signature_is_not_verified_names_nobody()
+    {
+        using var otherRsa = RSA.Create(2048);
+        var otherKey = new RsaSecurityKey(otherRsa.ExportParameters(true)) { KeyId = "mcp-test-key" };
+        var user = Guid.NewGuid();
+        await using var host = await McpTestHost.StartAsync();
+
+        await host.PostAsync(McpTestHost.Token(user, key: otherKey));
+
+        Refusals(host).Should().ContainSingle().Which.Should()
+            .NotContain(CallerSubjectHasher.Hash(user.ToString()))
+            .And.NotContain(McpTestHost.ClientId).And.NotContain(user.ToString());
+    }
+
+    [Fact]
+    public async Task Text_of_a_token_or_a_call_is_not_written_down_when_it_is_refused()
+    {
+        await using var host = await McpTestHost.StartAsync();
+
+        await host.PostAsync(McpTestHost.Token(clientId: "Marker-client"));
+        await host.PostAsync(
+            McpTestHost.Token(),
+            """{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"Marker-tool"}}""");
+
+        string.Join('\n', host.Logs.Entries.Select(e => e.Text)).Should().NotContain("Marker-");
+        Refusals(host).Should().HaveCount(2).And.Contain(line => line.Contains("tool=unknown"));
+    }
+
+    [Fact]
+    public async Task The_rate_limit_counters_count_MCP_calls()
+    {
+        var counted = new ConcurrentQueue<(string Instrument, string Outcome)>();
+        using var listener = new MeterListener
+        {
+            InstrumentPublished = (instrument, self) =>
+            {
+                if (instrument.Meter.Name == RateLimitTelemetry.SourceName) self.EnableMeasurementEvents(instrument);
+            },
+        };
+        listener.SetMeasurementEventCallback<long>((instrument, _, tags, _) =>
+        {
+            var values = tags.ToArray().ToDictionary(tag => tag.Key, tag => tag.Value as string);
+            if (values.GetValueOrDefault(RateLimitTelemetry.PolicyKindTag)
+                == nameof(RateLimitPolicyKind.McpToolCalling))
+            {
+                counted.Enqueue((instrument.Name, values[RateLimitTelemetry.OutcomeTag]!));
+            }
+        });
+        listener.Start();
+        await using var host = await McpTestHost.StartAsync();
+
+        await host.PostAsync(McpTestHost.Token());
+        host.RateLimit.Decide = () => RateLimitDecision.RejectWindow(RateLimitWindow.Hour, TimeSpan.FromSeconds(9));
+        await host.PostAsync(McpTestHost.Token());
+        host.RateLimit.Decide = () => throw new IOException("store is down");
+        await host.PostAsync(McpTestHost.Token());
+
+        counted.Should().Equal(
+            ("ratelimit.requests.allowed.count", RateLimitTelemetry.OutcomeAllowed),
+            ("ratelimit.requests.rejected.count", RateLimitTelemetry.OutcomeRejected),
+            ("ratelimit.requests.rejected.count", RateLimitTelemetry.OutcomeStoreError));
+    }
+
+    private static List<string> Refusals(McpTestHost host) => host.Logs.Entries
+        .Where(e => e.Category.EndsWith("McpRefusalLog", StringComparison.Ordinal))
+        .Select(e => e.Text).ToList();
+
+    private static Task<McpTestHost> StartRefusingAsync(string reason) => McpTestHost.StartAsync(
+        settings =>
+        {
+            if (reason == "body_too_large") settings["Mcp:MaxRequestBodyBytes"] = "16";
+            if (reason == "timed_out") settings["Mcp:TimeoutSeconds"] = "1";
+        },
+        services =>
+        {
+            if (reason is "issuer_mismatch" or "signing_keys_unavailable")
+            {
+                var keys = new Mock<IConfigurationManager<OpenIdConnectConfiguration>>();
+                var answer = keys.Setup(k => k.GetConfigurationAsync(It.IsAny<CancellationToken>()));
+                if (reason == "issuer_mismatch") answer.ReturnsAsync(McpTestHost.Discovery("https://other.example.test"));
+                else answer.ThrowsAsync(new InvalidOperationException("The document could not be read."));
+                services.AddKeyedSingleton(McpServiceCollectionExtensions.SigningKeysKey, keys.Object);
+            }
+
+            if (reason == "timed_out") services.AddSingleton<IAssetValueReader>(new SlowValueReader());
+        });
+
+    private static Task<HttpResponseMessage> SendRefusedAsync(McpTestHost host, string reason)
+    {
+        if (reason == "rate_limited")
+        {
+            host.RateLimit.Decide = () => RateLimitDecision.RejectWindow(RateLimitWindow.Minute, TimeSpan.FromSeconds(1));
+        }
+
+        if (reason == "rate_limit_unavailable")
+        {
+            host.RateLimit.Decide = () => throw new IOException("store is down");
+        }
+
+        const string call = """{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"assets_list"}}""";
+        var good = McpTestHost.Token();
+        return reason switch
+        {
+            "host_not_allowed" => host.PostAsync(good, change: r => r.Headers.Host = "other.example.test"),
+            "origin_not_allowed" => host.PostAsync(good, change: r => r.Headers.Add("Origin", "null")),
+            "method_not_allowed" => host.PostAsync(good, change: r => r.Method = HttpMethod.Put),
+            "no_token" => host.PostAsync(token: null),
+            "invalid_token" => host.PostAsync("nonsense"),
+            "not_a_user" => host.PostAsync(McpTestHost.Token(tokenType: "app")),
+            "wrong_tenant" => host.PostAsync(McpTestHost.Token(tenant: null)),
+            "unknown_client" => host.PostAsync(McpTestHost.Token(clientId: "another-client")),
+            "missing_scope" => host.PostAsync(McpTestHost.Token(scope: null)),
+            "unsupported_media_type" => host.PostAsync(
+                good, change: r => r.Content = new StringContent("hello", Encoding.UTF8, "text/plain")),
+            "not_one_message" => host.PostAsync(good, "[]"),
+            "protocol_refused" => host.PostAsync(good, change: r => r.Headers.Accept.Clear()),
+            "unknown_tool" => host.PostAsync(
+                good, """{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"nothing"}}"""),
+            "timed_out" => host.PostAsync(good, call),
+            _ => host.PostAsync(good),
+        };
     }
 
     private static string Text(CallToolResult result) =>

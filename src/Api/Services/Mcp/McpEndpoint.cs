@@ -1,6 +1,6 @@
 using System.Buffers;
 using Microsoft.AspNetCore.Http;
-using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Net.Http.Headers;
 
 namespace RajFinancial.Api.Services.Mcp;
@@ -10,18 +10,19 @@ namespace RajFinancial.Api.Services.Mcp;
 ///     shape of its body. <see cref="McpAdmission"/> decides who may call and how often, and
 ///     <see cref="McpTransport"/> runs the one JSON-RPC message.
 /// </summary>
-internal sealed partial class McpEndpoint(
+internal sealed class McpEndpoint(
     McpOptions options,
     McpAdmission admission,
     McpTransport transport,
-    ILogger<McpEndpoint> logger)
+    McpRefusalLog refusals)
 {
     private static readonly SearchValues<byte> JsonWhitespace = SearchValues.Create(" \t\r\n"u8);
 
     public async Task HandleAsync(HttpContext context, IServiceProvider invocationServices, bool isMetadata)
     {
-        if (!IsFromAllowedPlace(context.Request))
+        if (PlaceRefusal(context.Request) is { } place)
         {
+            refusals.Record(place);
             context.Response.StatusCode = StatusCodes.Status403Forbidden;
             return;
         }
@@ -29,6 +30,7 @@ internal sealed partial class McpEndpoint(
         var allowed = isMetadata ? HttpMethods.Get : HttpMethods.Post;
         if (!HttpMethods.Equals(context.Request.Method, allowed))
         {
+            refusals.Record(McpRefusalReason.MethodNotAllowed);
             context.Response.StatusCode = StatusCodes.Status405MethodNotAllowed;
             context.Response.Headers.Allow = allowed;
             return;
@@ -59,21 +61,25 @@ internal sealed partial class McpEndpoint(
 
         if (limit.IsCancellationRequested && !clientGone.IsCancellationRequested && !context.Response.HasStarted)
         {
-            LogTimedOut((int)options.Timeout.TotalSeconds);
+            var call = invocationServices.GetRequiredService<McpCallContext>();
+            refusals.Record(McpRefusalReason.TimedOut, call.SubjectHash, call.ClientId);
             context.Response.Clear();
             context.Response.StatusCode = StatusCodes.Status504GatewayTimeout;
         }
     }
 
-    private bool IsFromAllowedPlace(HttpRequest request)
+    /// <summary>Why the request may not come from where it does, or <c>null</c> when it may.</summary>
+    private string? PlaceRefusal(HttpRequest request)
     {
         if (!request.Host.HasValue || !options.AllowedHosts.Contains(request.Host.Value))
         {
-            return false;
+            return McpRefusalReason.HostNotAllowed;
         }
 
         return !request.Headers.TryGetValue(HeaderNames.Origin, out var origin)
-               || (origin.Count == 1 && options.AllowedOrigins.Contains(origin[0]!));
+               || (origin.Count == 1 && options.AllowedOrigins.Contains(origin[0]!))
+            ? null
+            : McpRefusalReason.OriginNotAllowed;
     }
 
     private Task WriteMetadataAsync(HttpContext context) =>
@@ -97,6 +103,7 @@ internal sealed partial class McpEndpoint(
 
         if (!context.Request.HasJsonContentType())
         {
+            refusals.Record(McpRefusalReason.UnsupportedMediaType, caller);
             context.Response.StatusCode = StatusCodes.Status415UnsupportedMediaType;
             return;
         }
@@ -104,6 +111,7 @@ internal sealed partial class McpEndpoint(
         var body = await ReadBoundedAsync(context.Request, context.RequestAborted);
         if (body is null)
         {
+            refusals.Record(McpRefusalReason.BodyTooLarge, caller);
             context.Response.StatusCode = StatusCodes.Status413PayloadTooLarge;
             return;
         }
@@ -111,6 +119,7 @@ internal sealed partial class McpEndpoint(
         // One object only. A batch would be several calls under one rate-limit count.
         if (!IsOneObject(body))
         {
+            refusals.Record(McpRefusalReason.NotOneMessage, caller);
             context.Response.StatusCode = StatusCodes.Status400BadRequest;
             return;
         }
@@ -147,7 +156,4 @@ internal sealed partial class McpEndpoint(
         var start = body.AsSpan().IndexOfAnyExcept(JsonWhitespace);
         return start >= 0 && body[start] == (byte)'{';
     }
-
-    [LoggerMessage(EventId = 5602, Level = LogLevel.Warning, Message = "MCP call stopped after {Seconds} seconds")]
-    private partial void LogTimedOut(int seconds);
 }

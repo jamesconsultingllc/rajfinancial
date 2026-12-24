@@ -18,7 +18,7 @@ namespace RajFinancial.Api.Services.Mcp;
 ///     Functions host has no endpoint routing for application code, so <c>MapMcp</c> runs in a small
 ///     private pipeline over the invocation's <see cref="HttpContext"/>.
 /// </summary>
-internal sealed class McpTransport(IServiceProvider rootServices)
+internal sealed class McpTransport(IServiceProvider rootServices, McpRefusalLog refusals)
 {
     private const string INTERNAL_PATH = "/mcp-internal";
     private const string PROTOCOL_VERSION_HEADER = "MCP-Protocol-Version";
@@ -74,6 +74,11 @@ internal sealed class McpTransport(IServiceProvider rootServices)
         }
 
         context.RequestAborted.ThrowIfCancellationRequested();
+        if (response.StatusCode >= StatusCodes.Status400BadRequest)
+        {
+            refusals.Record(McpRefusalReason.ProtocolRefused, subjectHash, caller.ClientId);
+        }
+
         buffered.Position = 0;
         await buffered.CopyToAsync(response.Body, context.RequestAborted);
     }

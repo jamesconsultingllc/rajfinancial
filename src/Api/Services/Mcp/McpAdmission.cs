@@ -14,8 +14,10 @@ internal sealed partial class McpAdmission(
     McpOptions options,
     McpTokenValidator tokens,
     IRateLimitStore rateLimits,
+    McpRefusalLog refusals,
     ILogger<McpAdmission> logger)
 {
+    private const string STORE_FAILURE_REASON = "unhandled_exception";
     private static readonly TimeSpan StoreRetryAfter = TimeSpan.FromSeconds(60);
 
     /// <summary>The caller, or <c>null</c> when the refusal has been written to the response.</summary>
@@ -31,6 +33,7 @@ internal sealed partial class McpAdmission(
         var value = header.Count == 1 ? header[0] : null;
         if (value is null || !value.StartsWith(HttpHeaderNames.BearerSchemePrefix, StringComparison.OrdinalIgnoreCase))
         {
+            refusals.Record(McpRefusalReason.NoToken);
             Challenge(context.Response, StatusCodes.Status401Unauthorized, error: null);
             return null;
         }
@@ -81,13 +84,22 @@ internal sealed partial class McpAdmission(
         catch (Exception ex) when (!context.RequestAborted.IsCancellationRequested)
         {
             LogRateLimitStoreFailed(ex.GetType().Name);
+            RateLimitTelemetry.RecordStoreError(STORE_FAILURE_REASON);
             decision = RateLimitDecision.RejectFailClosed(StoreRetryAfter);
         }
 
+        // The tier is not looked up for an MCP call; the counters say so.
         if (decision.Allowed)
         {
+            RateLimitTelemetry.RecordAllowed(policy.Kind, decision.StoreUnavailable, tier: null);
             return true;
         }
+
+        RateLimitTelemetry.RecordRejected(
+            policy.Kind, decision.Window, policy.FailureMode, decision.StoreUnavailable, tier: null);
+        refusals.Record(
+            decision.StoreUnavailable ? McpRefusalReason.RateLimitUnavailable : McpRefusalReason.RateLimited,
+            caller);
 
         context.Response.StatusCode = decision.StoreUnavailable
             ? StatusCodes.Status503ServiceUnavailable

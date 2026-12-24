@@ -1,9 +1,9 @@
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
-using Microsoft.Extensions.Logging;
 using Microsoft.IdentityModel.Protocols;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using Microsoft.IdentityModel.Tokens;
+using RajFinancial.Api.Services.Ai.Safety;
 using RajFinancial.Api.Services.Auth;
 
 namespace RajFinancial.Api.Services.Mcp;
@@ -33,13 +33,12 @@ internal sealed record McpCaller(string ObjectId, string ClientId);
 ///     audience, one read scope, a list of client applications and a signed-in user of the API's own
 ///     directory. There is no unsigned or development variant.
 /// </summary>
-internal sealed partial class McpTokenValidator(
+internal sealed class McpTokenValidator(
     McpOptions options,
     IConfigurationManager<OpenIdConnectConfiguration> signingKeys,
-    ILogger<McpTokenValidator> logger)
+    McpRefusalLog refusals)
 {
     private const int MAXIMUM_TOKEN_CHARACTERS = 16 * 1024;
-    private const string ISSUER_MISMATCH = "issuer_mismatch";
     private static readonly TimeSpan ClockSkew = TimeSpan.FromMinutes(2);
 
     private readonly JwtSecurityTokenHandler handler = new()
@@ -51,64 +50,88 @@ internal sealed partial class McpTokenValidator(
     public async Task<(McpTokenOutcome Outcome, McpCaller? Caller)> ValidateAsync(
         string token, CancellationToken cancellationToken)
     {
-        ClaimsPrincipal principal;
+        ClaimsPrincipal? principal;
         try
         {
-            var configuration = await signingKeys.GetConfigurationAsync(cancellationToken);
-            if (!IsOfTheIssuer(configuration))
-            {
-                return Refuse(McpTokenOutcome.Unavailable, ISSUER_MISMATCH);
-            }
-
-            try
-            {
-                principal = Validate(token, configuration);
-            }
-            catch (SecurityTokenSignatureKeyNotFoundException)
-            {
-                // The issuer may have rotated its keys since they were cached.
-                signingKeys.RequestRefresh();
-                configuration = await signingKeys.GetConfigurationAsync(cancellationToken);
-                if (!IsOfTheIssuer(configuration))
-                {
-                    return Refuse(McpTokenOutcome.Unavailable, ISSUER_MISMATCH);
-                }
-
-                principal = Validate(token, configuration);
-            }
+            principal = await VerifyAsync(token, cancellationToken);
         }
         catch (Exception ex) when (ex is SecurityTokenException or ArgumentException)
         {
-            return Refuse(McpTokenOutcome.Invalid, ex.GetType().Name);
+            var reason = ex is SecurityTokenExpiredException
+                ? McpRefusalReason.TokenExpired
+                : McpRefusalReason.InvalidToken;
+            return Refuse(McpTokenOutcome.Invalid, reason, errorType: ex.GetType().Name);
         }
         catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or IOException)
         {
-            return Refuse(McpTokenOutcome.Unavailable, ex.GetType().Name);
+            return Refuse(
+                McpTokenOutcome.Unavailable, McpRefusalReason.SigningKeysUnavailable, errorType: ex.GetType().Name);
         }
 
-        var objectId = Single(principal, JwtClaimNames.Oid);
-        if (!Guid.TryParseExact(objectId, "D", out var user) || user == Guid.Empty
-            || principal.HasClaim("idtyp", "app"))
+        return principal is null
+            ? Refuse(McpTokenOutcome.Unavailable, McpRefusalReason.IssuerMismatch)
+            : Authorize(principal);
+    }
+
+    /// <summary>
+    ///     The token's claims once its signature and lifetime are verified, or <c>null</c> when the keys
+    ///     come from a document of another issuer and nothing was verified.
+    /// </summary>
+    private async Task<ClaimsPrincipal?> VerifyAsync(string token, CancellationToken cancellationToken)
+    {
+        var configuration = await signingKeys.GetConfigurationAsync(cancellationToken);
+        if (!IsOfTheIssuer(configuration))
         {
-            return Refuse(McpTokenOutcome.Invalid, "not_a_user");
+            return null;
+        }
+
+        try
+        {
+            return Validate(token, configuration);
+        }
+        catch (SecurityTokenSignatureKeyNotFoundException)
+        {
+            // The issuer may have rotated its keys since they were cached.
+            signingKeys.RequestRefresh();
+            configuration = await signingKeys.GetConfigurationAsync(cancellationToken);
+            return IsOfTheIssuer(configuration) ? Validate(token, configuration) : null;
+        }
+    }
+
+    // Who the verified token names, and whether that caller may use this endpoint.
+    private (McpTokenOutcome Outcome, McpCaller? Caller) Authorize(ClaimsPrincipal principal)
+    {
+        // The signature is verified from here on, so a refusal may say whose token it was. The client
+        // is written down only as a listed one or an ID, never as free text.
+        var hasObjectId = Guid.TryParseExact(Single(principal, JwtClaimNames.Oid), "D", out var user)
+                          && user != Guid.Empty;
+        var callerHash = hasObjectId ? CallerSubjectHasher.Hash(user.ToString("D")) : null;
+        var clientId = Single(principal, "azp");
+        var namedClient = clientId is not null
+                          && (options.AllowedClientIds.Contains(clientId) || Guid.TryParseExact(clientId, "D", out _))
+            ? clientId
+            : null;
+
+        if (!hasObjectId || principal.HasClaim("idtyp", "app"))
+        {
+            return Refuse(McpTokenOutcome.Invalid, McpRefusalReason.NotAUser, callerHash, namedClient);
         }
 
         // The object id names a user of one directory only, so the token must be of that one.
         if (!Guid.TryParse(Single(principal, "tid"), out var tenant) || tenant != options.TenantId)
         {
-            return Refuse(McpTokenOutcome.Invalid, "wrong_tenant");
+            return Refuse(McpTokenOutcome.Invalid, McpRefusalReason.WrongTenant, callerHash, namedClient);
         }
 
-        var clientId = Single(principal, "azp");
         if (clientId is null || !options.AllowedClientIds.Contains(clientId))
         {
-            return Refuse(McpTokenOutcome.UnknownClient, "unknown_client");
+            return Refuse(McpTokenOutcome.UnknownClient, McpRefusalReason.UnknownClient, callerHash, namedClient);
         }
 
         var scopes = Single(principal, "scp")?.Split(' ', StringSplitOptions.RemoveEmptyEntries);
         return scopes?.Contains(McpOptions.Scope, StringComparer.Ordinal) == true
             ? (McpTokenOutcome.Accepted, new McpCaller(user.ToString("D"), clientId))
-            : Refuse(McpTokenOutcome.InsufficientScope, "missing_scope");
+            : Refuse(McpTokenOutcome.InsufficientScope, McpRefusalReason.MissingScope, callerHash, namedClient);
     }
 
     // The keys must come from the configured issuer's own document, or nothing is verified.
@@ -137,13 +160,11 @@ internal sealed partial class McpTokenValidator(
         return values.Count == 1 ? values[0].Value : null;
     }
 
-    private (McpTokenOutcome, McpCaller?) Refuse(McpTokenOutcome outcome, string reason)
+    private (McpTokenOutcome, McpCaller?) Refuse(
+        McpTokenOutcome outcome, string reason,
+        string? callerHash = null, string? clientId = null, string? errorType = null)
     {
-        LogRefused(outcome, reason);
+        refusals.Record(reason, callerHash, clientId, errorType);
         return (outcome, null);
     }
-
-    [LoggerMessage(EventId = 5601, Level = LogLevel.Warning,
-        Message = "MCP token refused: outcome={Outcome} reason={Reason}")]
-    private partial void LogRefused(McpTokenOutcome outcome, string reason);
 }
