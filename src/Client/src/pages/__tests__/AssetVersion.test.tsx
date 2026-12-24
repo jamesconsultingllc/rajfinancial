@@ -11,6 +11,7 @@ import { HelmetProvider } from "react-helmet-async";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { shouldThrowApiError } from "@/lib/should-throw-api-error";
+import type { AssetPage } from "@/types/assets";
 import Assets from "../Assets";
 import AssetEditor from "../AssetEditor";
 
@@ -51,7 +52,10 @@ const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     return json(server);
   }
   if (failReads) return json({ code: "SERVER_ERROR", message: "x" }, 500);
-  return json(url === "/api/assets" ? [server] : server);
+  if (url === "/api/assets/summary") {
+    return json({ totalValue: 100, totalAssets: 1, disposedAssets: 0, byType: [{ type: "Other", count: 1, totalValue: 100 }] });
+  }
+  return json(url === "/api/assets" ? { items: [server] } : server);
 });
 
 const writes = () => fetchMock.mock.calls
@@ -183,7 +187,8 @@ describe("saving with versions", () => {
     await save(user);
 
     await waitFor(() => expect(router.state.location.pathname).toBe("/assets"));
-    const listed = client.getQueriesData({ queryKey: ["assets"] }).flatMap(([, data]) => Array.isArray(data) ? data : []);
+    const listed = client.getQueriesData<{ pages: AssetPage[] }>({ queryKey: ["assets", "list"] })
+      .flatMap(([, data]) => data?.pages.flatMap((page) => page.items) ?? []);
     expect(listed).toEqual([expect.objectContaining({ name: "Mine", version: "00000000000000c3" })]);
   });
 });

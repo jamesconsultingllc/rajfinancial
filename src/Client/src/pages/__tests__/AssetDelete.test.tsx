@@ -31,7 +31,7 @@ const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     deleted = true;
     return new Response(null, { status: 204 });
   }
-  if (url === "/api/assets") return json(deleted ? [] : [asset]);
+  if (url === "/api/assets") return json({ items: deleted ? [] : [asset] });
   return deleted ? json({ code: "ASSET_NOT_FOUND", message: "x" }, 404) : json(asset);
 });
 
@@ -45,12 +45,13 @@ afterEach(() => vi.unstubAllGlobals());
 const newClient = () => new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 60_000 } } });
 
 function ListStandIn() {
-  const { data } = useAssets();
+  const query = useAssets();
+  const data = query.data?.pages.flatMap((page) => page.items);
   const remove = useDeleteAsset();
   return (
     <>
       <h1>Assets list</h1>
-      {data?.map(item => <button key={item.id} onClick={() => remove.mutate({ id: item.id })}>Delete {item.name}</button>)}
+      {data?.map(item => <button key={item.id} onClick={() => remove.mutate({ id: item.id, version: item.version })}>Delete {item.name}</button>)}
     </>
   );
 }
@@ -110,7 +111,7 @@ describe("a delete that fails", () => {
     const onClose = vi.fn();
     render(
       <QueryClientProvider client={appClient()}>
-        <DeleteAssetDialog asset={{ id: "a1", name: "Old truck" }} onClose={onClose} />
+        <DeleteAssetDialog asset={{ id: "a1", name: "Old truck", version: "0000000000000001" }} onClose={onClose} />
       </QueryClientProvider>,
     );
     const user = userEvent.setup();

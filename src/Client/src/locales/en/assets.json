@@ -17,14 +17,20 @@
     "Investment": "Investments",
     "Retirement": "Retirement",
     "BankAccount": "Bank Accounts",
+    "Insurance": "Insurance",
     "Business": "Business",
+    "PersonalProperty": "Personal Property",
+    "Collectible": "Collectibles",
+    "Cryptocurrency": "Cryptocurrency",
+    "IntellectualProperty": "Intellectual Property",
     "Other": "Other"
   },
   "summary": {
     "totalValue": "Total Assets Value",
     "count": "Number of Assets",
     "topCategory": "Top Category",
-    "needsAttention": "Needs Attention"
+    "needsAttention": "Needs Attention",
+    "loadFailed": "Your totals could not be loaded."
   },
   "actions": {
     "moreActions": "More actions",
@@ -559,6 +565,12 @@
     "willRemove": "The saved number will be removed when you save."
   },
   "list": {
-    "loadFailed": "Your assets could not be loaded."
+    "loadFailed": "Your assets could not be loaded.",
+    "loadMore": "Load more",
+    "loadingMore": "Loading more...",
+    "moreFailed": "More assets could not be loaded.",
+    "added_one": "{{count}} more asset loaded.",
+    "added_other": "{{count}} more assets loaded.",
+    "allShown": "All assets are shown."
   }
 }

@@ -28,17 +28,18 @@ vi.mock("@/services/asset-service", async (original) => {
     updateAsset: vi.fn(),
     deleteAsset: vi.fn(),
     getAsset: vi.fn(),
-    useDeleteAsset: () => useMutation({ mutationFn: ({ id }: { id: string }) => deleteAsset(id), throwOnError: false }),
+    useDeleteAsset: () => useMutation({ mutationFn: ({ id, version }: { id: string; version: string }) => deleteAsset(id, { version }), throwOnError: false }),
     useCreateAsset: () => useMutation({ mutationFn: (data: never) => createAsset(data), throwOnError: false }),
     useUpdateAsset: () => useMutation({
-      mutationFn: ({ id, data }: { id: string; data: never }) => updateAsset(id, data), throwOnError: false,
+      mutationFn: ({ id, data, version }: { id: string; data: never; version: string }) => updateAsset(id, data, { version }),
+      throwOnError: false,
     }),
     useAsset: (id: string) => useQuery({ queryKey: ["assets", id], queryFn: () => getAsset(id), retry: false }),
   };
 });
 
 const savings = {
-  id: "a1", name: "Emergency savings", type: "BankAccount", currentValue: 18240.55,
+  id: "a1", version: "0000000000000001", name: "Emergency savings", type: "BankAccount", currentValue: 18240.55,
   marketValue: 18300, institutionName: "Harbor Community Bank", sensitive: { accountNumber: { hasValue: true, masked: "••••0000" } },
   location: "Springfield", metadata: { type: "BankAccount", bankAccountType: "Hysa", apy: 4.1 },
   isDepreciable: false, isDisposed: false, hasBeneficiaries: false,
@@ -350,7 +351,7 @@ describe("editing", () => {
     expect(updateAsset).toHaveBeenCalledWith("a1", expect.objectContaining({
       currentValue: 19000, marketValue: 18300, location: "Springfield",
       metadata: { type: "BankAccount", bankAccountType: "Hysa", apy: 4.1 },
-    }));
+    }), { version: "0000000000000001" });
     expect(vi.mocked(updateAsset).mock.calls[0][1]).not.toHaveProperty("sensitive");
     expect(router.state.location.state).toEqual({ focusAssetId: "a1" });
     expect(toastSuccess).toHaveBeenCalledWith("Changes saved", undefined);
@@ -498,7 +499,7 @@ describe("editing", () => {
     const dialog = screen.getByRole("alertdialog", { name: "Delete Asset" });
     await user.click(within(dialog).getByRole("button", { name: "Delete" }));
     expect(await screen.findByRole("heading", { name: "Assets list" })).toBeInTheDocument();
-    expect(deleteAsset).toHaveBeenCalledWith("a1");
+    expect(deleteAsset).toHaveBeenCalledWith("a1", { version: "0000000000000001" });
     expect(router.state.location.state).toEqual({ focusAssetId: "a1" });
   });
 

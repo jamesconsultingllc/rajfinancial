@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { InteractionRequiredAuthError } from "@azure/msal-browser";
 import { apiClient } from "../api-client";
-import { createAsset, deleteAsset, getAsset, getAssets, updateAsset } from "../asset-service";
+import { createAsset, deleteAsset, getAsset, getAssets, getAssetSummary, updateAsset } from "../asset-service";
 
 const msal = vi.hoisted(() => ({
   getActiveAccount: vi.fn(), acquireTokenSilent: vi.fn(), acquireTokenRedirect: vi.fn(),
@@ -28,14 +28,19 @@ afterEach(() => vi.unstubAllGlobals());
 
 describe("asset service", () => {
   it("lists assets as JSON with the filters", async () => {
-    await getAssets({ type: "Vehicle", includeDisposed: true });
-    expect(sent().url).toBe("/api/assets?type=Vehicle&includeDisposed=true");
+    await getAssets({ type: "Vehicle", disposed: "all", cursor: "a+b/c=" });
+    expect(sent().url).toBe("/api/assets?type=Vehicle&disposed=all&cursor=a%2Bb%2Fc%3D");
     expect(sent().headers.Accept).toBe("application/json");
   });
 
   it("lists assets without a query when there is no filter", async () => {
     await getAssets();
     expect(sent().url).toBe("/api/assets");
+  });
+
+  it("reads the summary", async () => {
+    await getAssetSummary();
+    expect(sent()).toMatchObject({ url: "/api/assets/summary" });
   });
 
   it("reads one asset, escaping the id", async () => {
@@ -45,17 +50,18 @@ describe("asset service", () => {
 
   it.each([
     ["POST", "/api/assets", () => createAsset(data)],
-    ["PUT", "/api/assets/a1", () => updateAsset("a1", data)],
+    ["PUT", "/api/assets/a1", () => updateAsset("a1", data, { version: "v1" })],
   ])("sends %s as JSON", async (method, url, call) => {
     await call();
     expect(sent()).toMatchObject({ url, init: { method, body: JSON.stringify(data) } });
     expect(sent().headers).toMatchObject({ Accept: "application/json", "Content-Type": "application/json" });
-    expect(sent().headers).not.toHaveProperty("If-Match");
+    if (method === "POST") expect(sent().headers).not.toHaveProperty("If-Match");
+    else expect(sent().headers).toHaveProperty("If-Match", "\"v1\"");
   });
 
   it("deletes an asset", async () => {
     fetchMock.mockImplementation(async () => new Response(null, { status: 204 }));
-    await deleteAsset("a1");
+    await deleteAsset("a1", { version: "v1" });
     expect(sent()).toMatchObject({ url: "/api/assets/a1", init: { method: "DELETE" } });
   });
 
@@ -72,13 +78,13 @@ describe("asset service", () => {
 
   it("reports an unreachable server with status 0", async () => {
     fetchMock.mockRejectedValue(new TypeError("offline"));
-    await expect(updateAsset("a1", data)).rejects.toMatchObject({ status: 0, code: "NETWORK_ERROR" });
+    await expect(updateAsset("a1", data, { version: "v1" })).rejects.toMatchObject({ status: 0, code: "NETWORK_ERROR" });
   });
 
   it.each([
     ["create", () => createAsset(data)],
-    ["update", () => updateAsset("a1", data)],
-    ["delete", () => deleteAsset("a1")],
+    ["update", () => updateAsset("a1", data, { version: "v1" })],
+    ["delete", () => deleteAsset("a1", { version: "v1" })],
   ])("does not leave the page to sign in during a %s", async (_, call) => {
     msal.acquireTokenSilent.mockRejectedValue(new InteractionRequiredAuthError("interaction_required"));
     await expect(call()).rejects.toMatchObject({ status: 401 });

@@ -16,7 +16,7 @@ import { FOCUS, OUTLINE_BUTTON } from "./styles";
 
 /** Confirms and deletes `asset`; open while there is one. */
 export function DeleteAssetDialog({ asset, onClose, onDeleted, onLoadLatest, returnFocusTo }: {
-  asset: { id: string; name: string; version?: string } | null;
+  asset: { id: string; name: string; version: string } | null;
   onClose: () => void;
   onDeleted?: () => void;
   /** Shows the asset as it is now, after it was found to have changed; false if it could not be read. */

@@ -30,6 +30,8 @@ public sealed class ClientAssetFixtureTests
 
     private static readonly DateTime SampleDate = new(2025, 3, 14, 0, 0, 0, DateTimeKind.Utc);
 
+    private const string SampleVersion = "00000000000007d1";
+
     private static readonly SerializationFactory Serializer = new(
         new ConfigurationBuilder().Build(),
         TestHost.Named("Production"),
@@ -112,6 +114,69 @@ public sealed class ClientAssetFixtureTests
         AssertMatchesFixture("validation-error.json", await ToJsonAsync(error));
     }
 
+    [Fact]
+    public async Task The_list_and_summary_match_the_client_fixtures()
+    {
+        var page = new AssetPageDto
+        {
+            Items = [ListItem(AssetType.BankAccount), ListItem(AssetType.Vehicle)],
+            NextCursor = "sample-cursor"
+        };
+        var summary = new PortfolioSummaryDto
+        {
+            TotalValue = 2469.12,
+            TotalAssets = 2,
+            DisposedAssets = 1,
+            ByType =
+            [
+                new AssetTypeSummaryDto { Type = AssetType.Vehicle, Count = 1, TotalValue = 1234.56 },
+                new AssetTypeSummaryDto { Type = AssetType.BankAccount, Count = 1, TotalValue = 1234.56 }
+            ]
+        };
+
+        AssertMatchesFixture("list.json", new JsonObject
+        {
+            ["page"] = await ToJsonAsync(page),
+            ["lastPage"] = await ToJsonAsync(new AssetPageDto { Items = [] }),
+            ["summary"] = await ToJsonAsync(summary)
+        });
+    }
+
+    [Fact]
+    public async Task Version_and_cursor_errors_match_the_client_fixture()
+    {
+        var errors = new JsonObject();
+        foreach (var code in new[] { AssetErrorCodes.VersionStale, AssetErrorCodes.CursorInvalid, AssetErrorCodes.NotFound })
+            errors[code] = await ToJsonAsync(new ApiErrorResponse { Code = code, Message = "Sample message" });
+
+        AssertMatchesFixture("asset-errors.json", errors);
+    }
+
+    private static AssetDto ListItem(AssetType type)
+    {
+        var detail = Detail(type);
+        return new AssetDto
+        {
+            Id = detail.Id,
+            Name = detail.Name,
+            Type = detail.Type,
+            CurrentValue = detail.CurrentValue,
+            PurchasePrice = detail.PurchasePrice,
+            PurchaseDate = detail.PurchaseDate,
+            Description = detail.Description,
+            Location = detail.Location,
+            Sensitive = detail.Sensitive,
+            InstitutionName = detail.InstitutionName,
+            IsDepreciable = detail.IsDepreciable,
+            IsDisposed = detail.IsDisposed,
+            HasBeneficiaries = detail.HasBeneficiaries,
+            CreatedAt = detail.CreatedAt,
+            UpdatedAt = detail.UpdatedAt,
+            Metadata = detail.Metadata,
+            Version = detail.Version
+        };
+    }
+
     private static async Task<JsonNode> ToJsonAsync<T>(T value) =>
         JsonNode.Parse(await Serializer.SerializeAsync(value, SerializationFactory.JsonContentType))!;
 
@@ -159,7 +224,8 @@ public sealed class ClientAssetFixtureTests
             Beneficiaries = [],
             CreatedAt = SampleDate,
             UpdatedAt = SampleDate,
-            Metadata = AssetTypeSamples.All[type]
+            Metadata = AssetTypeSamples.All[type],
+            Version = SampleVersion
         };
     }
 

@@ -53,7 +53,8 @@
         "lotSizeAcres": 0.25,
         "bedrooms": 3,
         "bathrooms": 2.5
-      }
+      },
+      "version": "00000000000007d1"
     },
     "request": {
       "name": "Sample RealEstate",
@@ -135,7 +136,8 @@
         "mileage": 1200,
         "color": "Blue",
         "licensePlate": "TEST-1"
-      }
+      },
+      "version": "00000000000007d1"
     },
     "request": {
       "name": "Sample Vehicle",
@@ -220,7 +222,8 @@
         ],
         "ticker": "TEST",
         "grantPricePerShare": 10.25
-      }
+      },
+      "version": "00000000000007d1"
     },
     "request": {
       "name": "Sample Investment",
@@ -307,7 +310,8 @@
         "vestingScheduleMonths": 48,
         "projectedAnnualContribution": 5000,
         "salary": 90000
-      }
+      },
+      "version": "00000000000007d1"
     },
     "request": {
       "name": "Sample Retirement",
@@ -378,7 +382,8 @@
         "maturityDate": "2025-03-14T00:00:00Z",
         "term": 12,
         "isJointAccount": true
-      }
+      },
+      "version": "00000000000007d1"
     },
     "request": {
       "name": "Sample BankAccount",
@@ -454,7 +459,8 @@
         ],
         "dividendOption": "CashPayment",
         "annualDividend": 42
-      }
+      },
+      "version": "00000000000007d1"
     },
     "request": {
       "name": "Sample Insurance",
@@ -548,7 +554,8 @@
             "isFormationState": true
           }
         ]
-      }
+      },
+      "version": "00000000000007d1"
     },
     "request": {
       "name": "Sample Business",
@@ -636,7 +643,8 @@
         "appraiserName": "Test Appraiser",
         "lastAppraisalDate": "2025-03-14T00:00:00Z",
         "insuredValue": 500
-      }
+      },
+      "version": "00000000000007d1"
     },
     "request": {
       "name": "Sample PersonalProperty",
@@ -721,7 +729,8 @@
         "appraiserName": "Test Appraiser",
         "lastAppraisalDate": "2025-03-14T00:00:00Z",
         "insuredValue": 500
-      }
+      },
+      "version": "00000000000007d1"
     },
     "request": {
       "name": "Sample Collectible",
@@ -803,7 +812,8 @@
             "stakingApy": 3.5
           }
         ]
-      }
+      },
+      "version": "00000000000007d1"
     },
     "request": {
       "name": "Sample Cryptocurrency",
@@ -877,7 +887,8 @@
         "licensee": "Test Licensee",
         "royaltyRate": 5,
         "annualRevenue": 1000
-      }
+      },
+      "version": "00000000000007d1"
     },
     "request": {
       "name": "Sample IntellectualProperty",
@@ -945,7 +956,8 @@
             "value": "B4"
           }
         ]
-      }
+      },
+      "version": "00000000000007d1"
     },
     "request": {
       "name": "Sample Other",

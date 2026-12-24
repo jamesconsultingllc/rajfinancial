@@ -1,0 +1,272 @@
+/**
+ * The list page against the API's contract, through the real hooks and service: pages, the
+ * portfolio summary, the type filter and deleting.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { axe, toHaveNoViolations } from "jest-axe";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { HelmetProvider } from "react-helmet-async";
+import { MemoryRouter } from "react-router-dom";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import { shouldThrowApiError } from "@/lib/should-throw-api-error";
+import errors from "@/test/fixtures/assets/asset-errors.json";
+import list from "@/test/fixtures/assets/list.json";
+import { ASSET_TYPE_LABELS } from "@/types/assets";
+import Assets from "../Assets";
+
+expect.extend(toHaveNoViolations);
+
+vi.mock("@/auth/AuthProvider", () => ({
+  msalInstance: {
+    getActiveAccount: () => ({}),
+    acquireTokenSilent: async () => ({ accessToken: "test-token" }),
+  },
+}));
+vi.mock("@/components/dashboard/DashboardLayout", () => ({
+  DashboardLayout: ({ children }: { children: React.ReactNode }) => <main>{children}</main>,
+}));
+vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+
+const [sample] = list.page.items;
+const item = (n: number) => ({ ...sample, id: `id-${n}`, name: `Asset ${n}`, version: `000000000000000${n}` });
+
+/** The server's assets, two to a page. */
+let stored: ReturnType<typeof item>[] = [];
+let summaryResponse: () => Response;
+/** Answers that replace the normal one, used once each. */
+let next: { list?: Response; remove?: Response } = {};
+
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+
+const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+  const { pathname, searchParams } = new URL(url, "http://test");
+  if (init?.method === "DELETE") {
+    const answer = next.remove ?? new Response(null, { status: 204 });
+    next.remove = undefined;
+    stored = stored.filter((asset) => !pathname.endsWith(asset.id));
+    return answer;
+  }
+  if (pathname.endsWith("/summary")) return summaryResponse();
+  const one = stored.find((asset) => pathname.endsWith(`/assets/${asset.id}`));
+  if (one) return json(one);
+  if (next.list && searchParams.has("cursor")) {
+    const answer = next.list;
+    next.list = undefined;
+    return answer;
+  }
+  const start = Number(searchParams.get("cursor") ?? 0);
+  const type = searchParams.get("type");
+  const matching = stored.filter((asset) => !type || asset.type === type);
+  return json({
+    items: matching.slice(start, start + 2),
+    ...(start + 2 < matching.length ? { nextCursor: String(start + 2) } : {}),
+  });
+});
+
+const listRequests = () => fetchMock.mock.calls
+  .map(([url]) => String(url))
+  .filter((url) => /\/assets(\?|$)/.test(url));
+
+beforeEach(() => {
+  stored = [1, 2, 3, 4, 5].map(item);
+  summaryResponse = () => json(list.summary);
+  next = {};
+  fetchMock.mockClear();
+  vi.stubGlobal("fetch", fetchMock);
+  localStorage.clear();
+});
+afterEach(() => vi.unstubAllGlobals());
+
+function open(entry: string | { pathname: string; state: unknown } = "/assets") {
+  const client = new QueryClient({
+    defaultOptions: {
+      queries: { retry: false, throwOnError: shouldThrowApiError },
+      mutations: { throwOnError: shouldThrowApiError },
+    },
+  });
+  return render(
+    <HelmetProvider>
+      <QueryClientProvider client={client}>
+        <TooltipProvider><MemoryRouter initialEntries={[entry]}><Assets /></MemoryRouter></TooltipProvider>
+      </QueryClientProvider>
+    </HelmetProvider>,
+  );
+}
+
+const loadMore = () => screen.getByRole("button", { name: "Load more" });
+const names = () => screen.queryAllByRole("link", { name: /^Asset \d/ }).map((link) => link.textContent);
+const status = () => screen.getByTestId("list-status");
+
+describe("pages of the list", () => {
+  it("loads more on request, keeps focus on the button and says how many arrived", async () => {
+    const { container } = open();
+    const user = userEvent.setup();
+    await screen.findByRole("link", { name: "Asset 2" });
+    expect(names()).toEqual(["Asset 1", "Asset 2"]);
+
+    await user.click(loadMore());
+
+    await screen.findByRole("link", { name: "Asset 4" });
+    expect(loadMore()).toHaveFocus();
+    expect(status()).toHaveTextContent("2 more assets loaded.");
+    expect(status()).toHaveAttribute("role", "status");
+    expect(await axe(container)).toHaveNoViolations();
+  }, 20000);
+
+  it("moves focus to the first new asset when there are no more", async () => {
+    stored = stored.slice(0, 3);
+    open();
+    const user = userEvent.setup();
+    await screen.findByRole("link", { name: "Asset 2" });
+
+    await user.click(loadMore());
+
+    await waitFor(() => expect(screen.getByRole("link", { name: "Asset 3" })).toHaveFocus());
+    expect(screen.queryByRole("button", { name: "Load more" })).not.toBeInTheDocument();
+    expect(status()).toHaveTextContent("1 more asset loaded. All assets are shown.");
+  });
+
+  it("starts again with fresh cursors when one is refused, keeping what was shown", async () => {
+    open();
+    const user = userEvent.setup();
+    await screen.findByRole("link", { name: "Asset 2" });
+    await user.click(loadMore());
+    await screen.findByRole("link", { name: "Asset 4" });
+    fetchMock.mockClear();
+    next.list = json(errors.ASSET_CURSOR_INVALID, 400);
+
+    await user.click(loadMore());
+
+    await screen.findByRole("link", { name: "Asset 5" });
+    expect(names()).toEqual(["Asset 1", "Asset 2", "Asset 3", "Asset 4", "Asset 5"]);
+    expect(listRequests()).toEqual([
+      "/api/assets?cursor=4", "/api/assets", "/api/assets?cursor=2", "/api/assets?cursor=4",
+    ]);
+  });
+
+  it("keeps the list and offers to try again when the next page fails", async () => {
+    open();
+    const user = userEvent.setup();
+    await screen.findByRole("link", { name: "Asset 2" });
+    next.list = json({ code: "SERVER_ERROR", message: "x" }, 500);
+
+    await user.click(loadMore());
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("More assets could not be loaded.");
+    expect(names()).toEqual(["Asset 1", "Asset 2"]);
+    await user.click(loadMore());
+    await screen.findByRole("link", { name: "Asset 4" });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("assigns beneficiaries to a saved asset that is on a later page", async () => {
+    open({ pathname: "/assets", state: { focusAssetId: "id-5", assignAssetId: "id-5" } });
+    expect(await screen.findByRole("dialog")).toHaveTextContent("Asset 5");
+  });
+
+  it("never asks for disposed assets with the refused parameter", async () => {
+    open();
+    await screen.findByRole("link", { name: "Asset 2" });
+    expect(listRequests()).toEqual(["/api/assets"]);
+  });
+});
+
+describe("totals", () => {
+  const total = (label: string) => screen.getByText(label).nextElementSibling;
+
+  it("come from the summary, not from the loaded page", async () => {
+    open();
+    await screen.findByText("Total Assets Value");
+    expect(total("Total Assets Value")).toHaveTextContent("$2,469");
+    expect(total("Number of Assets")).toHaveTextContent("2");
+    expect(total("Top Category")).toHaveTextContent("Vehicle");
+  });
+
+  it("counts assets without beneficiaries only once every asset is loaded", async () => {
+    open();
+    const user = userEvent.setup();
+    await screen.findByRole("link", { name: "Asset 2" });
+    expect(screen.queryByText("Needs Attention")).not.toBeInTheDocument();
+
+    await user.click(loadMore());
+    await screen.findByRole("link", { name: "Asset 4" });
+    await user.click(loadMore());
+
+    await screen.findByText("Needs Attention");
+    expect(total("Needs Attention")).toHaveTextContent("5");
+  });
+
+  it("leave the page usable when they cannot be read, and can be asked for again", async () => {
+    summaryResponse = () => json({ code: "SERVER_ERROR", message: "x" }, 500);
+    open();
+    const user = userEvent.setup();
+    await screen.findByRole("link", { name: "Asset 2" });
+    expect(await screen.findByRole("alert")).toHaveTextContent("Your totals could not be loaded.");
+
+    summaryResponse = () => json(list.summary);
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("Total Assets Value")).toBeInTheDocument();
+  });
+});
+
+describe("type filter", () => {
+  it("offers every asset type and announces the chosen one", async () => {
+    open();
+    const user = userEvent.setup();
+    const group = await screen.findByRole("group", { name: "Filter by asset type" });
+    expect(within(group).getAllByRole("radio")).toHaveLength(1 + Object.keys(ASSET_TYPE_LABELS).length);
+    expect(within(group).getByRole("radio", { name: "All" })).toBeChecked();
+
+    await user.click(within(group).getByRole("radio", { name: "Cryptocurrency" }));
+
+    expect(within(group).getByRole("radio", { name: "Cryptocurrency" })).toBeChecked();
+    await screen.findByText("No assets match this filter");
+    expect(listRequests().at(-1)).toBe("/api/assets?type=Cryptocurrency");
+  });
+
+  it("is one tab stop, moved with the arrow keys", async () => {
+    open();
+    const user = userEvent.setup();
+    await screen.findByRole("link", { name: "Asset 2" });
+    screen.getByRole("radio", { name: "All" }).focus();
+
+    await user.keyboard("{ArrowRight}");
+
+    expect(screen.getByRole("radio", { name: "Real Estate" })).toBeChecked();
+    expect(screen.getByRole("radio", { name: "Real Estate" })).toHaveFocus();
+  });
+});
+
+describe("deleting from the list", () => {
+  const remove = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.click(screen.getAllByRole("button", { name: "More actions" })[0]);
+    await user.click(screen.getByRole("menuitem", { name: "Delete" }));
+    await user.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Delete" }));
+  };
+
+  it("counts an asset that is already gone as deleted", async () => {
+    open();
+    const user = userEvent.setup();
+    await screen.findByRole("link", { name: "Asset 1" });
+    next.remove = json(errors.ASSET_NOT_FOUND, 404);
+
+    await remove(user);
+
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole("link", { name: "Asset 1" })).not.toBeInTheDocument());
+  });
+
+  it("does not take another 404 for a deleted asset", async () => {
+    open();
+    const user = userEvent.setup();
+    await screen.findByRole("link", { name: "Asset 1" });
+    next.remove = json({ code: "UNKNOWN_ERROR", message: "x" }, 404);
+
+    await remove(user);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("was not deleted");
+  });
+});

@@ -19,54 +19,17 @@ import {
   LayoutGrid, List,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { useAssets } from "@/services/asset-service";
-import { computeAssetsSummary } from "@/components/assets/assets-summary";
+import { getAsset, useAssets } from "@/services/asset-service";
+import { SummaryCards } from "@/components/assets/SummaryCards";
+import { type AssetFilter, TypeFilter } from "@/components/assets/TypeFilter";
+import { LoadMore } from "@/components/assets/LoadMore";
+import { useLoadMore } from "@/components/assets/use-load-more";
 import {
   type AssetDto, type AssetType, ASSET_TYPE_LABELS, ASSET_TYPE_ICONS, formatCurrency,
 } from "@/types/assets";
 import { DeleteAssetDialog } from "@/components/assets/DeleteAssetDialog";
-import { LINK, OUTLINE_BUTTON } from "@/components/assets/styles";
+import { LINK, OUTLINE_BUTTON, PRIMARY_BUTTON } from "@/components/assets/styles";
 import { BeneficiaryAssignmentDialog } from "@/components/assets/BeneficiaryAssignmentDialog";
-
-const FILTER_VALUES: (AssetType | "All")[] = [
-  "All", "RealEstate", "Vehicle", "Investment", "Retirement", "BankAccount", "Business", "Other",
-];
-
-function SummaryCards({ assets }: { assets: AssetDto[] }) {
-  const { t } = useTranslation("assets");
-  const summary = computeAssetsSummary(assets);
-  const cards = [
-    { label: t("summary.totalValue"), value: formatCurrency(summary.totalValue), accent: true },
-    { label: t("summary.count"), value: String(summary.count) },
-    { label: t("summary.topCategory"), value: summary.topCategory },
-    {
-      label: t("summary.needsAttention"),
-      value: String(summary.needsAttention),
-      warning: summary.needsAttention > 0,
-    },
-  ];
-
-  return (
-    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-      {cards.map((c) => (
-        <Card key={c.label} className="bg-card border-border/50">
-          <CardContent className="p-4">
-            <p className="text-sm text-muted-foreground">{c.label}</p>
-            <p
-              className={cn(
-                "text-2xl font-bold mt-1",
-                c.accent && "text-primary",
-                c.warning && "text-destructive"
-              )}
-            >
-              {c.value}
-            </p>
-          </CardContent>
-        </Card>
-      ))}
-    </div>
-  );
-}
 
 function AssetIcon({ type }: { type: AssetType }) {
   const Icon = ASSET_TYPE_ICONS[type];
@@ -142,7 +105,7 @@ function BeneficiaryStatus({ has }: { has: boolean }) {
       </span>
     );
   }
-  return <Badge variant="secondary" className="bg-primary/10 text-primary border-0">{t("beneficiaryStatus.none")}</Badge>;
+  return <Badge variant="secondary" className="bg-primary/10 text-foreground border-0">{t("beneficiaryStatus.none")}</Badge>;
 }
 
 function AssetTable({ assets, onDelete, onManageBeneficiaries }: {
@@ -285,7 +248,7 @@ function EmptyState() {
       <p className="text-sm text-muted-foreground mb-6 max-w-sm">
         {t("empty.description")}
       </p>
-      <Button asChild variant="gold">
+      <Button asChild variant="gold" className={PRIMARY_BUTTON}>
         <Link to="/assets/new">
           <Plus className="w-4 h-4" aria-hidden="true" /> {t("empty.addFirst")}
         </Link>
@@ -296,7 +259,7 @@ function EmptyState() {
 
 export default function Assets() {
   const { t } = useTranslation("assets");
-  const [activeFilter, setActiveFilter] = useState<AssetType | "All">("All");
+  const [activeFilter, setActiveFilter] = useState<AssetFilter>("All");
   const [viewMode, setViewMode] = useState<"card" | "table">(() => {
     const stored = localStorage.getItem("assets-view-mode");
     return stored === "card" || stored === "table" ? stored : "card";
@@ -309,8 +272,19 @@ export default function Assets() {
   }, [viewMode]);
 
   const queryParams = activeFilter === "All" ? undefined : { type: activeFilter };
-  const { data: assets, isLoading, isError, refetch } = useAssets(queryParams);
+  const list = useAssets(queryParams);
+  const { data, isLoading, isError, refetch } = list;
+  const assets = data?.pages.flatMap((page) => page.items);
   const filteredAssets = assets ?? [];
+  const { added, loadMore } = useLoadMore(list, filteredAssets, activeFilter);
+  const everything = activeFilter === "All" && !!data && !list.hasNextPage;
+
+  // With no further page the button is gone, so focus goes to the first asset that arrived.
+  useEffect(() => {
+    if (added?.last && added.firstId) {
+      document.querySelector<HTMLElement>(`[data-asset-id="${CSS.escape(added.firstId)}"]`)?.focus();
+    }
+  }, [added]);
 
   // Returning from the add or edit page: focus the saved asset, and open the
   // beneficiary dialog if that was asked for.
@@ -319,13 +293,18 @@ export default function Assets() {
   const heading = useRef<HTMLHeadingElement>(null);
   const returned = location.state as ReturnState | null;
   useEffect(() => {
-    if (!returned?.focusAssetId || !assets) return;
+    if (!returned?.focusAssetId || !data) return;
     const link = document.querySelector<HTMLElement>(`[data-asset-id="${CSS.escape(returned.focusAssetId)}"]`);
     (link ?? heading.current)?.focus();
-    const assign = assets.find((asset) => asset.id === returned.assignAssetId);
-    if (assign) setBeneficiaryAsset(assign);
+    const assignId = returned.assignAssetId;
+    if (assignId) {
+      const loaded = data.pages.flatMap((page) => page.items).find((asset) => asset.id === assignId);
+      // A new asset may be on a page that is not loaded.
+      if (loaded) setBeneficiaryAsset(loaded);
+      else getAsset(assignId).then(setBeneficiaryAsset, () => {});
+    }
     navigate(location.pathname, { replace: true, state: null });
-  }, [returned, assets, navigate, location.pathname]);
+  }, [returned, data, navigate, location.pathname]);
 
   return (
     <DashboardLayout>
@@ -334,20 +313,18 @@ export default function Assets() {
       </Helmet>
 
       <div className="space-y-6">
-        {!isLoading && filteredAssets.length > 0 && (
-          <SummaryCards assets={assets ?? []} />
-        )}
+        <SummaryCards allAssets={everything ? assets : undefined} />
 
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <h1 ref={heading} tabIndex={-1} className="text-2xl font-bold text-foreground focus:outline-none">{t("page.heading")}</h1>
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3">
             <div className="flex border border-border rounded-lg overflow-hidden" role="group" aria-label={t("page.viewModeLabel")}>
               <button
                 onClick={() => setViewMode("card")}
                 className={cn(
                   "p-2 transition-colors",
                   viewMode === "card"
-                    ? "bg-primary text-primary-foreground"
+                    ? "bg-primary text-foreground dark:text-primary-foreground"
                     : "bg-secondary text-muted-foreground hover:text-foreground"
                 )}
                 aria-label={t("page.cardView")}
@@ -360,7 +337,7 @@ export default function Assets() {
                 className={cn(
                   "p-2 transition-colors",
                   viewMode === "table"
-                    ? "bg-primary text-primary-foreground"
+                    ? "bg-primary text-foreground dark:text-primary-foreground"
                     : "bg-secondary text-muted-foreground hover:text-foreground"
                 )}
                 aria-label={t("page.tableView")}
@@ -369,7 +346,7 @@ export default function Assets() {
                 <List className="w-4 h-4" />
               </button>
             </div>
-            <Button asChild variant="gold" className="sm:w-auto w-full">
+            <Button asChild variant="gold" className={cn("sm:w-auto w-full", PRIMARY_BUTTON)}>
               <Link to="/assets/new">
                 <Plus className="w-4 h-4" aria-hidden="true" /> {t("page.addAsset")}
               </Link>
@@ -377,24 +354,7 @@ export default function Assets() {
           </div>
         </div>
 
-        <div className="flex flex-wrap gap-2" role="radiogroup" aria-label={t("page.filterLabel")}>
-          {FILTER_VALUES.map((value) => (
-            <button
-              key={value}
-              role="radio"
-              aria-checked={activeFilter === value}
-              onClick={() => setActiveFilter(value)}
-              className={cn(
-                "px-3 py-1.5 rounded-full text-sm font-medium transition-colors",
-                activeFilter === value
-                  ? "bg-primary text-primary-foreground"
-                  : "bg-secondary text-muted-foreground hover:text-foreground"
-              )}
-            >
-              {t(`filters.${value}`)}
-            </button>
-          ))}
-        </div>
+        <TypeFilter value={activeFilter} onChange={setActiveFilter} />
 
         {isLoading ? (
           <LoadingState />
@@ -409,6 +369,16 @@ export default function Assets() {
             <CardGrid assets={filteredAssets} onDelete={setAssetToDelete} onManageBeneficiaries={setBeneficiaryAsset} />
           )
         )}
+
+        {!isLoading && filteredAssets.length > 0 && list.hasNextPage && (
+          <LoadMore loading={list.isFetchingNextPage} failed={isError && !list.isFetching} onLoad={loadMore} />
+        )}
+        {/* Always present, so what is put into it is announced. */}
+        <p role="status" data-testid="list-status" className="sr-only">
+          {added && added.count > 0
+            ? `${t("list.added", { count: added.count })}${added.last ? ` ${t("list.allShown")}` : ""}`
+            : ""}
+        </p>
       </div>
 
       <DeleteAssetDialog asset={assetToDelete} onClose={() => setAssetToDelete(null)} />

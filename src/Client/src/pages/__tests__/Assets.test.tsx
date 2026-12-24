@@ -26,7 +26,7 @@ vi.mock("@/auth/useAuth", () => ({
 }));
 
 // Mock the asset service
-const { mockAssets, useAssets } = vi.hoisted(() => {
+const { mockAssets, listed, useAssets } = vi.hoisted(() => {
   const mockAssets = [
     {
       id: "1",
@@ -53,10 +53,16 @@ const { mockAssets, useAssets } = vi.hoisted(() => {
       hasBeneficiaries: true,
     },
   ];
-  return { mockAssets, useAssets: vi.fn() };
+  const listed = (items: unknown[]) => ({ data: { pages: [{ items }] }, isLoading: false, hasNextPage: false });
+  return { mockAssets, listed, useAssets: vi.fn() };
 });
 vi.mock("@/services/asset-service", () => ({
   useAssets,
+  getAsset: vi.fn(),
+  useAssetSummary: () => ({
+    data: { totalValue: 685000, totalAssets: 3, disposedAssets: 0, byType: [] },
+    isError: false,
+  }),
   useCreateAsset: () => ({
     mutate: vi.fn(),
     isPending: false,
@@ -83,7 +89,7 @@ vi.mock("sonner", () => ({
 import Assets from "@/pages/Assets";
 
 beforeEach(() => {
-  useAssets.mockReset().mockReturnValue({ data: mockAssets, isLoading: false });
+  useAssets.mockReset().mockReturnValue(listed(mockAssets));
 });
 
 function createTestWrapper(entry: string | { pathname: string; state: unknown } = "/assets") {
@@ -125,14 +131,14 @@ describe("Assets Page — adding", () => {
   });
 
   it("links the empty list's button to the add page (AB#1213)", () => {
-    useAssets.mockReturnValueOnce({ data: [], isLoading: false } as never);
+    useAssets.mockReturnValue(listed([]));
     render(<Assets />, { wrapper: createTestWrapper() });
     expect(screen.getByRole("link", { name: "Add Your First Asset" })).toHaveAttribute("href", "/assets/new");
   });
 
   it("says a filter matched nothing and offers to show all (AB#1214)", async () => {
     useAssets.mockImplementation((params?: { type?: string }) =>
-      ({ data: params ? [] : mockAssets, isLoading: false }));
+      listed(params ? [] : mockAssets));
     render(<Assets />, { wrapper: createTestWrapper() });
     const user = userEvent.setup();
     await user.click(screen.getByRole("radio", { name: "Business" }));
@@ -320,7 +326,7 @@ describe("Assets Page — Filter Tabs", () => {
     // Find the All filter radio by accessible name
     const allRadio = screen.getByRole("radio", { name: "All" });
     
-    expect(allRadio).toHaveAttribute("aria-checked", "true");
+    expect(allRadio).toBeChecked();
   });
 
   it("changes active filter when tab is clicked", async () => {
@@ -332,8 +338,8 @@ describe("Assets Page — Filter Tabs", () => {
     fireEvent.click(vehiclesRadio);
 
     await waitFor(() => {
-      expect(vehiclesRadio).toHaveAttribute("aria-checked", "true");
-      expect(allRadio).toHaveAttribute("aria-checked", "false");
+      expect(vehiclesRadio).toBeChecked();
+      expect(allRadio).not.toBeChecked();
     });
   });
 });

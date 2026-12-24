@@ -32,6 +32,7 @@ beforeAll(() => {
 
 const mockAsset: AssetDto = {
   id: "asset-001",
+  version: "0000000000000001",
   name: "Primary Residence",
   type: "RealEstate",
   currentValue: 500000,

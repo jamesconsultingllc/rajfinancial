@@ -1,11 +1,14 @@
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery, useMutation, useQueryClient, type InfiniteData } from "@tanstack/react-query";
 import { apiClient } from "@/services/api-client";
 import { shouldThrowApiError } from "@/lib/should-throw-api-error";
-import type { AssetDto, AssetDetailDto, CreateAssetRequest, UpdateAssetRequest } from "@/types/assets";
+import { ApiError } from "@/types/api";
+import type {
+  AssetDto, AssetDetailDto, AssetPage, CreateAssetRequest, PortfolioSummary, UpdateAssetRequest,
+} from "@/types/assets";
 
 /** For update and delete: the `version` of the asset as it was read. */
 export interface AssetWriteOptions {
-  version?: string;
+  version: string;
 }
 
 const assetPath = (id: string) => `/assets/${encodeURIComponent(id)}`;
@@ -17,18 +20,28 @@ function write<T>(endpoint: string, method: string, data?: unknown, options?: As
     json: true,
     redirectToSignIn: false,
     body: data === undefined ? undefined : JSON.stringify(data),
-    headers: options?.version ? { "If-Match": `"${options.version}"` } : undefined,
+    headers: options ? { "If-Match": `"${options.version}"` } : undefined,
   });
 }
 
 // --- Raw service functions ---
 
-export async function getAssets(params?: { type?: string; includeDisposed?: boolean }): Promise<AssetDto[]> {
+export async function getAssets(params?: {
+  type?: string;
+  disposed?: "false" | "true" | "all";
+  cursor?: string;
+}): Promise<AssetPage> {
+  // The API refuses parameters that are empty or unknown, so only set ones are sent.
   const query = new URLSearchParams();
   if (params?.type) query.set("type", params.type);
-  if (params?.includeDisposed) query.set("includeDisposed", "true");
+  if (params?.disposed) query.set("disposed", params.disposed);
+  if (params?.cursor) query.set("cursor", params.cursor);
   const suffix = query.toString();
-  return apiClient<AssetDto[]>(suffix ? `/assets?${suffix}` : "/assets", { json: true });
+  return apiClient<AssetPage>(suffix ? `/assets?${suffix}` : "/assets", { json: true });
+}
+
+export async function getAssetSummary(): Promise<PortfolioSummary> {
+  return apiClient<PortfolioSummary>("/assets/summary", { json: true });
 }
 
 export async function getAsset(id: string): Promise<AssetDetailDto> {
@@ -40,21 +53,36 @@ export async function createAsset(data: CreateAssetRequest): Promise<AssetDto> {
 }
 
 export async function updateAsset(
-  id: string, data: UpdateAssetRequest, options?: AssetWriteOptions,
+  id: string, data: UpdateAssetRequest, options: AssetWriteOptions,
 ): Promise<AssetDto> {
   return write<AssetDto>(assetPath(id), "PUT", data, options);
 }
 
-export async function deleteAsset(id: string, options?: AssetWriteOptions): Promise<void> {
+export async function deleteAsset(id: string, options: AssetWriteOptions): Promise<void> {
   return write<void>(assetPath(id), "DELETE", undefined, options);
 }
 
 // --- TanStack Query hooks ---
 
+const LIST_KEY = ["assets", "list"];
+
 export function useAssets(params?: { type?: string }) {
+  return useInfiniteQuery({
+    queryKey: [...LIST_KEY, params ?? {}],
+    queryFn: ({ pageParam }) => getAssets({ ...params, cursor: pageParam }),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (page) => page.nextCursor,
+    // With assets on screen, a failed request is shown beside them.
+    throwOnError: (error, query) => query.state.data === undefined && shouldThrowApiError(error),
+  });
+}
+
+export function useAssetSummary() {
   return useQuery({
-    queryKey: ["assets", params],
-    queryFn: () => getAssets(params),
+    queryKey: ["assets", "summary"],
+    queryFn: getAssetSummary,
+    // The totals are not worth replacing the page for.
+    throwOnError: false,
   });
 }
 
@@ -86,15 +114,19 @@ export function useCreateAsset() {
 export function useUpdateAsset() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, data, version }: { id: string; data: UpdateAssetRequest; version?: string }) =>
+    mutationFn: ({ id, data, version }: { id: string; data: UpdateAssetRequest; version: string }) =>
       updateAsset(id, data, { version }),
     throwOnError: false,
     gcTime: 0,
     onSuccess: (saved) => {
       // The next change needs the new version, even if the list cannot be read again.
-      qc.setQueriesData({ queryKey: ["assets"] }, (cached: unknown) => Array.isArray(cached)
-        ? cached.map((item: AssetDto) => item.id === saved?.id ? saved : item)
-        : cached);
+      qc.setQueriesData<InfiniteData<AssetPage>>({ queryKey: LIST_KEY }, (cached) => cached && {
+        ...cached,
+        pages: cached.pages.map((page) => ({
+          ...page,
+          items: page.items.map((item: AssetDto) => item.id === saved?.id ? saved : item),
+        })),
+      });
       return qc.invalidateQueries({ queryKey: ["assets"] });
     },
   });
@@ -103,7 +135,14 @@ export function useUpdateAsset() {
 export function useDeleteAsset() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, version }: { id: string; version?: string }) => deleteAsset(id, { version }),
+    mutationFn: async ({ id, version }: { id: string; version: string }) => {
+      try {
+        await deleteAsset(id, { version });
+      } catch (error) {
+        // Already gone, for instance deleted by a request whose answer was lost.
+        if (!(error instanceof ApiError && error.status === 404 && error.code === "ASSET_NOT_FOUND")) throw error;
+      }
+    },
     throwOnError: false,
     onSuccess: (_result, { id }) => {
       // Otherwise going Forward to its page would show it again from the cache.

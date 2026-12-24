@@ -273,8 +273,22 @@ export interface AssetDto {
   createdAt: string;
   updatedAt?: string;
   metadata?: AssetMetadata;
-  /** Arrives with the next API slice, for `If-Match`. */
-  version?: string;
+  /** Opaque; sent back as `If-Match` with a change. */
+  version: string;
+}
+
+/** One page of the list; `nextCursor` is missing on the last one. */
+export interface AssetPage {
+  items: AssetDto[];
+  nextCursor?: string;
+}
+
+/** Totals over the whole portfolio; money covers active assets only. */
+export interface PortfolioSummary {
+  totalValue: number;
+  totalAssets: number;
+  disposedAssets: number;
+  byType: { type: AssetType; count: number; totalValue: number }[];
 }
 
 export interface BeneficiaryAssignmentDto {
