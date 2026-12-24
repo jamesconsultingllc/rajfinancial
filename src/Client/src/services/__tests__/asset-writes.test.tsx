@@ -4,7 +4,7 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { type InfiniteData, QueryClientProvider } from "@tanstack/react-query";
 import { createQueryClient } from "@/lib/query-client";
 import type { AssetPage } from "@/types/assets";
-import { useAssets, useCreateAsset, useDeleteAsset, useUpdateAsset } from "../asset-service";
+import { useAssets, useAssetSummary, useCreateAsset, useDeleteAsset, useUpdateAsset } from "../asset-service";
 
 vi.mock("@/auth/AuthProvider", () => ({
   msalInstance: { getActiveAccount: () => ({}), acquireTokenSilent: async () => ({ accessToken: "test-token" }) },
@@ -94,6 +94,44 @@ describe("asset writes", () => {
 
     expect(ids("Vehicle")).toEqual(["b"]);
     expect(ids()).toEqual(["a", "b"]);
+  });
+
+  it.each([
+    ["the server fails", async () => json({ code: "SERVER_ERROR", message: "x" }, 503)],
+    ["the connection drops", async () => { throw new TypeError("offline"); }],
+  ])("reads the list on screen again when %s during a create", async (_case, answer) => {
+    const state = server();
+    const { wrapper, visit } = setup();
+    const page = await visit();
+    const normal = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (url, init) => init?.method === "POST" ? answer() : normal(url, init));
+    state.items = [vehicle, other, { ...vehicle, id: "c" }];
+    const { result } = renderHook(() => useCreateAsset(), { wrapper });
+
+    await act(() => result.current.mutateAsync({} as never).catch(() => {}));
+
+    await waitFor(() => expect(page.result.current.data?.pages[0].items).toHaveLength(3));
+  });
+
+  it.each(writes)("does not take totals read before %s for the ones after it", async (_name, useWrite, input) => {
+    server();
+    const { wrapper } = setup();
+    const normal = vi.mocked(fetch).getMockImplementation()!;
+    let answerOld: (response: Response) => void = () => {};
+    let summaries = 0;
+    vi.mocked(fetch).mockImplementation(async (url, init) => {
+      if (!String(url).includes("summary")) return normal(url, init);
+      summaries += 1;
+      return summaries === 1 ? new Promise<Response>((resolve) => { answerOld = resolve; }) : json({ totalAssets: 2 });
+    });
+    const totals = renderHook(() => useAssetSummary(), { wrapper });
+    await waitFor(() => expect(summaries).toBe(1));
+    const { result } = renderHook(() => useWrite(), { wrapper });
+
+    await act(() => (result.current.mutateAsync as (value: unknown) => Promise<unknown>)(input));
+    await act(async () => answerOld(json({ totalAssets: 1 })));
+
+    await waitFor(() => expect(totals.result.current.data).toEqual({ totalAssets: 2 }));
   });
 
   it("takes a deleted asset out of the cached lists even if they cannot be read again", async () => {

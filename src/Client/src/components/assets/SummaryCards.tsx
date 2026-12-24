@@ -21,7 +21,8 @@ export function SummaryCards({ allAssets }: { allAssets?: AssetDto[] }) {
   const [retried, setRetried] = useState(false);
   useEffect(() => {
     if (!retried || isError) return;
-    totals.current?.focus();
+    // Only if focus went with the button; wherever the person has moved it, it stays.
+    if (document.activeElement === document.body) totals.current?.focus();
     setRetried(false);
   }, [retried, isError]);
 

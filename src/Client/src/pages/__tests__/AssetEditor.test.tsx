@@ -280,6 +280,25 @@ describe("the add form", () => {
     expect(toastSuccess).toHaveBeenCalledWith("Asset added", expect.anything());
   });
 
+  it("shows the person who keeps editing the failure that arrived while they were asked", async () => {
+    let fail: (error: unknown) => void = () => {};
+    vi.mocked(createAsset).mockReturnValue(new Promise((_, reject) => { fail = reject; }));
+    const { router } = renderAt("/assets/new?type=Other");
+    const user = userEvent.setup();
+    await fillRequired(user);
+    await user.click(submit());
+    await act(() => router.navigate("/elsewhere"));
+    await screen.findByRole("alertdialog");
+
+    await act(async () => fail(new ApiError("SERVER", "x", 503)));
+    await user.click(screen.getByRole("button", { name: "Keep editing" }));
+
+    const summary = screen.getByRole("group", { name: "The asset may have been saved" });
+    await waitFor(() => expect(summary).toHaveFocus());
+    await act(() => new Promise(resolve => setTimeout(resolve, 20)));
+    expect(summary).toHaveFocus();
+  });
+
   it("says so when a save fails after the person has left", async () => {
     let fail: (error: unknown) => void = () => {};
     vi.mocked(createAsset).mockReturnValue(new Promise((_, reject) => { fail = reject; }));

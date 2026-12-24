@@ -103,12 +103,20 @@ export function AssetForm({ asset: latest, initialType, initialFocus, headerActi
 
   // The summary can appear a render after the submit that asked for it.
   const focusedAttempt = useRef(0);
+  // A failure that arrived behind the leave question, where focus cannot reach it.
+  const unseen = useRef(false);
   useEffect(() => {
     if (attempt > focusedAttempt.current && summary.current) {
       focusedAttempt.current = attempt;
-      summary.current.focus();
+      unseen.current = blocker.state === "blocked";
+      if (!unseen.current) summary.current.focus();
     }
   });
+  const takeUnseenFailure = () => {
+    const element = unseen.current ? summary.current : null;
+    unseen.current = false;
+    return element;
+  };
 
   async function save(request: CreateAssetRequest) {
     const run = () => asset
@@ -374,7 +382,7 @@ export function AssetForm({ asset: latest, initialType, initialFocus, headerActi
           submitLabel={t(asset ? "editor.save" : "editor.add")}
         />
       </form>
-      <LeaveDialog blocker={blocker} />
+      <LeaveDialog blocker={blocker} focusOnStay={takeUnseenFailure} />
       </FormLockContext.Provider>
     </FormProvider>
   );

@@ -82,8 +82,12 @@ function refreshAssets(qc: QueryClient) {
   void qc.invalidateQueries({ queryKey: ["assets"], refetchType: "all" });
 }
 
-/** Stops readings of the lists, which would otherwise put back what is about to be changed. */
-const cancelListReads = (qc: QueryClient) => qc.cancelQueries({ queryKey: LIST_KEY });
+/**
+ * Stops readings of the lists and totals that started before a change: their answers would put
+ * back what was there, and count as fresh.
+ */
+const cancelReads = (qc: QueryClient) =>
+  Promise.all([LIST_KEY, SUMMARY_KEY].map((queryKey) => qc.cancelQueries({ queryKey })));
 
 /**
  * Some refusals show that the list and totals are behind. Any other failure but a refusal
@@ -98,13 +102,16 @@ function refreshIfBehind(qc: QueryClient, error: unknown) {
 }
 
 /**
- * With no answer, or a server's failure, the asset may have been added all the same. What is
- * cached is dropped, not only marked: a reading that fails now would not be tried again.
+ * With no answer, or a server's failure, the asset may have been added all the same. What no
+ * page is showing is dropped; what one is showing stays there and is read again.
  */
-function dropIfUnsure(qc: QueryClient, error: unknown) {
+async function dropIfUnsure(qc: QueryClient, error: unknown) {
   if (error instanceof ApiError && error.status >= 400 && error.status < 500) return;
-  qc.removeQueries({ queryKey: LIST_KEY });
-  qc.removeQueries({ queryKey: SUMMARY_KEY });
+  await cancelReads(qc);
+  for (const queryKey of [LIST_KEY, SUMMARY_KEY]) {
+    qc.removeQueries({ queryKey, type: "inactive" });
+    void qc.invalidateQueries({ queryKey });
+  }
 }
 
 /**
@@ -187,7 +194,10 @@ export function useCreateAsset() {
     throwOnError: false,
     // The request can hold a number in full, so it is not kept afterwards.
     gcTime: 0,
-    onSuccess: () => refreshAssets(qc),
+    onSuccess: async () => {
+      await cancelReads(qc);
+      refreshAssets(qc);
+    },
     onError: (error) => dropIfUnsure(qc, error),
   });
 }
@@ -200,7 +210,7 @@ export function useUpdateAsset() {
     throwOnError: false,
     gcTime: 0,
     onSuccess: async (saved) => {
-      await cancelListReads(qc);
+      await cancelReads(qc);
       // The next change needs the new version, even if the list cannot be read again.
       if (saved?.type) keepInLists(qc, saved);
       refreshAssets(qc);
@@ -222,7 +232,7 @@ export function useDeleteAsset() {
     },
     throwOnError: false,
     onSuccess: async (_result, { id }) => {
-      await cancelListReads(qc);
+      await cancelReads(qc);
       // Otherwise going Forward to its page would show it again from the cache.
       qc.removeQueries({ queryKey: ["assets", id], exact: true });
       qc.setQueriesData<InfiniteData<AssetPage>>({ queryKey: LIST_KEY }, (cached) => cached && {
@@ -247,7 +257,7 @@ export function useDisposeAsset() {
       disposeAsset(id, data, { version }),
     throwOnError: false,
     onSuccess: async (saved) => {
-      await cancelListReads(qc);
+      await cancelReads(qc);
       keepSaved(qc, saved);
       refreshAssets(qc);
     },
@@ -261,7 +271,7 @@ export function useRestoreAsset() {
     mutationFn: ({ id, version }: { id: string; version: string }) => restoreAsset(id, { version }),
     throwOnError: false,
     onSuccess: async (saved) => {
-      await cancelListReads(qc);
+      await cancelReads(qc);
       keepSaved(qc, saved);
       refreshAssets(qc);
     },

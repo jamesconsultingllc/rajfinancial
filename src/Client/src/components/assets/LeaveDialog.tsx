@@ -8,7 +8,13 @@ import {
 import { cn } from "@/lib/utils";
 import { OUTLINE_BUTTON, PRIMARY_BUTTON } from "./styles";
 
-export function LeaveDialog({ blocker }: { blocker: Blocker }) {
+interface LeaveDialogProps {
+  blocker: Blocker;
+  /** Something that needs the person's attention once they stay, instead of where they were. */
+  focusOnStay: () => HTMLElement | null;
+}
+
+export function LeaveDialog({ blocker, focusOnStay }: LeaveDialogProps) {
   const { t } = useTranslation("assets");
   const returnFocus = useReturnFocus();
   return (
@@ -16,7 +22,15 @@ export function LeaveDialog({ blocker }: { blocker: Blocker }) {
       open={blocker.state === "blocked"}
       onOpenChange={(open) => { if (!open && blocker.state === "blocked") blocker.reset(); }}
     >
-      <AlertDialogContent {...returnFocus}>
+      <AlertDialogContent
+        {...returnFocus}
+        onCloseAutoFocus={(event) => {
+          const waiting = focusOnStay();
+          if (!waiting) return returnFocus.onCloseAutoFocus(event);
+          event.preventDefault();
+          waiting.focus();
+        }}
+      >
         <AlertDialogHeader>
           <AlertDialogTitle>{t("editor.leave.title")}</AlertDialogTitle>
           <AlertDialogDescription className="text-foreground">{t("editor.leave.description")}</AlertDialogDescription>

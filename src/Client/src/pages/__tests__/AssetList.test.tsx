@@ -228,6 +228,30 @@ describe("totals that could not be refreshed", () => {
   }, 20000);
 });
 
+describe("trying the totals again", () => {
+  it("leaves focus where the person has moved it since", async () => {
+    const client = createQueryClient({ retry: false });
+    open("/assets", client);
+    const user = userEvent.setup();
+    await screen.findByText("Total Assets Value");
+    summaryResponse = () => json({ code: "SERVER_ERROR", message: "x" }, 500);
+    await act(() => client.invalidateQueries({ queryKey: ["assets", "summary"] }));
+    await screen.findByRole("alert");
+    summaryResponse = () => json(list.summary);
+    let answer: () => void = () => {};
+    const held = new Promise<void>((resolve) => { answer = resolve; });
+    const normal = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementationOnce(async (url, init) => { await held; return normal(url, init); });
+
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    screen.getByRole("link", { name: "Asset 1" }).focus();
+    await act(async () => answer());
+
+    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+    expect(screen.getByRole("link", { name: "Asset 1" })).toHaveFocus();
+  });
+});
+
 describe("arriving while the list is being read again", () => {
   /** A client whose list was read when the server held `before`, and is now being read again. */
   async function rereading(before: ReturnType<typeof item>[]) {
