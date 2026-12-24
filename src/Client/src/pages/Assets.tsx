@@ -141,7 +141,7 @@ function AssetTable({ assets, ...actions }: AssetActions & { assets: AssetDto[] 
               <TableHead>{t("table.name")}</TableHead>
               <TableHead className="text-right">{t("table.currentValue")}</TableHead>
               <TableHead className="text-right">{t("table.purchasePrice")}</TableHead>
-              <TableHead>{t("table.beneficiaries")}</TableHead>
+              {BENEFICIARIES_AVAILABLE && <TableHead>{t("table.beneficiaries")}</TableHead>}
               <TableHead className="w-12" />
             </TableRow>
           </TableHeader>
@@ -164,9 +164,11 @@ function AssetTable({ assets, ...actions }: AssetActions & { assets: AssetDto[] 
                 <TableCell className="text-right text-muted-foreground">
                   {asset.purchasePrice ? formatCurrency(asset.purchasePrice) : "—"}
                 </TableCell>
-                <TableCell>
-                  <BeneficiaryStatus has={asset.hasBeneficiaries} />
-                </TableCell>
+                {BENEFICIARIES_AVAILABLE && (
+                  <TableCell>
+                    <BeneficiaryStatus has={asset.hasBeneficiaries} />
+                  </TableCell>
+                )}
                 <TableCell>
                   <ActionsMenu asset={asset} {...actions} />
                 </TableCell>
@@ -428,7 +430,11 @@ export default function Assets() {
           <LoadFailed onRetry={() => refetch()} />
         ) : filteredAssets.length === 0 ? (
           activeFilter !== "All" ? (
-            <NoMatches onShowAll={() => chooseFilter("All")} />
+            <NoMatches onShowAll={() => {
+              chooseFilter("All");
+              // The button goes with the message.
+              heading.current?.focus();
+            }} />
           ) : view === "disposed" ? (
             <NothingHere title={t("views.noDisposed")} action={t("views.showActive")} onAction={() => chooseView("active")} />
           ) : view === "active" && !!summary?.disposedAssets ? (

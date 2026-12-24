@@ -31,6 +31,8 @@ let stored: ReturnType<typeof make>[] = [];
 let gate: Promise<void> | undefined;
 let failList = false;
 let offline = false;
+/** A new asset is stored, and the answer is one of these instead. */
+let lost: "connection" | "server" | undefined;
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -42,6 +44,8 @@ const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     if (offline) throw new TypeError("Failed to fetch");
     const added = { ...make(8), ...JSON.parse(init.body as string), id: "id-8" };
     stored = [added, ...stored];
+    if (lost === "connection") throw new TypeError("Failed to fetch");
+    if (lost === "server") return json({ code: "SERVER_ERROR", message: "x" }, 503);
     return json(added, 201);
   }
   if (init?.method === "DELETE" || init?.method === "PUT") {
@@ -68,6 +72,7 @@ beforeEach(() => {
   gate = undefined;
   failList = false;
   offline = false;
+  lost = undefined;
   vi.mocked(toast.success).mockClear();
   vi.stubGlobal("fetch", fetchMock);
   localStorage.clear();
@@ -133,6 +138,24 @@ describe("what is cached after a change", () => {
 
     expect(await screen.findByRole("link", { name: "Spare cash" })).toBeInTheDocument();
     await waitFor(() => expect(total()).toHaveTextContent("3"));
+  });
+
+  it.each(["connection", "server"] as const)("reads the list again when the %s failed after adding", async (kind) => {
+    const router = renderAt("/assets");
+    const user = userEvent.setup();
+    await screen.findByRole("link", { name: "Asset 1" });
+    await act(() => router.navigate("/assets/new?type=Other"));
+    await user.type(await screen.findByRole("textbox", { name: /^Name/ }), "Spare cash");
+    await user.type(screen.getByRole("textbox", { name: /^Current value/ }), "5");
+    lost = kind;
+    await user.click(screen.getByRole("button", { name: "Add asset" }));
+    await screen.findAllByText(/The asset was not saved|may have been saved/);
+    await settle();
+
+    await act(() => router.navigate("/assets"));
+    await user.click(await screen.findByRole("button", { name: /discard|leave/i }));
+
+    expect(await screen.findByRole("link", { name: "Spare cash" })).toBeInTheDocument();
   });
 
   it("reads the list again after a change there was refused as out of date", async () => {
@@ -235,6 +258,15 @@ describe("until beneficiaries are stored", () => {
     expect(screen.queryByText("Needs Attention")).not.toBeInTheDocument();
     await user.click(menu("Asset 1"));
     expect(screen.queryByRole("menuitem", { name: /beneficiar/i })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("menuitem", { name: "Delete" }));
+    expect(screen.getByRole("alertdialog")).not.toHaveTextContent(/beneficiar/i);
+  });
+
+  it("says nothing about them in the table", async () => {
+    localStorage.setItem("assets-view-mode", "table");
+    renderAt("/assets");
+    await screen.findByRole("link", { name: "Asset 1" });
+    expect(screen.getByRole("table")).not.toHaveTextContent(/beneficiar|None/i);
   });
 
   it("offers nothing about them on the asset's page", async () => {
@@ -242,7 +274,60 @@ describe("until beneficiaries are stored", () => {
     await screen.findByRole("textbox", { name: /^Name/ });
     expect(screen.queryByRole("button", { name: /beneficiar/i })).not.toBeInTheDocument();
     expect(screen.queryByText(/saved right away/)).not.toBeInTheDocument();
-    expect(screen.getByText("No beneficiaries assigned")).toBeInTheDocument();
+    expect(screen.queryByText(/beneficiar/i)).not.toBeInTheDocument();
+  });
+});
+
+describe("focus when what it came from is gone", () => {
+  const heading = () => screen.getByRole("heading", { level: 1, name: "Assets" });
+
+  it.each(["Load latest", "Cancel"])("goes to the heading after a refused delete and %s", async (button) => {
+    renderAt("/assets");
+    const user = userEvent.setup();
+    await screen.findByRole("link", { name: "Asset 1" });
+    stored = [stored[1]];
+    fetchMock.mockImplementationOnce(async () => json({ code: "ASSET_VERSION_STALE", message: "x" }, 412));
+    await deleteFromMenu(user, "Asset 1");
+    const dialog = screen.getByRole("alertdialog");
+    await within(dialog).findByRole("alert");
+    await settle();
+
+    await user.click(within(dialog).getByRole("button", { name: button }));
+    await settle();
+
+    expect(heading()).toHaveFocus();
+  });
+
+  it("goes to the heading when the row goes after focus was given back", async () => {
+    renderAt("/assets");
+    const user = userEvent.setup();
+    await screen.findByRole("link", { name: "Asset 1" });
+    stored = [stored[1]];
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const answer = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementationOnce(async () => json({ code: "ASSET_VERSION_STALE", message: "x" }, 412))
+      .mockImplementationOnce(async (url) => { await held; return answer(url); });
+    await deleteFromMenu(user, "Asset 1");
+    await within(screen.getByRole("alertdialog")).findByRole("alert");
+    await user.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Cancel" }));
+    await settle();
+
+    release();
+    await settle();
+
+    expect(heading()).toHaveFocus();
+  });
+
+  it("goes to the heading after Show all assets", async () => {
+    renderAt("/assets");
+    const user = userEvent.setup();
+    await screen.findByRole("link", { name: "Asset 1" });
+    await user.click(screen.getByRole("radio", { name: "Vehicles" }));
+
+    await user.click(await screen.findByRole("button", { name: "Show all assets" }));
+
+    expect(heading()).toHaveFocus();
   });
 });
 

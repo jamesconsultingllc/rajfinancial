@@ -153,21 +153,19 @@ function LoadedAsset({ asset, initialFocus, refetch }: {
             </DropdownMenu>
           );
         }}
-        beneficiaries={
+        beneficiaries={BENEFICIARIES_AVAILABLE ? (
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="text-sm text-foreground">
               <p className="font-medium">
                 {t(asset.hasBeneficiaries ? "editor.beneficiariesAssigned" : "editor.beneficiariesNone")}
               </p>
-              {BENEFICIARIES_AVAILABLE && <p className="mt-1">{t("editor.beneficiariesNote")}</p>}
+              <p className="mt-1">{t("editor.beneficiariesNote")}</p>
             </div>
-            {BENEFICIARIES_AVAILABLE && (
-              <Button ref={manageButton} type="button" variant="outline" className={OUTLINE_BUTTON} onClick={() => setManaging(true)}>
-                {t("editor.manageBeneficiaries")}
-              </Button>
-            )}
+            <Button ref={manageButton} type="button" variant="outline" className={OUTLINE_BUTTON} onClick={() => setManaging(true)}>
+              {t("editor.manageBeneficiaries")}
+            </Button>
           </div>
-        }
+        ) : undefined}
       />
       <DeleteAssetDialog
         asset={confirmingDelete ? opened.asset : null}

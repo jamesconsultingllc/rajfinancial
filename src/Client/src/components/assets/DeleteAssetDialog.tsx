@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { useReturnFocus } from "@/hooks/use-return-focus";
 import { useDeleteAsset } from "@/services/asset-service";
 import { cn } from "@/lib/utils";
+import { BENEFICIARIES_AVAILABLE } from "./features";
 import { isAssetStale } from "./asset-form-mapping";
 import { useLoadLatest } from "./use-load-latest";
 import { DARK_TEXT, DESTRUCTIVE_BUTTON, FOCUS, OUTLINE_BUTTON } from "./styles";
@@ -58,6 +59,7 @@ export function DeleteAssetDialog({ asset, onClose, onDeleted, onLoadLatest, ret
           <AlertDialogTitle>{t("deleteDialog.title")}</AlertDialogTitle>
           <AlertDialogDescription className="text-foreground">
             {t("deleteDialog.description", { name: asset?.name })}
+            {BENEFICIARIES_AVAILABLE && ` ${t("deleteDialog.assignments")}`}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <p role="status" className="text-sm text-foreground empty:sr-only">
