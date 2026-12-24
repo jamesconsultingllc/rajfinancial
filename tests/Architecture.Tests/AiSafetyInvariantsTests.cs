@@ -149,7 +149,14 @@ public class AiSafetyInvariantsTests
         // The caller-owned checks are pure functions shared by SafetyAIFunction
         // and AiConfirmFunction; keeping them static means neither decorator
         // can hold per-request state in them.
-        Type[] helpers = [typeof(CallerObjectIdVerifier), typeof(CallerOwnedArgumentInspector)];
+        Type[] helpers =
+        [
+            typeof(CallerObjectIdVerifier),
+            typeof(CallerOwnedArgumentInspector),
+            typeof(CallerOwnedArgumentMatcher),
+            typeof(CallerOwnedSchemaInspector),
+            typeof(CallerOwnedTool),
+        ];
 
         foreach (var helper in helpers)
         {
