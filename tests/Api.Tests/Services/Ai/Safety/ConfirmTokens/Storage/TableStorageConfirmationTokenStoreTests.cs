@@ -9,6 +9,7 @@ using RajFinancial.Api.Configuration;
 using RajFinancial.Api.Services.Ai.Safety;
 using RajFinancial.Api.Services.Ai.Safety.ConfirmTokens.Storage;
 using RajFinancial.Shared.Contracts.Ai;
+using RajFinancial.Api.Tests.Observability;
 
 namespace RajFinancial.Api.Tests.Services.Ai.Safety.ConfirmTokens.Storage;
 
@@ -25,12 +26,6 @@ namespace RajFinancial.Api.Tests.Services.Ai.Safety.ConfirmTokens.Storage;
 /// </summary>
 public sealed class TableStorageConfirmationTokenStoreTests
 {
-    /// <summary>
-    /// Marks the async flow of the capture in progress. Tests run in parallel and activity
-    /// listeners are global, so a listener samples and keeps only the activities of its own flow.
-    /// </summary>
-    private static readonly AsyncLocal<object?> CurrentCapture = new();
-
     private const string PiiExceptionMessage = "Account=foo123;PartitionKey=user-AAA";
     private const string TableInitFailedReason = "table_init_failed";
 
@@ -117,25 +112,24 @@ public sealed class TableStorageConfirmationTokenStoreTests
 
     private static async Task<Activity?> CaptureIssueActivityAsync(Func<Task> action)
     {
-        var marker = new object();
-        CurrentCapture.Value = marker;
+        var scope = new TelemetryTestScope();
         Activity? captured = null;
         using var listener = new ActivityListener
         {
             ShouldListenTo = source => source.Name == ObservabilityDomains.Ai,
             Sample = (ref ActivityCreationOptions<ActivityContext> _) =>
-                ReferenceEquals(CurrentCapture.Value, marker)
+                scope.IsCurrent
                     ? ActivitySamplingResult.AllDataAndRecorded
                     : ActivitySamplingResult.None,
             ActivityStopped = activity =>
             {
-                if (ReferenceEquals(CurrentCapture.Value, marker))
+                if (scope.IsCurrent)
                     captured = activity;
             },
         };
         ActivitySource.AddActivityListener(listener);
 
-        using (AiSafetyTelemetry.ActivitySource.StartActivity("Ai.Safety.IssueToken.Test"))
+        using (AiSafetyTelemetry.ActivitySource!.StartActivity("Ai.Safety.IssueToken.Test"))
         {
             await action();
         }

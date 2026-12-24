@@ -9,9 +9,10 @@ scripts/
 +-- README.md                           # This file
 +-- infra/                              # Infrastructure provisioning (one-time setup)
 |   +-- register-entra-apps.ps1         # Register SPA & API apps in Entra External ID
++-- sql/                                # Database scripts run by hand
+|   +-- copy-late-asset-account-numbers.sql # After the protected-values release; see docs/features/05-assets-portfolio.md
 +-- setup-entra-oidc.ps1                # Create GitHub Actions OIDC service principal
 +-- add-entra-federated-credentials.ps1 # Add OIDC credentials to existing app
-+-- configure-entra-app-roles.ps1       # Configure app roles (Admin, Advisor, Client)
 +-- configure-user-flows.ps1            # Check/configure Entra user flows & MFA
 +-- check-user-flows.ps1                # Quick check of current user flows
 +-- README-ENTRA-OIDC.md                # Detailed OIDC setup documentation
@@ -42,7 +43,6 @@ Scripts for ongoing configuration and diagnostics.
 
 | Script | Purpose | When to Use |
 |--------|---------|-------------|
-| `configure-entra-app-roles.ps1` | Adds/updates app roles in Entra | After app registration, role changes |
 | `configure-user-flows.ps1` | Checks and documents user flow/MFA configuration | MFA configuration review |
 | `check-user-flows.ps1` | Quick diagnostic for user flows | Troubleshooting auth issues |
 
@@ -64,13 +64,10 @@ For a **new environment** (dev or prod), run these scripts in order:
 ```powershell
 cd scripts
 
-# 1. Register the SPA and API applications in Entra
+# 1. Register the SPA and API applications in Entra, with their app roles
 .\infra\register-entra-apps.ps1 -Environment dev
 
-# 2. Configure app roles
-.\configure-entra-app-roles.ps1 -AppObjectId "<from-step-1>" -TenantId "<tenant-id>"
-
-# 3. Setup GitHub Actions OIDC (for CI/CD)
+# 2. Setup GitHub Actions OIDC (for CI/CD)
 .\setup-entra-oidc.ps1 -EntraTenantId "<tenant-id>"
 ```
 
@@ -80,6 +77,7 @@ If you already have an app registration and just need OIDC:
 
 ```powershell
 .\add-entra-federated-credentials.ps1 `
+    -Environment dev `
     -EntraTenantId "496527a2-41f8-4297-a979-c916e7255a22" `
     -AppClientId "2d6a08c7-b142-4d53-a307-9ac75bae75eb"
 ```
@@ -98,7 +96,7 @@ Registers both the SPA (Blazor WASM) and API (Azure Functions) applications in E
 **What it does:**
 1. Creates API app registration with OAuth2 scopes
 2. Creates SPA app registration with redirect URIs
-3. Configures app roles (Client, Administrator)
+3. Configures app roles (Client, Administrator, Advisor)
 4. Creates service principals
 5. Outputs configuration for `appsettings.json`
 
@@ -143,47 +141,23 @@ Creates a **new** service principal specifically for GitHub Actions to manage En
 Adds GitHub OIDC federated credentials to an **existing** app registration.
 
 **Parameters:**
+- `-Environment` (Required): `dev` or `prod`
 - `-EntraTenantId` (Required): Your Entra External ID tenant ID
 - `-AppClientId` (Required): Existing app's Client ID
 
 **What it does:**
-1. Finds existing app registration
-2. Ensures service principal exists
-3. Adds `Application.ReadWrite.All` permission (if missing)
-4. Grants admin consent
-5. Creates federated credentials (skips if already exist)
+1. Finds the existing app registration
+2. Ensures its service principal exists and owns the app
+3. Grants `Application.ReadWrite.OwnedBy`
+4. Creates one federated credential: `preview` for dev, `production` for prod
+5. Reads the result back; any failure ends it with an error
 
 **Example:**
 ```powershell
 .\add-entra-federated-credentials.ps1 `
+    -Environment dev `
     -EntraTenantId "496527a2-41f8-4297-a979-c916e7255a22" `
     -AppClientId "2d6a08c7-b142-4d53-a307-9ac75bae75eb"
-```
-
----
-
-### `configure-entra-app-roles.ps1`
-
-Configures app roles in an existing Entra app registration.
-
-**Parameters:**
-- `-AppObjectId` (Required): The **Object ID** (not Client ID) of the app
-- `-TenantId` (Required): Your Entra tenant ID
-
-**What it does:**
-1. Fetches current app roles
-2. Adds missing roles (Administrator, Advisor, Client)
-3. Preserves existing roles
-
-**Example:**
-```powershell
-# First, login to the tenant
-az login --tenant "496527a2-41f8-4297-a979-c916e7255a22" --allow-no-subscriptions
-
-# Then run the script
-.\configure-entra-app-roles.ps1 `
-    -AppObjectId "abc12345-..." `
-    -TenantId "496527a2-41f8-4297-a979-c916e7255a22"
 ```
 
 ---
@@ -287,7 +261,8 @@ az ad app show --id "<client-id>"
 
 ### "Insufficient privileges"
 
-You need admin consent for `Application.ReadWrite.All`.
+The identity needs its Microsoft Graph application permission granted, and to own the app it updates.
+For `add-entra-federated-credentials.ps1`, run it again. For `setup-entra-oidc.ps1`:
 
 1. Go to [Entra Admin Center](https://entra.microsoft.com)
 2. Find the app registration

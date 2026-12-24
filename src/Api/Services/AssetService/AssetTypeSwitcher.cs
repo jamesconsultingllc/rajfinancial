@@ -1,60 +1,76 @@
-using RajFinancial.Shared.Contracts.Assets;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
+using RajFinancial.Api.Data;
+using RajFinancial.Api.Data.Configurations;
+using RajFinancial.Api.Middleware.Exception;
 using RajFinancial.Shared.Entities.Assets;
 
 namespace RajFinancial.Api.Services.AssetService;
 
 /// <summary>
-///     Rebuilds an <see cref="Asset"/> when its depreciable/non-depreciable
-///     classification changes. A type switch requires a DELETE + INSERT because
-///     the TPH discriminator column cannot be updated in-place.
+///     Switches a stored asset between <see cref="Asset"/> and <see cref="DepreciableAsset"/> by
+///     changing the discriminator of its row. The row is never deleted, so its ID, its version history
+///     and everything that refers to it stay valid.
 /// </summary>
 internal static class AssetTypeSwitcher
 {
     /// <summary>
-    ///     Builds a new <see cref="Asset"/> (or <see cref="DepreciableAsset"/>)
-    ///     that preserves the identity, audit and disposal state of
-    ///     <paramref name="existing"/> while applying the fields from
-    ///     <paramref name="request"/>.
+    ///     Prepares a switch and returns the entity to write the other changes to. Save it with
+    ///     <see cref="SaveAsync"/>: one UPDATE that also checks the row version.
     /// </summary>
-    /// <param name="existing">The current asset being replaced.</param>
-    /// <param name="request">The update payload.</param>
-    /// <param name="nowIsDepreciable">
-    ///     <c>true</c> when the replacement should be a <see cref="DepreciableAsset"/>.
-    /// </param>
-    public static Asset Recreate(this Asset existing, UpdateAssetRequest request, bool nowIsDepreciable)
+    /// <remarks>
+    ///     In SQL Server the returned entity is a <see cref="DepreciableAsset"/> in both directions,
+    ///     because only that type maps the depreciation columns: they are filled in one direction and
+    ///     emptied in the other. The in-memory database of Development stores each type apart, so there
+    ///     the returned entity is a new object of the new type.
+    /// </remarks>
+    public static Asset Begin(ApplicationDbContext db, Asset asset, bool toDepreciable)
     {
-        Asset newAsset = nowIsDepreciable
-            ? new DepreciableAsset
-            {
-                DepreciationMethod = request.DepreciationMethod!.Value,
-                SalvageValue = request.SalvageValue.ToMoney(),
-                UsefulLifeMonths = request.UsefulLifeMonths,
-                InServiceDate = request.InServiceDate,
-            }
-            : new Asset();
+        if (!db.Database.IsRelational())
+            return CopyTo(db, asset, toDepreciable ? new DepreciableAsset() : new Asset());
 
-        newAsset.Id = existing.Id;
-        newAsset.UserId = existing.UserId;
-        newAsset.CreatedAt = existing.CreatedAt;
-        newAsset.UpdatedAt = DateTimeOffset.UtcNow;
+        var target = asset as DepreciableAsset ?? TrackAsDepreciable(db, asset);
 
-        newAsset.IsDisposed = existing.IsDisposed;
-        newAsset.DisposalDate = existing.DisposalDate;
-        newAsset.DisposalPrice = existing.DisposalPrice;
-        newAsset.DisposalNotes = existing.DisposalNotes;
+        var discriminator = db.Entry(target).Property(AssetConfiguration.DISCRIMINATOR_PROPERTY);
+        discriminator.CurrentValue = toDepreciable
+            ? AssetConfiguration.DEPRECIABLE_DISCRIMINATOR
+            : AssetConfiguration.ASSET_DISCRIMINATOR;
+        discriminator.IsModified = true;
 
-        newAsset.Name = request.Name;
-        newAsset.Type = request.Type;
-        newAsset.CurrentValue = request.CurrentValue.ToMoney();
-        newAsset.PurchasePrice = request.PurchasePrice.ToMoney();
-        newAsset.PurchaseDate = request.PurchaseDate;
-        newAsset.Description = request.Description;
-        newAsset.Location = request.Location;
-        newAsset.AccountNumber = request.AccountNumber;
-        newAsset.InstitutionName = request.InstitutionName;
-        newAsset.MarketValue = request.MarketValue.ToMoney();
-        newAsset.LastValuationDate = request.LastValuationDate;
+        return target;
+    }
 
-        return newAsset;
+    /// <summary>
+    ///     Saves the switch and stops tracking the switched entity, whose object type may no longer match
+    ///     its row.
+    /// </summary>
+    /// <exception cref="PreconditionException">The asset has changed since it was loaded.</exception>
+    public static async Task SaveAsync(ApplicationDbContext db, ILogger logger, Asset loaded, Asset switched)
+    {
+        if (!db.Database.IsRelational())
+        {
+            // The in-memory database cannot replace an entity by one of another type in a single save.
+            db.Remove(loaded);
+            await db.SaveChangeAsync(logger, loaded.Id);
+            db.Add(switched);
+        }
+
+        await db.SaveChangeAsync(logger, switched.Id);
+        db.Entry(switched).State = EntityState.Detached;
+    }
+
+    private static DepreciableAsset TrackAsDepreciable(ApplicationDbContext db, Asset asset)
+    {
+        db.Entry(asset).State = EntityState.Detached;
+
+        var depreciable = CopyTo(db, asset, new DepreciableAsset());
+        db.Attach(depreciable);
+        return depreciable;
+    }
+
+    private static T CopyTo<T>(ApplicationDbContext db, Asset asset, T copy) where T : Asset
+    {
+        db.Entry(copy).CurrentValues.SetValues(asset);
+        return copy;
     }
 }

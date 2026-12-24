@@ -1,3 +1,5 @@
+using System.Linq.Expressions;
+using RajFinancial.Api.Services.AssetService.Sensitive;
 using RajFinancial.Shared.Contracts.Assets;
 using RajFinancial.Shared.Entities.Assets;
 
@@ -11,9 +13,39 @@ namespace RajFinancial.Api.Services.AssetService;
 internal static class AssetMapper
 {
     /// <summary>
+    ///     Selects the columns of a summary. Used in list queries, and in memory for a single asset.
+    /// </summary>
+    public static readonly Expression<Func<Asset, AssetSummaryRow>> SummaryProjection = asset => new AssetSummaryRow
+    {
+        Id = asset.Id,
+        Name = asset.Name,
+        Type = asset.Type,
+        CurrentValue = asset.CurrentValue,
+        PurchasePrice = asset.PurchasePrice,
+        PurchaseDate = asset.PurchaseDate,
+        Description = asset.Description,
+        Location = asset.Location,
+        ProtectedValueSuffixes = asset.ProtectedValueSuffixes,
+        InstitutionName = asset.InstitutionName,
+        IsDepreciable = asset is DepreciableAsset,
+        IsDisposed = asset.IsDisposed,
+        CreatedAt = asset.CreatedAt,
+        UpdatedAt = asset.UpdatedAt,
+        MetadataJson = asset.MetadataJson,
+        RowVersion = asset.RowVersion
+    };
+
+    private static readonly Func<Asset, AssetSummaryRow> ToSummaryRow = SummaryProjection.Compile();
+
+    /// <summary>
     ///     Maps an <see cref="Asset"/> to its summary <see cref="AssetDto"/>.
     /// </summary>
-    public static AssetDto ToDto(this Asset asset) => new()
+    public static AssetDto ToDto(this Asset asset) => ToSummaryRow(asset).ToDto();
+
+    /// <summary>
+    ///     Maps a summary row to its <see cref="AssetDto"/>.
+    /// </summary>
+    public static AssetDto ToDto(this AssetSummaryRow asset) => new()
     {
         Id = asset.Id,
         Name = asset.Name,
@@ -23,9 +55,9 @@ internal static class AssetMapper
         PurchaseDate = asset.PurchaseDate?.UtcDateTime,
         Description = asset.Description,
         Location = asset.Location,
-        AccountNumber = asset.AccountNumber,
+        Sensitive = SensitiveValueMask.ToDto(asset.ProtectedValueSuffixes),
         InstitutionName = asset.InstitutionName,
-        IsDepreciable = asset is DepreciableAsset,
+        IsDepreciable = asset.IsDepreciable,
         IsDisposed = asset.IsDisposed,
 #pragma warning disable S1135 // Placeholder until beneficiary feature lands.
         // TODO: populate when beneficiary feature is implemented
@@ -33,6 +65,8 @@ internal static class AssetMapper
         HasBeneficiaries = false,
         CreatedAt = asset.CreatedAt.UtcDateTime,
         UpdatedAt = asset.UpdatedAt?.UtcDateTime,
+        Metadata = AssetMetadataJson.Deserialize(asset.MetadataJson),
+        Version = AssetVersion.Format(asset.RowVersion),
     };
 
     /// <summary>
@@ -56,7 +90,7 @@ internal static class AssetMapper
             PurchaseDate = asset.PurchaseDate?.UtcDateTime,
             Description = asset.Description,
             Location = asset.Location,
-            AccountNumber = asset.AccountNumber,
+            Sensitive = SensitiveValueMask.ToDto(asset.ProtectedValueSuffixes),
             InstitutionName = asset.InstitutionName,
 
             IsDepreciable = depreciable is not null,
@@ -86,6 +120,8 @@ internal static class AssetMapper
 
             CreatedAt = asset.CreatedAt.UtcDateTime,
             UpdatedAt = asset.UpdatedAt?.UtcDateTime,
+            Metadata = AssetMetadataJson.Deserialize(asset.MetadataJson),
+            Version = AssetVersion.Format(asset.RowVersion),
         };
     }
 }

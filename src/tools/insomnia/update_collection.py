@@ -1,6 +1,6 @@
 import json
 
-with open('tools/insomnia/raj-financial-auth-tests.json', 'r') as f:
+with open('tools/insomnia/raj-financial-auth-tests.json', 'r', encoding='utf-8') as f:
     data = json.load(f)
 
 existing = data['resources']
@@ -15,6 +15,7 @@ for r in existing:
 for r in existing:
     if r['_id'] == 'env_base':
         r['data']['asset_id'] = ''
+        r['data']['asset_version'] = ''
 
 data['__export_date'] = '2026-02-16T00:00:00.000Z'
 
@@ -82,7 +83,7 @@ new_resources = [
         "_id": "req_assets_list",
         "_type": "request",
         "name": "GET /assets (List Assets)",
-        "description": "Retrieves all assets for the authenticated user. Query params: ownerUserId (Guid), type (AssetType enum), includeDisposed (bool).",
+        "description": "Retrieves one page of the assets of the authenticated user. Query params: ownerUserId (Guid), type (AssetType enum), disposed (false, true or all), sort (name or -name), limit (1-200, default 50), cursor (nextCursor of the previous page).",
         "method": "GET",
         "url": "{{ _.endpoint }}/assets",
         "headers": [{"name": "Accept", "value": "application/json"}],
@@ -99,8 +100,23 @@ new_resources = [
         "name": "GET /assets?type=RealEstate (Filtered by Type)",
         "description": "List assets filtered by type. AssetType: RealEstate=0, Vehicle=1, Investment=2, Retirement=3, BankAccount=4, Insurance=5, Business=6, PersonalProperty=7, Collectible=8, Cryptocurrency=9, IntellectualProperty=10, Other=99.",
         "method": "GET",
-        "url": "{{ _.endpoint }}/assets?type=RealEstate&includeDisposed=false",
+        "url": "{{ _.endpoint }}/assets?type=RealEstate&disposed=false",
         "headers": [{"name": "Accept", "value": "application/json"}],
+        "authentication": oauth2_auth(),
+        "body": {},
+        "parentId": "fld_assets",
+        **req_defaults()
+    },
+    # GET /assets/summary
+    {
+        "_id": "req_assets_summary",
+        "_type": "request",
+        "name": "GET /assets/summary (Counts and Totals)",
+        "description": "Counts and totals of the assets of the authenticated user. Money totals cover active assets only. Query params: ownerUserId (Guid).",
+        "method": "GET",
+        "url": "{{ _.endpoint }}/assets/summary",
+        "headers": [{"name": "Accept", "value": "application/json"}],
+        "parameters": [],
         "authentication": oauth2_auth(),
         "body": {},
         "parentId": "fld_assets",
@@ -125,7 +141,7 @@ new_resources = [
         "_id": "req_assets_create",
         "_type": "request",
         "name": "POST /assets (Create Real Estate)",
-        "description": "Creates a new real estate asset. Required: name, type, currentValue. Optional: purchasePrice, purchaseDate, description, location, accountNumber, institutionName, depreciationMethod, salvageValue, usefulLifeMonths, inServiceDate, marketValue, lastValuationDate. Returns 201 Created.",
+        "description": "Creates a new real estate asset. Required: name, type, currentValue. Optional: purchasePrice, purchaseDate, description, location, sensitive, institutionName, metadata, depreciationMethod, salvageValue, usefulLifeMonths, inServiceDate, marketValue, lastValuationDate. Returns 201 Created.",
         "method": "POST",
         "url": "{{ _.endpoint }}/assets",
         "headers": [
@@ -200,7 +216,7 @@ new_resources = [
                 "name": "Fidelity Brokerage",
                 "type": 2,
                 "currentValue": 125000.00,
-                "accountNumber": "X12-345678",
+                "sensitive": {"accountNumber": {"op": "replace", "value": "TEST-0000-1234"}},
                 "institutionName": "Fidelity Investments",
                 "description": "Individual taxable brokerage account",
                 "marketValue": 125000.00,
@@ -215,12 +231,13 @@ new_resources = [
         "_id": "req_assets_update",
         "_type": "request",
         "name": "PUT /assets/{id} (Update Asset)",
-        "description": "Updates an existing asset. All fields required for full update. Set asset_id in environment first. Returns 200 OK or 404.",
+        "description": "Updates an existing asset. All fields required for full update. Set asset_id and asset_version (the version field of the last response) in environment first. Returns 200 OK, 404, 412 for an old version or 428 without one.",
         "method": "PUT",
         "url": "{{ _.endpoint }}/assets/{{ _.asset_id }}",
         "headers": [
             {"name": "Content-Type", "value": "application/json"},
-            {"name": "Accept", "value": "application/json"}
+            {"name": "Accept", "value": "application/json"},
+            {"name": "If-Match", "value": "\"{{ _.asset_version }}\""}
         ],
         "authentication": oauth2_auth(),
         "body": {
@@ -245,10 +262,51 @@ new_resources = [
         "_id": "req_assets_delete",
         "_type": "request",
         "name": "DELETE /assets/{id} (Delete Asset)",
-        "description": "Deletes an asset by ID. Beneficiary assignments removed first, then hard-deleted. Set asset_id in environment first. Returns 204 No Content or 404.",
+        "description": "Deletes an asset by ID. Beneficiary assignments removed first, then hard-deleted. Set asset_id and asset_version (the version field of the last response) in environment first. Returns 204 No Content, 404, 412 for an old version or 428 without one.",
         "method": "DELETE",
         "url": "{{ _.endpoint }}/assets/{{ _.asset_id }}",
-        "headers": [{"name": "Accept", "value": "application/json"}],
+        "headers": [
+            {"name": "Accept", "value": "application/json"},
+            {"name": "If-Match", "value": "\"{{ _.asset_version }}\""}
+        ],
+        "authentication": oauth2_auth(),
+        "body": {},
+        "parentId": "fld_assets",
+        **req_defaults()
+    },
+    # POST /assets/{id}/dispose
+    {
+        "_id": "req_assets_dispose",
+        "_type": "request",
+        "name": "POST /assets/{id}/dispose (Dispose of Asset)",
+        "description": "Marks an asset as disposed. disposalPrice and disposalNotes are optional. Set asset_id and asset_version (the version field of the last response) in environment first. Returns 200 OK, 404, 409 when the asset is already disposed, 412 for an old version or 428 without one.",
+        "method": "POST",
+        "url": "{{ _.endpoint }}/assets/{{ _.asset_id }}/dispose",
+        "headers": [
+            {"name": "Content-Type", "value": "application/json"},
+            {"name": "Accept", "value": "application/json"},
+            {"name": "If-Match", "value": "\"{{ _.asset_version }}\""}
+        ],
+        "authentication": oauth2_auth(),
+        "body": {
+            "mimeType": "application/json",
+            "text": json.dumps({"disposalDate": "2026-02-01T00:00:00Z", "disposalPrice": 25000.00, "disposalNotes": "Sold"}, indent=2)
+        },
+        "parentId": "fld_assets",
+        **req_defaults()
+    },
+    # POST /assets/{id}/restore
+    {
+        "_id": "req_assets_restore",
+        "_type": "request",
+        "name": "POST /assets/{id}/restore (Restore Asset)",
+        "description": "Makes a disposed asset active again and removes the details of the disposal. Set asset_id and asset_version (the version field of the last response) in environment first. Returns 200 OK, 404, 409 when the asset is not disposed, 412 for an old version or 428 without one.",
+        "method": "POST",
+        "url": "{{ _.endpoint }}/assets/{{ _.asset_id }}/restore",
+        "headers": [
+            {"name": "Accept", "value": "application/json"},
+            {"name": "If-Match", "value": "\"{{ _.asset_version }}\""}
+        ],
         "authentication": oauth2_auth(),
         "body": {},
         "parentId": "fld_assets",
@@ -300,8 +358,8 @@ new_resources = [
 
 data['resources'].extend(new_resources)
 
-with open('tools/insomnia/raj-financial-auth-tests.json', 'w') as f:
-    json.dump(data, f, indent=2)
+with open('tools/insomnia/raj-financial-auth-tests.json', 'w', encoding='utf-8') as f:
+    json.dump(data, f, indent=2, ensure_ascii=False)
     f.write('\n')
 
 print(f"Done. Total resources: {len(data['resources'])}")

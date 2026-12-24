@@ -203,6 +203,20 @@ public class ValidationExtensionsTests
         exception.Message.Should().Be(ClientErrorMessages.InvalidRequestBody);
     }
 
+    [Theory]
+    [InlineData("""{"name":"Test","callerTypedName":tfalse}""")]
+    [InlineData("""{"callerTypedName":{"a":}}""")]
+    public async Task GetValidatedBodyAsync_WhenAnUnknownMemberCannotBeRead_DoesNotNameIt(string body)
+    {
+        var context = new TestFunctionContext();
+        context.Items[FunctionContextKeys.RequestBody] = body;
+
+        var act = () => context.GetValidatedBodyAsync<TestRequest>();
+
+        var exception = (await act.Should().ThrowAsync<ValidationException>()).Which;
+        exception.Errors.Should().ContainSingle().Which.Key.Should().Be(BODY_FIELD);
+    }
+
     // =========================================================================
     // Binary (MemoryPack) bodies
     // =========================================================================

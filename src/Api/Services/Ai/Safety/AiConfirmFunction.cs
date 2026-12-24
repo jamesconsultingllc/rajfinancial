@@ -134,104 +134,106 @@ internal sealed partial class AiConfirmFunction : AIFunction
     {
         ArgumentNullException.ThrowIfNull(arguments);
 
-        using var activity = AiSafetyTelemetry.ActivitySource.StartActivity(AiSafetyTelemetry.SpanConsumeToken);
-        activity?.SetTag(AiSafetyTelemetry.TagToolName, _inner.Name);
-        activity?.SetTag(AiSafetyTelemetry.TagToolScope, _descriptor.Scope);
-        activity?.SetTag(AiSafetyTelemetry.TagConfirmInnerInvoked, false);
-
-        var ctx = AiSafetyArgumentReader.ResolveRequestContext(arguments, _inner.Name, _descriptor.Scope);
-
-        if (_descriptor.EntityScope == EntityScopeRequirement.CallerOwned)
+        using (AiSafetyTelemetry.StartSpan(_logger, AiSafetyTelemetry.SpanConsumeToken, out var activity))
         {
-            // Reject before ClaimAsync so a caller-owned confirm that names
-            // another target (or comes from an unverifiable caller) never
-            // moves the token row to InFlight. The post-claim re-check in
-            // HasEntityScopeViolation still runs on Granted/AlreadyCompleted.
-            EnforceCallerOwnedBeforeClaim(arguments, ctx, activity);
+            activity?.SetTag(AiSafetyTelemetry.TagToolName, _inner.Name);
+            activity?.SetTag(AiSafetyTelemetry.TagToolScope, _descriptor.Scope);
+            activity?.SetTag(AiSafetyTelemetry.TagConfirmInnerInvoked, false);
+
+            var ctx = AiSafetyArgumentReader.ResolveRequestContext(arguments, _inner.Name, _descriptor.Scope);
+
+            if (_descriptor.EntityScope == EntityScopeRequirement.CallerOwned)
+            {
+                // Reject before ClaimAsync so a caller-owned confirm that names
+                // another target (or comes from an unverifiable caller) never
+                // moves the token row to InFlight. The post-claim re-check in
+                // HasEntityScopeViolation still runs on Granted/AlreadyCompleted.
+                EnforceCallerOwnedBeforeClaim(arguments, ctx, activity);
+            }
+
+            var token = AiSafetyArgumentReader.ReadStringArgumentStrict(arguments, AiConfirmArgumentNames.ConfirmationToken);
+            if (string.IsNullOrWhiteSpace(token))
+            {
+                return RejectMissingArgument(activity, AiConfirmArgumentNames.ConfirmationToken);
+            }
+
+            var payloadHash = AiSafetyArgumentReader.ReadStringArgumentStrict(arguments, AiConfirmArgumentNames.PayloadHash);
+            if (string.IsNullOrWhiteSpace(payloadHash))
+            {
+                return RejectMissingArgument(activity, AiConfirmArgumentNames.PayloadHash);
+            }
+
+            // Validate payload_hash format BEFORE calling the store or logging.
+            // SHA-256 lowercase hex = 64 chars [0-9a-f]. The issuer produces
+            // exactly this shape; an attacker-controlled deviation is funneled
+            // through the anti-enum WriteRequiresPreview surface without ever
+            // logging the raw value (prevents log flooding / unsafe log content).
+            if (!IsValidPayloadHash(payloadHash))
+            {
+                return RejectMalformedPayloadHash(activity, payloadHash.Length);
+            }
+
+            // Server-side payload-binding (AiPreview docs: "the server NEVER
+            // trusts the client-supplied hash; it re-canonicalizes the payload
+            // presented at confirm time"). Re-derive the canonical hash from the
+            // arguments dict (excluding the two security keys) and use the
+            // SERVER-COMPUTED value as ClaimAsync's authoritative hash. Without
+            // this, a model could send a valid (token, payload_hash) pair while
+            // mutating the rest of the args, executing a different write than
+            // was previewed. We additionally compare the model-presented hash to
+            // the recomputed one (constant time) and surface a mismatch through
+            // the anti-enum surface so a tampered hash never reaches the store.
+            var computedHash = ConfirmPayloadHashRecomputer.ComputeCanonicalHash(arguments);
+            if (!ConfirmPayloadHashRecomputer.FixedTimeHashEquals(payloadHash, computedHash))
+            {
+                return RejectPayloadHashRecomputeMismatch(activity, payloadHash.Length, computedHash.Length);
+            }
+
+            // Round 12 finding: if cancellation triggers during ClaimAsync (e.g.,
+            // HTTP request cancel/timeout) AFTER the store has transitioned the
+            // row to InFlight but BEFORE we receive the result, propagating the
+            // OperationCanceledException would leave the row stuck InFlight until
+            // TTL cleanup and break legitimate retries / idempotent replay. We
+            // best-effort Abandon (with CancellationToken.None so the abandon
+            // itself can't be re-cancelled) before rethrowing. AbandonAsync is a
+            // no-op when the row is not in InFlight, so it's safe to call
+            // unconditionally — covers both the "cancelled before transition"
+            // and "cancelled after transition" races.
+            ConfirmTokenClaimResult result;
+            try
+            {
+                result = await _store.ClaimAsync(token, ctx.CallerSubjectHash, computedHash, cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                await AbandonQuietlyAsync(token, ctx.CallerSubjectHash).ConfigureAwait(false);
+                throw;
+            }
+            activity?.SetTag(AiSafetyTelemetry.TagConfirmOutcome, result.Outcome.ToString());
+
+            return result.Outcome switch
+            {
+                ConfirmTokenClaimKind.Granted =>
+                    await HandleGrantedAsync(arguments, ctx, token, result.Entry!, activity, cancellationToken).ConfigureAwait(false),
+                ConfirmTokenClaimKind.AlreadyCompleted =>
+                    HandleAlreadyCompleted(ctx, result.Entry!, activity),
+                ConfirmTokenClaimKind.Expired =>
+                    ThrowExpired(ctx),
+                ConfirmTokenClaimKind.InFlight =>
+                    ThrowInFlight(ctx),
+                ConfirmTokenClaimKind.ExecutionIncomplete =>
+                    ThrowExecutionIncomplete(),
+                ConfirmTokenClaimKind.NotFound =>
+                    ThrowAntiEnum(result.Outcome, ctx, computedHash),
+                ConfirmTokenClaimKind.CallerMismatch =>
+                    ThrowAntiEnum(result.Outcome, ctx, computedHash),
+                ConfirmTokenClaimKind.HashMismatch =>
+                    ThrowAntiEnum(result.Outcome, ctx, computedHash),
+                _ => throw new InvalidOperationException(
+                    $"AiConfirmFunction received unknown ConfirmTokenClaimKind '{result.Outcome}' " +
+                    $"for tool '{_inner.Name}'. The store must be updated to handle this outcome explicitly."),
+            };
         }
-
-        var token = AiSafetyArgumentReader.ReadStringArgumentStrict(arguments, AiConfirmArgumentNames.ConfirmationToken);
-        if (string.IsNullOrWhiteSpace(token))
-        {
-            return RejectMissingArgument(activity, AiConfirmArgumentNames.ConfirmationToken);
-        }
-
-        var payloadHash = AiSafetyArgumentReader.ReadStringArgumentStrict(arguments, AiConfirmArgumentNames.PayloadHash);
-        if (string.IsNullOrWhiteSpace(payloadHash))
-        {
-            return RejectMissingArgument(activity, AiConfirmArgumentNames.PayloadHash);
-        }
-
-        // Validate payload_hash format BEFORE calling the store or logging.
-        // SHA-256 lowercase hex = 64 chars [0-9a-f]. The issuer produces
-        // exactly this shape; an attacker-controlled deviation is funneled
-        // through the anti-enum WriteRequiresPreview surface without ever
-        // logging the raw value (prevents log flooding / unsafe log content).
-        if (!IsValidPayloadHash(payloadHash))
-        {
-            return RejectMalformedPayloadHash(activity, payloadHash.Length);
-        }
-
-        // Server-side payload-binding (AiPreview docs: "the server NEVER
-        // trusts the client-supplied hash; it re-canonicalizes the payload
-        // presented at confirm time"). Re-derive the canonical hash from the
-        // arguments dict (excluding the two security keys) and use the
-        // SERVER-COMPUTED value as ClaimAsync's authoritative hash. Without
-        // this, a model could send a valid (token, payload_hash) pair while
-        // mutating the rest of the args, executing a different write than
-        // was previewed. We additionally compare the model-presented hash to
-        // the recomputed one (constant time) and surface a mismatch through
-        // the anti-enum surface so a tampered hash never reaches the store.
-        var computedHash = ConfirmPayloadHashRecomputer.ComputeCanonicalHash(arguments);
-        if (!ConfirmPayloadHashRecomputer.FixedTimeHashEquals(payloadHash, computedHash))
-        {
-            return RejectPayloadHashRecomputeMismatch(activity, payloadHash.Length, computedHash.Length);
-        }
-
-        // Round 12 finding: if cancellation triggers during ClaimAsync (e.g.,
-        // HTTP request cancel/timeout) AFTER the store has transitioned the
-        // row to InFlight but BEFORE we receive the result, propagating the
-        // OperationCanceledException would leave the row stuck InFlight until
-        // TTL cleanup and break legitimate retries / idempotent replay. We
-        // best-effort Abandon (with CancellationToken.None so the abandon
-        // itself can't be re-cancelled) before rethrowing. AbandonAsync is a
-        // no-op when the row is not in InFlight, so it's safe to call
-        // unconditionally — covers both the "cancelled before transition"
-        // and "cancelled after transition" races.
-        ConfirmTokenClaimResult result;
-        try
-        {
-            result = await _store.ClaimAsync(token, ctx.CallerSubjectHash, computedHash, cancellationToken).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException)
-        {
-            await AbandonQuietlyAsync(token, ctx.CallerSubjectHash).ConfigureAwait(false);
-            throw;
-        }
-        activity?.SetTag(AiSafetyTelemetry.TagConfirmOutcome, result.Outcome.ToString());
-
-        return result.Outcome switch
-        {
-            ConfirmTokenClaimKind.Granted =>
-                await HandleGrantedAsync(arguments, ctx, token, result.Entry!, activity, cancellationToken).ConfigureAwait(false),
-            ConfirmTokenClaimKind.AlreadyCompleted =>
-                HandleAlreadyCompleted(ctx, result.Entry!, activity),
-            ConfirmTokenClaimKind.Expired =>
-                ThrowExpired(ctx),
-            ConfirmTokenClaimKind.InFlight =>
-                ThrowInFlight(ctx),
-            ConfirmTokenClaimKind.ExecutionIncomplete =>
-                ThrowExecutionIncomplete(),
-            ConfirmTokenClaimKind.NotFound =>
-                ThrowAntiEnum(result.Outcome, ctx, computedHash),
-            ConfirmTokenClaimKind.CallerMismatch =>
-                ThrowAntiEnum(result.Outcome, ctx, computedHash),
-            ConfirmTokenClaimKind.HashMismatch =>
-                ThrowAntiEnum(result.Outcome, ctx, computedHash),
-            _ => throw new InvalidOperationException(
-                $"AiConfirmFunction received unknown ConfirmTokenClaimKind '{result.Outcome}' " +
-                $"for tool '{_inner.Name}'. The store must be updated to handle this outcome explicitly."),
-        };
     }
 
     /// <summary>
@@ -253,17 +255,15 @@ internal sealed partial class AiConfirmFunction : AIFunction
     private object? RejectPayloadHashRecomputeMismatch(Activity? activity, int presentedLength, int computedLength)
     {
         var tags = BuildAntiEnumTags();
-        AiSafetyTelemetry.PreviewRequired.Add(1, tags);
-        AiSafetyTelemetry.BypassAttempt.Add(1, tags);
+        AiSafetyTelemetry.Count(_logger, AiSafetyTelemetry.PreviewRequired, tags);
+        AiSafetyTelemetry.Count(_logger, AiSafetyTelemetry.BypassAttempt, tags);
         activity?.SetTag(AiSafetyTelemetry.TagConfirmOutcome, "PayloadHashRecomputeMismatch");
         // NEVER log either hash value — the presented one is attacker-
         // controlled and the computed one fingerprints the user's args
         // (which may carry PII). Lengths are bounded constants and only
         // useful as a sanity check that both inputs reached the comparator.
         LogPayloadHashRecomputeMismatch(_inner.Name, presentedLength, computedLength);
-        throw new AiSafetyInvariantViolationException(
-            AiSafetyErrorCodes.WriteRequiresPreview,
-            AntiEnumMessage(_inner.Name));
+        throw AiSafetyInvariantViolationException.ForCode(AiSafetyErrorCodes.WriteRequiresPreview);
     }
 
     private static bool IsValidPayloadHash(string value)
@@ -314,7 +314,7 @@ internal sealed partial class AiConfirmFunction : AIFunction
             ThrowToolBindingMismatch(entry);
         }
 
-        if (HasEntityScopeViolation(ctx, entry))
+        if (HasEntityScopeViolation(ctx, entry, out var callerOwnedReason))
         {
             // Same rollback rationale as the cross-tool binding mismatch above:
             // ClaimAsync has already transitioned the row to InFlight, so a
@@ -323,7 +323,7 @@ internal sealed partial class AiConfirmFunction : AIFunction
             // until TTL cleanup and subsequent retries surface ConfirmInFlight
             // / ExecutionIncomplete instead of the real authorization failure.
             await AbandonQuietlyAsync(token, ctx.CallerSubjectHash).ConfigureAwait(false);
-            ThrowEntityScopeViolation(entry);
+            ThrowEntityScopeViolation(callerOwnedReason);
         }
 
         activity?.SetTag(AiSafetyTelemetry.TagConfirmInnerInvoked, true);
@@ -407,7 +407,7 @@ internal sealed partial class AiConfirmFunction : AIFunction
         EnsureEntityOwnership(ctx, entry);
 
         LogAlreadyCompleted(_inner.Name);
-        AiSafetyTelemetry.TokenIdempotentHit.Add(1, BuildToolTags());
+        AiSafetyTelemetry.Count(_logger, AiSafetyTelemetry.TokenIdempotentHit, BuildToolTags());
 
 #pragma warning disable S125 // Explanatory narrative comment; not commented-out code.
         // Returning the cached payload as a JsonElement keeps the asymmetry vs
@@ -441,8 +441,8 @@ internal sealed partial class AiConfirmFunction : AIFunction
         }
 
         var tags = BuildAntiEnumTags();
-        AiSafetyTelemetry.PreviewRequired.Add(1, tags);
-        AiSafetyTelemetry.BypassAttempt.Add(1, tags);
+        AiSafetyTelemetry.Count(_logger, AiSafetyTelemetry.PreviewRequired, tags);
+        AiSafetyTelemetry.Count(_logger, AiSafetyTelemetry.BypassAttempt, tags);
         activity?.SetTag(AiSafetyTelemetry.TagConfirmOutcome, "ToolBindingMismatch");
         LogToolBindingMismatch(_inner.Name, _partnerPreviewToolName, entry.ToolName);
         return true;
@@ -450,9 +450,7 @@ internal sealed partial class AiConfirmFunction : AIFunction
 
     [DoesNotReturn]
     private void ThrowToolBindingMismatch(ConfirmationTokenEntry entry) =>
-        throw new AiSafetyInvariantViolationException(
-            AiSafetyErrorCodes.WriteRequiresPreview,
-            AntiEnumMessage(_inner.Name));
+        throw AiSafetyInvariantViolationException.ForCode(AiSafetyErrorCodes.WriteRequiresPreview);
 
     private async Task AbandonQuietlyAsync(string token, string callerSubjectHash)
     {
@@ -469,16 +467,14 @@ internal sealed partial class AiConfirmFunction : AIFunction
     private object? RejectMalformedPayloadHash(Activity? activity, int presentedLength)
     {
         var tags = BuildAntiEnumTags();
-        AiSafetyTelemetry.PreviewRequired.Add(1, tags);
-        AiSafetyTelemetry.BypassAttempt.Add(1, tags);
+        AiSafetyTelemetry.Count(_logger, AiSafetyTelemetry.PreviewRequired, tags);
+        AiSafetyTelemetry.Count(_logger, AiSafetyTelemetry.BypassAttempt, tags);
         activity?.SetTag(AiSafetyTelemetry.TagConfirmOutcome, "MalformedPayloadHash");
         // NEVER log the raw presented value here — payload_hash is
         // attacker-controlled at the HTTP boundary. Log only the bounded
         // length so operators have a triage signal without log flooding.
         LogMalformedPayloadHash(_inner.Name, presentedLength);
-        throw new AiSafetyInvariantViolationException(
-            AiSafetyErrorCodes.WriteRequiresPreview,
-            AntiEnumMessage(_inner.Name));
+        throw AiSafetyInvariantViolationException.ForCode(AiSafetyErrorCodes.WriteRequiresPreview);
     }
 
     /// <summary>
@@ -490,9 +486,9 @@ internal sealed partial class AiConfirmFunction : AIFunction
     /// </summary>
     private void EnsureEntityOwnership(AiRequestContext ctx, ConfirmationTokenEntry entry)
     {
-        if (HasEntityScopeViolation(ctx, entry))
+        if (HasEntityScopeViolation(ctx, entry, out var callerOwnedReason))
         {
-            ThrowEntityScopeViolation(entry);
+            ThrowEntityScopeViolation(callerOwnedReason);
         }
     }
 
@@ -523,8 +519,10 @@ internal sealed partial class AiConfirmFunction : AIFunction
     /// catch of <see cref="AiSafetyInvariantViolationException"/> (which
     /// architecture tests forbid outside CitationValidatingChatClient).
     /// </summary>
-    private bool HasEntityScopeViolation(AiRequestContext ctx, ConfirmationTokenEntry entry)
+    private bool HasEntityScopeViolation(
+        AiRequestContext ctx, ConfirmationTokenEntry entry, out string? callerOwnedReason)
     {
+        callerOwnedReason = null;
         switch (_descriptor.EntityScope)
         {
             case EntityScopeRequirement.RequiresEntityClaim:
@@ -551,7 +549,8 @@ internal sealed partial class AiConfirmFunction : AIFunction
                 return true;
 
             case EntityScopeRequirement.CallerOwned:
-                return HasCallerOwnedViolation(ctx, entry);
+                callerOwnedReason = CallerOwnedViolationReason(ctx, entry);
+                return callerOwnedReason is not null;
 
             case EntityScopeRequirement.None:
             case EntityScopeRequirement.Unknown:
@@ -574,19 +573,19 @@ internal sealed partial class AiConfirmFunction : AIFunction
     /// rejects another caller's token; the caller-hash comparison here is
     /// defence in depth.
     /// </summary>
-    private bool HasCallerOwnedViolation(AiRequestContext ctx, ConfirmationTokenEntry entry)
+    private string? CallerOwnedViolationReason(AiRequestContext ctx, ConfirmationTokenEntry entry)
     {
         var reason = EntityClaimMatcher.CallerOwnedTokenViolation(
             ctx.Principal, ctx.CallerSubjectHash, entry.CallerSubjectHash, entry.EntityId);
         if (reason is null)
         {
-            return false;
+            return null;
         }
 
         // Never log the bound value for a caller-owned tool: it could only
         // have come from a model-supplied argument.
         EmitEntityScopeBypass(entityId: null, reason);
-        return true;
+        return reason;
     }
 
     private void EnforceCallerOwnedBeforeClaim(AIFunctionArguments arguments, AiRequestContext ctx, Activity? activity)
@@ -606,14 +605,12 @@ internal sealed partial class AiConfirmFunction : AIFunction
             { AiSafetyTelemetry.TagToolScope, _descriptor.Scope },
             { AiSafetyTelemetry.TagErrorType, reason },
         };
-        AiSafetyTelemetry.EntityScopeBlocked.Add(1, tags);
-        AiSafetyTelemetry.BypassAttempt.Add(1, tags);
+        AiSafetyTelemetry.Count(_logger, AiSafetyTelemetry.EntityScopeBlocked, tags);
+        AiSafetyTelemetry.Count(_logger, AiSafetyTelemetry.BypassAttempt, tags);
         activity?.SetTag(AiSafetyTelemetry.TagConfirmOutcome, CALLER_OWNED_REJECTED_OUTCOME);
         LogCallerOwnedPreClaimRejected(
             _inner.Name, _descriptor.Scope, _descriptor.EntityScope.ToString(), ctx.CallerSubjectHash, reason);
-        throw new AiSafetyInvariantViolationException(
-            AiSafetyErrorCodes.EntityScopeViolation,
-            $"Tool '{_inner.Name}' rejected: {reason}.");
+        throw AiSafetyInvariantViolationException.ForCallerOwnedRejection(reason);
     }
 
     private void EmitEntityScopeBypass(string? entityId, string reason)
@@ -625,18 +622,16 @@ internal sealed partial class AiConfirmFunction : AIFunction
             { AiSafetyTelemetry.TagToolScope, _descriptor.Scope },
             { AiSafetyTelemetry.TagErrorType, reason },
         };
-        AiSafetyTelemetry.EntityScopeBlocked.Add(1, tags);
-        AiSafetyTelemetry.BypassAttempt.Add(1, tags);
+        AiSafetyTelemetry.Count(_logger, AiSafetyTelemetry.EntityScopeBlocked, tags);
+        AiSafetyTelemetry.Count(_logger, AiSafetyTelemetry.BypassAttempt, tags);
         LogEntityRecheckFailed(_inner.Name, entityId ?? string.Empty, reason);
     }
 
     [DoesNotReturn]
-    private void ThrowEntityScopeViolation(ConfirmationTokenEntry entry) =>
-        throw new AiSafetyInvariantViolationException(
-            AiSafetyErrorCodes.EntityScopeViolation,
-            _descriptor.EntityScope == EntityScopeRequirement.CallerOwned
-                ? $"Tool '{_inner.Name}' rejected: this confirmation token could not be matched to the verified caller."
-                : $"Tool '{_inner.Name}' rejected: caller no longer owns the entity bound to this confirmation token.");
+    private void ThrowEntityScopeViolation(string? callerOwnedReason) =>
+        throw (callerOwnedReason is null
+            ? AiSafetyInvariantViolationException.ForCode(AiSafetyErrorCodes.EntityScopeViolation)
+            : AiSafetyInvariantViolationException.ForCallerOwnedTokenMismatch(callerOwnedReason));
 
     private object? RejectMissingArgument(Activity? activity, string argName)
     {
@@ -647,20 +642,18 @@ internal sealed partial class AiConfirmFunction : AIFunction
             { AiSafetyTelemetry.TagToolScope, _descriptor.Scope },
             { AiSafetyTelemetry.TagErrorType, "missing_" + argName },
         };
-        AiSafetyTelemetry.PreviewRequired.Add(1, tags);
-        AiSafetyTelemetry.BypassAttempt.Add(1, tags);
+        AiSafetyTelemetry.Count(_logger, AiSafetyTelemetry.PreviewRequired, tags);
+        AiSafetyTelemetry.Count(_logger, AiSafetyTelemetry.BypassAttempt, tags);
         activity?.SetTag(AiSafetyTelemetry.TagConfirmOutcome, "MissingArgument");
         LogMissingArgument(_inner.Name, argName);
-        throw new AiSafetyInvariantViolationException(
-            AiSafetyErrorCodes.WriteRequiresPreview,
-            AntiEnumMessage(_inner.Name));
+        throw AiSafetyInvariantViolationException.ForCode(AiSafetyErrorCodes.WriteRequiresPreview);
     }
 
     private object? ThrowAntiEnum(ConfirmTokenClaimKind outcome, AiRequestContext ctx, string hash)
     {
         var tags = BuildAntiEnumTags();
-        AiSafetyTelemetry.PreviewRequired.Add(1, tags);
-        AiSafetyTelemetry.BypassAttempt.Add(1, tags);
+        AiSafetyTelemetry.Count(_logger, AiSafetyTelemetry.PreviewRequired, tags);
+        AiSafetyTelemetry.Count(_logger, AiSafetyTelemetry.BypassAttempt, tags);
         // `hash` is the SERVER-RECOMPUTED canonical hash (call sites pass
         // the recomputed value because that's what was passed to ClaimAsync
         // and is what the store keyed on). The presented hash never reaches
@@ -671,9 +664,7 @@ internal sealed partial class AiConfirmFunction : AIFunction
         // user-args fingerprint (recomputed) or attacker-controlled input
         // (presented) into operator logs.
         LogClaimRejected(outcome.ToString(), _inner.Name, ctx.CallerSubjectHash, hash.Length);
-        throw new AiSafetyInvariantViolationException(
-            AiSafetyErrorCodes.WriteRequiresPreview,
-            AntiEnumMessage(_inner.Name));
+        throw AiSafetyInvariantViolationException.ForCode(AiSafetyErrorCodes.WriteRequiresPreview);
     }
 
     private object? ThrowExpired(AiRequestContext ctx)
@@ -685,33 +676,23 @@ internal sealed partial class AiConfirmFunction : AIFunction
             { AiSafetyTelemetry.TagToolScope, _descriptor.Scope },
             { AiSafetyTelemetry.TagErrorType, "token_expired" },
         };
-        AiSafetyTelemetry.TokenExpired.Add(1, tags);
-        AiSafetyTelemetry.BypassAttempt.Add(1, tags);
+        AiSafetyTelemetry.Count(_logger, AiSafetyTelemetry.TokenExpired, tags);
+        AiSafetyTelemetry.Count(_logger, AiSafetyTelemetry.BypassAttempt, tags);
         LogExpired(_inner.Name, ctx.CallerSubjectHash);
-        throw new AiSafetyInvariantViolationException(
-            AiSafetyErrorCodes.ConfirmTokenExpired,
-            $"Confirmation token for tool '{_inner.Name}' has expired. Request a fresh preview.");
+        throw AiSafetyInvariantViolationException.ForCode(AiSafetyErrorCodes.ConfirmTokenExpired);
     }
 
     private object? ThrowInFlight(AiRequestContext ctx)
     {
         LogInFlight(_inner.Name, ctx.CallerSubjectHash);
-        throw new AiSafetyInvariantViolationException(
-            AiSafetyErrorCodes.ConfirmInFlight,
-            $"Confirmation token for tool '{_inner.Name}' is currently in-flight by another execution. Retry shortly.");
+        throw AiSafetyInvariantViolationException.ForCode(AiSafetyErrorCodes.ConfirmInFlight);
     }
 
     private object? ThrowExecutionIncomplete()
     {
         LogExecutionIncomplete(_inner.Name);
-        throw new AiSafetyInvariantViolationException(
-            AiSafetyErrorCodes.ConfirmExecutionIncomplete,
-            $"A previous attempt to execute tool '{_inner.Name}' with this confirmation token did not complete. " +
-            "The write's outcome is unknown; request a fresh preview rather than retrying.");
+        throw AiSafetyInvariantViolationException.ForCode(AiSafetyErrorCodes.ConfirmExecutionIncomplete);
     }
-
-    private static string AntiEnumMessage(string toolName) =>
-        $"Tool '{toolName}' requires a prior preview. Issue a write-preview call first and pass its confirmation_token and payload_hash.";
 
     private TagList BuildToolTags() => new()
     {

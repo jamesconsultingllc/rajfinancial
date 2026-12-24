@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using MemoryPack;
 using RajFinancial.Shared.Entities.Assets;
 
@@ -8,6 +9,7 @@ namespace RajFinancial.Shared.Contracts.Assets.Metadata;
 /// </summary>
 [MemoryPackable(SerializeLayout.Explicit)]
 [GenerateTypeScript]
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed partial record RealEstateMetadata : IAssetMetadata
 {
     /// <summary>Street address line 1.</summary>
@@ -46,9 +48,9 @@ public sealed partial record RealEstateMetadata : IAssetMetadata
     [MemoryPackOrder(8)]
     public int? YearBuilt { get; init; }
 
-    /// <summary>Lot size description (e.g. "0.25 acres").</summary>
+    /// <summary>Lot size in acres (e.g. 0.25).</summary>
     [MemoryPackOrder(9)]
-    public string? LotSize { get; init; }
+    public double? LotSizeAcres { get; init; }
 
     /// <summary>Number of bedrooms.</summary>
     [MemoryPackOrder(10)]

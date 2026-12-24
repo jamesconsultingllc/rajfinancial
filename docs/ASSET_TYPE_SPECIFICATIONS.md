@@ -129,10 +129,10 @@ These fields exist on the base DTO but are **only shown/required for financial a
 
 | Field | C# Type | Required? | Notes |
 |-------|---------|-----------|-------|
-| `accountNumber` | `string?` | No | Max 100. Masked in display (••••1234). **Encrypted at rest** — see note below |
+| `sensitive.accountNumber` | protected value | No | Max 100. Masked in responses (••••1234) — see note below |
 | `institutionName` | `string` | **Yes** (for financial types) | Max 200. e.g. Fidelity, Chase, Coinbase |
 
-> **Security Note**: See [Sensitive Field Handling](#sensitive-field-handling) for the full masking and reveal strategy.
+> **Security Note**: See [Sensitive Field Handling](#sensitive-field-handling) for masking, updates and storage.
 
 ---
 
@@ -140,32 +140,63 @@ These fields exist on the base DTO but are **only shown/required for financial a
 
 ### Principle
 
-**Never return raw sensitive values to the client by default.** The API returns masked representations; the full value is only fetched on explicit user action.
+The API never returns a full protected value. It returns a masked form and whether a value is stored.
 
 ### Sensitive Fields Registry
 
-| Asset Type | Field | Mask Format | Example |
-|------------|-------|-------------|---------|
-| FinancialAccount (all subtypes) | `accountNumber` | Last 4 digits | `••••1234` |
-| BankAccount | `routingNumber` | Last 4 digits | `••••5678` |
-| Insurance | `accountNumber` (policy #) | Last 4 chars | `••••A789` |
-| Vehicle | `vin` | Last 6 chars | `•••••••••••234567` |
+| Asset Type | Field | Visible | Example |
+|------------|-------|---------|---------|
+| Any | `accountNumber` | Last 4 characters | `••••1234` |
+| Insurance | `accountNumber` (policy number) | Last 4 characters | `••••A789` |
+| BankAccount | `routingNumber` | Last 4 digits | `••••6780` |
+| Business | `ein` | Last 4 digits | `••••1234` |
+| Vehicle | `vin` | Last 6 characters | `•••••••••••123456` |
 
-> **Extensible**: New sensitive fields can be registered by adding a `[SensitiveData]` attribute. The mask format is configurable per field.
+Nothing of a value shorter than 8 characters is shown (`••••`). License plates, serial numbers and certificate numbers are ordinary metadata.
 
 ### API Behavior
 
-**Default (list & detail endpoints)**:
+Responses (create, update, list and detail) carry a `sensitive` block with all four fields, in JSON and in MemoryPack, whoever the caller is:
+
 ```json
 {
-  "accountNumber": "••••1234",
-  "accountNumberMasked": true
+  "sensitive": {
+    "accountNumber": { "hasValue": true, "masked": "••••1234" },
+    "routingNumber": { "hasValue": false },
+    "ein": { "hasValue": false },
+    "vin": { "hasValue": false }
+  }
 }
 ```
 
-The response includes a `masked` companion flag so the UI knows whether to show the reveal (eye) icon.
+Requests change a value with an explicit operation:
 
-**Reveal endpoint** — `GET /api/assets/{id}/sensitive/{fieldName}`:
+```json
+{
+  "sensitive": {
+    "accountNumber": { "op": "replace", "value": "TEST-0000-1234" },
+    "routingNumber": { "op": "clear" }
+  }
+}
+```
+
+| `op` | Effect | `value` |
+|------|--------|---------|
+| `keep` (default) | The stored value stays | Not allowed |
+| `replace` | The value is stored | Required |
+| `clear` | The stored value is removed | Not allowed |
+
+- A field that is left out is kept, so an update that sends a response back changes nothing. `hasValue` and `masked` are ignored in a request.
+- Any other unknown member of `sensitive` is rejected.
+- `accountNumber`, `policyNumber`, `routingNumber`, `ein` and `vin` beside `sensitive`, at the top level of a request, are rejected with 400 and the name of the `sensitive` field to use.
+- Create accepts `replace` only.
+- A value that looks masked is rejected: any mask symbol (such as `•`, `●`, `·`, `*`, also full-width), `##`, `...`, four `X` in a row or three at the start. Spaces and hyphens are ignored in this check.
+- A new routing number, EIN or VIN is accepted only on its own asset type. A type change keeps stored values until they are cleared, and `clear` works on every type.
+- Formats: account number up to 100 characters; routing number 9 digits with a valid ABA checksum; EIN `XX-XXXXXXX`; VIN 17 letters and digits without I, O and Q.
+- Protected values are not accepted inside `metadata`.
+- Custom fields of type Other are checked for protected values: names such as account, policy, routing, tax ID or VIN, and names or values that contain a routing number (valid checksum, also with spaces between the digits), an EIN or Social Security number with its hyphens, or a VIN. The error says which `sensitive` field to use. This guards against mistakes; it is not a guarantee, and other free-text fields are not checked.
+
+**Reveal endpoint (planned, not available)** — `GET /api/assets/{id}/sensitive/{fieldName}`:
 - Requires the **same authorization** as the asset itself (tenant + ownership)
 - Returns the decrypted, unmasked value for a single field
 - **Audit-logged**: every reveal is recorded with userId, assetId, fieldName, timestamp
@@ -173,11 +204,15 @@ The response includes a `masked` companion flag so the UI knows whether to show 
 
 ### Storage
 
-- All sensitive fields are **encrypted at rest** using column-level encryption (Azure SQL Always Encrypted or application-layer AES-256)
-- Encryption keys managed via **Azure Key Vault**
-- The masking layer operates **after** decryption in the API layer — the database only stores encrypted values
+- `Assets.ProtectedValues` holds the full values as one JSON document. `Assets.ProtectedValueSuffixes` holds only the visible parts. Lists read the suffix column and never the full values.
+- **The full values are not yet encrypted at rest by the application.** The registered `UnencryptedSensitiveValueProtector` returns them unchanged. `ISensitiveValueProtector` is the single place that converts to and from the stored form; encryption is added there by replacing that one registration.
+- The earlier `Assets.AccountNumber` column keeps the values it had when `ProtectedValues` was added. The API does not read it, and replacing or clearing an account number empties it. It must be dropped before encryption is considered complete.
+- An account number written by an earlier API version after the migration is only in the earlier column. `scripts/sql/copy-late-asset-account-numbers.sql` copies it to the new columns. Follow the [release steps for this migration](features/05-assets-portfolio.md#release-steps-for-addassettypedetailsandprotectedvalues); run it in each environment after the new version is live and no instance of the earlier version is running, and before the values are encrypted. It can be repeated and prints `RowsFound`.
+- **The earlier column may be dropped only when a run of that script finds 0 rows.** An account number that was removed with the earlier version after the migration can't be recognized this way; it stays in `ProtectedValues` until it is cleared.
+- Reverting the `AddAssetTypeDetailsAndProtectedValues` migration writes an account number back only where `Assets.AccountNumber` is empty, so a number saved by an earlier API version after the migration stays. A number cleared with such a version after the migration comes back and must be cleared again.
+- Planned: application-level or column-level encryption with keys in Azure Key Vault.
 
-### UI Pattern
+### UI Pattern (planned with the reveal endpoint)
 
 ```
 ┌──────────────────────────────────┐
@@ -194,36 +229,7 @@ The response includes a `masked` companion flag so the UI knows whether to show 
 - User can configure "always show" per field in **Settings > Privacy** (opt-in, not default)
 - The reveal action is a **separate API call** — the full value is never stored in client state/Redux beyond the active viewport
 
-### C# Implementation Sketch
-
-```csharp
-/// <summary>
-/// Marks a property as containing sensitive PII that should be masked in API responses.
-/// </summary>
-/// <remarks>
-/// The API serialization layer checks this attribute and replaces the value with
-/// a masked representation (e.g., "••••1234") unless the caller explicitly
-/// requests the unmasked value via the reveal endpoint.
-/// </remarks>
-[AttributeUsage(AttributeTargets.Property)]
-public sealed class SensitiveDataAttribute : Attribute
-{
-    /// <summary>Number of trailing characters to show unmasked.</summary>
-    public int VisibleChars { get; init; } = 4;
-
-    /// <summary>The mask character to use.</summary>
-    public char MaskChar { get; init; } = '•';
-}
-
-// Usage on FinancialAccount:
-public abstract class FinancialAccount : BaseAsset
-{
-    [SensitiveData(VisibleChars = 4)]
-    public string? AccountNumber { get; set; }
-}
-```
-
-### TypeScript UI Hook Sketch
+### TypeScript UI Hook Sketch (planned with the reveal endpoint)
 
 ```typescript
 /**
@@ -268,7 +274,7 @@ function useSensitiveField(assetId: string, fieldName: string, autoHideMs = 30_0
 
 | Field | C# Type | Required? | Notes |
 |-------|---------|-----------|-------|
-| `vin` | `string?` | No | Vehicle Identification Number (17 chars) |
+| `sensitive.vin` | protected value | No | Vehicle Identification Number (17 chars). Not part of the metadata |
 | `make` | `string` | **Yes** | e.g. Tesla, Ford, BMW |
 | `model` | `string` | **Yes** | e.g. Model 3, F-150, X5 |
 | `year` | `int` | **Yes** | 4-digit year |
@@ -283,7 +289,6 @@ function useSensitiveField(assetId: string, fieldName: string, autoHideMs = 30_0
 ```csharp
 public sealed record VehicleMetadata
 {
-    public string? Vin { get; init; }
     public required string Make { get; init; }
     public required string Model { get; init; }
     public required int Year { get; init; }
@@ -310,7 +315,7 @@ public sealed record VehicleMetadata
 | `propertyType` | `PropertyType` | **Yes** | SingleFamily, Condo, Townhouse, MultiFamily, Land, Commercial, Other |
 | `squareFeet` | `int?` | No | Living area sq ft |
 | `yearBuilt` | `int?` | No | 4-digit year |
-| `lotSize` | `string?` | No | e.g. "0.25 acres" |
+| `lotSizeAcres` | `double?` | No | Acres, e.g. 0.25 |
 | `bedrooms` | `int?` | No | Number of bedrooms |
 | `bathrooms` | `decimal?` | No | Supports 1.5, 2.5, etc. |
 
@@ -339,7 +344,7 @@ public sealed record RealEstateMetadata
     public required PropertyType PropertyType { get; init; }
     public int? SquareFeet { get; init; }
     public int? YearBuilt { get; init; }
-    public string? LotSize { get; init; }
+    public double? LotSizeAcres { get; init; }
     public int? Bedrooms { get; init; }
     public decimal? Bathrooms { get; init; }
 }
@@ -527,7 +532,7 @@ public sealed record EmployerMatchTier
 |-------|---------|-----------|-------|
 | *inherited*: `accountNumber`, `institutionName` | | | From FinancialAccount |
 | `bankAccountType` | `BankAccountType` | **Yes** | Checking, Savings, MoneyMarket, CD, HYSA, Other |
-| `routingNumber` | `string?` | No | 9-digit ABA routing number |
+| `sensitive.routingNumber` | protected value | No | 9-digit ABA routing number. Not part of the metadata |
 | `apy` | `decimal?` | No | Annual Percentage Yield as percentage (e.g. 4.5) |
 | `maturityDate` | `DateTimeOffset?` | No | **CD only** — when the term ends |
 | `term` | `int?` | No | **CD only** — term length in months |
@@ -552,7 +557,6 @@ public enum BankAccountType
 public sealed record BankAccountMetadata
 {
     public required BankAccountType BankAccountType { get; init; }
-    public string? RoutingNumber { get; init; }
     public decimal? Apy { get; init; }
     public DateTimeOffset? MaturityDate { get; init; }
     public int? Term { get; init; }
@@ -656,7 +660,7 @@ public sealed record PolicyRider
 |-------|---------|-----------|-------|
 | `entityType` | `BusinessEntityType` | **Yes** | SoleProprietorship, Partnership, LLC, Corporation, SCorp, Other |
 | `ownershipPercent` | `decimal` | **Yes** | Ownership stake (> 0 and ≤ 100). Validation: must be greater than 0 |
-| `ein` | `string?` | No | Employer Identification Number (XX-XXXXXXX) |
+| `sensitive.ein` | protected value | No | Employer Identification Number (XX-XXXXXXX). Not part of the metadata |
 | `naicsCode` | `string?` | No | 6-digit NAICS code |
 | `dunsNumber` | `string?` | No | 9-digit D-U-N-S number |
 | `industry` | `string?` | No | Free-text description (supplements NAICS) |
@@ -692,7 +696,6 @@ public sealed record BusinessMetadata
 {
     public required BusinessEntityType EntityType { get; init; }
     public required decimal OwnershipPercent { get; init; }
-    public string? Ein { get; init; }
     public string? NaicsCode { get; init; }
     public string? DunsNumber { get; init; }
     public string? Industry { get; init; }
@@ -1155,11 +1158,11 @@ public partial interface IAssetMetadata { }
 
 Each metadata record: `[MemoryPackable(SerializeLayout.Explicit)]` with explicit `[MemoryPackOrder(n)]`.
 
+In JSON, and in the `Assets.MetadataJson` column, a `type` member with the `AssetType` name selects the record, for example `{ "type": "Vehicle", "make": "..." }`. Enum values are written as the names the server emits. Records reject unknown JSON members in requests.
+
 ### Remaining migration items
 
-1. Add `IAssetMetadata? Metadata` property to DTOs and request objects
-2. Update `[GenerateTypeScript]` generation to include metadata types
-3. Migrate existing `Beneficiary` + `BeneficiaryAssignment` data to new `Contact` + `AssetContactLink` tables
+1. Migrate existing `Beneficiary` + `BeneficiaryAssignment` data to new `Contact` + `AssetContactLink` tables
 
 ---
 
