@@ -6,9 +6,11 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using RajFinancial.Api.Data;
+using RajFinancial.Api.Services.AssetService;
 using RajFinancial.Api.Services.AssetService.Sensitive;
 using RajFinancial.Api.Services.Authorization;
 using RajFinancial.Api.Tests.Contracts;
+using RajFinancial.Api.Tests.Data;
 using RajFinancial.Shared.Contracts.Assets;
 using RajFinancial.Shared.Entities.Access;
 using RajFinancial.Shared.Entities.Assets;
@@ -96,7 +98,7 @@ public sealed class AssetServiceTypeDetailTests : IDisposable
             Name = "Sample", Type = AssetType.Vehicle, CurrentValue = 1, Metadata = AssetTypeSamples.All[AssetType.Vehicle],
             DepreciationMethod = DepreciationMethod.StraightLine, UsefulLifeMonths = 60,
             Sensitive = new AssetSensitiveChanges { AccountNumber = Clear() }
-        }));
+        }, created.Version));
 
         updated.IsDepreciable.Should().BeTrue();
         updated.Metadata.Should().Be(AssetTypeSamples.All[AssetType.Vehicle]);
@@ -207,11 +209,11 @@ public sealed class AssetServiceTypeDetailTests : IDisposable
 
     private async Task<AssetDto> UpdateAsync(
         Guid id, AssetType type, AssetSensitiveChanges? sensitive = null, AssetType? metadataOf = null) =>
-        await RunAsync(s => s.UpdateAssetAsync(OwnerId, id, new UpdateAssetRequest
+        await RunAsync(async s => await s.UpdateAssetAsync(OwnerId, id, new UpdateAssetRequest
         {
             Name = "Sample", Type = type, CurrentValue = 1, Sensitive = sensitive,
             Metadata = metadataOf is { } key ? AssetTypeSamples.All[key] : null
-        }));
+        }, AssetVersion.Format((await FindAsync(id)).RowVersion)));
 
     private async Task<T> RunAsync<T>(Func<AssetServiceImpl, Task<T>> action, ISensitiveValueProtector? protector = null)
     {
@@ -255,16 +257,4 @@ public sealed class AssetServiceTypeDetailTests : IDisposable
         nameof(AssetSensitiveChanges.Ein) => values.Ein,
         _ => values.Vin
     };
-
-    /// <summary>The application model with column types SQLite can create.</summary>
-    private sealed class SqliteApplicationDbContext(DbContextOptions<ApplicationDbContext> options)
-        : ApplicationDbContext(options)
-    {
-        protected override void OnModelCreating(ModelBuilder modelBuilder)
-        {
-            base.OnModelCreating(modelBuilder);
-            foreach (var property in modelBuilder.Model.GetEntityTypes().SelectMany(entity => entity.GetDeclaredProperties()))
-                property.SetColumnType(null);
-        }
-    }
 }

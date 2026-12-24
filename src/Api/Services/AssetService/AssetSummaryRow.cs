@@ -23,4 +23,5 @@ internal sealed record AssetSummaryRow
     public required DateTimeOffset CreatedAt { get; init; }
     public DateTimeOffset? UpdatedAt { get; init; }
     public string? MetadataJson { get; init; }
+    public required byte[] RowVersion { get; init; }
 }

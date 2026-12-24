@@ -382,3 +382,87 @@ Feature: Asset CRUD Operations
             | unknown operation        | {"accountNumber":{"op":"erase"}}                              |
             | invalid routing number   | {"routingNumber":{"op":"replace","value":"123456789"}}        |
             | value of another type    | {"vin":{"op":"replace","value":"TESTV1N0000123456"}}          |
+
+    # =========================================================================
+    # Versions (ETag and If-Match)
+    # =========================================================================
+
+    Scenario: Every single-asset response carries the version
+        Given I am authenticated as user "owner@rajfinancial.com" with role "Client"
+        When I create a "BankAccount" asset with the accountNumber "TEST-0000-1234"
+        Then the response should carry the version as its entity tag
+        When I request the asset by its ID
+        Then the response should carry the version as its entity tag
+        When I update the asset
+        Then the response status should be 200
+        And the response should carry the version as its entity tag
+
+    Scenario Outline: A change without a usable version is refused: <Change>, <Case>
+        Given I am authenticated as user "owner@rajfinancial.com" with role "Client"
+        And I have created an asset "Sample" of type "BankAccount" worth 1000
+        When I <Change> the asset <Version>
+        Then the response status should be <Status>
+        And the error code should be "<Code>"
+        When I request the asset by its ID
+        Then the response should contain current value 1000
+
+        Examples:
+            | Change | Case          | Version                                                               | Status | Code                   |
+            | update | missing       | without a version                                                     | 428    | ASSET_VERSION_REQUIRED |
+            | delete | missing       | without a version                                                     | 428    | ASSET_VERSION_REQUIRED |
+            | update | any version   | with the If-Match value *                                             | 400    | ASSET_VERSION_INVALID  |
+            | delete | any version   | with the If-Match value *                                             | 400    | ASSET_VERSION_INVALID  |
+            | update | not quoted    | with the If-Match value 0000000000000001                              | 400    | ASSET_VERSION_INVALID  |
+            | update | weak          | with the If-Match value W/"0000000000000001"                          | 400    | ASSET_VERSION_INVALID  |
+            | update | two versions  | with the If-Match value "0000000000000001", "0000000000000002"        | 400    | ASSET_VERSION_INVALID  |
+            | update | never current | with the If-Match value "0000000000000001"                            | 412    | ASSET_VERSION_STALE    |
+            | delete | never current | with the If-Match value "0000000000000001"                            | 412    | ASSET_VERSION_STALE    |
+
+    Scenario Outline: A change based on an old version is refused: <Change>
+        Given I am authenticated as user "owner@rajfinancial.com" with role "Client"
+        And I have created an asset "Sample" of type "BankAccount" worth 1000
+        And the asset has changed since I read it
+        When I <Change> the asset
+        Then the response status should be 412
+        And the error code should be "ASSET_VERSION_STALE"
+
+        Examples:
+            | Change |
+            | update |
+            | delete |
+
+    Scenario: Updates sent at the same time cannot overwrite each other
+        Given I am authenticated as user "owner@rajfinancial.com" with role "Client"
+        And I have created an asset "Sample" of type "BankAccount" worth 1000
+        Then only one of 8 updates sent at once with the same version should succeed
+
+    Scenario: Changing between depreciable and other assets keeps the stored row
+        Given I am authenticated as user "owner@rajfinancial.com" with role "Client"
+        When I create a "BankAccount" asset with the accountNumber "TEST-0000-1234"
+        And I make the asset depreciable
+        Then the response status should be 200
+        And the stored asset should be the same row of the kind "DepreciableAsset"
+        And the stored accountNumber should be "TEST-0000-1234"
+        When I make the asset not depreciable
+        Then the response status should be 200
+        And the stored asset should be the same row of the kind "Asset"
+        And the stored accountNumber should be "TEST-0000-1234"
+
+    @security @A01 @localJwtOnly
+    Scenario Outline: <Caller> gets <Status> for changes to the assets of another user
+        Given user "owner@rajfinancial.com" has an asset with a known ID
+        And I am authenticated as user "<Email>" with role "<Role>"
+        And I have <Access> to the assets of "owner@rajfinancial.com"
+        When I update the asset with the If-Match value "0000000000000001"
+        Then the response status should be <Stale>
+        When I update the asset
+        Then the response status should be <Status>
+        When I delete the asset
+        Then the response status should be <Deleted>
+
+        Examples:
+            | Caller              | Email                  | Role          | Access            | Stale | Status | Deleted |
+            | Another user        | other@rajfinancial.com | Client        | no access         | 404   | 404    | 404     |
+            | A read-only grantee | other@rajfinancial.com | Client        | a read-only grant | 404   | 404    | 404     |
+            | A full grantee      | other@rajfinancial.com | Client        | a full grant      | 412   | 200    | 204     |
+            | An administrator    | admin@rajfinancial.com | Administrator | the role's access | 412   | 200    | 204     |

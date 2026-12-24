@@ -18,6 +18,7 @@ public partial class AssetSteps
 {
     private const string BINARY_FORMAT = "application/x-memorypack";
     private const string FULL_GRANT = "a full grant";
+    private const string READ_ONLY_GRANT = "a read-only grant";
     private const string SENSITIVE_PROPERTY = "sensitive";
     private const string METADATA_PROPERTY = "metadata";
 
@@ -38,7 +39,7 @@ public partial class AssetSteps
         // Any authenticated request provisions the caller's profile, which the grant refers to.
         await WhenISendAGetRequestTo("/api/assets");
 
-        if (access != FULL_GRANT)
+        if (access is not (FULL_GRANT or READ_ONLY_GRANT))
             return;
 
         var grantId = Guid.NewGuid();
@@ -47,11 +48,12 @@ public partial class AssetSteps
             """
             INSERT INTO [DataAccessGrants]
                 ([Id], [GrantorUserId], [GranteeUserId], [GranteeEmail], [AccessType], [Categories], [Status], [CreatedAt], [AcceptedAt], [UpdatedAt])
-            SELECT @id, @owner, [Id], [Email], 'Full', '["assets"]', 'Active', SYSDATETIMEOFFSET(), SYSDATETIMEOFFSET(), SYSDATETIMEOFFSET()
+            SELECT @id, @owner, [Id], [Email], @access, '["assets"]', 'Active', SYSDATETIMEOFFSET(), SYSDATETIMEOFFSET(), SYSDATETIMEOFFSET()
             FROM [UserProfiles] WHERE [Id] = @grantee
             """,
             connection);
         command.Parameters.AddWithValue("@id", grantId);
+        command.Parameters.AddWithValue("@access", access == FULL_GRANT ? "Full" : "Read");
         command.Parameters.AddWithValue("@owner", Guid.Parse(TestClaimsBuilder.DeterministicUserId(ownerEmail)));
         command.Parameters.AddWithValue("@grantee", Guid.Parse(TestClaimsBuilder.DeterministicUserId("other@rajfinancial.com")));
         (await command.ExecuteNonQueryAsync()).Should().Be(1, "the grantee's profile should exist");
@@ -165,8 +167,7 @@ public partial class AssetSteps
         using var request = new HttpRequestMessage(method, path);
         request.Content = new StringContent(body, Encoding.UTF8, new MediaTypeHeaderValue("application/json"));
         SetAuthHeader(request);
-        response = await client.SendAsync(request);
-        responseBody = await response.Content.ReadAsStringAsync();
+        await SendAsync(request);
     }
 
     /// <summary>The last created asset in the current response, which is one asset or a list.</summary>

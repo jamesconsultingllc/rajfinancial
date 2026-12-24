@@ -104,6 +104,7 @@ public partial class AssetSteps
             var id = doc.RootElement.GetProperty("id").GetString()!;
             createdAssetIds[row["Name"]] = id;
             lastCreatedAssetId = id;
+            RememberVersion(json);
         }
     }
 
@@ -127,6 +128,7 @@ public partial class AssetSteps
         var doc = JsonDocument.Parse(json);
         lastCreatedAssetId = doc.RootElement.GetProperty("id").GetString()!;
         createdAssetIds[name] = lastCreatedAssetId;
+        RememberVersion(json);
     }
 
     [Given(@"I have an asset ""(.*)"" that has been disposed")]
@@ -170,6 +172,7 @@ public partial class AssetSteps
         var doc = JsonDocument.Parse(json);
         lastCreatedAssetId = doc.RootElement.GetProperty("id").GetString()!;
         createdAssetIds["Owner Asset"] = lastCreatedAssetId;
+        RememberVersion(json);
     }
 
     [Given(@"user ""(.*)"" has an asset with a known ID")]
@@ -192,8 +195,7 @@ public partial class AssetSteps
 
         using var request = new HttpRequestMessage(HttpMethod.Get, path);
         SetAuthHeader(request);
-        response = await client.SendAsync(request);
-        responseBody = await response.Content.ReadAsStringAsync();
+        await SendAsync(request);
     }
 
     [When(@"I send a POST request to ""(.*)"" with an empty body")]
@@ -202,8 +204,7 @@ public partial class AssetSteps
         using var request = new HttpRequestMessage(HttpMethod.Post, path);
         request.Content = new StringContent("{}", Encoding.UTF8, "application/json");
         SetAuthHeader(request);
-        response = await client.SendAsync(request);
-        responseBody = await response.Content.ReadAsStringAsync();
+        await SendAsync(request);
     }
 
     [When(@"I send a PUT request to ""(.*)"" with an empty body")]
@@ -212,8 +213,7 @@ public partial class AssetSteps
         using var request = new HttpRequestMessage(HttpMethod.Put, path);
         request.Content = new StringContent("{}", Encoding.UTF8, "application/json");
         SetAuthHeader(request);
-        response = await client.SendAsync(request);
-        responseBody = await response.Content.ReadAsStringAsync();
+        await SendAsync(request);
     }
 
     [When(@"I send a DELETE request to ""(.*)""")]
@@ -221,8 +221,7 @@ public partial class AssetSteps
     {
         using var request = new HttpRequestMessage(HttpMethod.Delete, path);
         SetAuthHeader(request);
-        response = await client.SendAsync(request);
-        responseBody = await response.Content.ReadAsStringAsync();
+        await SendAsync(request);
     }
 
     [When(@"I create an asset with the following details:")]
@@ -238,12 +237,11 @@ public partial class AssetSteps
             "application/json");
         SetAuthHeader(request);
 
-        response = await client.SendAsync(request);
-        responseBody = await response.Content.ReadAsStringAsync();
+        await SendAsync(request);
 
-        if (response.StatusCode == HttpStatusCode.Created)
+        if (response!.StatusCode == HttpStatusCode.Created)
         {
-            var doc = JsonDocument.Parse(responseBody);
+            var doc = JsonDocument.Parse(responseBody!);
             lastCreatedAssetId = doc.RootElement.GetProperty("id").GetString();
         }
     }
@@ -255,8 +253,7 @@ public partial class AssetSteps
 
         using var request = new HttpRequestMessage(HttpMethod.Get, $"/api/assets/{lastCreatedAssetId}");
         SetAuthHeader(request);
-        response = await client.SendAsync(request);
-        responseBody = await response.Content.ReadAsStringAsync();
+        await SendAsync(request);
     }
 
     [When(@"I update the asset with the following details:")]
@@ -274,8 +271,7 @@ public partial class AssetSteps
             "application/json");
         SetAuthHeader(request);
 
-        response = await client.SendAsync(request);
-        responseBody = await response.Content.ReadAsStringAsync();
+        await SendAsync(request);
     }
 
     [When(@"I send a PUT request to ""(.*)"" with:")]
@@ -291,8 +287,7 @@ public partial class AssetSteps
             "application/json");
         SetAuthHeader(request);
 
-        response = await client.SendAsync(request);
-        responseBody = await response.Content.ReadAsStringAsync();
+        await SendAsync(request);
     }
 
     [When(@"I delete the asset by its ID")]
@@ -302,8 +297,7 @@ public partial class AssetSteps
 
         using var request = new HttpRequestMessage(HttpMethod.Delete, $"/api/assets/{lastCreatedAssetId}");
         SetAuthHeader(request);
-        response = await client.SendAsync(request);
-        responseBody = await response.Content.ReadAsStringAsync();
+        await SendAsync(request);
     }
 
     [When(@"I request that asset by ID")]
@@ -313,8 +307,7 @@ public partial class AssetSteps
 
         using var request = new HttpRequestMessage(HttpMethod.Get, $"/api/assets/{lastCreatedAssetId}");
         SetAuthHeader(request);
-        response = await client.SendAsync(request);
-        responseBody = await response.Content.ReadAsStringAsync();
+        await SendAsync(request);
     }
 
     // =========================================================================
@@ -426,7 +419,8 @@ public partial class AssetSteps
     // =========================================================================
 
     /// <summary>
-    ///     Sets the Authorization header on the request if an auth token is available.
+    ///     Sets the Authorization header on the request if an auth token is available, and the version
+    ///     on a change.
     /// </summary>
     private void SetAuthHeader(HttpRequestMessage request)
     {
@@ -434,6 +428,9 @@ public partial class AssetSteps
         {
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", authToken);
         }
+
+        if (request.Method == HttpMethod.Put || request.Method == HttpMethod.Delete)
+            request.Headers.Add(IF_MATCH, $"\"{lastVersion}\"");
     }
 
     /// <summary>

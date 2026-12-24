@@ -149,7 +149,7 @@ public partial class AssetFunctions(
             LogAssetByIdReturned(asset.Id, userId);
 
             return await context.CreateSerializedResponseAsync(
-                req, HttpStatusCode.OK, asset, serializationFactory);
+                req, HttpStatusCode.OK, asset, serializationFactory, AssetVersion.ToEntityTag(asset.Version));
         }
         catch (Exception ex)
         {
@@ -200,7 +200,7 @@ public partial class AssetFunctions(
             LogAssetCreated(asset.Id, userId);
 
             return await context.CreateSerializedResponseAsync(
-                req, HttpStatusCode.Created, asset, serializationFactory);
+                req, HttpStatusCode.Created, asset, serializationFactory, AssetVersion.ToEntityTag(asset.Version));
         }
         catch (Exception ex)
         {
@@ -227,6 +227,11 @@ public partial class AssetFunctions(
     ///     <para>
     ///         <b>Error:</b> <c>404 Not Found</c> if the asset does not exist.
     ///     </para>
+    ///     <para>
+    ///         <b>Concurrency:</b> <c>If-Match</c> must hold the version the change is based on.
+    ///         <c>428</c> when it is missing, <c>400</c> when it is malformed and <c>412</c> when the
+    ///         asset has changed since.
+    ///     </para>
     /// </remarks>
     [RequireAuthentication]
     [Function("UpdateAsset")]
@@ -242,6 +247,7 @@ public partial class AssetFunctions(
         if (!Guid.TryParse(id, out var assetId))
             throw new ValidationException(INVALID_ASSET_ID_MESSAGE);
 
+        var expectedVersion = AssetPreconditions.RequireVersion(req);
         var request = await context.GetValidatedBodyAsync<UpdateAssetRequest>();
 
         using var activity = AssetsTelemetry.ActivitySource.StartActivity(AssetsTelemetry.ActivityUpdate);
@@ -252,12 +258,12 @@ public partial class AssetFunctions(
         {
             LogUpdatingAsset(assetId, userId, request.Type);
 
-            var asset = await assetService.UpdateAssetAsync(userId, assetId, request);
+            var asset = await assetService.UpdateAssetAsync(userId, assetId, request, expectedVersion);
 
             LogAssetUpdated(assetId, userId);
 
             return await context.CreateSerializedResponseAsync(
-                req, HttpStatusCode.OK, asset, serializationFactory);
+                req, HttpStatusCode.OK, asset, serializationFactory, AssetVersion.ToEntityTag(asset.Version));
         }
         catch (Exception ex)
         {
@@ -281,6 +287,11 @@ public partial class AssetFunctions(
     ///     <para>
     ///         <b>Error:</b> <c>404 Not Found</c> if the asset does not exist.
     ///     </para>
+    ///     <para>
+    ///         <b>Concurrency:</b> <c>If-Match</c> must hold the version the change is based on.
+    ///         <c>428</c> when it is missing, <c>400</c> when it is malformed and <c>412</c> when the
+    ///         asset has changed since.
+    ///     </para>
     /// </remarks>
     [RequireAuthentication]
     [Function("DeleteAsset")]
@@ -296,6 +307,8 @@ public partial class AssetFunctions(
         if (!Guid.TryParse(id, out var assetId))
             throw new ValidationException(INVALID_ASSET_ID_MESSAGE);
 
+        var expectedVersion = AssetPreconditions.RequireVersion(req);
+
         using var activity = AssetsTelemetry.ActivitySource.StartActivity(AssetsTelemetry.ActivityDelete);
         activity?.SetTag(AssetsTelemetry.TagAssetId, assetId);
 
@@ -303,7 +316,7 @@ public partial class AssetFunctions(
         {
             LogDeletingAsset(assetId, userId);
 
-            await assetService.DeleteAssetAsync(userId, assetId);
+            await assetService.DeleteAssetAsync(userId, assetId, expectedVersion);
 
             LogAssetDeleted(assetId, userId);
 

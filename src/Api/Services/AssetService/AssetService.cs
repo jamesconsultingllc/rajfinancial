@@ -169,7 +169,8 @@ public partial class AssetService(
         }
     }
 
-    public async Task<AssetDto> UpdateAssetAsync(Guid requestingUserId, Guid assetId, UpdateAssetRequest request)
+    public async Task<AssetDto> UpdateAssetAsync(
+        Guid requestingUserId, Guid assetId, UpdateAssetRequest request, string expectedVersion)
     {
         using var activity = AssetsTelemetry.ActivitySource.StartActivity(AssetsTelemetry.ActivityUpdateService);
         activity?.SetTag(AssetsTelemetry.TagAssetId, assetId);
@@ -177,52 +178,17 @@ public partial class AssetService(
 
         try
         {
-            var asset = await db.Assets.FirstOrDefaultAsync(a => a.Id == assetId)
-                        ?? throw NotFoundException.Asset(assetId);
-
-            await AuthorizeWriteAsync(requestingUserId, asset.UserId, asset.Id);
+            var asset = await db.LoadForChangeAsync(
+                authorizationService, requestingUserId, assetId, expectedVersion);
 
             activity?.SetTag(AssetsTelemetry.TagOwnerUserId, asset.UserId);
 
-            var nowIsDepreciable = request.DepreciationMethod.HasValue
-                                   && request.DepreciationMethod != DepreciationMethod.None;
-            var wasDepreciable = asset is DepreciableAsset;
+            var toDepreciable = request.DepreciationMethod.HasValue
+                                && request.DepreciationMethod != DepreciationMethod.None;
+            var isSwitch = toDepreciable != asset is DepreciableAsset;
+            if (isSwitch)
+                asset = AssetTypeSwitcher.Begin(db, asset, toDepreciable);
 
-            // If the asset type is changing between depreciable and non-depreciable,
-            // we need to delete and recreate due to TPH discriminator constraints.
-            // Wrapped in a transaction to ensure atomicity of remove+add.
-            // DbUpdateException is caught to handle concurrent type-switch race conditions
-            // (e.g., two requests both attempting to switch the same asset's type simultaneously).
-            if (nowIsDepreciable != wasDepreciable)
-            {
-                var newAsset = asset.Recreate(request, nowIsDepreciable);
-                sensitiveValues.Apply(newAsset, request.Sensitive);
-
-                try
-                {
-                    await using var transaction = await db.Database.BeginTransactionAsync();
-                    db.Assets.Remove(asset);
-                    await db.SaveChangesAsync();
-
-                    db.Assets.Add(newAsset);
-                    await db.SaveChangesAsync();
-                    await transaction.CommitAsync();
-                }
-                catch (DbUpdateException ex)
-                {
-                    LogAssetConcurrentTypeSwitch(ex, assetId);
-
-                    throw new BusinessRuleException(
-                        "ASSET_CONCURRENT_MODIFICATION",
-                        $"Asset '{assetId}' was modified by another request. Please retry.");
-                }
-
-                LogAssetTypeChanged(assetId, nowIsDepreciable, asset.UserId);
-
-                return newAsset.ToDto();
-            }
-
-            // Update common fields
             asset.Name = request.Name;
             asset.Type = request.Type;
             asset.CurrentValue = request.CurrentValue.ToMoney();
@@ -237,20 +203,26 @@ public partial class AssetService(
             asset.MetadataJson = AssetMetadataJson.Serialize(request.Metadata);
             sensitiveValues.Apply(asset, request.Sensitive);
 
-            // Update depreciation fields if applicable
-            if (asset is DepreciableAsset depreciable && nowIsDepreciable)
+            if (asset is DepreciableAsset depreciable)
             {
-                depreciable.DepreciationMethod = request.DepreciationMethod!.Value;
-                depreciable.SalvageValue = request.SalvageValue.ToMoney();
-                depreciable.UsefulLifeMonths = request.UsefulLifeMonths;
-                depreciable.InServiceDate = request.InServiceDate;
+                // An asset that stops being depreciable loses its depreciation details.
+                depreciable.DepreciationMethod = toDepreciable ? request.DepreciationMethod!.Value : DepreciationMethod.None;
+                depreciable.SalvageValue = toDepreciable ? request.SalvageValue.ToMoney() : null;
+                depreciable.UsefulLifeMonths = toDepreciable ? request.UsefulLifeMonths : null;
+                depreciable.InServiceDate = toDepreciable ? request.InServiceDate : null;
             }
 
-            await db.SaveChangesAsync();
+            await db.SaveChangeAsync(logger, assetId);
+
+            if (isSwitch)
+            {
+                AssetTypeSwitcher.Complete(db, asset);
+                LogAssetTypeChanged(assetId, toDepreciable, asset.UserId);
+            }
 
             LogAssetUpdated(assetId, requestingUserId);
 
-            return asset.ToDto();
+            return asset.ToDto() with { IsDepreciable = toDepreciable };
         }
         catch (Exception ex)
         {
@@ -259,24 +231,22 @@ public partial class AssetService(
         }
     }
 
-    public async Task DeleteAssetAsync(Guid requestingUserId, Guid assetId)
+    public async Task DeleteAssetAsync(Guid requestingUserId, Guid assetId, string expectedVersion)
     {
         using var activity = AssetsTelemetry.ActivitySource.StartActivity(AssetsTelemetry.ActivityDeleteService);
         activity?.SetTag(AssetsTelemetry.TagAssetId, assetId);
 
         try
         {
-            var asset = await db.Assets.FirstOrDefaultAsync(a => a.Id == assetId)
-                        ?? throw NotFoundException.Asset(assetId);
-
-            await AuthorizeWriteAsync(requestingUserId, asset.UserId, asset.Id);
+            var asset = await db.LoadForChangeAsync(
+                authorizationService, requestingUserId, assetId, expectedVersion);
 
             activity?.SetTag(AssetsTelemetry.TagAssetType, asset.Type.ToString());
 
             activity?.SetTag(AssetsTelemetry.TagOwnerUserId, asset.UserId);
 
             db.Assets.Remove(asset);
-            await db.SaveChangesAsync();
+            await db.SaveChangeAsync(logger, assetId);
 
             LogAssetDeleted(assetId, requestingUserId);
         }
@@ -313,20 +283,6 @@ public partial class AssetService(
             throw AssetAuthorizationDenials.Deny(ownerUserId, assetId);
     }
 
-    /// <summary>
-    ///     Checks write access for <paramref name="requestingUserId"/> against
-    ///     <paramref name="ownerUserId"/>. On deny, throws <see cref="NotFoundException"/>
-    ///     to prevent IDOR enumeration (OWASP A01) — see ADR 0001.
-    /// </summary>
-    private async Task AuthorizeWriteAsync(Guid requestingUserId, Guid ownerUserId, Guid? assetId)
-    {
-        var decision = await authorizationService.CheckAccessAsync(
-            requestingUserId, ownerUserId, DataCategories.Assets, AccessType.Full);
-
-        if (!decision.IsGranted)
-            throw AssetAuthorizationDenials.Deny(ownerUserId, assetId);
-    }
-
     // =========================================================================
     // Source-generated logging (EventId 2000-2999)
     // =========================================================================
@@ -354,10 +310,4 @@ public partial class AssetService(
         Level = LogLevel.Information,
         Message = "Asset {AssetId} type changed (depreciable={IsDepreciable}) for user {UserId}")]
     private partial void LogAssetTypeChanged(Guid assetId, bool isDepreciable, Guid userId);
-
-    [LoggerMessage(
-        EventId = 2010,
-        Level = LogLevel.Warning,
-        Message = "Concurrent type-switch conflict for asset {AssetId}. Client should retry.")]
-    private partial void LogAssetConcurrentTypeSwitch(Exception exception, Guid assetId);
 }

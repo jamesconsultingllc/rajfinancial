@@ -70,4 +70,13 @@ public static class AssetErrorCodes
     // =========================================================================
 
     public const string NotFound = "ASSET_NOT_FOUND";
+
+    /// <summary>428 - a change was sent without the <c>If-Match</c> header.</summary>
+    public const string VersionRequired = "ASSET_VERSION_REQUIRED";
+
+    /// <summary>400 - the <c>If-Match</c> header does not hold one version.</summary>
+    public const string VersionInvalid = "ASSET_VERSION_INVALID";
+
+    /// <summary>412 - the asset changed after the version in <c>If-Match</c> was read.</summary>
+    public const string VersionStale = "ASSET_VERSION_STALE";
 }

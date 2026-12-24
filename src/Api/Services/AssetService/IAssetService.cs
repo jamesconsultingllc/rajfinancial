@@ -69,8 +69,13 @@ public interface IAssetService
     /// <param name="requestingUserId">The Entra Object ID of the user making the request.</param>
     /// <param name="assetId">The unique identifier of the asset to update.</param>
     /// <param name="request">The updated asset data.</param>
+    /// <param name="expectedVersion">The version the change is based on.</param>
     /// <returns>The updated asset DTO.</returns>
-    Task<AssetDto> UpdateAssetAsync(Guid requestingUserId, Guid assetId, UpdateAssetRequest request);
+    /// <exception cref="Middleware.Exception.PreconditionException">
+    ///     The asset is no longer at <paramref name="expectedVersion"/>.
+    /// </exception>
+    Task<AssetDto> UpdateAssetAsync(
+        Guid requestingUserId, Guid assetId, UpdateAssetRequest request, string expectedVersion);
 
     /// <summary>
     ///     Deletes an asset. Removes beneficiary assignments first, then deletes the asset.
@@ -78,5 +83,9 @@ public interface IAssetService
     /// </summary>
     /// <param name="requestingUserId">The Entra Object ID of the user making the request.</param>
     /// <param name="assetId">The unique identifier of the asset to delete.</param>
-    Task DeleteAssetAsync(Guid requestingUserId, Guid assetId);
+    /// <param name="expectedVersion">The version the change is based on.</param>
+    /// <exception cref="Middleware.Exception.PreconditionException">
+    ///     The asset is no longer at <paramref name="expectedVersion"/>.
+    /// </exception>
+    Task DeleteAssetAsync(Guid requestingUserId, Guid assetId, string expectedVersion);
 }

@@ -670,6 +670,7 @@ public sealed class MemoryPackViewerFixtureTests
             IsDepreciable = true,
             IsDisposed = false,
             HasBeneficiaries = false,
+            Version = "00000000000007d1",
             CreatedAt = fixedTime,
             UpdatedAt = null,
             Metadata = vehicle
@@ -707,6 +708,7 @@ public sealed class MemoryPackViewerFixtureTests
             MarketValue = 12345.67,
             LastValuationDate = fixedTime,
             HasBeneficiaries = true,
+            Version = "00000000000007d1",
             Beneficiaries =
             [
                 new BeneficiaryAssignmentDto

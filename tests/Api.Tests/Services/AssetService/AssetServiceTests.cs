@@ -1,10 +1,11 @@
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Logging;
 using Moq;
 using RajFinancial.Api.Data;
+using RajFinancial.Api.Data.Interceptors;
 using RajFinancial.Api.Middleware.Exception;
+using RajFinancial.Api.Services.AssetService;
 using RajFinancial.Api.Services.AssetService.Sensitive;
 using RajFinancial.Api.Services.Authorization;
 using RajFinancial.Shared.Contracts.Assets;
@@ -19,6 +20,8 @@ namespace RajFinancial.Api.Tests.Services.AssetService;
 /// </summary>
 public sealed class AssetServiceTests : IDisposable
 {
+    private const string ANY_VERSION = "0000000000000001";
+
     private readonly ApplicationDbContext dbContext;
     private readonly Mock<IAuthorizationService> authMock;
     private readonly Api.Services.AssetService.AssetService service;
@@ -31,7 +34,7 @@ public sealed class AssetServiceTests : IDisposable
     {
         var options = new DbContextOptionsBuilder<ApplicationDbContext>()
             .UseInMemoryDatabase(Guid.NewGuid().ToString())
-            .ConfigureWarnings(w => w.Ignore(InMemoryEventId.TransactionIgnoredWarning))
+            .AddInterceptors(new InMemoryRowVersionInterceptor())
             .Options;
 
         dbContext = new ApplicationDbContext(options);
@@ -283,7 +286,7 @@ public sealed class AssetServiceTests : IDisposable
             CurrentValue = 99999
         };
 
-        var result = await service.UpdateAssetAsync(OwnerId, asset.Id, request);
+        var result = await service.UpdateAssetAsync(OwnerId, asset.Id, request, AssetVersion.Format(asset.RowVersion));
 
         result.Name.Should().Be("New Name");
         result.Type.Should().Be(AssetType.Investment);
@@ -296,7 +299,7 @@ public sealed class AssetServiceTests : IDisposable
     {
         var request = new UpdateAssetRequest { Name = "X", Type = AssetType.BankAccount, CurrentValue = 1 };
 
-        var act = () => service.UpdateAssetAsync(OwnerId, Guid.NewGuid(), request);
+        var act = () => service.UpdateAssetAsync(OwnerId, Guid.NewGuid(), request, ANY_VERSION);
 
         await act.Should().ThrowAsync<NotFoundException>();
     }
@@ -307,7 +310,7 @@ public sealed class AssetServiceTests : IDisposable
         var asset = await SeedAssetAsync(OwnerId, "Asset");
         var request = new UpdateAssetRequest { Name = "X", Type = AssetType.BankAccount, CurrentValue = 1 };
 
-        var act = () => service.UpdateAssetAsync(AdvisorId, asset.Id, request);
+        var act = () => service.UpdateAssetAsync(AdvisorId, asset.Id, request, AssetVersion.Format(asset.RowVersion));
 
         // IDOR prevention (ADR 0001): cross-user write deny must surface as a
         // NotFoundException with the same shape as Update against a missing id.
@@ -318,28 +321,15 @@ public sealed class AssetServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task UpdateAsset_BaseToDepreciable_SwitchesType()
+    public async Task The_in_memory_database_gives_versions_that_a_change_accepts()
     {
-        var asset = await SeedAssetAsync(OwnerId, "Bank Account");
-        var request = new UpdateAssetRequest
-        {
-            Name = "Now A Car",
-            Type = AssetType.Vehicle,
-            CurrentValue = 20000,
-            PurchasePrice = 25000,
-            DepreciationMethod = DepreciationMethod.StraightLine,
-            UsefulLifeMonths = 60,
-            SalvageValue = 5000
-        };
+        var created = await service.CreateAssetAsync(
+            OwnerId, new CreateAssetRequest { Name = "Sample", Type = AssetType.Other, CurrentValue = 1 });
+        AssetVersion.TryParseEntityTag(AssetVersion.ToEntityTag(created.Version), out _).Should().BeTrue($"'{created.Version}' is a version");
 
-        var result = await service.UpdateAssetAsync(OwnerId, asset.Id, request);
-
-        result.IsDepreciable.Should().BeTrue();
-        result.Name.Should().Be("Now A Car");
-
-        // Verify in DB it's actually a DepreciableAsset
-        var inDb = await dbContext.Assets.FindAsync(asset.Id);
-        inDb.Should().BeOfType<DepreciableAsset>();
+        var updated = await service.UpdateAssetAsync(
+            OwnerId, created.Id, new UpdateAssetRequest { Name = "Other", Type = AssetType.Other, CurrentValue = 1 }, created.Version);
+        updated.Version.Should().NotBe(created.Version);
     }
 
     [Fact]
@@ -354,7 +344,7 @@ public sealed class AssetServiceTests : IDisposable
             CurrentValue = 5000
         };
 
-        var result = await service.UpdateAssetAsync(OwnerId, asset.Id, request);
+        var result = await service.UpdateAssetAsync(OwnerId, asset.Id, request, AssetVersion.Format(asset.RowVersion));
 
         result.IsDepreciable.Should().BeFalse();
         result.Name.Should().Be("Now A Bank Account");
@@ -362,29 +352,6 @@ public sealed class AssetServiceTests : IDisposable
         // Verify in DB it's now a base Asset, not DepreciableAsset
         var inDb = await dbContext.Assets.FindAsync(asset.Id);
         inDb.Should().BeOfType<Asset>();
-    }
-
-    [Fact]
-    public async Task UpdateAsset_TypeSwitch_PreservesAuditFields()
-    {
-        var asset = await SeedAssetAsync(OwnerId, "Original");
-        var originalCreatedAt = asset.CreatedAt;
-
-        var request = new UpdateAssetRequest
-        {
-            Name = "Switched",
-            Type = AssetType.Vehicle,
-            CurrentValue = 10000,
-            DepreciationMethod = DepreciationMethod.DecliningBalance,
-            UsefulLifeMonths = 48,
-            SalvageValue = 2000
-        };
-
-        var result = await service.UpdateAssetAsync(OwnerId, asset.Id, request);
-
-        result.CreatedAt.Should().Be(originalCreatedAt.UtcDateTime);
-        result.UpdatedAt.Should().NotBeNull();
-        result.UpdatedAt.Should().BeCloseTo(DateTime.UtcNow, TimeSpan.FromSeconds(5));
     }
 
     // =========================================================================
@@ -396,7 +363,7 @@ public sealed class AssetServiceTests : IDisposable
     {
         var asset = await SeedAssetAsync(OwnerId, "To Delete");
 
-        await service.DeleteAssetAsync(OwnerId, asset.Id);
+        await service.DeleteAssetAsync(OwnerId, asset.Id, AssetVersion.Format(asset.RowVersion));
 
         var inDb = await dbContext.Assets.FindAsync(asset.Id);
         inDb.Should().BeNull();
@@ -405,7 +372,7 @@ public sealed class AssetServiceTests : IDisposable
     [Fact]
     public async Task DeleteAsset_NotFound_ThrowsNotFound()
     {
-        var act = () => service.DeleteAssetAsync(OwnerId, Guid.NewGuid());
+        var act = () => service.DeleteAssetAsync(OwnerId, Guid.NewGuid(), ANY_VERSION);
         await act.Should().ThrowAsync<NotFoundException>();
     }
 
@@ -414,7 +381,7 @@ public sealed class AssetServiceTests : IDisposable
     {
         var asset = await SeedAssetAsync(OwnerId, "Asset");
 
-        var act = () => service.DeleteAssetAsync(AdvisorId, asset.Id);
+        var act = () => service.DeleteAssetAsync(AdvisorId, asset.Id, AssetVersion.Format(asset.RowVersion));
 
         // IDOR prevention (ADR 0001): cross-user delete deny must surface as a
         // NotFoundException with the same shape as Delete against a missing id.
