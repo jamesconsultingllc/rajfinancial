@@ -1,6 +1,6 @@
 import json
 
-with open('tools/insomnia/raj-financial-auth-tests.json', 'r') as f:
+with open('tools/insomnia/raj-financial-auth-tests.json', 'r', encoding='utf-8') as f:
     data = json.load(f)
 
 existing = data['resources']
@@ -358,8 +358,8 @@ new_resources = [
 
 data['resources'].extend(new_resources)
 
-with open('tools/insomnia/raj-financial-auth-tests.json', 'w') as f:
-    json.dump(data, f, indent=2)
+with open('tools/insomnia/raj-financial-auth-tests.json', 'w', encoding='utf-8') as f:
+    json.dump(data, f, indent=2, ensure_ascii=False)
     f.write('\n')
 
 print(f"Done. Total resources: {len(data['resources'])}")
