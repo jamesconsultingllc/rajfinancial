@@ -601,14 +601,23 @@ The asset detail and the schedule use the same calculation.
 - A disposed asset books nothing from the month of disposal on. Its schedule ends there, above the salvage
   value when it was disposed early, and has no years when it was disposed in or before the month it was
   placed in service.
-- `monthlyDepreciation` is the constant monthly rate for `StraightLine` and the amount of the last month
-  booked for `DecliningBalance`. It is 0 once the asset is fully depreciated or disposed. Before any month
+- `monthlyDepreciation` is the constant monthly rate for `StraightLine`. For `DecliningBalance` it is the amount
+  of the last month booked: the rounded running total after that month less the one before it. It is 0 once the asset is fully depreciated or disposed. Before any month
   is booked, `StraightLine` already gives its rate and `DecliningBalance` gives 0.
 - A date in the future gives the planned schedule, with nothing booked yet.
 - The useful life is at most 1200 months, so there are at most 101 years.
 
 The detail's `accumulatedDepreciation`, `bookValue`, `monthlyDepreciation` and `depreciationPercentComplete`
 are `null` when no schedule can be calculated.
+
+`Macrs` is accepted when an asset is created or updated, but it is not calculated. Such an asset shows:
+
+- `isDepreciable: true` and `depreciationMethod` `Macrs`, with the salvage value, useful life and in-service date
+  as stored
+- `null` for the four values above, so no book value. A client must not show that as 0
+- `currentValue`, `purchasePrice` and `marketValue` as for any other asset. `currentValue` is the value the user
+  entered, not a book value
+- `422` `ASSET_DEPRECIATION_METHOD_UNSUPPORTED` instead of a schedule
 
 #### Errors
 

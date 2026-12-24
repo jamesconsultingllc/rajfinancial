@@ -197,6 +197,21 @@ public class DepreciationCalculatorTests
         result.MonthlyDepreciation.Should().Be(monthly);
     }
 
+    // 1,000 x 2/6 = 333.333..., then 222.222...: the running totals are 333.33 and 555.56.
+    [Fact]
+    public void DecliningBalance_reports_the_monthly_amount_that_the_running_total_moved_by()
+    {
+        var asset = CreateAsset(DepreciationMethod.DecliningBalance, purchasePrice: 1_000, salvageValue: 0,
+            usefulLifeMonths: 6, inServiceDate: new DateTimeOffset(2025, 1, 1, 0, 0, 0, TimeSpan.Zero));
+
+        var first = DepreciationCalculator.Calculate(asset, new DateTimeOffset(2025, 2, 1, 0, 0, 0, TimeSpan.Zero))!;
+        var second = DepreciationCalculator.Calculate(asset, new DateTimeOffset(2025, 3, 1, 0, 0, 0, TimeSpan.Zero))!;
+
+        first.AccumulatedDepreciation.Should().Be(333.33m);
+        second.AccumulatedDepreciation.Should().Be(555.56m);
+        second.MonthlyDepreciation.Should().Be(222.23m);
+    }
+
     // The salvage value is reached in the second of four months.
     [Fact]
     public void DecliningBalance_reports_no_amount_once_the_salvage_value_is_reached()

@@ -71,10 +71,11 @@ public static class DepreciationCalculator
         var depreciable = asset.PurchasePrice!.Value - (asset.SalvageValue ?? 0m);
         var finished = disposed || accumulated.ToCents() >= depreciable.ToCents();
 
-        // Straight-line has one rate; a declining balance has the amount of the last month booked.
+        // Straight-line has one rate; a declining balance has the amount by which the last month booked
+        // moved the rounded total, so that it adds up with the accumulated values shown.
         var monthly = asset.DepreciationMethod == DepreciationMethod.StraightLine
             ? depreciable / life
-            : accumulated - previous;
+            : accumulated.ToCents() - previous.ToCents();
 
         return new DepreciationResult
         {

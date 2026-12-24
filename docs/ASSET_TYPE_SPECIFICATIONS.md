@@ -95,7 +95,7 @@ All 12 asset types inherit these fields.
 
 | Field | C# Type | Notes |
 |-------|---------|-------|
-| `depreciationMethod` | `DepreciationMethod?` | StraightLine, DecliningBalance, Macrs |
+| `depreciationMethod` | `DepreciationMethod?` | StraightLine, DecliningBalance, Macrs ([not calculated](features/05-assets-portfolio.md#calculation)) |
 | `salvageValue` | `decimal?` | >= 0 |
 | `usefulLifeMonths` | `int?` | > 0 |
 | `inServiceDate` | `DateTimeOffset?` | |
