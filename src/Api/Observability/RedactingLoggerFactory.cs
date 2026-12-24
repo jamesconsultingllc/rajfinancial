@@ -7,13 +7,20 @@ namespace RajFinancial.Api.Observability;
 ///     too, which can format an exception's text into their own message values.
 /// </summary>
 /// <remarks>
+///     A sink that maps the exception object itself, as the Azure Monitor exporter does, sees the
+///     wrapper's type, no stack frames and one problem ID for all of them. The original type and the
+///     redacted stack text are therefore also added as the <c>exception.type</c> and
+///     <c>exception.stacktrace</c> values (ADR 0003).
+///     <para>
 ///     Only entries that carry an exception, as the exception argument or as a value, are rewritten.
 ///     Text copied out of an exception into an entry without it cannot be recognised here.
+///     </para>
 /// </remarks>
 internal sealed class RedactingLoggerFactory(ILoggerFactory inner) : ILoggerFactory
 {
-    private const string TEMPLATE_KEY = "{OriginalFormat}";
     private const string REDACTED = "[redacted]";
+    private const string TYPE_KEY = "exception.type";
+    private const string STACK_TRACE_KEY = "exception.stacktrace";
 
     // A shorter message can also be an ordinary word, so the whole value goes instead.
     private const int MIN_REPLACEABLE_LENGTH = 8;
@@ -50,14 +57,19 @@ internal sealed class RedactingLoggerFactory(ILoggerFactory inner) : ILoggerFact
             }
 
             var texts = Texts(errors);
-            var safeValues = values?
-                .Select(v => KeyValuePair.Create(v.Key, v.Key == TEMPLATE_KEY ? v.Value : Scrub(v.Value, texts)))
-                .ToList() ?? [];
+            // The template is scrubbed too: an interpolated message puts the text there.
+            var safeValues = values?.Select(v => KeyValuePair.Create(v.Key, Scrub(v.Value, texts))).ToList() ?? [];
             var message = Scrub(formatter(state, exception), texts);
+            var redacted = exception is null ? null : RedactedException.From(exception);
+            if (redacted is not null)
+            {
+                safeValues.Add(new(TYPE_KEY, exception!.GetType().FullName));
+                safeValues.Add(new(STACK_TRACE_KEY, redacted.ToString()));
+            }
+
             inner.Log<IReadOnlyList<KeyValuePair<string, object?>>>(logLevel, eventId,
-                new RedactedState(safeValues, message),
-                exception is null ? null : RedactedException.From(exception),
-                static (redacted, _) => redacted.ToString()!);
+                new RedactedState(safeValues, message), redacted,
+                static (state, _) => state.ToString()!);
         }
 
         // Every text an entry could have copied from these exceptions, longest first.

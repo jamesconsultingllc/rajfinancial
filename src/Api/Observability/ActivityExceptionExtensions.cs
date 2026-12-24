@@ -25,6 +25,7 @@ namespace RajFinancial.Api.Observability;
 internal static class ActivityExceptionExtensions
 {
     private const string STACK_TRACE_TAG = "exception.stacktrace";
+    private const string MESSAGE_TAG = "exception.message";
     private const string EXCEPTION_EVENT = "exception";
     private const string ERROR_RESPONSE_NOT_SENT = "The error response was not sent as intended.";
 
@@ -74,10 +75,16 @@ internal static class ActivityExceptionExtensions
         activity.SetStatus(ActivityStatusCode.Error, ERROR_RESPONSE_NOT_SENT);
     }
 
-    private static void AddRedactedException(this Activity activity, Exception ex) =>
+    // The Azure Monitor exporter drops an exception event without a message, so it gets the
+    // redacted one: the type and the error code.
+    private static void AddRedactedException(this Activity activity, Exception ex)
+    {
+        var redacted = RedactedException.From(ex);
         activity.AddEvent(new ActivityEvent(EXCEPTION_EVENT, tags: new ActivityTagsCollection
         {
             [MiddlewareTelemetry.ExceptionTypeTag] = ex.GetType().FullName,
-            [STACK_TRACE_TAG] = RedactedException.From(ex).ToString(),
+            [MESSAGE_TAG] = redacted.Message,
+            [STACK_TRACE_TAG] = redacted.ToString(),
         }));
+    }
 }

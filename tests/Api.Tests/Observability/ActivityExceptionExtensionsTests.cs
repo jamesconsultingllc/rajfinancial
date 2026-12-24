@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using FluentAssertions;
 using RajFinancial.Api.Middleware;
 using RajFinancial.Api.Observability;
@@ -63,7 +63,7 @@ public class ActivityExceptionExtensionsTests
     }
 
     [Fact]
-    public void RecordExceptionOutcome_RecordsTypeAndStackFramesButNoMessage()
+    public void RecordExceptionOutcome_RecordsTypeAndStackFramesButNotTheMessage()
     {
         using var activity = new Activity("test");
         var thrown = Throw(new InvalidOperationException(FAKE_SECRET, new IOException(FAKE_SECRET)));
@@ -74,7 +74,8 @@ public class ActivityExceptionExtensionsTests
         activity.StatusDescription.Should().Be(nameof(InvalidOperationException));
         activity.TagObjects.Should().BeEmpty();
         var tags = activity.Events.Should().ContainSingle().Which.Tags.ToDictionary();
-        tags.Keys.Should().BeEquivalentTo(MiddlewareTelemetry.ExceptionTypeTag, STACK_TRACE_TAG);
+        tags.Keys.Should().BeEquivalentTo(MiddlewareTelemetry.ExceptionTypeTag, "exception.message", STACK_TRACE_TAG);
+        tags["exception.message"].Should().Be(typeof(InvalidOperationException).FullName);
         tags[MiddlewareTelemetry.ExceptionTypeTag].Should().Be(typeof(InvalidOperationException).FullName);
         tags[STACK_TRACE_TAG].Should().BeOfType<string>().Which.Should()
             .Contain(nameof(Throw)).And.Contain(typeof(IOException).FullName).And.NotContain(FAKE_SECRET);

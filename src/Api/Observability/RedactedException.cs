@@ -94,6 +94,6 @@ internal sealed partial class RedactedException : Exception
         return error.InnerException is { } single ? [single] : [];
     }
 
-    [GeneratedRegex("^[A-Za-z0-9_.-]{1,80}$")]
+    [GeneratedRegex(@"^[A-Za-z0-9_.-]{1,80}\z")]
     private static partial Regex Identifier();
 }

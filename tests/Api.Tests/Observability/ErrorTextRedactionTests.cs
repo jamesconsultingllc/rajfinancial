@@ -1,4 +1,4 @@
-using System.Collections.Concurrent;
+﻿using System.Collections.Concurrent;
 using System.Diagnostics;
 using FluentAssertions;
 using Microsoft.Extensions.AI;
@@ -34,20 +34,25 @@ public sealed class ErrorTextRedactionTests : IDisposable
 
     private readonly CapturingProcessor spans = new();
     private readonly CapturingLoggerProvider logs = new();
+    private readonly AzureMonitorMapping azureMonitor = new();
     private readonly ServiceProvider services;
     private readonly string checkout = Directory.CreateTempSubdirectory("redaction-").FullName;
 
     public ErrorTextRedactionTests()
     {
         var collection = new ServiceCollection();
-        collection.AddLogging(logging => logging.AddProvider(logs));
+        collection.AddLogging(logging =>
+        {
+            logging.AddProvider(logs);
+            logging.AddOpenTelemetry(options => options.AddProcessor(azureMonitor.Logs));
+        });
         // Development file logging wants a checkout, so it gets a throwaway one.
         Directory.CreateDirectory(Path.Combine(checkout, "src"));
         File.WriteAllText(Path.Combine(checkout, "src", "RajFinancial.sln"), string.Empty);
         var environment = Mock.Of<IHostEnvironment>(e =>
             e.EnvironmentName == Environments.Development && e.ContentRootPath == checkout);
         collection.AddApplicationObservability(environment, new ConfigurationBuilder().Build());
-        collection.ConfigureOpenTelemetryTracerProvider(tracing => tracing.AddProcessor(spans));
+        collection.ConfigureOpenTelemetryTracerProvider(tracing => tracing.AddProcessor(spans).AddProcessor(azureMonitor.Spans));
         services = collection.BuildServiceProvider();
         services.GetRequiredService<TracerProvider>();
     }
@@ -124,6 +129,76 @@ public sealed class ErrorTextRedactionTests : IDisposable
 
         logs.Text.Should().NotContain(MARKER).And.Contain(typeof(IOException).FullName)
             .And.Contain("Failed without the exception argument");
+    }
+
+    [Fact]
+    public async Task Application_Insights_gets_the_frames_of_spans_and_logs_without_the_text()
+    {
+        var thrown = Thrown(new InvalidOperationException(MARKER, new IOException(MARKER)));
+        var factory = CreateMemoryPackNegotiatingFactory();
+        var middleware = new ExceptionMiddleware(
+            services.GetRequiredService<ILogger<ExceptionMiddleware>>(), factory);
+        var (context, _, _) = CreateContext(factory);
+        using var source = new ActivitySource(ObservabilityDomains.Ai);
+
+        using (source.StartActivity("invocation"))
+        {
+            await middleware.Invoke(context, _ => throw thrown);
+        }
+
+        var type = typeof(InvalidOperationException).FullName;
+        var exceptions = azureMonitor.Items.Where(item => item.Contains("ExceptionData", StringComparison.Ordinal));
+        var fromSpan = exceptions.Where(item => item.Contains($"\"typeName\":\"{type}\"", StringComparison.Ordinal));
+        var fromLog = exceptions.Where(item => item.Contains("\"exception.type\"", StringComparison.Ordinal));
+        fromSpan.Should().NotBeEmpty().And.OnlyContain(item => item.Contains("ExceptionMiddleware.Invoke"));
+        fromLog.Should().NotBeEmpty().And.OnlyContain(item =>
+            item.Contains("\"exception.stacktrace\"") && item.Contains("ExceptionMiddleware.Invoke")
+            && item.Contains(type!));
+        azureMonitor.Text.Should().NotContain(MARKER);
+    }
+
+    [Fact]
+    public void An_interpolated_message_does_not_keep_the_exception_text_in_its_template()
+    {
+        var logger = services.GetRequiredService<ILoggerFactory>().CreateLogger("Synthetic.Library");
+        var thrown = Thrown(new InvalidOperationException(MARKER));
+
+#pragma warning disable CA2254, CA1848
+        logger.LogError(thrown, $"Failed: {thrown.Message}");
+#pragma warning restore CA2254, CA1848
+
+        logs.Text.Should().NotContain(MARKER).And.Contain("{OriginalFormat}=Failed: [redacted]");
+        azureMonitor.Text.Should().NotContain(MARKER).And.Contain("Failed: [redacted]");
+    }
+
+    [Fact]
+    public async Task Handled_failures_log_the_resource_the_field_path_and_the_invocation()
+    {
+        var factory = CreateMemoryPackNegotiatingFactory();
+        var middleware = new ExceptionMiddleware(
+            services.GetRequiredService<ILogger<ExceptionMiddleware>>(), factory);
+        var resource = Guid.NewGuid();
+        System.Exception[] failures =
+        [
+            NotFoundException.Asset(resource),
+            new ValidationException(MARKER, new Dictionary<string, object>
+            {
+                [$"Items[{MARKER}].Name"] = MARKER,
+            }),
+            new ValidationException(MARKER) { LogCode = "INVALID_ASSET_ID" },
+        ];
+
+        var function = string.Empty;
+        foreach (var failure in failures)
+        {
+            var (context, _, _) = CreateContext(factory);
+            function = context.FunctionDefinition.Name;
+            await middleware.Invoke(context, _ => throw failure);
+        }
+
+        logs.Text.Should().NotContain(MARKER).And.Contain($"resource={resource}")
+            .And.Contain("fields=Items[].Name").And.Contain("Validation failed: INVALID_ASSET_ID")
+            .And.Contain($"in {function} (invocation ");
     }
 
     [Fact]

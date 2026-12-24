@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Diagnostics.Metrics;
 using FluentAssertions;
 using Microsoft.AspNetCore.Http;
@@ -219,8 +219,8 @@ public class ExceptionMiddlewareTelemetryTests
         invocation.Status.Should().Be(ActivityStatusCode.Error, "the client did not get the response chosen for it");
         invocation.Events.Should().HaveCount(2, "the original exception and the write failure are both recorded");
         var tags = invocation.Events.Last().Tags.ToDictionary();
-        tags.Keys.Should().BeEquivalentTo(
-            [MiddlewareTelemetry.ExceptionTypeTag, "exception.stacktrace"], "the message is left out");
+        tags.Keys.Should().BeEquivalentTo(MiddlewareTelemetry.ExceptionTypeTag, "exception.message", "exception.stacktrace");
+        tags["exception.message"].Should().Be(writeFailure.FullName, "the message is redacted to the type");
         tags[MiddlewareTelemetry.ExceptionTypeTag].Should().Be(writeFailure.FullName);
         var text = invocation.Events.SelectMany(e => e.Tags).Concat(invocation.TagObjects)
             .Select(t => t.Value?.ToString()).Append(invocation.StatusDescription);

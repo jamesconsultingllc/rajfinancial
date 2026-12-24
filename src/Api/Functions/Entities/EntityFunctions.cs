@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Net;
 using Microsoft.Azure.Functions.Worker;
 using Microsoft.Azure.Functions.Worker.Http;
@@ -92,7 +92,7 @@ public partial class EntityFunctions(
                      ?? throw new UnauthorizedException("User ID not found");
 
         if (!Guid.TryParse(id, out var entityId))
-            throw new ValidationException(INVALID_ENTITY_ID_MESSAGE);
+            throw new ValidationException(INVALID_ENTITY_ID_MESSAGE) { LogCode = "INVALID_ENTITY_ID" };
 
         activity?.SetTag(EntityTelemetry.EntityIdTag, entityId.ToString());
 
@@ -157,7 +157,7 @@ public partial class EntityFunctions(
                      ?? throw new UnauthorizedException("User ID not found");
 
         if (!Guid.TryParse(id, out var entityId))
-            throw new ValidationException(INVALID_ENTITY_ID_MESSAGE);
+            throw new ValidationException(INVALID_ENTITY_ID_MESSAGE) { LogCode = "INVALID_ENTITY_ID" };
 
         var request = await context.GetValidatedBodyAsync<UpdateEntityRequest>();
 
@@ -192,7 +192,7 @@ public partial class EntityFunctions(
                      ?? throw new UnauthorizedException("User ID not found");
 
         if (!Guid.TryParse(id, out var entityId))
-            throw new ValidationException(INVALID_ENTITY_ID_MESSAGE);
+            throw new ValidationException(INVALID_ENTITY_ID_MESSAGE) { LogCode = "INVALID_ENTITY_ID" };
 
         activity?.SetTag(EntityTelemetry.EntityIdTag, entityId.ToString());
 
@@ -221,7 +221,7 @@ public partial class EntityFunctions(
                      ?? throw new UnauthorizedException("User ID not found");
 
         if (!Guid.TryParse(id, out var entityId))
-            throw new ValidationException(INVALID_ENTITY_ID_MESSAGE);
+            throw new ValidationException(INVALID_ENTITY_ID_MESSAGE) { LogCode = "INVALID_ENTITY_ID" };
 
         activity?.SetTag(EntityTelemetry.EntityIdTag, entityId.ToString());
 
@@ -249,7 +249,7 @@ public partial class EntityFunctions(
                      ?? throw new UnauthorizedException("User ID not found");
 
         if (!Guid.TryParse(id, out var entityId))
-            throw new ValidationException(INVALID_ENTITY_ID_MESSAGE);
+            throw new ValidationException(INVALID_ENTITY_ID_MESSAGE) { LogCode = "INVALID_ENTITY_ID" };
 
         var request = await context.GetValidatedBodyAsync<CreateEntityRoleRequest>();
 
@@ -286,10 +286,10 @@ public partial class EntityFunctions(
                      ?? throw new UnauthorizedException("User ID not found");
 
         if (!Guid.TryParse(id, out var entityId))
-            throw new ValidationException(INVALID_ENTITY_ID_MESSAGE);
+            throw new ValidationException(INVALID_ENTITY_ID_MESSAGE) { LogCode = "INVALID_ENTITY_ID" };
 
         if (!Guid.TryParse(roleId, out var roleGuid))
-            throw new ValidationException(INVALID_ROLE_ID_MESSAGE);
+            throw new ValidationException(INVALID_ROLE_ID_MESSAGE) { LogCode = "INVALID_ROLE_ID" };
 
         activity?.SetTag(EntityTelemetry.EntityIdTag, entityId.ToString());
         activity?.SetTag(EntityTelemetry.EntityRoleIdTag, roleGuid.ToString());

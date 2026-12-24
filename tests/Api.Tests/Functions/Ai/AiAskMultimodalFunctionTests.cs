@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Diagnostics.Metrics;
 using System.Net;
 using System.Net.Mime;
@@ -284,9 +284,11 @@ public class AiAskMultimodalFunctionTests
         span.GetTagItem(AiAskMultimodalTelemetry.TagFailureStage).Should().Be(AiAskMultimodalTelemetry.AnswerResponse);
         var recorded = span.Events.Should().ContainSingle().Which;
         recorded.Name.Should().Be(ExceptionEventName);
-        recorded.Tags.Where(tag => tag.Key != "exception.stacktrace")
-            .Should().ContainSingle().Which.Should().BeEquivalentTo(
-            new KeyValuePair<string, object?>(MiddlewareTelemetry.ExceptionTypeTag, failure.GetType().FullName));
+        recorded.Tags.Where(tag => tag.Key != "exception.stacktrace").Should().BeEquivalentTo(
+        [
+            new KeyValuePair<string, object?>(MiddlewareTelemetry.ExceptionTypeTag, failure.GetType().FullName),
+            new KeyValuePair<string, object?>("exception.message", failure.GetType().FullName),
+        ]);
         serviceLogger.VerifyNoOtherCalls();
         error.ToString().Should().NotContain(Marker);
         var tags = outcomes.Should().ContainSingle().Which;
