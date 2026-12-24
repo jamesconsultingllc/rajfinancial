@@ -22,14 +22,14 @@ public partial class EntraIdentifierInvariantsTests
     {
         for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir != null; dir = dir.Parent)
         {
-            if (File.Exists(Path.Combine(dir.FullName, "infra", "main.bicep")))
+            if (File.Exists(Path.Join(dir.FullName, "infra", "main.bicep")))
                 return dir.FullName;
         }
 
         throw new DirectoryNotFoundException("Repository root not found above the test output.");
     }
 
-    private static string Read(string path) => File.ReadAllText(Path.Combine(Root, path));
+    private static string Read(string path) => File.ReadAllText(Path.Join(Root, path));
 
     private static Identifiers Source(string environment)
     {
@@ -93,7 +93,7 @@ public partial class EntraIdentifierInvariantsTests
     [Fact]
     public void Scripts_hold_no_role_identifier_copies()
     {
-        var copies = Directory.EnumerateFiles(Path.Combine(Root, "scripts"), "*.ps1", SearchOption.AllDirectories)
+        var copies = Directory.EnumerateFiles(Path.Join(Root, "scripts"), "*.ps1", SearchOption.AllDirectories)
             .SelectMany(file => File.ReadLines(file)
                 .Where(line => RoleAssignment().IsMatch(line))
                 .Select(line => $"{Path.GetFileName(file)}: {line.Trim()}"));
@@ -110,7 +110,7 @@ public partial class EntraIdentifierInvariantsTests
     {
         var tenants = new Dictionary<string, string> { [DEV] = Source(DEV).TenantId, [PROD] = Source(PROD).TenantId };
         var files = new[] { "scripts", "docs", "infra/entra-branding" }
-            .SelectMany(dir => Directory.EnumerateFiles(Path.Combine(Root, dir), "*", SearchOption.AllDirectories))
+            .SelectMany(dir => Directory.EnumerateFiles(Path.Join(Root, dir), "*", SearchOption.AllDirectories))
             .Where(file => Path.GetExtension(file) is ".ps1" or ".json" or ".md")
             .Where(file => !file.Contains($"{Path.DirectorySeparatorChar}archive{Path.DirectorySeparatorChar}"));
 

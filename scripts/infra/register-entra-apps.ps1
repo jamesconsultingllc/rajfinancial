@@ -491,7 +491,10 @@ foreach ($grant in @(Get-MissingGrant $spaSp $apiSp $graphSp)) {
 foreach ($attempt in 1..6) {
     $apiNow = Invoke-Graph GET "v1.0/applications/$($apiApp.id)"
     $spaNow = Invoke-Graph GET "v1.0/applications/$($spaApp.id)"
-    $pending = @((& $getApiChange $apiNow).Lines) + @((& $getSpaChange $spaNow).Lines) +
+    $apiLeft = & $getApiChange $apiNow
+    $spaLeft = & $getSpaChange $spaNow
+    # A conflict is not a change line, but the app is not as wanted either.
+    $pending = @($apiLeft.Lines) + @($apiLeft.Conflicts) + @($spaLeft.Lines) + @($spaLeft.Conflicts) +
         @(Get-EntraLostEntry $apiApp $apiNow 'API app') + @(Get-EntraLostEntry $spaApp $spaNow 'SPA app')
     if ($flow -and -not (Test-Linked $flow.id $spaApp.appId)) { $pending += 'user flow link' }
     $pending += @(Get-MissingGrant $spaSp $apiSp $graphSp | ForEach-Object { "admin consent, $($_.Name)" })

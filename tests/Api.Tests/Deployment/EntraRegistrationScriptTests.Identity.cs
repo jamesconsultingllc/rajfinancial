@@ -174,6 +174,19 @@ public sealed partial class EntraRegistrationScriptTests
         run.Output.Should().Contain(HAND_ROLE).And.NotContain("Registration Complete");
     }
 
+    [Fact]
+    public async Task Added_entry_read_back_with_another_identifier_ends_with_an_error()
+    {
+        var tenant = await Registered();
+        RemoveWhere(App(tenant, API_NAME)["appRoles"]!.AsArray(), r => (string?)r["value"] == "Advisor");
+
+        var run = await Register(DEV, tenant, "-VerifyDelaySeconds 0", change: await OnApiRead("$log -match '^PATCH'",
+            "($app.appRoles | Where-Object { $_.value -eq 'Advisor' }).id = '" + HAND_ROLE + "'"));
+
+        run.ExitCode.Should().NotBe(0, run.Output);
+        run.Output.Should().Contain(HAND_ROLE).And.NotContain("Registration Complete");
+    }
+
     [Theory]
     [InlineData(null)]
     [InlineData("^PATCH .*oauth2PermissionGrants")]

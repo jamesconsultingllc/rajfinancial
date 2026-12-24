@@ -45,6 +45,20 @@ public sealed partial class EntraRegistrationScriptTests
     }
 
     [Theory]
+    [InlineData(DEV, VAULT_ARGUMENTS, "development")]
+    [InlineData(PROD, "-Apply " + VAULT_ARGUMENTS, "production")]
+    public async Task Copy_commands_target_the_GitHub_environment_of_the_vault(
+        string environment, string arguments, string gitHubEnvironment)
+    {
+        var run = await TestUsers(environment, arguments);
+
+        run.ExitCode.Should().Be(0, run.Output);
+        var commands = run.Output.Split('\n').Where(line => line.Contains("gh secret set")).ToArray();
+        commands.Should().NotBeEmpty();
+        commands.Should().OnlyContain(line => line.TrimEnd().EndsWith($"--env {gitHubEnvironment}"));
+    }
+
+    [Theory]
     [InlineData(PROD, "-Apply " + VAULT_ARGUMENTS + " -AdminPassword (ConvertTo-SecureString x -AsPlainText -Force)")]
     [InlineData(PROD, "-Apply")]
     [InlineData(DEV, "")]

@@ -226,7 +226,7 @@ if (-not $SkipInfra) {
         $preview | Out-Host
         Write-Host ""
         Write-Host "  App settings are replaced as a whole, and what-if may not show the removed ones." -ForegroundColor Yellow
-        Write-Host "  The read-only check in .github/actions/check-production-settings reports missing required names." -ForegroundColor Yellow
+        Write-Host "  Before -Apply, compare the live setting names with .github/actions/check-production-settings/required-names.ps1 (run it from the repository root). Live names it doesn't list will be removed." -ForegroundColor Yellow
         if (-not $Apply) {
             Write-Host ""
             Write-Host "Nothing was changed, and the database and Entra steps were not run, so -ApplyEntra and -ConfigureGitHubSignIn had no effect. Review the changes above, then run again with -Apply." -ForegroundColor Cyan

@@ -363,8 +363,9 @@ Write-Host "   - Select '$caPolicyName'" -ForegroundColor Gray
 Write-Host "   - Review report-only insights, then change state to 'On'" -ForegroundColor Gray
 Write-Host ""
 Write-Host "2. Copy each password from Key Vault to GitHub without displaying it:" -ForegroundColor White
+$gitHubEnvironment = if ($Environment -eq 'dev') { 'development' } else { 'production' }
 foreach ($user in $testUsers) {
-    Write-Host "   az keyvault secret show --vault-name $kvName --name $($user.KeyVaultSecretName) --subscription <id> --query value -o tsv | gh secret set $($user.GithubSecretHint) --env production" -ForegroundColor Gray
+    Write-Host "   az keyvault secret show --vault-name $kvName --name $($user.KeyVaultSecretName) --subscription <id> --query value -o tsv | gh secret set $($user.GithubSecretHint) --env $gitHubEnvironment" -ForegroundColor Gray
 }
 Write-Host ""
 Write-Host "3. Verify ROPC token acquisition:" -ForegroundColor White
