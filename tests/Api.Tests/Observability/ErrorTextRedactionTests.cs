@@ -48,8 +48,8 @@ public sealed class ErrorTextRedactionTests : IDisposable
             logging.AddOpenTelemetry(options => options.AddProcessor(azureMonitor.Logs));
         });
         // Development file logging wants a checkout, so it gets a throwaway one.
-        Directory.CreateDirectory(Path.Combine(checkout, "src"));
-        File.WriteAllText(Path.Combine(checkout, "src", "RajFinancial.sln"), string.Empty);
+        Directory.CreateDirectory(Path.Join(checkout, "src"));
+        File.WriteAllText(Path.Join(checkout, "src", "RajFinancial.sln"), string.Empty);
         var environment = Mock.Of<IHostEnvironment>(e =>
             e.EnvironmentName == Environments.Development && e.ContentRootPath == checkout);
         collection.AddApplicationObservability(environment, new ConfigurationBuilder().Build());
@@ -283,7 +283,7 @@ public sealed class ErrorTextRedactionTests : IDisposable
         {
             throw error;
         }
-        catch (System.Exception caught)
+        catch (System.Exception caught) when (ReferenceEquals(caught, error))
         {
             return caught;
         }
