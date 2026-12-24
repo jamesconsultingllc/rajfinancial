@@ -396,6 +396,8 @@ A client written for the earlier API must change these requests:
 |---------|--------|-----|
 | `PUT` and `DELETE /api/assets/{id}` | No version | `If-Match` is required, otherwise `428`; see [Versions](#versions) |
 | `POST /api/assets`, `PUT /api/assets/{id}` | `accountNumber` at the top level | Refused with `400`; send it in `sensitive`, see [Sensitive Field Handling](#sensitive-field-handling) |
+| `PUT /api/assets/{id}` without an account number | Removes the number | Keeps it; to remove it, send `"op": "clear"` in `sensitive.accountNumber` |
+| Dates and amounts outside the documented limits | Not checked | Refused with `400` |
 | Every asset response | `accountNumber` in full | `sensitive.accountNumber`, masked |
 | MemoryPack bodies | | The members changed, so use the regenerated types |
 
