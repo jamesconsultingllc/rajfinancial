@@ -50,6 +50,15 @@ param(
 $ErrorActionPreference = "Stop"
 $scriptDir = $PSScriptRoot
 
+if ($SkipEntra -and $ConfigureGitHubSignIn) {
+    throw "-ConfigureGitHubSignIn is part of the Entra step: leave out -SkipEntra."
+}
+
+# What the summary says about each of these steps.
+$entraStatus = 'skipped (-SkipEntra)'
+$gitHubStatus = 'skipped (-SkipEntra)'
+$gitHubFailed = $false
+
 # Runs an Azure CLI command and stops the script if it fails.
 function Invoke-Az {
     $output = & az @args
@@ -275,6 +284,11 @@ if (-not $SkipEntra) {
     if (Test-Path $entraScript) {
         # A failure in the script stops this one too.
         & $entraScript -Environment $Environment -Apply:$ApplyEntra
+        $entraStatus = if ($Environment -eq 'prod' -and -not $ApplyEntra) {
+            'dry run, nothing changed (use -ApplyEntra)'
+        } else {
+            'applied'
+        }
     } else {
         Write-Error "Entra registration script not found: $entraScript"
         exit 1
@@ -284,20 +298,24 @@ if (-not $SkipEntra) {
     $entraConfigFile = Join-Path $scriptDir "entra-config-$Environment.json"
     if ($Environment -eq 'prod' -and -not $ConfigureGitHubSignIn) {
         Write-Host "  ⊘ GitHub sign-in setup is off for prod (use -ConfigureGitHubSignIn)" -ForegroundColor DarkGray
-    } elseif (Test-Path $entraConfigFile) {
-        $entraConfig = Get-Content $entraConfigFile | ConvertFrom-Json
-        $spaAppId = $entraConfig.spa.appId
-
+        $gitHubStatus = 'off for prod (use -ConfigureGitHubSignIn)'
+    } else {
         Write-Host ""
-        Write-Host "  Adding GitHub OIDC federated credentials..." -ForegroundColor Yellow
+        Write-Host "  Setting up GitHub sign-in..." -ForegroundColor Yellow
 
-        $fedCredScript = Join-Path $scriptDir ".." "add-entra-federated-credentials.ps1"
-        if (Test-Path $fedCredScript) {
+        # Caught so that the summary can report it next to the steps that did succeed.
+        try {
+            $spaAppId = (Get-Content -Raw $entraConfigFile | ConvertFrom-Json).spa.appId
+            if (-not $spaAppId) { throw "$entraConfigFile has no SPA client ID." }
             $global:LASTEXITCODE = 0
-            & $fedCredScript -Environment $Environment -EntraTenantId $envConfig.EntraTenantId -AppClientId $spaAppId
-            if ($LASTEXITCODE -ne 0) {
-                Write-Error "Adding the GitHub federated credentials failed."
-            }
+            & (Join-Path $scriptDir ".." "add-entra-federated-credentials.ps1") -Environment $Environment `
+                -EntraTenantId $envConfig.EntraTenantId -AppClientId $spaAppId
+            if ($LASTEXITCODE -ne 0) { throw "The setup script exited with code $LASTEXITCODE." }
+            $gitHubStatus = 'set up'
+        }
+        catch {
+            $gitHubFailed = $true
+            $gitHubStatus = "FAILED: $($_.Exception.Message)"
         }
     }
 } else {
@@ -310,33 +328,36 @@ if (-not $SkipEntra) {
 # ============================================================================
 
 Write-Host ""
-Write-Host "╔════════════════════════════════════════════════════════════════╗" -ForegroundColor Green
-Write-Host "║  ✓ Deployment Complete!                                        ║" -ForegroundColor Green
-Write-Host "╚════════════════════════════════════════════════════════════════╝" -ForegroundColor Green
+if ($gitHubFailed) {
+    Write-Host "Deployment finished with errors: GitHub sign-in setup failed." -ForegroundColor Red
+} else {
+    Write-Host "╔════════════════════════════════════════════════════════════════╗" -ForegroundColor Green
+    Write-Host "║  ✓ Deployment Complete!                                        ║" -ForegroundColor Green
+    Write-Host "╚════════════════════════════════════════════════════════════════╝" -ForegroundColor Green
+}
+Write-Host ""
+Write-Host "Entra app registrations: $entraStatus" -ForegroundColor Cyan
+Write-Host "GitHub sign-in: $gitHubStatus" -ForegroundColor $(if ($gitHubFailed) { 'Red' } else { 'Cyan' })
 Write-Host ""
 
 if (-not $SkipInfra) {
     Write-Host "Azure Infrastructure:" -ForegroundColor Cyan
-    Write-Host "  • Resource Group: rg-rajfinancial-$Environment" -ForegroundColor Gray
+    Write-Host "  • Resource Group: $($envConfig.ResourceGroup)" -ForegroundColor Gray
     Write-Host "  • All resources use Managed Identity (no secrets in code)" -ForegroundColor Gray
     Write-Host ""
 }
 
-if (-not $SkipEntra) {
+if ($entraStatus -eq 'applied') {
     Write-Host "Entra External ID:" -ForegroundColor Cyan
     Write-Host "  • Tenant: $($envConfig.EntraTenantDomain)" -ForegroundColor Gray
-    if ($Environment -eq 'prod' -and -not $ApplyEntra) {
-        Write-Host "  • Dry run only: the app registrations were not changed (use -ApplyEntra)" -ForegroundColor Gray
-    } else {
-        Write-Host "  • SPA and API apps registered with roles and scopes" -ForegroundColor Gray
-        Write-Host "  • Configuration saved to: scripts/infra/entra-config-$Environment.json" -ForegroundColor Gray
-    }
+    Write-Host "  • Configuration saved to: scripts/infra/entra-config-$Environment.json" -ForegroundColor Gray
     Write-Host ""
 }
 
 Write-Host "Next Steps:" -ForegroundColor Yellow
 Write-Host "  1. Update src/Client/wwwroot/appsettings.$Environment.json" -ForegroundColor Gray
 Write-Host "  2. Update src/Api/local.settings.json (or appsettings.$Environment.json)" -ForegroundColor Gray
-Write-Host "  3. Grant admin consent in Entra portal for API permissions" -ForegroundColor Gray
-Write-Host "  4. Add GitHub secrets for OIDC authentication" -ForegroundColor Gray
+Write-Host "  3. Add GitHub secrets for OIDC authentication" -ForegroundColor Gray
 Write-Host ""
+
+if ($gitHubFailed) { exit 1 }

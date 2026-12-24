@@ -215,6 +215,55 @@ public sealed partial class EntraRegistrationScriptTests : IDisposable
         recorded.Contains("github").Should().Be(gitHubSignIn);
     }
 
+    [Theory]
+    [InlineData("", "Entra app registrations: applied", "GitHub sign-in: set up", 0)]
+    [InlineData("throw 'boom'", "Entra app registrations: applied", "GitHub sign-in: FAILED", 1)]
+    [InlineData("exit 1", "Entra app registrations: applied", "GitHub sign-in: FAILED", 1)]
+    public async Task Deployment_summary_reports_each_step(string gitHubScript, string entra, string gitHub, int exitCode)
+    {
+        var run = await DeployEntra(DEV, "", gitHubScript);
+
+        run.ExitCode.Should().Be(exitCode, run.Output);
+        run.Output.Should().ContainAll(entra, gitHub);
+        run.Output.Contains("Deployment Complete").Should().Be(exitCode == 0);
+    }
+
+    [Theory]
+    [InlineData(PROD, "", "Entra app registrations: dry run", "GitHub sign-in: off")]
+    [InlineData(PROD, "-SkipEntra", "Entra app registrations: skipped", "GitHub sign-in: skipped")]
+    public async Task Deployment_summary_reports_steps_that_did_not_run(
+        string environment, string arguments, string entra, string gitHub)
+    {
+        var run = await DeployEntra(environment, arguments);
+
+        run.ExitCode.Should().Be(0, run.Output);
+        run.Output.Should().ContainAll(entra, gitHub);
+    }
+
+    [Fact]
+    public async Task GitHub_sign_in_without_the_Entra_step_is_rejected()
+    {
+        var run = await DeployEntra(PROD, "-SkipEntra -ConfigureGitHubSignIn");
+
+        run.ExitCode.Should().NotBe(0, run.Output);
+        run.Calls.Should().BeEmpty();
+    }
+
+    /// <summary>Runs only the Entra steps of the deployment script, with both scripts it calls stubbed.</summary>
+    private async Task<Result> DeployEntra(string environment, string arguments, string gitHubScript = "")
+    {
+        var infra = Path.Combine(work, "scripts", "infra");
+        await File.WriteAllTextAsync(Path.Combine(infra, "register-entra-apps.ps1"),
+            "param($Environment, [switch]$Apply)\n");
+        await File.WriteAllTextAsync(Path.Combine(work, "scripts", "add-entra-federated-credentials.ps1"),
+            $"param($Environment, $EntraTenantId, $AppClientId)\n{gitHubScript}\n");
+        await File.WriteAllTextAsync(Path.Combine(infra, $"entra-config-{environment}.json"),
+            """{ "spa": { "appId": "spa" } }""");
+
+        return await Run(EmptyTenant(environment),
+            $"& '{Path.Combine(infra, "deploy-environment.ps1")}' -Environment {environment} -SkipInfra -SkipSqlAccess {arguments}");
+    }
+
     private sealed record Result(int ExitCode, string Output, string[] Calls)
     {
         /// <summary>Calls that change something in the tenant or the key vault.</summary>

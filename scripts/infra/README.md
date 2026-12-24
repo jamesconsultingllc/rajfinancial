@@ -68,6 +68,9 @@ cd scripts/infra
 .\deploy-environment.ps1 -Environment prod -ConfigureGitHubSignIn
 ```
 
+The summary reports the Entra and GitHub steps separately, and the script exits with an error if the GitHub
+step fails. `-ConfigureGitHubSignIn` can't be combined with `-SkipEntra`.
+
 **GitHub sign-in** (`add-entra-federated-credentials.ps1`) creates one federated credential on the SPA app
 (`preview` for dev, `production` for prod), grants it `Application.ReadWrite.OwnedBy` and makes it an owner
 of that app. The dev deployment does this on each run; prod does it only with `-ConfigureGitHubSignIn`. See

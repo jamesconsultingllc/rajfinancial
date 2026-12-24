@@ -57,6 +57,7 @@ public sealed partial class DeploymentSubscriptionTests : IDisposable
         var run = await Deploy(environment);
 
         run.ExitCode.Should().Be(0, run.Output);
+        run.Output.Should().Contain($"Resource Group: raj-financial-{environment}-rg");
         var resourceCalls = run.Calls.Where(c => ResourceCall().IsMatch(c)).ToArray();
         resourceCalls.Should().HaveCount(3)
             .And.OnlyContain(c => c.Contains($"--subscription {Subscription(environment)}"));
