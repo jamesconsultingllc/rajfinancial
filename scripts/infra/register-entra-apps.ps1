@@ -9,10 +9,14 @@
 # and lists what is live but not in its config. A role or scope that matches by value
 # or by ID but not both stops it before any change. Any failed call stops it.
 #
-# An app is found by its recorded client ID first: the API app's from the parameter file,
+# An app is only ever found by its recorded client ID: the API app's from the parameter file,
 # the SPA app's from -SpaClientId or entra-config-<env>.json. It stops if the ID and the
-# name point to different apps, or if another app holds the API identifier URI.
-# -CreateRecordedApps allows creating an app whose recorded ID no app has.
+# name point to different apps, if an app has the name but no ID is recorded, or if another
+# app holds the API identifier URI. -CreateRecordedApps allows creating a missing app.
+#
+# Do not edit these apps in the Entra portal while the script runs. It reads each app again
+# just before changing it, but Graph has no conditional update: a change made between that
+# read and the write is overwritten.
 #
 # Production is a dry run (reads only) unless -Apply is given. -WhatIf makes any run
 # a dry run. -VerifyDelaySeconds sets the pause between read-back attempts.
@@ -154,23 +158,28 @@ function Get-Applications {
     @((Invoke-Graph GET "v1.0/applications?`$filter=$Filter").value)
 }
 
-# The app to change: the one with the recorded client ID, else the one with the name.
+# The app to change: the one with the recorded client ID. A name alone never picks an app,
+# because anyone allowed to register apps can give one the same name.
 function Resolve-Application {
     param([string]$Name, [string]$RecordedId)
 
     $byId = if ($RecordedId) { @(Get-Applications "appId eq '$RecordedId'")[0] }
     $byName = @(Get-Applications "displayName eq '$Name'")
     $others = @($byName | Where-Object { $_.appId -ne $RecordedId })
+    $parameter = if ($Name -eq $envConfig.SpaName) { ' -SpaClientId' } else { ' its client ID in the parameter file' }
     $conflict = if ($RecordedId -and $others) {
         "The app named '$Name' has client ID $($others.appId -join ', '), not the recorded $RecordedId."
     }
     elseif ($RecordedId -and -not $byId -and -not $CreateRecordedApps) {
         "No app has the recorded client ID $RecordedId of '$Name'. Use -CreateRecordedApps to create a new one."
     }
-    elseif (-not $RecordedId -and $byName.Count -gt 1) {
-        "$($byName.Count) app registrations are named '$Name'."
+    elseif (-not $RecordedId -and $byName) {
+        "No client ID is recorded for '$Name', but an app has that name (client ID $($byName.appId -join ', ')). If it is ours, give$parameter."
     }
-    @{ App = $(if ($byId) { $byId } elseif (-not $RecordedId) { $byName[0] }); Conflict = $conflict }
+    elseif (-not $RecordedId -and -not $CreateRecordedApps) {
+        "No client ID is recorded for '$Name'. Use -CreateRecordedApps to create the app."
+    }
+    @{ App = $byId; Conflict = $conflict }
 }
 
 function Find-ServicePrincipal {
@@ -379,6 +388,9 @@ $plan += @(Get-MissingGrant $spaSp $apiSp $graphSp | ForEach-Object {
         if ($_.Id) { "add to the admin consent, $($_.Name): $($_.Adds)" } else { "grant admin consent, $($_.Name): $($_.Scope)" }
     })
 
+foreach ($found in $apiApp, $spaApp | Where-Object { $_ }) {
+    Write-Host "Matched app: '$($found.displayName)' ($($found.appId))"
+}
 Write-Host "Planned changes:" -ForegroundColor Yellow
 if (-not $plan) { Write-Host "  none" }
 $plan | ForEach-Object { Write-Host "  + $_" }
@@ -421,6 +433,8 @@ function Update-Application {
         $body.signInAudience = 'AzureADMyOrg'
         $App = Write-Graph "create app $Name" POST 'v1.0/applications' $body
         if (-not $App.id) { throw "The app registration '$Name' was not created." }
+        # Shown at once: if a later step fails, the next run needs this ID.
+        Write-Host "  Created '$Name' with client ID $($App.appId)"
     }
     $App = Invoke-Graph GET "v1.0/applications/$($App.id)"
     $change = & $GetChange $App

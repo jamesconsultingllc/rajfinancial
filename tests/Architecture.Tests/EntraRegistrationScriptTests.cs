@@ -132,7 +132,7 @@ public sealed partial class EntraRegistrationScriptTests : IDisposable
             ["displayName"] = "rajfinancial-api-dev"
         });
 
-        var run = await Register(DEV, tenant, "", failing);
+        var run = await Register(DEV, tenant, "-CreateRecordedApps", failing);
 
         run.Calls.Should().Contain(call => Regex.IsMatch(call, failing));
         run.ExitCode.Should().NotBe(0, run.Output);

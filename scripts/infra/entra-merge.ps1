@@ -28,8 +28,12 @@ function Merge-EntraEntry {
             $live = $byValue[0]
             # Whether an entry is enabled is left as it is: turning one on grants access.
             if ($live.isEnabled -eq $false) { $notes += "$Kind '$($live.value)' is disabled and stays disabled." }
+            # Nor is who may consent: turning an admin-only scope into a user one widens access.
+            if ($entry.type -and $live.type -and $live.type -cne $entry.type) {
+                $notes += "$Kind '$($live.value)' is type '$($live.type)' and stays so (the config has '$($entry.type)')."
+            }
             $different = @()
-            foreach ($name in @($entry.Keys | Where-Object { $_ -notin 'id', 'value', 'isEnabled' })) {
+            foreach ($name in @($entry.Keys | Where-Object { $_ -notin 'id', 'value', 'isEnabled', 'type' })) {
                 # A list such as allowedMemberTypes is only ever added to.
                 $wantedValue = if ($entry[$name] -is [array]) { (Merge-EntraString @($live[$name]) $entry[$name]).Items } else { $entry[$name] }
                 if ((@($wantedValue | Sort-Object) -join ',') -cne (@($live[$name] | Sort-Object) -join ',')) {

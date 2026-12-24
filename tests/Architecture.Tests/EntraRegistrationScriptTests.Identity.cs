@@ -55,6 +55,67 @@ public sealed partial class EntraRegistrationScriptTests
         run.Output.Should().Contain("-CreateRecordedApps");
     }
 
+    // No config file and no -SpaClientId: a name match alone must never be adopted.
+    [Theory]
+    [InlineData("-Apply")]
+    [InlineData("-Apply -CreateRecordedApps")]
+    public async Task App_found_only_by_name_is_never_taken_over(string arguments)
+    {
+        var tenant = EmptyTenant(PROD);
+        tenant["apps"] = new JsonArray(
+            new JsonObject
+            {
+                ["id"] = "api-object", ["appId"] = SourceValue(PROD, "entraExternalIdClientId"),
+                ["displayName"] = "rajfinancial-api"
+            },
+            new JsonObject { ["id"] = "foreign-object", ["appId"] = OTHER_ID, ["displayName"] = "rajfinancial-spa" });
+
+        var run = await Register(PROD, tenant, arguments);
+
+        run.ExitCode.Should().NotBe(0, run.Output);
+        run.Writes.Should().BeEmpty();
+        run.Output.Should().Contain("-SpaClientId").And.Contain(OTHER_ID);
+    }
+
+    [Fact]
+    public async Task App_with_no_recorded_id_is_created_only_on_request()
+    {
+        var tenant = await Registered();
+        RemoveWhere(tenant["apps"]!.AsArray(), a => (string?)a["displayName"] == SPA_NAME);
+        File.Delete(Path.Combine(work, "scripts", "infra", "entra-config-dev.json"));
+
+        var run = await Register(DEV, tenant);
+
+        run.ExitCode.Should().NotBe(0, run.Output);
+        run.Writes.Should().BeEmpty();
+        run.Output.Should().Contain("-CreateRecordedApps");
+    }
+
+    [Fact]
+    public async Task Plan_names_the_apps_it_matched()
+    {
+        var tenant = await Registered();
+
+        var run = await Register(DEV, tenant);
+
+        foreach (var name in new[] { API_NAME, SPA_NAME })
+            run.Output.Should().Contain($"'{name}' ({(string)App(tenant, name)["appId"]!})");
+    }
+
+    [Fact]
+    public async Task Admin_only_scope_is_not_opened_to_user_consent()
+    {
+        var tenant = await Registered();
+        var scopes = App(tenant, API_NAME)["api"]!["oauth2PermissionScopes"]!.AsArray();
+        scopes.Single(s => (string?)s!["value"] == "Accounts.Read")!["type"] = "Admin";
+
+        var run = await Register(DEV, tenant);
+
+        run.ExitCode.Should().Be(0, run.Output);
+        run.Writes.Should().BeEmpty();
+        run.Output.Should().Contain("Scope 'Accounts.Read' is type 'Admin' and stays so");
+    }
+
     [Fact]
     public async Task Identifier_uri_held_by_another_app_stops_before_any_write()
     {
