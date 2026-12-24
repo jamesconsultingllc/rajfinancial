@@ -136,7 +136,7 @@ function Invoke-Az {
 function Invoke-Graph {
     param([string]$Method, [string]$Path, $Body)
 
-    $arguments = @('rest', '--method', $Method, '--uri', "$graph/$Path")
+    $arguments = @('rest', '--method', $Method, '--uri', "$graph/$Path", '--output', 'json')
     $file = $null
     try {
         # A file avoids shell escaping problems with az rest --body.
@@ -339,10 +339,14 @@ function Get-SpaWanted {
 # Read the current state and plan. Nothing is written before the plan is complete.
 # ============================================================================
 
-$account = Invoke-Az account show | Out-String | ConvertFrom-Json
+$account = Invoke-Az account show --output json | Out-String | ConvertFrom-Json
 if ($account.tenantId -ne $envConfig.TenantId) {
     Write-Host "Switching to tenant: $($envConfig.TenantId)" -ForegroundColor Yellow
     Invoke-Az login --tenant $envConfig.TenantId --allow-no-subscriptions --output none
+    $account = Invoke-Az account show --output json | Out-String | ConvertFrom-Json
+    if ($account.tenantId -ne $envConfig.TenantId) {
+        throw "The Azure CLI is in tenant '$($account.tenantId)', not '$($envConfig.TenantId)'. Nothing was changed."
+    }
 }
 
 $configPath = Join-Path $PSScriptRoot "entra-config-$Environment.json"

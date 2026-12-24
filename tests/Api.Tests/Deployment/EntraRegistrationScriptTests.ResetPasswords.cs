@@ -1,7 +1,7 @@
 using System.Text.Json.Nodes;
 using FluentAssertions;
 
-namespace RajFinancial.Architecture.Tests;
+namespace RajFinancial.Api.Tests.Deployment;
 
 /// <summary><c>scripts/infra/reset-test-user-passwords.ps1</c>.</summary>
 public sealed partial class EntraRegistrationScriptTests
@@ -98,7 +98,7 @@ public sealed partial class EntraRegistrationScriptTests
 
     private Task<Result> ResetPasswords(string environment, string arguments, JsonNode tenant, string? failing = null) =>
         Run(tenant,
-            $"& '{Path.Combine(work, "scripts", "infra", "reset-test-user-passwords.ps1")}' " +
+            $"& '{Path.Join(work, "scripts", "infra", "reset-test-user-passwords.ps1")}' " +
             $"-Environment {environment} {arguments}",
             failing);
 }

@@ -81,18 +81,21 @@ function Invoke-Az {
 . (Join-Path $scriptDir "entra-environment.ps1")
 $entra = Get-EntraEnvironment -Environment $Environment
 
+. (Join-Path $scriptDir "azure-subscription.ps1")
+$subscription = Get-AzureSubscription -Environment $Environment
+
 # Dev and prod share one Azure subscription on purpose. They are kept apart by resource group.
 $config = @{
     dev = @{
-        SubscriptionId = "3f3156c6-94bc-4752-a9d7-0d43fe99c92a"  # Visual Studio Enterprise
-        SubscriptionTenantId = "a2bc6fb5-fba9-40b4-9ecc-2acf61cae876"  # Azure subscription tenant
+        SubscriptionId = $subscription.Id
+        SubscriptionTenantId = $subscription.SubscriptionTenantId  # Azure subscription tenant
         ResourceGroup = "raj-financial-dev-rg"
         EntraTenantId = $entra.TenantId  # Entra External ID tenant
         EntraTenantDomain = "rajfinancialdev.onmicrosoft.com"
     }
     prod = @{
-        SubscriptionId = "3f3156c6-94bc-4752-a9d7-0d43fe99c92a"  # Visual Studio Enterprise (or separate prod sub)
-        SubscriptionTenantId = "a2bc6fb5-fba9-40b4-9ecc-2acf61cae876"  # Azure subscription tenant
+        SubscriptionId = $subscription.Id
+        SubscriptionTenantId = $subscription.SubscriptionTenantId  # Azure subscription tenant
         ResourceGroup = "raj-financial-prod-rg"
         EntraTenantId = $entra.TenantId  # Entra External ID tenant
         EntraTenantDomain = "rajfinancialprod.onmicrosoft.com"
@@ -121,13 +124,14 @@ if (-not (Get-Command az -ErrorAction SilentlyContinue)) {
 }
 
 # Check if logged in
-$account = az account show 2>$null | ConvertFrom-Json
-if (-not $account) {
+# Every az call that is read names its format: the user's default may be table or none.
+$userName = az account show --query user.name --output tsv 2>$null
+if ($LASTEXITCODE -ne 0 -or -not $userName) {
     Write-Error "Not logged into Azure CLI. Run: az login"
     exit 1
 }
 
-Write-Host "  ✓ Azure CLI authenticated as: $($account.user.name)" -ForegroundColor Green
+Write-Host "  ✓ Azure CLI authenticated as: $userName" -ForegroundColor Green
 
 # ============================================================================
 # Step 1: Deploy Azure Infrastructure
@@ -154,10 +158,7 @@ if (-not $SkipInfra) {
         Invoke-Az account set --subscription $envConfig.SubscriptionId
     }
     # Confirm where the CLI is pointing before anything is written.
-    $current = Invoke-Az account show --output json | Out-String | ConvertFrom-Json
-    if ($current.id -ne $envConfig.SubscriptionId -or $current.tenantId -ne $envConfig.SubscriptionTenantId) {
-        throw "The Azure CLI is on subscription '$($current.id)' in tenant '$($current.tenantId)', not '$($envConfig.SubscriptionId)' in '$($envConfig.SubscriptionTenantId)'. Nothing was deployed."
-    }
+    Assert-AzureSubscription -Expected $subscription
     Write-Host "  ✓ Using subscription: $($envConfig.SubscriptionId)" -ForegroundColor Green
 
     $infraDir = Join-Path $scriptDir ".." ".." "infra"
@@ -230,7 +231,7 @@ if (-not $SkipInfra) {
     $deploymentName = "rajfinancial-$Environment-$(Get-Date -Format 'yyyyMMddHHmmss')"
 
     # Check if resource group exists
-    $rgExists = (Invoke-Az group exists --name $envConfig.ResourceGroup --subscription $envConfig.SubscriptionId | Out-String).Trim()
+    $rgExists = (Invoke-Az group exists --name $envConfig.ResourceGroup --subscription $envConfig.SubscriptionId --output json | Out-String).Trim()
     if ($rgExists -notin 'true', 'false') {
         throw "Could not tell whether resource group $($envConfig.ResourceGroup) exists."
     }
@@ -248,7 +249,10 @@ if (-not $SkipInfra) {
         --subscription $envConfig.SubscriptionId `
         --output json
 
-    $outputs = $deployment | ConvertFrom-Json
+    $outputs = $deployment | Out-String | ConvertFrom-Json
+    if (-not $outputs.properties) {
+        throw "The deployment answered with no result. Check $deploymentName in the Azure portal."
+    }
     Write-Host "  ✓ Infrastructure deployed successfully" -ForegroundColor Green
     Write-Host ""
     Write-Host "  Resources created:" -ForegroundColor Cyan
@@ -278,7 +282,7 @@ if (-not $SkipInfra -and -not $SkipSqlAccess) {
     $sqlAccessScript = Join-Path $scriptDir "configure-sql-access.ps1"
     if (Test-Path $sqlAccessScript) {
         $global:LASTEXITCODE = 0
-        & $sqlAccessScript -Environment $Environment -SubscriptionId $envConfig.SubscriptionId
+        & $sqlAccessScript -Environment $Environment
         if ($LASTEXITCODE -ne 0) {
             throw "Configuring SQL database access failed."
         }

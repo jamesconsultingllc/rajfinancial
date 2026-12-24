@@ -224,6 +224,8 @@ Grants the Function App's Managed Identity access to SQL Database:
 .\configure-sql-access.ps1 -Environment dev
 ```
 
+It stops unless the Azure CLI's current account is in the environment's subscription and tenant, both set in `azure-subscription.ps1`. Select it first with `az account set --subscription <id>`.
+
 Executes T-SQL to:
 - Create database user from external provider
 - Assign db_datareader and db_datawriter roles

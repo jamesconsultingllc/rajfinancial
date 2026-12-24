@@ -1,7 +1,7 @@
 using System.Text.Json.Nodes;
 using FluentAssertions;
 
-namespace RajFinancial.Architecture.Tests;
+namespace RajFinancial.Api.Tests.Deployment;
 
 /// <summary><c>scripts/add-entra-federated-credentials.ps1</c>: what GitHub Actions may sign in as.</summary>
 public sealed partial class EntraRegistrationScriptTests
@@ -111,7 +111,7 @@ public sealed partial class EntraRegistrationScriptTests
 
     private Task<Result> SignIn(string environment, JsonNode tenant, string? failing = null, string? ignore = null) =>
         Run(tenant,
-            $"& '{Path.Combine(work, "scripts", "add-entra-federated-credentials.ps1")}' -Environment {environment} " +
+            $"& '{Path.Join(work, "scripts", "add-entra-federated-credentials.ps1")}' -Environment {environment} " +
             $"-EntraTenantId {SourceValue(environment, "entraExternalIdTenantId")} -AppClientId {SPA_APP_ID} " +
             "-VerifyDelaySeconds 0",
             failing, ignore);

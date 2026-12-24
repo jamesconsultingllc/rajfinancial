@@ -38,7 +38,8 @@ on:
       # PR-only: architecture-test changes must run those tests, but on their
       # own must not start a post-merge migrate/deploy run.
       - 'tests/Architecture.Tests/**'
-      # PR-only: identifier copies that the architecture tests compare with the parameter files.
+      # PR-only: identifier copies that the architecture tests compare with the parameter files,
+      # and the scripts that tests/Api.Tests runs against a fake Azure CLI.
       - 'infra/parameters/dev.bicepparam'
       - 'scripts/**'
       # PR-only: routes.json, allowlist and fixture changes must run the

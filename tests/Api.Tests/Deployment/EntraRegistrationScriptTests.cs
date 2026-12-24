@@ -1,10 +1,9 @@
-using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using FluentAssertions;
 
-namespace RajFinancial.Architecture.Tests;
+namespace RajFinancial.Api.Tests.Deployment;
 
 /// <summary>
 ///     Runs the Entra scripts in <c>scripts/infra</c> offline, from a copy of them, against the fake
@@ -22,23 +21,23 @@ public sealed partial class EntraRegistrationScriptTests : IDisposable
     private const string HAND_REDIRECT = "https://hand-added.example/callback";
     private const string OTHER_ID = "aaaaaaaa-0000-0000-0000-000000000009";
 
-    private static readonly string Root = FindRoot();
+    private static readonly string Root = ScriptRunner.Root;
     private readonly string work = Directory.CreateTempSubdirectory("entra-scripts-").FullName;
 
-    private string StateFile => Path.Combine(work, "state.json");
+    private string StateFile => Path.Join(work, "state.json");
 
-    private string LogFile => Path.Combine(work, "az.log");
+    private string LogFile => Path.Join(work, "az.log");
 
     public EntraRegistrationScriptTests()
     {
-        Directory.CreateDirectory(Path.Combine(work, "scripts", "infra"));
-        Directory.CreateDirectory(Path.Combine(work, "infra", "parameters"));
-        foreach (var script in Directory.GetFiles(Path.Combine(Root, "scripts", "infra"), "*.ps1"))
-            File.Copy(script, Path.Combine(work, "scripts", "infra", Path.GetFileName(script)));
-        File.Copy(Path.Combine(Root, "scripts", "add-entra-federated-credentials.ps1"),
-            Path.Combine(work, "scripts", "add-entra-federated-credentials.ps1"));
-        foreach (var parameters in Directory.GetFiles(Path.Combine(Root, "infra", "parameters"), "*.bicepparam"))
-            File.Copy(parameters, Path.Combine(work, "infra", "parameters", Path.GetFileName(parameters)));
+        Directory.CreateDirectory(Path.Join(work, "scripts", "infra"));
+        Directory.CreateDirectory(Path.Join(work, "infra", "parameters"));
+        foreach (var script in Directory.GetFiles(Path.Join(Root, "scripts", "infra"), "*.ps1"))
+            File.Copy(script, Path.Join(work, "scripts", "infra", Path.GetFileName(script)));
+        File.Copy(Path.Join(Root, "scripts", "add-entra-federated-credentials.ps1"),
+            Path.Join(work, "scripts", "add-entra-federated-credentials.ps1"));
+        foreach (var parameters in Directory.GetFiles(Path.Join(Root, "infra", "parameters"), "*.bicepparam"))
+            File.Copy(parameters, Path.Join(work, "infra", "parameters", Path.GetFileName(parameters)));
     }
 
     public void Dispose() => Directory.Delete(work, true);
@@ -178,7 +177,7 @@ public sealed partial class EntraRegistrationScriptTests : IDisposable
         run.Writes.Should().BeEmpty();
         run.Calls.Should().NotContain(c => c.StartsWith("keyvault"));
         run.Output.Should().ContainAll("rajfinancial-api", "https://app.rajfinancial.net", "Advisor");
-        File.Exists(Path.Combine(work, "scripts", "infra", "entra-config-prod.json")).Should().BeFalse();
+        File.Exists(Path.Join(work, "scripts", "infra", "entra-config-prod.json")).Should().BeFalse();
     }
 
     [Fact]
@@ -197,17 +196,17 @@ public sealed partial class EntraRegistrationScriptTests : IDisposable
     [InlineData(DEV, "", false, true)]
     public async Task Deployment_script_defaults(string environment, string arguments, bool apply, bool gitHubSignIn)
     {
-        var infra = Path.Combine(work, "scripts", "infra");
-        var record = Path.Combine(work, "record.log");
-        await File.WriteAllTextAsync(Path.Combine(infra, "register-entra-apps.ps1"),
+        var infra = Path.Join(work, "scripts", "infra");
+        var record = Path.Join(work, "record.log");
+        await File.WriteAllTextAsync(Path.Join(infra, "register-entra-apps.ps1"),
             $"param($Environment, [switch]$Apply)\nAdd-Content '{record}' \"register apply=$Apply\"\n");
-        await File.WriteAllTextAsync(Path.Combine(work, "scripts", "add-entra-federated-credentials.ps1"),
+        await File.WriteAllTextAsync(Path.Join(work, "scripts", "add-entra-federated-credentials.ps1"),
             $"param($Environment, $EntraTenantId, $AppClientId)\nAdd-Content '{record}' 'github'\n");
-        await File.WriteAllTextAsync(Path.Combine(infra, $"entra-config-{environment}.json"),
+        await File.WriteAllTextAsync(Path.Join(infra, $"entra-config-{environment}.json"),
             """{ "spa": { "appId": "spa" } }""");
 
         var run = await Run(EmptyTenant(environment),
-            $"& '{Path.Combine(infra, "deploy-environment.ps1")}' -Environment {environment} -SkipInfra -SkipSqlAccess {arguments}");
+            $"& '{Path.Join(infra, "deploy-environment.ps1")}' -Environment {environment} -SkipInfra -SkipSqlAccess {arguments}");
 
         run.ExitCode.Should().Be(0, run.Output);
         var recorded = await File.ReadAllLinesAsync(record);
@@ -249,19 +248,71 @@ public sealed partial class EntraRegistrationScriptTests : IDisposable
         run.Calls.Should().BeEmpty();
     }
 
+    [Theory]
+    [InlineData("register-entra-apps.ps1")]
+    [InlineData("create-test-users.ps1")]
+    [InlineData("reset-test-user-passwords.ps1")]
+    public async Task Tenant_script_stops_when_the_CLI_stays_in_another_tenant(string script)
+    {
+        var tenant = EmptyTenant(DEV);
+        tenant["tenantId"] = OTHER_ID;
+
+        var run = await Run(tenant, $"& '{Path.Join(work, "scripts", "infra", script)}' -Environment dev");
+
+        run.ExitCode.Should().NotBe(0, run.Output);
+        run.Calls.Should().Contain("account show --output json")
+            .And.NotContain(c => c.StartsWith("GET ") || c.StartsWith("keyvault "));
+        run.Writes.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("table")]
+    [InlineData("none")]
+    public async Task Default_output_format_of_the_user_does_not_change_the_Entra_scripts(string format)
+    {
+        var tenant = EmptyTenant(DEV);
+        foreach (var collection in new[] { "users", "groups", "members", "policies" })
+            tenant[collection] = new JsonArray();
+        tenant["secrets"] = new JsonObject();
+        var infra = Path.Join(work, "scripts", "infra");
+
+        var registered = await Run(tenant,
+            $"& '{Path.Join(infra, "register-entra-apps.ps1")}' -Environment dev -CreateRecordedApps",
+            defaultOutput: format);
+        registered.ExitCode.Should().Be(0, registered.Output);
+
+        var created = await Run(ReadState(),
+            $"& '{Path.Join(infra, "create-test-users.ps1")}' -Environment dev {VAULT_ARGUMENTS}",
+            defaultOutput: format);
+        created.ExitCode.Should().Be(0, created.Output);
+
+        var reset = await Run(ReadState(),
+            $"& '{Path.Join(infra, "reset-test-user-passwords.ps1")}' -Environment dev {VAULT_ARGUMENTS}",
+            defaultOutput: format);
+        reset.ExitCode.Should().Be(0, reset.Output);
+
+        var spa = App(ReadState(), "rajfinancial-spa-dev");
+        var signedIn = await Run(ReadState(),
+            $"& '{Path.Join(work, "scripts", "add-entra-federated-credentials.ps1")}' -Environment dev " +
+            $"-EntraTenantId {SourceValue(DEV, "entraExternalIdTenantId")} -AppClientId {(string)spa["appId"]!} " +
+            "-VerifyDelaySeconds 0",
+            defaultOutput: format);
+        signedIn.ExitCode.Should().Be(0, signedIn.Output);
+    }
+
     /// <summary>Runs only the Entra steps of the deployment script, with both scripts it calls stubbed.</summary>
     private async Task<Result> DeployEntra(string environment, string arguments, string gitHubScript = "")
     {
-        var infra = Path.Combine(work, "scripts", "infra");
-        await File.WriteAllTextAsync(Path.Combine(infra, "register-entra-apps.ps1"),
+        var infra = Path.Join(work, "scripts", "infra");
+        await File.WriteAllTextAsync(Path.Join(infra, "register-entra-apps.ps1"),
             "param($Environment, [switch]$Apply)\n");
-        await File.WriteAllTextAsync(Path.Combine(work, "scripts", "add-entra-federated-credentials.ps1"),
+        await File.WriteAllTextAsync(Path.Join(work, "scripts", "add-entra-federated-credentials.ps1"),
             $"param($Environment, $EntraTenantId, $AppClientId)\n{gitHubScript}\n");
-        await File.WriteAllTextAsync(Path.Combine(infra, $"entra-config-{environment}.json"),
+        await File.WriteAllTextAsync(Path.Join(infra, $"entra-config-{environment}.json"),
             """{ "spa": { "appId": "spa" } }""");
 
         return await Run(EmptyTenant(environment),
-            $"& '{Path.Combine(infra, "deploy-environment.ps1")}' -Environment {environment} -SkipInfra -SkipSqlAccess {arguments}");
+            $"& '{Path.Join(infra, "deploy-environment.ps1")}' -Environment {environment} -SkipInfra -SkipSqlAccess {arguments}");
     }
 
     private sealed record Result(int ExitCode, string Output, string[] Calls)
@@ -275,38 +326,30 @@ public sealed partial class EntraRegistrationScriptTests : IDisposable
     private Task<Result> Register(string environment, JsonNode tenant, string arguments = "",
         string? failing = null, string? ignore = null, string? change = null) =>
         Run(tenant,
-            $"& '{Path.Combine(work, "scripts", "infra", "register-entra-apps.ps1")}' -Environment {environment} " +
+            $"& '{Path.Join(work, "scripts", "infra", "register-entra-apps.ps1")}' -Environment {environment} " +
             arguments,
             failing, ignore, change);
 
     private async Task<Result> Run(JsonNode tenant, string command, string? failing = null, string? ignore = null,
-        string? change = null)
+        string? change = null, string? defaultOutput = null)
     {
         await File.WriteAllTextAsync(StateFile, tenant.ToJsonString());
         await File.WriteAllTextAsync(LogFile, "");
-        var start = new ProcessStartInfo("pwsh") { RedirectStandardOutput = true, RedirectStandardError = true };
-        foreach (var argument in new[]
-                 {
-                     "-NoProfile", "-NonInteractive", "-Command",
-                     $". '{Path.Combine(Root, "tests", "Architecture.Tests", "Scripts", "fake-az.ps1")}'; {command}"
-                 })
-            start.ArgumentList.Add(argument);
-        start.Environment["FAKE_AZ_STATE"] = StateFile;
-        start.Environment["FAKE_AZ_LOG"] = LogFile;
-        start.Environment["FAKE_AZ_FAIL"] = failing ?? "";
-        start.Environment["FAKE_AZ_IGNORE"] = ignore ?? "";
-        start.Environment["FAKE_AZ_CHANGE"] = change ?? "";
-        start.Environment["NO_COLOR"] = "1";
         var dev = (string?)tenant["tenantId"] == SourceValue(DEV, "entraExternalIdTenantId");
-        start.Environment["FAKE_AZ_API_CLIENT_ID"] = SourceValue(dev ? DEV : PROD, "entraExternalIdClientId");
+        var run = await ScriptRunner.Run(work, command,
+            Path.Join(Root, "tests", "Api.Tests", "Deployment", "Scripts", "fake-az.ps1"),
+            new Dictionary<string, string?>
+            {
+                ["FAKE_AZ_STATE"] = StateFile,
+                ["FAKE_AZ_LOG"] = LogFile,
+                ["FAKE_AZ_FAIL"] = failing,
+                ["FAKE_AZ_IGNORE"] = ignore,
+                ["FAKE_AZ_CHANGE"] = change,
+                ["FAKE_AZ_DEFAULT_OUTPUT"] = defaultOutput,
+                ["FAKE_AZ_API_CLIENT_ID"] = SourceValue(dev ? DEV : PROD, "entraExternalIdClientId"),
+            });
 
-        using var process = Process.Start(start)!;
-        var errors = process.StandardError.ReadToEndAsync();
-        var output = await process.StandardOutput.ReadToEndAsync();
-        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(2));
-        await process.WaitForExitAsync(timeout.Token);
-
-        return new Result(process.ExitCode, output + await errors, await File.ReadAllLinesAsync(LogFile));
+        return new Result(run.ExitCode, run.Output, await File.ReadAllLinesAsync(LogFile));
     }
 
     private JsonNode ReadState() => JsonNode.Parse(File.ReadAllText(StateFile))!;
@@ -360,17 +403,6 @@ public sealed partial class EntraRegistrationScriptTests : IDisposable
     private static IEnumerable<string> Strings(JsonNode entries) => entries.AsArray().Select(e => (string)e!);
 
     private static string SourceValue(string environment, string name) =>
-        Regex.Match(File.ReadAllText(Path.Combine(Root, "infra", "parameters", $"{environment}.bicepparam")),
+        Regex.Match(File.ReadAllText(Path.Join(Root, "infra", "parameters", $"{environment}.bicepparam")),
             $"(?m)^param {name} = '([^']+)'").Groups[1].Value;
-
-    private static string FindRoot()
-    {
-        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir != null; dir = dir.Parent)
-        {
-            if (File.Exists(Path.Combine(dir.FullName, "infra", "main.bicep")))
-                return dir.FullName;
-        }
-
-        throw new DirectoryNotFoundException("Repository root not found above the test output.");
-    }
 }

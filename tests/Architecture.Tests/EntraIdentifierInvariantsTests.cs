@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using FluentAssertions;
@@ -171,35 +170,6 @@ public partial class EntraIdentifierInvariantsTests
         var prod = Regex.Match(script, @"(?s)\bprod = @\{.*?SpaRedirectUris = @\((.*?)\)").Groups[1].Value;
 
         prod.Should().Contain("\"https://app.rajfinancial.net\"");
-    }
-
-    /// <summary>The shared reader that the scripts use returns what the parameter files say.</summary>
-    [Theory]
-    [InlineData(DEV)]
-    [InlineData(PROD)]
-    public async Task Script_reader_returns_the_parameter_file_values(string environment)
-    {
-        var expected = Source(environment);
-        var start = new ProcessStartInfo("pwsh") { RedirectStandardOutput = true, RedirectStandardError = true };
-        start.ArgumentList.Add("-NoProfile");
-        start.ArgumentList.Add("-NonInteractive");
-        start.ArgumentList.Add("-Command");
-        start.ArgumentList.Add(
-            $"$ErrorActionPreference = 'Stop'; . '{Path.Combine(Root, "scripts", "infra", "entra-environment.ps1")}'; " +
-            $"Get-EntraEnvironment -Environment {environment} | ConvertTo-Json");
-
-        using var process = Process.Start(start)!;
-        var errors = process.StandardError.ReadToEndAsync();
-        var output = await process.StandardOutput.ReadToEndAsync();
-        await process.WaitForExitAsync();
-
-        process.ExitCode.Should().Be(0, await errors);
-        using var result = JsonDocument.Parse(output);
-        result.RootElement.GetProperty("TenantId").GetString().Should().Be(expected.TenantId);
-        result.RootElement.GetProperty("ApiClientId").GetString().Should().Be(expected.ApiClientId);
-        result.RootElement.GetProperty("RoleGuids").EnumerateObject()
-            .ToDictionary(r => r.Name, r => r.Value.GetString()!)
-            .Should().BeEquivalentTo(expected.AppRoles);
     }
 
     /// <summary>A heading that names no environment ends the one before it.</summary>

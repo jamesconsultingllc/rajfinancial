@@ -3,7 +3,17 @@
 # fails calls matching FAKE_AZ_FAIL. Writes matching FAKE_AZ_IGNORE succeed but change nothing.
 # As Microsoft Graph does, a PATCH replaces each property it sends, and no two apps share an
 # identifier URI. FAKE_AZ_CHANGE names a script that alters the state just before an app is read by ID.
+# A call that names no output format gets FAKE_AZ_DEFAULT_OUTPUT, like the CLI's core.output.
 function global:az {
+    $answer = Invoke-FakeAz @args
+    if (($args -join ' ') -notmatch '(--output|-o) ') {
+        if ($env:FAKE_AZ_DEFAULT_OUTPUT -eq 'none') { return }
+        if ($env:FAKE_AZ_DEFAULT_OUTPUT -eq 'table' -and $answer) { 'Result'; '--------'; return }
+    }
+    $answer
+}
+
+function global:Invoke-FakeAz {
     $line = $args -join ' '
     $method = if ($args[0] -eq 'rest') { $args[[array]::IndexOf($args, '--method') + 1] } else { $null }
     $uri = if ($args[0] -eq 'rest') { $args[[array]::IndexOf($args, '--uri') + 1] } else { $null }

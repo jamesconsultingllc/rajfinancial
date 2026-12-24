@@ -99,7 +99,7 @@ function Get-State {
     @{
         Owners      = @(Invoke-AzJson ad app owner list --id $AppClientId --output json)
         Assignments = @(if ($ServicePrincipal) {
-                (Invoke-AzJson rest --method GET --uri "https://graph.microsoft.com/v1.0/servicePrincipals/$($ServicePrincipal.id)/appRoleAssignments").value
+                (Invoke-AzJson rest --method GET --uri "https://graph.microsoft.com/v1.0/servicePrincipals/$($ServicePrincipal.id)/appRoleAssignments" --output json).value
             })
         Credentials = @(Invoke-AzJson ad app federated-credential list --id $AppClientId --output json)
     }

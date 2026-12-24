@@ -30,5 +30,9 @@ export default defineConfig(({ mode }) => ({
     environment: "jsdom",
     setupFiles: "./src/test/setup.ts",
     css: true,
+    coverage: {
+      include: ["src/**/*.{ts,tsx}"],
+      exclude: ["src/**/__tests__/**", "src/**/*.test.{ts,tsx}", "src/test/**", "src/generated/**", "src/**/*.d.ts"],
+    },
   },
 }));

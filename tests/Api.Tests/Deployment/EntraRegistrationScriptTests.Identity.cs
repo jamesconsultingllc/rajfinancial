@@ -1,7 +1,7 @@
 using System.Text.Json.Nodes;
 using FluentAssertions;
 
-namespace RajFinancial.Architecture.Tests;
+namespace RajFinancial.Api.Tests.Deployment;
 
 /// <summary>Which app registration gets changed, and that it is still as planned when changed.</summary>
 public sealed partial class EntraRegistrationScriptTests
@@ -82,7 +82,7 @@ public sealed partial class EntraRegistrationScriptTests
     {
         var tenant = await Registered();
         RemoveWhere(tenant["apps"]!.AsArray(), a => (string?)a["displayName"] == SPA_NAME);
-        File.Delete(Path.Combine(work, "scripts", "infra", "entra-config-dev.json"));
+        File.Delete(Path.Join(work, "scripts", "infra", "entra-config-dev.json"));
 
         var run = await Register(DEV, tenant);
 
@@ -210,7 +210,7 @@ public sealed partial class EntraRegistrationScriptTests
     /// <summary>Has the fake change the API app just before it is read by ID.</summary>
     private async Task<string> OnApiRead(string condition, string change)
     {
-        var script = Path.Combine(work, "change.ps1");
+        var script = Path.Join(work, "change.ps1");
         await File.WriteAllTextAsync(script,
             "param($state, $id, $log)\n" +
             "$app = $state.apps | Where-Object { $_.id -eq $id }\n" +

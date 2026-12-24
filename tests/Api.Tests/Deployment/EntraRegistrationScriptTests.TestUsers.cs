@@ -2,7 +2,7 @@ using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using FluentAssertions;
 
-namespace RajFinancial.Architecture.Tests;
+namespace RajFinancial.Api.Tests.Deployment;
 
 /// <summary><c>scripts/infra/create-test-users.ps1</c>: accounts that are exempt from MFA.</summary>
 public sealed partial class EntraRegistrationScriptTests
@@ -120,7 +120,7 @@ public sealed partial class EntraRegistrationScriptTests
         }
 
         return Run(tenant,
-            $"& '{Path.Combine(work, "scripts", "infra", "create-test-users.ps1")}' -Environment {environment} {arguments}",
+            $"& '{Path.Join(work, "scripts", "infra", "create-test-users.ps1")}' -Environment {environment} {arguments}",
             failing);
     }
 

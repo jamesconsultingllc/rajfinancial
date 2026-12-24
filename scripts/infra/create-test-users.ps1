@@ -151,14 +151,14 @@ $graph = 'https://graph.microsoft.com/v1.0'
 
 function Invoke-GraphGet {
     param([string]$Path)
-    Invoke-Az rest --method GET --uri "$graph/$Path" | Out-String | ConvertFrom-Json
+    Invoke-Az rest --method GET --uri "$graph/$Path" --output json | Out-String | ConvertFrom-Json
 }
 
 function Invoke-GraphPost {
     param([string]$Path, $Body)
     Invoke-WithSecretFile ($Body | ConvertTo-Json -Depth 10) {
         param($file)
-        $output = Invoke-Az rest --method POST --uri "$graph/$Path" --headers Content-Type=application/json --body "@$file" |
+        $output = Invoke-Az rest --method POST --uri "$graph/$Path" --headers Content-Type=application/json --body "@$file" --output json |
             Out-String
         if ($output.Trim()) { $output | ConvertFrom-Json }
     }
@@ -180,10 +180,14 @@ Write-Host ""
 # Pre-flight Checks
 # ============================================================================
 
-$account = Invoke-Az account show | Out-String | ConvertFrom-Json
+$account = Invoke-Az account show --output json | Out-String | ConvertFrom-Json
 if ($account.tenantId -ne $envConfig.TenantId) {
     Write-Host "Switching to tenant: $($envConfig.TenantId)" -ForegroundColor Yellow
     Invoke-Az login --tenant $envConfig.TenantId --allow-no-subscriptions --output none
+    $account = Invoke-Az account show --output json | Out-String | ConvertFrom-Json
+    if ($account.tenantId -ne $envConfig.TenantId) {
+        throw "The Azure CLI is in tenant '$($account.tenantId)', not '$($envConfig.TenantId)'. Nothing was changed."
+    }
 }
 
 # ============================================================================

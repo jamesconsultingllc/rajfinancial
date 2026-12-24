@@ -71,7 +71,7 @@ if ($Environment -eq 'prod') {
 
 Write-Host "Reset test user passwords: $Environment ($tenantDomain), $(if ($applying) { 'apply' } else { 'dry run (reads only)' })" -ForegroundColor Cyan
 
-$account = Invoke-Az account show | Out-String | ConvertFrom-Json
+$account = Invoke-Az account show --output json | Out-String | ConvertFrom-Json
 if ($account.tenantId -ne $entra.TenantId) {
     throw "The Azure CLI is signed in to tenant '$($account.tenantId)', not '$($entra.TenantId)'. Run: az login --tenant $($entra.TenantId) --allow-no-subscriptions"
 }
@@ -79,7 +79,7 @@ if ($account.tenantId -ne $entra.TenantId) {
 # Every user is found before anything is written.
 foreach ($user in $testUsers) {
     $upn = "$($user.Name)@$tenantDomain"
-    $found = @((Invoke-Az rest --method GET --uri "$graph/users?`$filter=userPrincipalName eq '$upn'" |
+    $found = @((Invoke-Az rest --method GET --uri "$graph/users?`$filter=userPrincipalName eq '$upn'" --output json |
                 Out-String | ConvertFrom-Json).value)[0]
     if (-not $found) { throw "User $upn not found. Create it first with create-test-users.ps1." }
     $user.Upn = $upn
@@ -123,7 +123,7 @@ foreach ($user in $testUsers) {
             --headers Content-Type=application/json --body "@$file" --output none
     }
 
-    $now = Invoke-Az rest --method GET --uri "$graph/users/$($user.Id)`?`$select=passwordPolicies" |
+    $now = Invoke-Az rest --method GET --uri "$graph/users/$($user.Id)`?`$select=passwordPolicies" --output json |
         Out-String | ConvertFrom-Json
     if ($now.passwordPolicies -notlike '*DisablePasswordExpiration*') {
         throw "passwordPolicies on $($user.Upn) is '$($now.passwordPolicies)', not DisablePasswordExpiration."

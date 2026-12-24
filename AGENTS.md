@@ -270,7 +270,7 @@ For every feature, follow this exact sequence:
 | Component | Technology | Version |
 |-----------|-----------|---------|
 | **API Runtime** | .NET (Isolated Worker) | net10.0 |
-| **Client Runtime** | React + TypeScript + Vite | React 18.3, Vite 5.4 |
+| **Client Runtime** | React + TypeScript + Vite | React 18.3, Vite 6.4 |
 | **Shared Library** | .NET Class Library | net9.0 / net10.0 (multi-target) |
 | **Hosting** | Azure Static Web Apps | v4 Functions |
 | **Database** | SQL Server via EF Core | 10.0.2 |
@@ -293,24 +293,24 @@ For every feature, follow this exact sequence:
 
 **Client (`src/Client` - React/TypeScript):**
 - `react` 18.3.1 + `react-dom` - React framework
-- `vite` 5.4.19 - Build tool and dev server
+- `vite` 6.4.6 - Build tool and dev server
 - `typescript` 5.8.3 - Type safety
 - `@azure/msal-react` 2.x + `@azure/msal-browser` 3.x - Azure AD authentication
 - `@tanstack/react-query` 5.83.0 - Server state management
-- `react-router-dom` 6.30.1 - Client-side routing
+- `react-router-dom` 7.18.5 - Client-side routing
 - `tailwindcss` 3.4.17 - Utility-first CSS
 - Radix UI primitives - Accessible UI components
-- `react-hook-form` 7.61.1 + `zod` 3.25.76 - Form handling and validation
+- `react-hook-form` 7.61.1 + `zod` 4.6.6 - Form handling and validation
 - `recharts` 2.15.4 - Data visualization
 - `lucide-react` 0.462.0 - Icons
 - `date-fns` 3.6.0 - Date utilities
 
 **Client Testing:**
-- `vitest` 3.2.4 - Test runner (Vite-native)
+- `vitest` 4.1.12 - Test runner (Vite-native)
 - `@testing-library/react` 16.3.0 - React component testing
 - `@testing-library/jest-dom` 6.6.3 - DOM matchers
 - `@testing-library/user-event` 14.6.1 - User interaction simulation
-- `jsdom` 26.1.0 - DOM environment for tests
+- `jsdom` 27.0.1 - DOM environment for tests
 - `jest-axe` 11.0.0 - axe accessibility assertions on rendered components (dev-only)
 
 **Testing (.NET — `tests/Api.Tests/` + `tests/IntegrationTests/`):**

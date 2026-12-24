@@ -14,7 +14,7 @@
 #   .\configure-sql-access.ps1 -Environment prod
 #
 # Prerequisites:
-#   - Azure CLI logged in
+#   - Azure CLI logged in, with the environment's subscription (azure-subscription.ps1) current
 #   - The Go sqlcmd (https://aka.ms/go-sqlcmd); the older ODBC sqlcmd is refused
 #   - You must be a SQL Admin (in the Entra admin group)
 # ============================================================================
@@ -23,11 +23,7 @@
 param(
     [Parameter(Mandatory = $true)]
     [ValidateSet('dev', 'prod')]
-    [string]$Environment,
-
-    # The Azure subscription that holds the SQL server. Defaults to the CLI's current one.
-    [Parameter()]
-    [string]$SubscriptionId
+    [string]$Environment
 )
 
 $ErrorActionPreference = "Stop"
@@ -52,7 +48,8 @@ $config = @{
 }
 
 $envConfig = $config[$Environment]
-$subscriptionArgs = if ($SubscriptionId) { @('--subscription', $SubscriptionId) } else { @() }
+. (Join-Path $PSScriptRoot "azure-subscription.ps1")
+$subscription = Get-AzureSubscription -Environment $Environment
 
 Write-Host ""
 Write-Host "╔════════════════════════════════════════════════════════════════╗" -ForegroundColor Cyan
@@ -60,6 +57,9 @@ Write-Host "║  RAJ Financial - Configure SQL Managed Identity Access         �
 Write-Host "║  Environment: $Environment                                              ║" -ForegroundColor Cyan
 Write-Host "╚════════════════════════════════════════════════════════════════╝" -ForegroundColor Cyan
 Write-Host ""
+
+# Before anything is installed or looked up. sqlcmd signs in with this account too.
+Assert-AzureSubscription -Expected $subscription
 
 # ============================================================================
 # Check for sqlcmd, before anything else is done
@@ -82,7 +82,7 @@ Write-Host "→ Getting SQL Server details..." -ForegroundColor Yellow
 $sqlServer = az sql server show `
     --resource-group $envConfig.ResourceGroup `
     --name $envConfig.SqlServer `
-    @subscriptionArgs `
+    --subscription $subscription.Id `
     --output json 2>$null | ConvertFrom-Json
 
 if (-not $sqlServer) {
