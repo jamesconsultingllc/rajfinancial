@@ -45,5 +45,6 @@
     "mileage": 1200,
     "color": "Blue",
     "licensePlate": "SYN-001"
-  }
+  },
+  "version": "00000000000007d1"
 }

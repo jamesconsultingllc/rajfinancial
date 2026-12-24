@@ -67,5 +67,6 @@
     "maturityDate": "2027-05-04T10:30:00.000Z",
     "term": 12,
     "isJointAccount": true
-  }
+  },
+  "version": "00000000000007d1"
 }
