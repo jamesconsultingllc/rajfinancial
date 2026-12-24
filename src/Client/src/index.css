@@ -93,7 +93,7 @@
     --secondary-foreground: 0 0% 100%;
 
     --muted: 0 0% 15%;
-    --muted-foreground: 30 6% 63%;
+    --muted-foreground: 30 10% 90%;
 
     --accent: 48 91% 49%;
     --accent-foreground: 0 0% 4%;
@@ -178,6 +178,11 @@
 }
 
 @layer utilities {
+  /* The destructive red is a fill color; as text on the dark surfaces it is below 4.5:1 (AB#441). */
+  .dark .text-destructive {
+    color: hsl(0 80% 66%);
+  }
+
   /* Dark section - always dark background */
   .section-dark {
     background-color: hsl(0 0% 8%);

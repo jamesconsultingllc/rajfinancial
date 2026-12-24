@@ -1,4 +1,4 @@
-import { Then, When } from "@cucumber/cucumber";
+import { Given, Then, When } from "@cucumber/cucumber";
 import { expect, type Locator } from "@playwright/test";
 import { appearance, profile, tabs } from "../../../src/Client/src/locales/en/settings.json";
 import type { CustomWorld } from "../support/world";
@@ -94,4 +94,13 @@ Then("leaving the group removes the outline without changing the selection", asy
   await expect(selected).not.toBeFocused();
   await expect(selected).toHaveAttribute("value", "dark");
   await expect.poll(() => outlinedThemes(group)).toEqual([false, false, false]);
+});
+
+Given("the viewport is {int} pixels wide", async function (this: CustomWorld, width: number) {
+  await this.page.setViewportSize({ width, height: 900 });
+});
+
+Then("the page does not scroll sideways", async function (this: CustomWorld) {
+  await expect(this.page.getByRole("heading", { level: 1 })).toBeVisible();
+  await expect.poll(() => this.page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBe(0);
 });

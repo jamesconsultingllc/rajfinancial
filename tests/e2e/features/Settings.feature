@@ -23,3 +23,18 @@ Feature: Identifying preference controls in Settings
     Then only the focused theme card shows a focus outline
     And leaving the group removes the outline without changing the selection
     And the automated accessibility scan should report no serious or critical violations
+
+  Scenario Outline: Settings pages fit a screen 320 pixels wide
+    Given the viewport is 320 pixels wide
+    When I navigate to "/settings/<tab>"
+    Then the page does not scroll sideways
+
+    Examples:
+      | tab           |
+      | profile       |
+      | subscription  |
+      | sharing       |
+      | notifications |
+      | appearance    |
+      | export        |
+      | delete        |
