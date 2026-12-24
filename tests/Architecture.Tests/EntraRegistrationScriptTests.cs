@@ -11,7 +11,7 @@ namespace RajFinancial.Architecture.Tests;
 ///     Azure CLI in <c>Scripts/fake-az.ps1</c>. They run against app registrations that carry
 ///     hand-made changes, so they must add to what is there and never replace it.
 /// </summary>
-public sealed class EntraRegistrationScriptTests : IDisposable
+public sealed partial class EntraRegistrationScriptTests : IDisposable
 {
     private const string DEV = "dev";
     private const string PROD = "prod";
@@ -35,6 +35,8 @@ public sealed class EntraRegistrationScriptTests : IDisposable
         Directory.CreateDirectory(Path.Combine(work, "infra", "parameters"));
         foreach (var script in Directory.GetFiles(Path.Combine(Root, "scripts", "infra"), "*.ps1"))
             File.Copy(script, Path.Combine(work, "scripts", "infra", Path.GetFileName(script)));
+        File.Copy(Path.Combine(Root, "scripts", "add-entra-federated-credentials.ps1"),
+            Path.Combine(work, "scripts", "add-entra-federated-credentials.ps1"));
         foreach (var parameters in Directory.GetFiles(Path.Combine(Root, "infra", "parameters"), "*.bicepparam"))
             File.Copy(parameters, Path.Combine(work, "infra", "parameters", Path.GetFileName(parameters)));
     }
@@ -145,7 +147,7 @@ public sealed class EntraRegistrationScriptTests : IDisposable
         var tenant = ReadState();
         RemoveWhere(App(tenant, "rajfinancial-spa-dev")["spa"]!["redirectUris"]!.AsArray(), _ => true);
 
-        var run = await Register(DEV, tenant, "-VerifyDelaySeconds 0", ignorePatch: true);
+        var run = await Register(DEV, tenant, "-VerifyDelaySeconds 0", ignore: "^PATCH ");
 
         run.ExitCode.Should().NotBe(0, run.Output);
         run.Output.Should().NotContain("Registration Complete");
@@ -200,7 +202,7 @@ public sealed class EntraRegistrationScriptTests : IDisposable
         await File.WriteAllTextAsync(Path.Combine(infra, "register-entra-apps.ps1"),
             $"param($Environment, [switch]$Apply, $AzureSubscriptionId)\nAdd-Content '{record}' \"register apply=$Apply\"\n");
         await File.WriteAllTextAsync(Path.Combine(work, "scripts", "add-entra-federated-credentials.ps1"),
-            $"param($EntraTenantId, $AppClientId)\nAdd-Content '{record}' 'github'\n");
+            $"param($Environment, $EntraTenantId, $AppClientId)\nAdd-Content '{record}' 'github'\n");
         await File.WriteAllTextAsync(Path.Combine(infra, $"entra-config-{environment}.json"),
             """{ "spa": { "appId": "spa" } }""");
 
@@ -217,17 +219,19 @@ public sealed class EntraRegistrationScriptTests : IDisposable
     {
         /// <summary>Calls that change something in the tenant or the key vault.</summary>
         public IEnumerable<string> Writes =>
-            Calls.Where(c => Regex.IsMatch(c, "^(POST|PATCH|PUT|DELETE) |^keyvault secret set"));
+            Calls.Where(c => Regex.IsMatch(c,
+                "^(POST|PATCH|PUT|DELETE) |^keyvault secret set|^ad (sp create|app owner add|app permission|app federated-credential create)"));
     }
 
     private Task<Result> Register(string environment, JsonNode tenant, string arguments = "",
-        string? failing = null, bool skipKeyVault = true, bool ignorePatch = false) =>
+        string? failing = null, bool skipKeyVault = true, string? ignore = null) =>
         Run(tenant,
             $"& '{Path.Combine(work, "scripts", "infra", "register-entra-apps.ps1")}' -Environment {environment} " +
             $"{(skipKeyVault ? "-SkipKeyVault" : "")} {arguments}",
-            failing, ignorePatch);
+            failing, ignore);
 
-    private async Task<Result> Run(JsonNode tenant, string command, string? failing = null, bool ignorePatch = false)
+    private async Task<Result> Run(JsonNode tenant, string command, string? failing = null, string? ignore = null,
+        string? change = null)
     {
         await File.WriteAllTextAsync(StateFile, tenant.ToJsonString());
         await File.WriteAllTextAsync(LogFile, "");
@@ -241,7 +245,8 @@ public sealed class EntraRegistrationScriptTests : IDisposable
         start.Environment["FAKE_AZ_STATE"] = StateFile;
         start.Environment["FAKE_AZ_LOG"] = LogFile;
         start.Environment["FAKE_AZ_FAIL"] = failing ?? "";
-        start.Environment["FAKE_AZ_IGNORE_PATCH"] = ignorePatch ? "1" : "";
+        start.Environment["FAKE_AZ_IGNORE"] = ignore ?? "";
+        start.Environment["FAKE_AZ_CHANGE"] = change ?? "";
         start.Environment["NO_COLOR"] = "1";
         var dev = (string?)tenant["tenantId"] == SourceValue(DEV, "entraExternalIdTenantId");
         start.Environment["FAKE_AZ_API_CLIENT_ID"] = SourceValue(dev ? DEV : PROD, "entraExternalIdClientId");
@@ -261,10 +266,16 @@ public sealed class EntraRegistrationScriptTests : IDisposable
     {
         ["tenantId"] = SourceValue(environment, "entraExternalIdTenantId"),
         ["apps"] = new JsonArray(),
-        ["servicePrincipals"] = new JsonArray(new JsonObject { ["id"] = "graph-sp", ["appId"] = GRAPH_APP_ID }),
+        ["servicePrincipals"] = new JsonArray(new JsonObject
+        {
+            ["id"] = "graph-sp", ["appId"] = GRAPH_APP_ID,
+            ["appRoles"] = new JsonArray(
+                new JsonObject { ["id"] = OWNED_BY_ROLE, ["value"] = "Application.ReadWrite.OwnedBy" })
+        }),
         ["flows"] = new JsonArray(new JsonObject { ["id"] = "flow", ["displayName"] = "SignUp_SignIn" }),
         ["linked"] = new JsonArray(),
-        ["grants"] = new JsonArray()
+        ["grants"] = new JsonArray(),
+        ["assignments"] = new JsonArray()
     };
 
     private static JsonNode App(JsonNode tenant, string name) =>

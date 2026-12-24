@@ -1,6 +1,8 @@
 # Offline stand-in for the Azure CLI, dot-sourced by EntraRegistrationScriptTests before it runs a
 # script. It keeps a tenant in the FAKE_AZ_STATE JSON file, logs every call to FAKE_AZ_LOG, and
-# fails calls matching FAKE_AZ_FAIL. A PATCH replaces each property it sends, as Microsoft Graph does.
+# fails calls matching FAKE_AZ_FAIL. Writes matching FAKE_AZ_IGNORE succeed but change nothing.
+# As Microsoft Graph does, a PATCH replaces each property it sends, and no two apps share an
+# identifier URI. FAKE_AZ_CHANGE names a script that alters the state just before an app is read by ID.
 function global:az {
     $line = $args -join ' '
     $method = if ($args[0] -eq 'rest') { $args[[array]::IndexOf($args, '--method') + 1] } else { $null }
@@ -15,8 +17,47 @@ function global:az {
     }
 
     $state = Get-Content -Raw -LiteralPath $env:FAKE_AZ_STATE | ConvertFrom-Json -AsHashtable
+    $save = { $state | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $env:FAKE_AZ_STATE }
+    $ignored = $env:FAKE_AZ_IGNORE -and $entry -match $env:FAKE_AZ_IGNORE
+    $option = { param($name) $args_[[array]::IndexOf($args_, $name) + 1] }
+    $args_ = $args
     if ($args[0] -eq 'account' -and $args[1] -eq 'show') {
         return @{ tenantId = $state.tenantId } | ConvertTo-Json
+    }
+    if ($args[0] -eq 'ad') {
+        $id = if ($args -contains '--id') { & $option '--id' }
+        $app = @($state.apps | Where-Object { $_.appId -eq $id -or $_.id -eq $id })[0]
+        switch -Regex ($line) {
+            '^ad app show ' { if (-not $app) { $global:LASTEXITCODE = 3; return }; return $app | ConvertTo-Json -Depth 20 }
+            '^ad sp list ' {
+                $wanted = if ((& $option '--filter') -match "appId eq '([^']*)'") { $Matches[1] }
+                return ConvertTo-Json -Depth 20 -InputObject @($state.servicePrincipals | Where-Object { $_.appId -eq $wanted })
+            }
+            '^ad sp create ' {
+                $sp = @{ id = "sp-$id"; appId = $id }
+                if (-not $ignored) { $state.servicePrincipals = @($state.servicePrincipals) + $sp; & $save }
+                return $sp | ConvertTo-Json
+            }
+            '^ad app owner list ' { return ConvertTo-Json -Depth 20 -InputObject @($app.owners | Where-Object { $_ } | ForEach-Object { @{ id = $_ } }) }
+            '^ad app owner add ' { if (-not $ignored) { $app.owners = @($app.owners | Where-Object { $_ }) + (& $option '--owner-object-id'); & $save }; return }
+            '^ad app permission add ' {
+                $roleId, $type = (& $option '--api-permissions') -split '='
+                if (-not $ignored) {
+                    $app.requiredResourceAccess = @($app.requiredResourceAccess | Where-Object { $_ }) +
+                        @{ resourceAppId = (& $option '--api'); resourceAccess = @(@{ id = $roleId; type = $type }) }
+                    & $save
+                }
+                return
+            }
+            '^ad app federated-credential list ' { return ConvertTo-Json -Depth 20 -InputObject @($app.federatedCredentials | Where-Object { $_ }) }
+            '^ad app federated-credential create ' {
+                $credential = Get-Content -Raw -LiteralPath (& $option '--parameters').TrimStart('@') | ConvertFrom-Json -AsHashtable
+                if (-not $ignored) { $app.federatedCredentials = @($app.federatedCredentials | Where-Object { $_ }) + $credential; & $save }
+                return
+            }
+        }
+        $global:LASTEXITCODE = 1
+        return
     }
     if (-not $method) { return }
 
@@ -29,22 +70,45 @@ function global:az {
     $path, $query = ($uri -replace '^https://graph\.microsoft\.com/(v1\.0|beta)/', '') -split '\?', 2
     $filtered = { param($items, $name) if ($query -match "$name eq '([^']*)'") { $value = $Matches[1]; @($items | Where-Object { $_[$name] -eq $value }) } else { @($items) } }
     $result = $null
+    $uriTaken = {
+        param($uris, $ownId)
+        [bool]($state.apps | Where-Object { $_.id -ne $ownId } | ForEach-Object { $_.identifierUris } | Where-Object { $uris -contains $_ })
+    }
 
     switch -Regex ("$method $path") {
-        '^GET applications$' { $result = @{ value = @(& $filtered $state.apps 'displayName') } }
-        '^GET applications/(.+)$' { $id = $Matches[1]; $result = @($state.apps | Where-Object { $_.id -eq $id })[0] }
+        '^GET applications$' {
+            $items = if ($query -match "identifierUris/any\(\w+:\w+ eq '([^']*)'\)") {
+                $wanted = $Matches[1]; @($state.apps | Where-Object { $_.identifierUris -contains $wanted })
+            } elseif ($query -match 'appId eq') { @(& $filtered $state.apps 'appId') } else { @(& $filtered $state.apps 'displayName') }
+            $result = @{ value = @($items) }
+        }
+        '^GET applications/(.+)$' {
+            $id = $Matches[1]
+            if ($env:FAKE_AZ_CHANGE) { & $env:FAKE_AZ_CHANGE $state $id (Get-Content -LiteralPath $env:FAKE_AZ_LOG) ; & $save }
+            $result = @($state.apps | Where-Object { $_.id -eq $id })[0]
+        }
         '^PATCH applications/(.+)$' {
             $id = $Matches[1]
-            if (-not $env:FAKE_AZ_IGNORE_PATCH) {
+            if ($body.identifierUris -and (& $uriTaken $body.identifierUris $id)) { $global:LASTEXITCODE = 1; return }
+            if (-not $ignored) {
                 $app = @($state.apps | Where-Object { $_.id -eq $id })[0]
                 foreach ($key in @($body.Keys)) { $app[$key] = $body[$key] }
             }
         }
         '^POST applications$' {
+            if ($body.identifierUris -and (& $uriTaken $body.identifierUris '')) { $global:LASTEXITCODE = 1; return }
             $body.id = "new-object-$($state.apps.Count)"
             # The API app gets the client ID the parameter file expects.
             $body.appId = if ($body.displayName -like '*-api*') { $env:FAKE_AZ_API_CLIENT_ID } else { "new-app-$($state.apps.Count)" }
             $state.apps = @($state.apps) + $body
+            $result = $body
+        }
+        '^GET servicePrincipals/([^/]+)/appRoleAssignments$' {
+            $principal = $Matches[1]
+            $result = @{ value = @($state.assignments | Where-Object { $_.principalId -eq $principal }) }
+        }
+        '^POST servicePrincipals/[^/]+/appRoleAssignments$' {
+            if (-not $ignored) { $state.assignments = @($state.assignments | Where-Object { $_ }) + $body }
             $result = $body
         }
         '^GET servicePrincipals$' { $result = @{ value = @(& $filtered $state.servicePrincipals 'appId') } }
@@ -63,6 +127,6 @@ function global:az {
         default { $global:LASTEXITCODE = 1; return }
     }
 
-    if ($method -ne 'GET') { $state | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $env:FAKE_AZ_STATE }
+    if ($method -ne 'GET' -and -not $ignored) { & $save }
     if ($null -ne $result) { $result | ConvertTo-Json -Depth 20 }
 }

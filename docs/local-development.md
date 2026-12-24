@@ -313,7 +313,7 @@ The provisioning is one-time, and the existing PowerShell scripts in
 
 - `scripts/setup-entra-oidc.ps1` — high-level orchestration.
 - `scripts/configure-user-flows.ps1` — user-flow configuration.
-- `scripts/configure-entra-app-roles.ps1` — app-role assignment.
+- `scripts/infra/register-entra-apps.ps1` — app registrations and app roles.
 - `scripts/check-user-flows.ps1` — verify a tenant is wired up correctly.
 - `scripts/README-ENTRA-OIDC.md` — narrative walkthrough of the above.
 

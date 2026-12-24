@@ -38,7 +38,7 @@ param(
     [Parameter()]
     [switch]$ApplyEntra,
 
-    # Set up GitHub sign-in (federated credentials and Application.ReadWrite.All) for prod.
+    # Set up GitHub sign-in (a federated credential and Application.ReadWrite.OwnedBy) for prod.
     # Dev does this without the switch.
     [Parameter()]
     [switch]$ConfigureGitHubSignIn,
@@ -294,7 +294,7 @@ if (-not $SkipEntra) {
         $fedCredScript = Join-Path $scriptDir ".." "add-entra-federated-credentials.ps1"
         if (Test-Path $fedCredScript) {
             $global:LASTEXITCODE = 0
-            & $fedCredScript -EntraTenantId $envConfig.EntraTenantId -AppClientId $spaAppId
+            & $fedCredScript -Environment $Environment -EntraTenantId $envConfig.EntraTenantId -AppClientId $spaAppId
             if ($LASTEXITCODE -ne 0) {
                 Write-Error "Adding the GitHub federated credentials failed."
             }

@@ -68,10 +68,9 @@ cd scripts/infra
 .\deploy-environment.ps1 -Environment prod -ConfigureGitHubSignIn
 ```
 
-**GitHub sign-in** (`add-entra-federated-credentials.ps1`) creates federated credentials for the
-`production`, `development` and `preview` GitHub environments on the SPA app and grants it
-`Application.ReadWrite.All`, which covers every app registration in the tenant. The dev deployment does
-this on each run; prod does it only with `-ConfigureGitHubSignIn`. See
+**GitHub sign-in** (`add-entra-federated-credentials.ps1`) creates one federated credential on the SPA app
+(`preview` for dev, `production` for prod), grants it `Application.ReadWrite.OwnedBy` and makes it an owner
+of that app. The dev deployment does this on each run; prod does it only with `-ConfigureGitHubSignIn`. See
 [README-ENTRA-OIDC.md](../README-ENTRA-OIDC.md) for what the workflows need and how to narrow it.
 
 ## What Gets Created
@@ -213,6 +212,7 @@ Adds GitHub OIDC credentials for passwordless CI/CD:
 
 ```powershell
 ..\add-entra-federated-credentials.ps1 `
+    -Environment dev `
     -EntraTenantId "496527a2-41f8-4297-a979-c916e7255a22" `
     -AppClientId "<spa-app-client-id>"
 ```
