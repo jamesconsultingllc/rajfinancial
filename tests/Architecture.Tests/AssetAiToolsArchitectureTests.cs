@@ -30,6 +30,34 @@ public class AssetAiToolsArchitectureTests
     }
 
     [Fact]
+    public void The_asset_tool_registrations_in_the_source_are_exactly_the_reviewed_ones()
+    {
+        // The test above sees what one setting registers. This one reads the source, so a registration
+        // behind any other setting is seen too: every line that touches the service collection is named.
+        string[] reviewed =
+        [
+            "internal static IServiceCollection AddAssetAiTools(this IServiceCollection services, IConfiguration configuration)",
+            "return services;",
+            "Add(services, \"assets_list\", AssetReadTools.ListAsync,",
+            "Add(services, \"assets_summary\", AssetReadTools.SummaryAsync,",
+            "return services;",
+            "private static void Add(IServiceCollection services, string name, Delegate method, string description) =>",
+            "services.AddAiTool(",
+        ];
+        var code = File.ReadAllLines(Path.Combine(ToolsRoot(), "AssetAiToolsRegistration.cs"))
+            .Select(line => line.Trim())
+            .Where(line => !line.StartsWith("//", StringComparison.Ordinal))
+            .ToList();
+
+        code.Where(line => Regex.IsMatch(line, @"\bservices\b")).Should().Equal(reviewed);
+        code.Count(line => line.Contains("AddAiTool", StringComparison.Ordinal)).Should().Be(1);
+        Directory.EnumerateFiles(ToolsRoot(), "*.cs", SearchOption.AllDirectories)
+            .Where(file => Regex.IsMatch(File.ReadAllText(file), "IServiceCollection|AddAiTool"))
+            .Select(Path.GetFileName)
+            .Should().Equal("AssetAiToolsRegistration.cs");
+    }
+
+    [Fact]
     public void Asset_AI_tools_read_only_through_the_asset_service()
     {
         var forbidden = new Regex(@"ApplicationDbContext|\bDbContext\b|EntityFrameworkCore|RajFinancial\.Api\.Data\b",

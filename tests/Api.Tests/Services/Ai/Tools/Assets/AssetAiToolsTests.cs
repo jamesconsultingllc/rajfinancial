@@ -10,6 +10,7 @@ using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -17,6 +18,8 @@ using Moq;
 using RajFinancial.Api.Configuration;
 using RajFinancial.Api.Data;
 using RajFinancial.Api.Services.Ai;
+using RajFinancial.Api.Services.Ai.Abstractions;
+using RajFinancial.Api.Services.Ai.Ask;
 using RajFinancial.Api.Services.Ai.Safety;
 using RajFinancial.Api.Services.Ai.Tools;
 using RajFinancial.Api.Services.Ai.Tools.Assets;
@@ -24,6 +27,7 @@ using RajFinancial.Api.Services.AssetService;
 using RajFinancial.Api.Services.Auth;
 using RajFinancial.Api.Services.Authorization;
 using RajFinancial.Api.Tests.Data;
+using RajFinancial.Api.Tests.Services.Ai.Fakes;
 using RajFinancial.Shared.Contracts.Ai;
 using RajFinancial.Shared.Entities.Access;
 using RajFinancial.Shared.Entities.Assets;
@@ -477,6 +481,44 @@ public sealed class AssetAiToolsTests : IDisposable
         References(list).Should().Equal(references.Order(StringComparer.OrdinalIgnoreCase));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task The_Ask_services_offer_the_provider_no_tools_also_with_the_asset_tools_on(bool multimodal)
+    {
+        var provider = new OptionsRecordingClient();
+        using var services = BuildServices(
+            "true",
+            new Dictionary<string, string?>
+            {
+                ["Ai:Providers:Ollama:VisionModel"] = "test-model",
+                ["Ai:Safety:Multimodal:AllowAttachments"] = "true",
+            },
+            collection =>
+            {
+                collection.RemoveAll<IChatClientProvider>();
+                collection.AddSingleton<IChatClientProvider>(
+                    new FakeChatClientProvider(AiProviderId.Ollama, _ => provider));
+            });
+        services.GetRequiredService<IAiToolRegistry>().GetAll().Should().NotBeEmpty();
+        using var scope = services.CreateScope();
+
+        if (multimodal)
+        {
+            var attachment = new AiMultimodalAttachment("receipt.png", "image/png", new byte[] { 1, 2, 3 });
+            await scope.ServiceProvider.GetRequiredService<IAiMultimodalAskService>().AskAsync(
+                new AiMultimodalAskRequest { Question = "What do I own?", Attachments = [attachment] },
+                CancellationToken.None);
+        }
+        else
+        {
+            await scope.ServiceProvider.GetRequiredService<IAiAskService>()
+                .AskAsync(new AiAskRequest { Question = "What do I own?" }, CancellationToken.None);
+        }
+
+        provider.Offered.Should().ContainSingle().Which.Should().BeNullOrEmpty();
+    }
+
     // ------------------------------------------------------------------
     // Fixtures
     // ------------------------------------------------------------------
@@ -570,6 +612,31 @@ public sealed class AssetAiToolsTests : IDisposable
 
     private ApplicationDbContext NewContext() => new GrantQueryContext(
         new DbContextOptionsBuilder<ApplicationDbContext>().UseSqlite(connection).AddInterceptors(commands).Options);
+
+    /// <summary>A provider that answers with no numbers and records the tools each call offers it.</summary>
+    private sealed class OptionsRecordingClient : IChatClient
+    {
+        public List<IList<AITool>?> Offered { get; } = [];
+
+        public Task<ChatResponse> GetResponseAsync(
+            IEnumerable<ChatMessage> messages, ChatOptions? options = null,
+            CancellationToken cancellationToken = default)
+        {
+            Offered.Add(options?.Tools);
+            return Task.FromResult(new ChatResponse(new ChatMessage(
+                ChatRole.Assistant, """{"answer":"Nothing to cite.","question":"What do I own?","citations":[]}""")));
+        }
+
+        public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
+            IEnumerable<ChatMessage> messages, ChatOptions? options = null,
+            CancellationToken cancellationToken = default) => throw new NotSupportedException();
+
+        public object? GetService(Type serviceType, object? serviceKey = null) => null;
+
+        public void Dispose()
+        {
+        }
+    }
 
     /// <summary>The queries sent to the database, each with the token it was sent under.</summary>
     private sealed class CommandRecorder : DbCommandInterceptor
