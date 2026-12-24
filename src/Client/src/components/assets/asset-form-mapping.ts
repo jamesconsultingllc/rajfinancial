@@ -9,7 +9,7 @@ import type {
 import { ApiError } from "@/types/api";
 import { ASSET_TYPES, fieldsFor, isFieldShown } from "./asset-form-layout";
 import {
-  DEPRECIATION_TYPES, INSTITUTION_TYPES, SENSITIVE_FIELDS, SENSITIVE_NAMES, type FieldDef,
+  INSTITUTION_TYPES, SENSITIVE_FIELDS, SENSITIVE_NAMES, showsDepreciation, type FieldDef,
 } from "./type-specific-fields";
 import { formatDate, formatNumber, parseDate, parseNumber } from "./asset-form-values";
 import type { AssetFormValues } from "./asset-form-schema";
@@ -183,7 +183,7 @@ function sensitiveChanges(values: AssetFormValues, original?: StoredAsset): Asse
 export function toRequest(values: AssetFormValues, original?: StoredAsset): CreateAssetRequest {
   const { type } = values;
   const kept = original?.type === type ? original : undefined;
-  const depreciable = DEPRECIATION_TYPES.includes(type);
+  const depreciable = showsDepreciation(type, original);
   const depreciating = depreciable && values.depreciationMethod !== "None";
   // Without a method the form does not show these, so untouched ones stay as stored.
   const idle = depreciable && !depreciating && values.depreciationMethod === (original?.depreciationMethod ?? "None")
@@ -274,10 +274,7 @@ export function removedDetailsType(values: AssetFormValues, original?: StoredAss
   const losesInstitution = !sharesInstitution(values.type) && !!original.institutionName;
   const losesProtected = SENSITIVE_NAMES.some(name =>
     isStored(name, original) && offers(original.type, name) && !offers(values.type, name));
-  const losesDepreciation = !DEPRECIATION_TYPES.includes(values.type)
-    && ((original.depreciationMethod ?? "None") !== "None"
-      || [original.usefulLifeMonths, original.salvageValue, original.inServiceDate].some(hasValue));
-  return losesDetails || losesInstitution || losesProtected || losesDepreciation ? original.type : undefined;
+  return losesDetails || losesInstitution || losesProtected ? original.type : undefined;
 }
 
 /* ------------------------------------------------------------------ */

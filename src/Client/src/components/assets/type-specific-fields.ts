@@ -6,7 +6,7 @@
  * via `t()`. Fields may include a `helpKey` referencing contextual help text
  * in the `assets` i18n namespace.
  */
-import type { AssetType, SensitiveName } from "@/types/assets";
+import type { AssetType, SensitiveName, AssetDetailDto } from "@/types/assets";
 
 export interface FieldDef {
   /** Form field name (maps to form state key) */
@@ -203,5 +203,17 @@ export const INSTITUTION_TYPES: AssetType[] = [
 ];
 
 export const DEPRECIATION_TYPES: AssetType[] = [
-  "Vehicle", "RealEstate", "Business", "PersonalProperty", "Collectible",
+  "Vehicle", "RealEstate", "PersonalProperty", "IntellectualProperty", "Other",
 ];
+
+/**
+ * Whether the depreciation section applies: the type depreciates, or the asset already has
+ * depreciation stored. Stored values are always shown, and kept until the person clears them.
+ */
+export function showsDepreciation(type: AssetType, stored?: Partial<Pick<AssetDetailDto,
+  "depreciationMethod" | "usefulLifeMonths" | "salvageValue" | "inServiceDate">>): boolean {
+  return DEPRECIATION_TYPES.includes(type)
+    || (stored?.depreciationMethod ?? "None") !== "None"
+    || [stored?.usefulLifeMonths, stored?.salvageValue, stored?.inServiceDate]
+      .some((value) => value !== undefined && value !== null);
+}

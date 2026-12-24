@@ -5,7 +5,7 @@
  */
 import { z } from "zod";
 import { ASSET_TYPES, fieldsFor, isFieldShown } from "./asset-form-layout";
-import { DEPRECIATION_TYPES, INSTITUTION_TYPES, SENSITIVE_FIELDS } from "./type-specific-fields";
+import { INSTITUTION_TYPES, SENSITIVE_FIELDS, showsDepreciation } from "./type-specific-fields";
 import { parseDate, parseNumber } from "./asset-form-values";
 import { isRequired, isStored } from "./asset-form-mapping";
 import type { AssetDetailDto } from "@/types/assets";
@@ -89,7 +89,7 @@ export const createAssetFormSchema = (original?: AssetDetailDto) => fields.super
     else if (name === "accountNumber" && value.length > 100) fail(path, "errors.maxLength.accountNumber|100");
   }
 
-  if (DEPRECIATION_TYPES.includes(values.type) && values.depreciationMethod !== "None") {
+  if (showsDepreciation(values.type, original) && values.depreciationMethod !== "None") {
     const months = parseNumber(values.usefulLifeMonths);
     if (months === undefined) fail("usefulLifeMonths", "errors.usefulLife");
     else if (!Number.isInteger(months) || months <= 0) fail("usefulLifeMonths", "errors.usefulLifeInvalid");

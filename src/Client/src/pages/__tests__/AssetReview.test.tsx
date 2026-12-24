@@ -331,6 +331,14 @@ describe("focus when what it came from is gone", () => {
   });
 });
 
+describe("the depreciation section when adding", () => {
+  it.each([["Business", false], ["IntellectualProperty", true]] as const)("for a new %s is there: %s", async (type, shown) => {
+    renderAt(`/assets/new?type=${type}`);
+    await screen.findByRole("textbox", { name: /^Name/ });
+    expect(!!screen.queryByRole("combobox", { name: /^Method/ })).toBe(shown);
+  });
+});
+
 describe("smaller findings", () => {
   it("heads an empty list one level below the page", async () => {
     stored = [];

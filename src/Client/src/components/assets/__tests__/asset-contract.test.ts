@@ -134,12 +134,16 @@ describe("switching between personal property and collectible", () => {
     expect(metadataOf(toRequest(values, asset))).toEqual({ type: "Collectible", insuredValue: 500 });
   });
 
-  it("warns about depreciation values a type without depreciation discards", () => {
+  it("keeps stored depreciation through a change to a type that does not offer it", () => {
     const asset = stored("Vehicle");
     asset.metadata = undefined;
     asset.sensitive = undefined;
     asset.depreciationMethod = "None";
-    expect(removedDetailsType({ ...edit(asset), type: "Other" }, asset)).toBe("Vehicle");
+    const values = { ...edit(asset), type: "BankAccount" as const };
+    expect(removedDetailsType(values, asset)).toBeUndefined();
+    expect(toRequest(values, asset)).toMatchObject({
+      usefulLifeMonths: asset.usefulLifeMonths, salvageValue: asset.salvageValue, inServiceDate: asset.inServiceDate,
+    });
   });
 });
 

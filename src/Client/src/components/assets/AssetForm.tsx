@@ -34,7 +34,7 @@ import {
 } from "./asset-form-layout";
 import { describeSaveError, fromAsset, isAssetStale, isRequired, removedDetailsType, toRequest } from "./asset-form-mapping";
 import { createAssetFormSchema, type AssetFormValues } from "./asset-form-schema";
-import { DEPRECIATION_TYPES, SENSITIVE_NAMES } from "./type-specific-fields";
+import { SENSITIVE_NAMES, showsDepreciation } from "./type-specific-fields";
 
 const DEPRECIATION_METHODS = ["None", "StraightLine", "DecliningBalance", "Macrs"];
 const PURCHASE_FIELDS = ["purchasePrice", "purchaseDate", "marketValue", "lastValuationDate"] as const;
@@ -172,7 +172,7 @@ export function AssetForm({ asset: latest, initialType, initialFocus, headerActi
   const typeLayout = TYPE_LAYOUT[type];
   const fieldDefs = new Map(fieldsFor(type).map((field) => [field.name, field]));
   const shownTypeFields = (typeLayout ?? []).filter(([name]) => isFieldShown(type, name, values));
-  const depreciable = DEPRECIATION_TYPES.includes(type);
+  const depreciable = showsDepreciation(type, asset);
   const depreciating = depreciable && values.depreciationMethod !== "None";
 
   const quiet = QUIET_PURCHASE_TYPES.includes(type);
@@ -186,7 +186,7 @@ export function AssetForm({ asset: latest, initialType, initialFocus, headerActi
       "type", "name", "currentValue",
       ...(TYPE_LAYOUT[current.type] ?? []).map(([name]) => fieldPath(current.type, name)),
       ...PURCHASE_FIELDS,
-      ...(DEPRECIATION_TYPES.includes(current.type)
+      ...(showsDepreciation(current.type, asset)
         ? ["depreciationMethod", "usefulLifeMonths", "salvageValue", "inServiceDate"] : []),
       "description",
     ];

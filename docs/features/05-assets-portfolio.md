@@ -440,6 +440,10 @@ saves the change, so of several changes sent at once with the same version only 
 A change between depreciable and other assets updates the row in place. The ID, the creation time, the
 disposal details and the protected values stay; the depreciation details are filled in or emptied.
 
+The website offers depreciation for Vehicle, RealEstate, PersonalProperty, IntellectualProperty and Other.
+Stored depreciation is always shown: an asset of any type that already has a method, useful life, salvage
+value or in-service date shows them, and they stay through a change of type until the person clears them.
+
 A `412` does not prove that an own change failed. When a change was saved but its answer was lost, sending
 it again also gives `412`. Reload the asset and compare it instead of assuming that nothing was saved.
 

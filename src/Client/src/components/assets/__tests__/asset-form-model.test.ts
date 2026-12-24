@@ -270,3 +270,43 @@ describe("the update contract", () => {
     });
   });
 });
+
+describe("stored depreciation", () => {
+  const values = {
+    depreciationMethod: "StraightLine", usefulLifeMonths: 60, salvageValue: 100, inServiceDate: "2024-01-01T00:00:00Z",
+  } as const;
+  const stored = (type: AssetType): AssetDetailDto => ({
+    id: "d1", version: "00000000000000d1", name: "Kiln", type, currentValue: 500, isDepreciable: true,
+    isDisposed: false, hasBeneficiaries: false, createdAt: "2024-01-01T00:00:00Z", beneficiaries: [], ...values,
+  });
+  const save = (from: AssetDetailDto, type: AssetType) => toRequest({ ...fromAsset(from, from.type), type }, from);
+
+  it.each(["Business", "Collectible"] as const)("survives an unchanged save of a %s", (type) => {
+    expect(save(stored(type), type)).toMatchObject(values);
+  });
+
+  it("survives Vehicle to Business and back", () => {
+    const business = { ...stored("Vehicle"), ...save(stored("Vehicle"), "Business") } as AssetDetailDto;
+    expect(business).toMatchObject(values);
+    expect(save(business, "Vehicle")).toMatchObject(values);
+  });
+
+  it("survives PersonalProperty to Collectible, with nothing said to be removed", () => {
+    const from = stored("PersonalProperty");
+    expect(save(from, "Collectible")).toMatchObject(values);
+    expect(removedDetailsType({ ...fromAsset(from, from.type), type: "Collectible" }, from)).toBeUndefined();
+  });
+
+  it("is checked wherever it is shown", () => {
+    const from = stored("Business");
+    const result = createAssetFormSchema(from).safeParse({ ...fromAsset(from, "Business"), usefulLifeMonths: "" });
+    expect(result.error?.issues.map((issue) => issue.path.join("."))).toContain("usefulLifeMonths");
+  });
+
+  it("goes when the person clears it", () => {
+    const from = stored("Business");
+    const request = toRequest({ ...fromAsset(from, "Business"), depreciationMethod: "None" }, from);
+    expect(request.depreciationMethod).toBeUndefined();
+    expect(request.usefulLifeMonths).toBeUndefined();
+  });
+});
