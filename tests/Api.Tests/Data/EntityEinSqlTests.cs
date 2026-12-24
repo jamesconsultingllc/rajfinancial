@@ -7,6 +7,7 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
+using RajFinancial.Api.Middleware.Exception;
 using RajFinancial.Api.Services.AssetService.Sensitive;
 using RajFinancial.Api.Services.Authorization;
 using RajFinancial.Api.Services.Contacts;
@@ -204,6 +205,36 @@ public sealed partial class EntityEinSqlTests : IAsyncLifetime
     [SqlServerTheory]
     [InlineData(EntityType.Business)]
     [InlineData(EntityType.Trust)]
+    public async Task Clearing_an_EIN_is_refused_when_the_script_copies_it_first(EntityType type)
+    {
+        var id = await InsertAsync(type, LATE_EIN);
+
+        await ShouldBeStaleAsync(() => ChangeEinAsync(id, SensitiveFieldOperation.Clear, beforeSave: RunScriptAsync));
+
+        ShouldBeProtected((await ReadAsync())[id], LATE_EIN);
+        (await ChangeEinAsync(id, SensitiveFieldOperation.Clear)).Sensitive.Ein.HasValue.Should().BeFalse();
+        (await ReadAsync())[id].Should().BeEquivalentTo(
+            new { ProtectedValues = (string?)null, Suffixes = (string?)null, Ein = (string?)null });
+    }
+
+    [SqlServerTheory]
+    [InlineData(EntityType.Business)]
+    [InlineData(EntityType.Trust)]
+    public async Task Saving_the_metadata_does_not_bring_back_an_EIN_cleared_in_between(EntityType type)
+    {
+        var id = await InsertAsync(type, LATE_EIN);
+
+        await ShouldBeStaleAsync(() => SaveMetadataAsync(
+            id, type, beforeSave: () => ChangeEinAsync(id, SensitiveFieldOperation.Clear)));
+
+        var row = (await ReadAsync())[id];
+        row.Should().BeEquivalentTo(new { ProtectedValues = (string?)null, Suffixes = (string?)null, Ein = (string?)null });
+        row.Metadata.Should().Contain("Sample");
+    }
+
+    [SqlServerTheory]
+    [InlineData(EntityType.Business)]
+    [InlineData(EntityType.Trust)]
     public async Task A_replaced_EIN_is_not_undone_by_the_script_or_by_Down(EntityType type)
     {
         var late = await InsertAsync(type, LATE_EIN);
@@ -382,28 +413,34 @@ public sealed partial class EntityEinSqlTests : IAsyncLifetime
         error.Message.Should().Contain(message).And.NotContain("00-000", "an error never shows an EIN");
     }
 
-    private Task<EntityDto> SaveMetadataAsync(Guid id, EntityType type) => UpdateAsync(id, new UpdateEntityRequest
+    private static async Task ShouldBeStaleAsync(Func<Task> change) =>
+        (await change.Should().ThrowAsync<PreconditionException>()).Which.ErrorCode.Should().Be(EntityErrorCodes.VersionStale);
+
+    /// <param name="beforeSave">Runs between the read and the save.</param>
+    private Task<EntityDto> SaveMetadataAsync(Guid id, EntityType type, Func<Task>? beforeSave = null) => UpdateAsync(id, new UpdateEntityRequest
     {
         Name = "Saved",
         Business = type == EntityType.Business ? new BusinessEntityMetadata { Industry = "Changed" } : null,
         Trust = type == EntityType.Trust
             ? new TrustEntityMetadata { Category = TrustCategory.Revocable, Jurisdiction = "Changed" }
             : null
-    });
+    }, beforeSave);
 
-    private Task<EntityDto> ChangeEinAsync(Guid id, SensitiveFieldOperation operation, string? value = null) =>
+    /// <inheritdoc cref="SaveMetadataAsync" path="/param"/>
+    private Task<EntityDto> ChangeEinAsync(
+        Guid id, SensitiveFieldOperation operation, string? value = null, Func<Task>? beforeSave = null) =>
         UpdateAsync(id, new UpdateEntityRequest
         {
             Name = "Saved",
             Sensitive = new EntitySensitiveChanges { Ein = new SensitiveFieldChange { Op = operation, Value = value } }
-        });
+        }, beforeSave);
 
-    private async Task<EntityDto> UpdateAsync(Guid id, UpdateEntityRequest request)
+    private async Task<EntityDto> UpdateAsync(Guid id, UpdateEntityRequest request, Func<Task>? beforeSave)
     {
         var authorization = new Mock<IAuthorizationService>();
         authorization.Setup(a => a.CheckAccessAsync(ownerId, ownerId, DataCategories.Entities, It.IsAny<AccessType>()))
             .ReturnsAsync(AccessDecision.Grant(AccessDecisionReason.ResourceOwner, AccessType.Full));
-        await using var db = database.NewContext();
+        await using var db = database.NewContext(beforeSave);
         var service = new EntityServiceImpl(db, authorization.Object, Mock.Of<IContactResolver>(),
             new EntitySensitiveValues(new UnencryptedSensitiveValueProtector()), NullLogger<EntityServiceImpl>.Instance);
         return await service.UpdateEntityAsync(ownerId, id, request, db.EntityVersion(id));
