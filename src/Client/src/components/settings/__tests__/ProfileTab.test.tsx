@@ -111,6 +111,28 @@ async function rename(user: UserEvent, name: string) {
   await user.type(await nameField(), name);
 }
 
+/** Holds the next request until the returned function is called. */
+function holdNextRequest() {
+  let release: () => void = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  mockApiClient.mockImplementationOnce((async (endpoint: string, options?: { method?: string; body?: unknown }) => {
+    await held;
+    return fakeApi(endpoint, options);
+  }) as typeof apiClient);
+  return release;
+}
+
+/** Saves a currency change, runs what the user does while it is pending, then lets it finish. */
+async function saveCurrencyThen(user: UserEvent, meanwhile: () => Promise<void>) {
+  await choose(user, "Currency", "GBP");
+  const finish = holdNextRequest();
+  await user.click(saveButton());
+  await meanwhile();
+  finish();
+  await waitFor(() => expect(puts).toHaveLength(1));
+  await waitFor(() => expect(saveButton()).toHaveTextContent("Save Changes"));
+}
+
 describe("ProfileTab", () => {
   beforeAll(() => {
     // jsdom lacks what the Radix select needs to open.
@@ -262,6 +284,46 @@ describe("ProfileTab", () => {
         sent({ timezone: "Europe/Paris", currency: "EUR" }),
         sent({ displayName: "Sam Renamed" }),
       ]);
+    });
+
+    it("stops treating a saved field as edited when another field was edited during the save", async () => {
+      const user = userEvent.setup();
+      const { queryClient } = renderTab();
+      await nameField();
+      await saveCurrencyThen(user, () => rename(user, "Typed Meanwhile"));
+
+      saved = { ...saved, currency: "USD" };
+      await queryClient.invalidateQueries({ queryKey: AUTH_PROFILE_QUERY_KEY });
+      await waitFor(() => expect(picker("Currency")).toHaveTextContent("USD"));
+      await user.click(saveButton());
+
+      await waitFor(() => expect(puts[1]).toEqual(sent({ displayName: "Typed Meanwhile" })));
+    });
+
+    it("drops an unsent field that was put back to its saved value during a save", async () => {
+      const user = userEvent.setup();
+      const { queryClient } = renderTab();
+      await nameField();
+      await saveCurrencyThen(user, async () => user.type(await nameField(), "x{Backspace}"));
+
+      saved = { ...saved, displayName: "Renamed Elsewhere" };
+      await queryClient.invalidateQueries({ queryKey: AUTH_PROFILE_QUERY_KEY });
+      await waitFor(async () => expect(await nameField()).toHaveValue("Renamed Elsewhere"));
+      await user.click(saveButton());
+
+      await waitFor(() => expect(puts[1]).toEqual(sent({})));
+    });
+
+    it("keeps a sent field that was changed back during the save", async () => {
+      const user = userEvent.setup();
+      renderTab();
+      await nameField();
+      await saveCurrencyThen(user, () => choose(user, "Currency", "EUR"));
+
+      expect(picker("Currency")).toHaveTextContent("EUR");
+      await user.click(saveButton());
+
+      await waitFor(() => expect(puts[1]).toEqual(sent({ currency: "EUR" })));
     });
 
     it("leaves alone what changed elsewhere while the form was open", async () => {

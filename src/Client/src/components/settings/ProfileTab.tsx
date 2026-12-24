@@ -114,13 +114,14 @@ function saveErrorKey(error: Error) {
 interface ProfileFormProps {
   profile: NonNullable<ReturnType<typeof useAuthProfile>["profile"]>;
   nameInput: Ref<HTMLInputElement>;
-  isSaving: boolean;
+  /** The changes a save in flight is sending, or undefined when none is. */
+  sending: UpdateProfileInput | undefined;
   saveError: Error | null;
   onSave: (changes: UpdateProfileInput, onSaved: () => void) => void;
 }
 
 /** Rendered only once the saved values have loaded, so there are no defaults to save. */
-function ProfileForm({ profile, nameInput, isSaving, saveError, onSave }: Readonly<ProfileFormProps>) {
+function ProfileForm({ profile, nameInput, sending, saveError, onSave }: Readonly<ProfileFormProps>) {
   const { t } = useTranslation("settings");
   const { user } = useAuth();
 
@@ -134,11 +135,12 @@ function ProfileForm({ profile, nameInput, isSaving, saveError, onSave }: Readon
     currency: profile.currency,
   };
   const values = { ...saved, ...edits };
+  const isSaving = sending !== undefined;
   const edit = (field: Field) => (value: string) =>
     setEdits((current) => {
       const next = { ...current, [field]: value };
-      // Put back to the saved value: nothing to send, unless a save is about to replace it.
-      if (!isSaving && value === saved[field]) delete next[field];
+      // Put back to the saved value: nothing to send, unless a save in flight is replacing it.
+      if (value === saved[field] && sending?.[field] === undefined) delete next[field];
       return next;
     });
 
@@ -267,7 +269,7 @@ function ProfileForm({ profile, nameInput, isSaving, saveError, onSave }: Readon
 export function ProfileTab() {
   const { t } = useTranslation("settings");
   const { profile, loadFailed, isFetching, refetch } = useAuthProfile();
-  const { mutate: updateProfile, isPending, error: saveError } = useUpdateProfile();
+  const { mutate: updateProfile, isPending, variables, error: saveError } = useUpdateProfile();
 
   // Update an existing live region rather than inserting one already populated.
   const [mounted, setMounted] = useState(false);
@@ -306,7 +308,7 @@ export function ProfileTab() {
       <ProfileForm
         profile={profile}
         nameInput={nameInput}
-        isSaving={isPending}
+        sending={isPending ? variables : undefined}
         saveError={saveError}
         onSave={save}
       />
