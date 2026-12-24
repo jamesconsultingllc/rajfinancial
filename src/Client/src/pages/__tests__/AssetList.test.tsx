@@ -6,11 +6,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { axe, toHaveNoViolations } from "jest-axe";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { HelmetProvider } from "react-helmet-async";
 import { MemoryRouter } from "react-router-dom";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { shouldThrowApiError } from "@/lib/should-throw-api-error";
+import { createQueryClient } from "@/lib/query-client";
 import errors from "@/test/fixtures/assets/asset-errors.json";
 import list from "@/test/fixtures/assets/list.json";
 import { ASSET_TYPE_LABELS } from "@/types/assets";
@@ -18,6 +18,8 @@ import Assets from "../Assets";
 
 expect.extend(toHaveNoViolations);
 
+// Kept and tested for when assignments are stored (AB#1309, AB#1310).
+vi.mock("@/components/assets/features", () => ({ BENEFICIARIES_AVAILABLE: true }));
 vi.mock("@/auth/AuthProvider", () => ({
   msalInstance: {
     getActiveAccount: () => ({}),
@@ -81,12 +83,7 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 function open(entry: string | { pathname: string; state: unknown } = "/assets") {
-  const client = new QueryClient({
-    defaultOptions: {
-      queries: { retry: false, throwOnError: shouldThrowApiError },
-      mutations: { throwOnError: shouldThrowApiError },
-    },
-  });
+  const client = createQueryClient({ retry: false });
   return render(
     <HelmetProvider>
       <QueryClientProvider client={client}>
@@ -242,13 +239,13 @@ describe("type filter", () => {
 
 describe("deleting from the list", () => {
   const remove = async (user: ReturnType<typeof userEvent.setup>) => {
-    await user.click(screen.getAllByRole("button", { name: "More actions" })[0]);
+    await user.click(screen.getAllByRole("button", { name: /^More actions for / })[0]);
     await user.click(screen.getByRole("menuitem", { name: "Delete" }));
     await user.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Delete" }));
   };
 
   const askToDelete = async (user: ReturnType<typeof userEvent.setup>) => {
-    screen.getAllByRole("button", { name: "More actions" })[0].focus();
+    screen.getAllByRole("button", { name: /^More actions for / })[0].focus();
     await user.keyboard("{Enter}");
     screen.getByRole("menuitem", { name: "Delete" }).focus();
     await user.keyboard("{Enter}");
@@ -263,7 +260,7 @@ describe("deleting from the list", () => {
 
     await user.keyboard("{Escape}");
 
-    await waitFor(() => expect(screen.getAllByRole("button", { name: "More actions" })[0]).toHaveFocus());
+    await waitFor(() => expect(screen.getAllByRole("button", { name: /^More actions for / })[0]).toHaveFocus());
   });
 
   it("moves focus to the heading once the asset is gone", async () => {

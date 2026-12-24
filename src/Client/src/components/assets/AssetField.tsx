@@ -16,7 +16,7 @@ import { formatNumber, parseDate, parseNumber } from "./asset-form-values";
 import { SPAN, type FieldWidth } from "./asset-form-layout";
 import type { AssetFormValues } from "./asset-form-schema";
 import { fieldId, FormLockContext, useMessage } from "./field-utils";
-import { CONTROL, FOCUS } from "./styles";
+import { MENU_ITEM, CONTROL, FOCUS } from "./styles";
 
 export interface AssetFieldProps {
   /** Path of the value in the form, e.g. `details.Vehicle.make`. */
@@ -117,7 +117,7 @@ export function AssetField({
           </SelectTrigger>
           <SelectContent>
             {options?.map((option) => (
-              <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>
+              <SelectItem key={option.value} value={option.value} className={MENU_ITEM}>{option.label}</SelectItem>
             ))}
           </SelectContent>
         </Select>

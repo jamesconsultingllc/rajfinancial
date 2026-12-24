@@ -7,11 +7,11 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { axe, toHaveNoViolations } from "jest-axe";
 import { toast } from "sonner";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { HelmetProvider } from "react-helmet-async";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { shouldThrowApiError } from "@/lib/should-throw-api-error";
+import { createQueryClient } from "@/lib/query-client";
 import disposal from "@/test/fixtures/assets/disposal.json";
 import errors from "@/test/fixtures/assets/asset-errors.json";
 import Assets from "../Assets";
@@ -45,7 +45,7 @@ let refuse: Response | undefined;
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
-const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+const answer = async (url: string, init?: RequestInit) => {
   const { pathname, searchParams } = new URL(url, "http://test");
   if (init?.method === "POST") {
     if (refuse) { const answer = refuse; refuse = undefined; return answer; }
@@ -63,7 +63,8 @@ const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     return json({ items: wanted === "all" || String(server.isDisposed) === wanted ? [server] : [] });
   }
   return json(server);
-});
+};
+const fetchMock = vi.fn(answer);
 
 const changes = () => fetchMock.mock.calls
   .filter(([, init]) => init?.method === "POST")
@@ -84,12 +85,7 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 function renderAt(path: string) {
-  const client = new QueryClient({
-    defaultOptions: {
-      queries: { retry: false, throwOnError: shouldThrowApiError },
-      mutations: { throwOnError: shouldThrowApiError },
-    },
-  });
+  const client = createQueryClient({ retry: false });
   const router = createMemoryRouter(
     [{ path: "/assets", element: <Assets /> }, { path: "/assets/:id/edit", element: <AssetEditor /> }],
     { initialEntries: [path] },
@@ -108,7 +104,7 @@ const DISPOSE = "Mark as sold or disposed";
 
 /** Opens the menu by keyboard and picks an item. */
 async function pick(user: User, item: string) {
-  (await screen.findByRole("button", { name: "More actions" })).focus();
+  (await screen.findByRole("button", { name: /^More actions for / })).focus();
   await user.keyboard("{Enter}");
   screen.getByRole("menuitem", { name: item }).focus();
   await user.keyboard("{Enter}");
@@ -233,7 +229,7 @@ describe("marking as sold or disposed from the list", () => {
     const user = userEvent.setup();
     await openDispose(user);
     await user.keyboard("{Escape}");
-    await waitFor(() => expect(screen.getByRole("button", { name: "More actions" })).toHaveFocus());
+    await waitFor(() => expect(screen.getByRole("button", { name: /^More actions for / })).toHaveFocus());
     expect(changes()).toHaveLength(0);
   });
 });
@@ -291,6 +287,27 @@ describe("disposed assets in the list", () => {
 
     expect(await within(dialog).findByRole("alert")).toHaveTextContent("is not marked as sold or disposed");
     expect(within(dialog).getByRole("button", { name: "Load latest" })).toHaveFocus();
+  });
+});
+
+describe("showing another set of assets", () => {
+  it("is announced, and a reload that fails after a refused change is said", async () => {
+    server = { ...gone };
+    renderAt("/assets");
+    const user = userEvent.setup();
+    await show(user, "Sold or disposed");
+    await waitFor(() => expect(screen.getByTestId("list-status")).toHaveTextContent("Sold or disposed, All: 1 asset shown."));
+    await pick(user, "Restore");
+    refuse = json(disposal.ASSET_NOT_DISPOSED, 409);
+    const dialog = screen.getByRole("alertdialog");
+    await user.click(within(dialog).getByRole("button", { name: "Restore" }));
+    const load = await within(dialog).findByRole("button", { name: "Load latest" });
+    fetchMock.mockImplementation(async () => json({ code: "SERVER_ERROR", message: "x" }, 500));
+
+    await user.click(load);
+
+    await waitFor(() => expect(within(dialog).getByRole("alert")).toHaveTextContent("The latest version could not be loaded."));
+    fetchMock.mockImplementation(answer);
   });
 });
 

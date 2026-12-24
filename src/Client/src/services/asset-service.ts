@@ -1,4 +1,4 @@
-import { useInfiniteQuery, useQuery, useMutation, useQueryClient, type InfiniteData } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery, useMutation, useQueryClient, type InfiniteData, type QueryClient } from "@tanstack/react-query";
 import { apiClient } from "@/services/api-client";
 import { shouldThrowApiError } from "@/lib/should-throw-api-error";
 import { ApiError } from "@/types/api";
@@ -74,6 +74,18 @@ export async function restoreAsset(id: string, options: AssetWriteOptions): Prom
 
 // --- TanStack Query hooks ---
 
+/** Also reads again what no page is showing: nothing is read just because a page opens. */
+const refreshAssets = (qc: QueryClient) => qc.invalidateQueries({ queryKey: ["assets"], refetchType: "all" });
+
+/** A refused change shows that the list and totals are behind. */
+function refreshIfBehind(qc: QueryClient, error: unknown) {
+  if (error instanceof ApiError && (error.status === 412 || error.status === 404 || error.status === 409)) {
+    qc.invalidateQueries({ queryKey: LIST_KEY, refetchType: "all" });
+    qc.invalidateQueries({ queryKey: SUMMARY_KEY, refetchType: "all" });
+  }
+}
+
+const SUMMARY_KEY = ["assets", "summary"];
 const LIST_KEY = ["assets", "list"];
 
 export function useAssets(params?: { type?: string; disposed?: "true" | "all" }) {
@@ -89,7 +101,7 @@ export function useAssets(params?: { type?: string; disposed?: "true" | "all" })
 
 export function useAssetSummary() {
   return useQuery({
-    queryKey: ["assets", "summary"],
+    queryKey: SUMMARY_KEY,
     queryFn: getAssetSummary,
     // The totals are not worth replacing the page for.
     throwOnError: false,
@@ -117,7 +129,7 @@ export function useCreateAsset() {
     throwOnError: false,
     // The request can hold a number in full, so it is not kept afterwards.
     gcTime: 0,
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["assets"] }),
+    onSuccess: () => refreshAssets(qc),
   });
 }
 
@@ -137,8 +149,9 @@ export function useUpdateAsset() {
           items: page.items.map((item: AssetDto) => item.id === saved?.id ? saved : item),
         })),
       });
-      return qc.invalidateQueries({ queryKey: ["assets"] });
+      return refreshAssets(qc);
     },
+    onError: (error) => refreshIfBehind(qc, error),
   });
 }
 
@@ -157,8 +170,9 @@ export function useDeleteAsset() {
     onSuccess: (_result, { id }) => {
       // Otherwise going Forward to its page would show it again from the cache.
       qc.removeQueries({ queryKey: ["assets", id], exact: true });
-      return qc.invalidateQueries({ queryKey: ["assets"] });
+      return refreshAssets(qc);
     },
+    onError: (error) => refreshIfBehind(qc, error),
   });
 }
 
@@ -168,7 +182,8 @@ export function useDisposeAsset() {
     mutationFn: ({ id, data, version }: { id: string; data: DisposeAssetRequest; version: string }) =>
       disposeAsset(id, data, { version }),
     throwOnError: false,
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["assets"] }),
+    onSuccess: () => refreshAssets(qc),
+    onError: (error) => refreshIfBehind(qc, error),
   });
 }
 
@@ -177,6 +192,7 @@ export function useRestoreAsset() {
   return useMutation({
     mutationFn: ({ id, version }: { id: string; version: string }) => restoreAsset(id, { version }),
     throwOnError: false,
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["assets"] }),
+    onSuccess: () => refreshAssets(qc),
+    onError: (error) => refreshIfBehind(qc, error),
   });
 }

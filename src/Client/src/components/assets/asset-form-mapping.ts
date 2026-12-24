@@ -318,10 +318,11 @@ export interface SaveProblem {
 }
 
 /** Messages are translation keys, optionally followed by `|` and a value for the text. */
-export function describeSaveError(error: unknown, values: AssetFormValues): SaveProblem {
+export function describeSaveError(error: unknown, values: AssetFormValues, adding = false): SaveProblem {
   const whole = (failure: string): SaveProblem => ({ fields: [], failure });
   if (!(error instanceof ApiError)) return whole("errors.save.server");
-  if (error.status === 0) return whole("errors.save.offline");
+  // The request may have arrived even though its answer did not.
+  if (error.status === 0) return whole(adding ? "errors.save.offlineAdding" : "errors.save.offline");
   if (error.status === 401) return whole("errors.save.signedOut");
   if (error.status === 403) return whole("errors.save.forbidden");
   if (error.status === 404) return whole("errors.save.notFound");

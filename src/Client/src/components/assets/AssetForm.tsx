@@ -22,6 +22,7 @@ import { AssetFormSection } from "./AssetFormSection";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { OUTLINE_BUTTON } from "./styles";
+import { BENEFICIARIES_AVAILABLE } from "./features";
 import { AssetPageHeader } from "./AssetPageHeader";
 import { FormActionBar } from "./FormActionBar";
 import { FormErrorSummary } from "./FormErrorSummary";
@@ -48,7 +49,8 @@ interface AssetFormProps {
   headerActions?: (leave: () => void, dirty: boolean) => ReactNode;
   /** Shown under the heading. */
   notice?: ReactNode;
-  beneficiaries: ReactNode;
+  /** Left out, the section is not shown. */
+  beneficiaries?: ReactNode;
   /** Replaces the form with the stored asset as it is now; false if it could not be read. */
   onLoadLatest?: () => Promise<boolean>;
 }
@@ -119,16 +121,14 @@ export function AssetForm({ asset: latest, initialType, initialFocus, headerActi
     setStale(false);
     try {
       const saved = await save(toRequest(valid, asset));
-      // Includes queries no page is showing, which would otherwise stay stale.
-      await queryClient.invalidateQueries({ queryKey: ["assets"], refetchType: "all" });
       const focusAssetId = saved.id;
       allowNext();
       navigate("/assets", { state: { focusAssetId } });
       toast.success(t(asset ? "toast.updated" : "toast.added"), asset ? undefined : {
-        action: {
+        action: BENEFICIARIES_AVAILABLE ? {
           label: t("editor.assignBeneficiaries"),
           onClick: () => navigate("/assets", { state: { focusAssetId, assignAssetId: focusAssetId } }),
-        },
+        } : undefined,
       });
     } catch (error) {
       if (isAssetStale(error)) {
@@ -137,7 +137,7 @@ export function AssetForm({ asset: latest, initialType, initialFocus, headerActi
         setAttempt((count) => count + 1);
         return;
       }
-      const problem = describeSaveError(error, valid);
+      const problem = describeSaveError(error, valid, !asset);
       const onPage = orderedPaths(valid);
       const hidden: string[] = [];
       for (const { path, message: text } of problem.fields) {
@@ -335,9 +335,11 @@ export function AssetForm({ asset: latest, initialType, initialFocus, headerActi
             <AssetField path="description" width={12} kind="textarea" />
           </AssetFormSection>
 
-          <AssetFormSection title={t("editor.sections.beneficiaries")} grid={false}>
-            {beneficiaries}
-          </AssetFormSection>
+          {beneficiaries && (
+            <AssetFormSection title={t("editor.sections.beneficiaries")} grid={false}>
+              {beneficiaries}
+            </AssetFormSection>
+          )}
         </Card>
 
         <div className="min-h-6 flex-1" />

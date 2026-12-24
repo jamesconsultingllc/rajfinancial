@@ -1,7 +1,7 @@
 import { Toaster } from "@/components/ui/toaster";
 import { Toaster as Sonner } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { createBrowserRouter, Navigate, Outlet, RouterProvider, type RouteObject } from "react-router-dom";
 import { HelmetProvider } from "react-helmet-async";
 import { type ComponentType, type PropsWithChildren, type ReactNode, lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
@@ -10,7 +10,7 @@ import i18n from "@/lib/i18n";
 import { ThemeProvider } from "@/hooks/use-theme";
 import { AuthProvider } from "@/auth/AuthProvider";
 import { ProtectedRoute } from "@/auth/ProtectedRoute";
-import { shouldThrowApiError } from "@/lib/should-throw-api-error";
+import { createQueryClient } from "@/lib/query-client";
 import { ApiErrorBoundary } from "@/components/errors/ApiErrorBoundary";
 
 const skipFocusTimeoutMs = 15_000;
@@ -143,21 +143,7 @@ const AssetEditor = lazyPage(() => import("./pages/AssetEditor"));
 const Contacts = lazyPage(() => import("./pages/Contacts"));
 const NotFound = lazyPage(() => import("./pages/NotFound"));
 
-const queryClient = new QueryClient({
-  defaultOptions: {
-    queries: {
-      staleTime: 5 * 60 * 1000, // 5 minutes
-      gcTime: 10 * 60 * 1000, // 10 minutes
-      refetchOnWindowFocus: false,
-      refetchOnMount: false,
-      retry: 1,
-      throwOnError: shouldThrowApiError,
-    },
-    mutations: {
-      throwOnError: shouldThrowApiError,
-    },
-  },
-});
+const queryClient = createQueryClient();
 
 const client = (page: ReactNode) => <ProtectedRoute policy="RequireClient">{page}</ProtectedRoute>;
 const signedIn = (page: ReactNode) => <ProtectedRoute policy="RequireAuthenticated">{page}</ProtectedRoute>;

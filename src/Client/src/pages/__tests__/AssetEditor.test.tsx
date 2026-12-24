@@ -2,9 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { axe, toHaveNoViolations } from "jest-axe";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { HelmetProvider } from "react-helmet-async";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
+import { createQueryClient } from "@/lib/query-client";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { ApiError } from "@/types/api";
 import { createAsset, deleteAsset, getAsset, updateAsset } from "@/services/asset-service";
@@ -13,6 +14,8 @@ import AssetEditor from "../AssetEditor";
 expect.extend(toHaveNoViolations);
 
 const silentSignIn = vi.hoisted(() => vi.fn());
+// Kept and tested for when assignments are stored (AB#1309, AB#1310).
+vi.mock("@/components/assets/features", () => ({ BENEFICIARIES_AVAILABLE: true }));
 vi.mock("@/auth/silent-sign-in", () => ({ trySilentSignIn: silentSignIn }));
 vi.mock("@/components/dashboard/DashboardLayout", () => ({
   DashboardLayout: ({ children }: { children: React.ReactNode }) => <main>{children}</main>,
@@ -56,7 +59,7 @@ function renderAt(path: string, state?: unknown) {
     ],
     { initialEntries: ["/assets", { pathname: path.split("?")[0], search: path.split("?")[1] ?? "", state }], initialIndex: 1 },
   );
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const client = createQueryClient({ retry: false });
   const view = render(
     <HelmetProvider>
       <QueryClientProvider client={client}>
@@ -136,8 +139,7 @@ describe("the add form", () => {
   });
 
   it("adds the asset, returns to the list and offers beneficiaries", async () => {
-    const { router, client } = renderAt("/assets/new?type=Other");
-    const invalidate = vi.spyOn(client, "invalidateQueries");
+    const { router } = renderAt("/assets/new?type=Other");
     const user = userEvent.setup();
     await fillRequired(user);
     expect(screen.getByRole("status")).toHaveTextContent("Unsaved changes");
@@ -147,7 +149,6 @@ describe("the add form", () => {
     expect(createAsset).toHaveBeenCalledWith(expect.objectContaining({
       type: "Other", name: "Emergency fund", currentValue: 1200.5,
     }));
-    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["assets"], refetchType: "all" });
     expect(router.state.location.state).toEqual({ focusAssetId: "new-1" });
     expect(toastSuccess).toHaveBeenCalledWith("Asset added", expect.objectContaining({
       action: expect.objectContaining({ label: "Assign beneficiaries" }),
@@ -187,7 +188,7 @@ describe("the add form", () => {
   });
 
   it.each([
-    [new ApiError("NETWORK", "x", 0), "The asset was not saved. Check your connection and try again."],
+    [new ApiError("NETWORK", "x", 0), "The connection was lost, and the asset may have been saved. Check your assets before adding it again."],
     [new ApiError("AUTH_FORBIDDEN", "x", 403), "The asset was not saved. You don't have permission to change it."],
     [new ApiError("SERVER", "x", 500), "The asset was not saved. Try again in a few minutes."],
   ])("keeps the values when saving fails with %s", async (error, message) => {
@@ -494,7 +495,7 @@ describe("editing", () => {
     const { router } = await open();
     const user = userEvent.setup();
     await user.type(textbox(/^Name/), " fund");
-    await user.click(screen.getByRole("button", { name: "More actions" }));
+    await user.click(screen.getByRole("button", { name: /^More actions for / }));
     await user.click(screen.getByRole("menuitem", { name: "Delete" }));
     const dialog = screen.getByRole("alertdialog", { name: "Delete Asset" });
     await user.click(within(dialog).getByRole("button", { name: "Delete" }));
@@ -524,7 +525,7 @@ describe("editing", () => {
     vi.mocked(deleteAsset).mockReturnValueOnce(new Promise((_, reject) => { fail = reject; }));
     await open();
     const user = userEvent.setup();
-    await user.click(screen.getByRole("button", { name: "More actions" }));
+    await user.click(screen.getByRole("button", { name: /^More actions for / }));
     await user.click(screen.getByRole("menuitem", { name: "Delete" }));
     const dialog = screen.getByRole("alertdialog");
     const confirm = within(dialog).getByRole("button", { name: "Delete" });
@@ -551,7 +552,7 @@ describe("editing", () => {
   it("returns focus to the control that opened a dialog", async () => {
     await open();
     const user = userEvent.setup();
-    const menu = screen.getByRole("button", { name: "More actions" });
+    const menu = screen.getByRole("button", { name: /^More actions for / });
     await user.click(menu);
     await user.click(screen.getByRole("menuitem", { name: "Delete" }));
     await user.keyboard("{Escape}");

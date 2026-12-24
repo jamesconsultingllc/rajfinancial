@@ -33,13 +33,13 @@
     "loadFailed": "Your totals could not be loaded."
   },
   "actions": {
-    "moreActions": "More actions",
     "edit": "Edit",
     "updateValue": "Update Value",
     "manageBeneficiaries": "Manage Beneficiaries",
     "delete": "Delete",
     "dispose": "Mark as sold or disposed",
-    "restore": "Restore"
+    "restore": "Restore",
+    "moreActionsFor": "More actions for {{name}}"
   },
   "beneficiaryStatus": {
     "assigned": "Assigned",
@@ -548,7 +548,8 @@
       "notFound": "The asset was not saved. It no longer exists.",
       "invalid": "The asset was not saved. {{detail}}",
       "stale": "It changed after you opened it, possibly through an earlier save of yours. Your entries are still here; loading the latest version replaces them.",
-      "reloadFailed": "The latest version could not be loaded. Try again."
+      "reloadFailed": "The latest version could not be loaded. Try again.",
+      "offlineAdding": "The connection was lost, and the asset may have been saved. Check your assets before adding it again."
     },
     "server": "{{detail}}",
     "sensitive": {
@@ -573,7 +574,11 @@
     "moreFailed": "More assets could not be loaded.",
     "added_one": "{{count}} more asset loaded.",
     "added_other": "{{count}} more assets loaded.",
-    "allShown": "All assets are shown."
+    "allShown": "All assets are shown.",
+    "loading": "Loading assets...",
+    "shown_one": "{{filter}}: {{count}} asset shown.",
+    "shown_other": "{{filter}}: {{count}} assets shown.",
+    "none": "{{filter}}: No assets match this filter"
   },
   "views": {
     "label": "Show",
