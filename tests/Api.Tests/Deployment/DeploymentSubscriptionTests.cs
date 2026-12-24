@@ -23,6 +23,8 @@ public sealed partial class DeploymentSubscriptionTests : IDisposable
             if ($env:FAKE_AZ_FAIL -and $line -match $env:FAKE_AZ_FAIL) { $global:LASTEXITCODE = 1; return }
             if ($env:FAKE_AZ_EMPTY -and $line -match $env:FAKE_AZ_EMPTY) { return }
             if ($env:FAKE_AZ_GARBLED -and $line -match $env:FAKE_AZ_GARBLED) { return 'WARNING: not JSON' }
+            # The real CLI prints the what-if preview itself, whatever the output format.
+            if ($line -match '^deployment sub what-if') { return 'WHAT-IF-PREVIEW' }
             $format = if ($line -match '(--output|-o) (\S+)') { $Matches[2] } else { $env:FAKE_AZ_DEFAULT_OUTPUT }
             $result = switch -Regex ($line) {
                 '^account set' { if (-not $env:FAKE_AZ_IGNORE_SET) { $global:active = $args[3] }; break }
@@ -183,7 +185,21 @@ public sealed partial class DeploymentSubscriptionTests : IDisposable
         run.ExitCode.Should().Be(0, run.Output);
         run.Calls.Should().Contain(c => c.StartsWith("deployment sub what-if"))
             .And.NotContain(c => c.StartsWith("deployment sub create") || c.StartsWith("group create"));
-        run.Output.Should().Contain("-Apply").And.NotContain("Deployment Complete");
+        run.Output.Should().ContainAll("WHAT-IF-PREVIEW", "check-production-settings", "-Apply")
+            .And.NotContain("Deployment Complete");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Blank_preview_stops_before_production_is_changed(bool apply)
+    {
+        var run = await Deploy("prod", empty: "^deployment sub what-if", apply: apply);
+
+        run.ExitCode.Should().NotBe(0, run.Output);
+        run.Calls[^1].Should().StartWith("deployment sub what-if ");
+        run.Calls.Should().NotContain(c => c.StartsWith("deployment sub create") || c.StartsWith("group create"));
+        run.Output.Should().Contain("What-if printed nothing").And.NotContain("Review the changes above");
     }
 
     [Fact]
@@ -194,6 +210,7 @@ public sealed partial class DeploymentSubscriptionTests : IDisposable
         var preview = Array.FindIndex(run.Calls, c => c.StartsWith("deployment sub what-if"));
         preview.Should().BeGreaterThan(-1).And.BeLessThan(
             Array.FindIndex(run.Calls, c => c.StartsWith("group create")));
+        run.Output.Should().Contain("WHAT-IF-PREVIEW");
     }
 
     [Theory]

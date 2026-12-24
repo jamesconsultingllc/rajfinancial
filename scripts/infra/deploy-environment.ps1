@@ -214,11 +214,19 @@ if (-not $SkipInfra) {
 
     if ($Environment -eq 'prod') {
         Write-Host "  What would change (what-if):" -ForegroundColor Yellow
-        Invoke-Az deployment sub what-if `
+        # Captured to see that there is something to review. Errors still go to the console.
+        $preview = Invoke-Az deployment sub what-if `
             --location $Location `
             --template-file $templateFile `
             --parameters $paramFile `
-            --subscription $envConfig.SubscriptionId | Out-Host
+            --subscription $envConfig.SubscriptionId
+        if ([string]::IsNullOrWhiteSpace(($preview | Out-String))) {
+            throw "What-if printed nothing, so there is nothing to review. Nothing was changed."
+        }
+        $preview | Out-Host
+        Write-Host ""
+        Write-Host "  App settings are replaced as a whole, and what-if may not show the removed ones." -ForegroundColor Yellow
+        Write-Host "  The read-only check in .github/actions/check-production-settings reports missing required names." -ForegroundColor Yellow
         if (-not $Apply) {
             Write-Host ""
             Write-Host "Nothing was changed, and the database and Entra steps were not run, so -ApplyEntra and -ConfigureGitHubSignIn had no effect. Review the changes above, then run again with -Apply." -ForegroundColor Cyan
