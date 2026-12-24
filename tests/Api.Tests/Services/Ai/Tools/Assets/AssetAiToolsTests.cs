@@ -268,6 +268,32 @@ public sealed class AssetAiToolsTests : IDisposable
         emitted.Should().NotContain(text => text.Contains("Sentinel") || text.Contains("987654"));
     }
 
+    // "scope" is also part of a tag name the spans do use (tool.scope), so keys are compared whole.
+    [Fact]
+    public async Task An_undeclared_argument_named_scope_leaves_neither_name_nor_value_on_a_span()
+    {
+        using var services = BuildServices("true");
+        var spans = new List<Activity>();
+        using var listener = new ActivityListener
+        {
+            ShouldListenTo = _ => true,
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
+            ActivityStopped = spans.Add,
+        };
+        ActivitySource.AddActivityListener(listener);
+
+        var act = () => InvokeAsync(services, Owner, LIST, ("scope", "zzqx-undeclared"));
+
+        await act.Should().ThrowAsync<AiSafetyInvariantViolationException>();
+        var tags = spans.SelectMany(span => span.TagObjects.Concat(span.Events.SelectMany(e => e.Tags))).ToList();
+        tags.Should().Contain(tag => tag.Key == "tool.arguments.undeclared_count" && Equals(tag.Value, 1));
+        tags.Should().NotContain(tag => tag.Key == "scope" || $"{tag.Value}" == "scope");
+        spans.Select(span => $"{span.DisplayName} {span.StatusDescription}")
+            .Concat(tags.Select(tag => $"{tag.Key}={tag.Value}"))
+            .Concat(logs.Messages)
+            .Should().NotContain(text => text.Contains("zzqx"));
+    }
+
     // ------------------------------------------------------------------
     // Bounds and hostile arguments
     // ------------------------------------------------------------------

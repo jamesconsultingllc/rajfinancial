@@ -240,7 +240,7 @@ public partial class AssetFunctions(
                      ?? throw new UnauthorizedException("User ID not found");
 
         if (!Guid.TryParse(id, out var assetId))
-            throw new ValidationException(INVALID_ASSET_ID_MESSAGE);
+            throw new ValidationException(INVALID_ASSET_ID_MESSAGE) { LogCode = "INVALID_ASSET_ID" };
 
         using var activity = AssetsTelemetry.ActivitySource.StartActivity(AssetsTelemetry.ActivityGetDepreciation);
         activity?.SetTag(AssetsTelemetry.TagAssetId, assetId);

@@ -142,6 +142,9 @@ public sealed class AssetTextPrivacyTests : IDisposable
             HttpStatusCode.Created);
         await SendAsync(HttpStatusCode.OK, OwnerId,
             (f, _, r, c) => f.GetAssetDepreciation(r, c, depreciable.GetProperty("id").GetString()!));
+        await SendAsync(HttpStatusCode.BadRequest, OwnerId, (f, _, r, c) => f.GetAssetDepreciation(r, c, MARKER));
+        await SendAsync(HttpStatusCode.NotFound, StrangerId,
+            (f, _, r, c) => f.GetAssetDepreciation(r, c, depreciable.GetProperty("id").GetString()!));
         // Refused: the vehicle has no depreciation method.
         await SendAsync(HttpStatusCode.UnprocessableEntity, OwnerId, (f, _, r, c) => f.GetAssetDepreciation(r, c, route));
         await SendAsync(HttpStatusCode.NotFound, StrangerId, (_, d, r, c) => d.DisposeAsset(r, c, route), Disposal(), version);
