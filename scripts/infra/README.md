@@ -58,15 +58,22 @@ cd scripts/infra
 ### Deploy Production Environment
 
 ```powershell
-# Infrastructure, then a dry run of the Entra step: it lists changes and makes none
+# Preview only: an infrastructure what-if. Nothing is changed and no later step runs
 .\deploy-environment.ps1 -Environment prod
 
+# Deploy the infrastructure (what-if first), then a dry run of the Entra step
+.\deploy-environment.ps1 -Environment prod -Apply
+
 # Make the Entra app registration changes too
-.\deploy-environment.ps1 -Environment prod -ApplyEntra
+.\deploy-environment.ps1 -Environment prod -Apply -ApplyEntra
 
 # Also set up GitHub sign-in (off for prod by default, see below)
-.\deploy-environment.ps1 -Environment prod -ConfigureGitHubSignIn
+.\deploy-environment.ps1 -Environment prod -Apply -ConfigureGitHubSignIn
 ```
+
+Dev and prod use one Azure subscription on purpose; each has its own resource group. The database step needs
+the [Go sqlcmd](https://aka.ms/go-sqlcmd). If it is missing or is the older ODBC one, the script stops
+before deploying anything: install it, or pass `-SkipSqlAccess` and grant the access by hand.
 
 The summary reports the Entra and GitHub steps separately, and the script exits with an error if the GitHub
 step fails. `-ConfigureGitHubSignIn` can't be combined with `-SkipEntra`.
@@ -82,9 +89,9 @@ of that app. The dev deployment does this on each run; prod does it only with `-
 
 | Resource | Dev Name | Prod Name | Purpose |
 |----------|----------|-----------|---------|
-| Resource Group | `rg-rajfinancial-dev` | `rg-rajfinancial-prod` | Container for all resources |
-| SQL Server | `sql-rajfinancial-dev` | `sql-rajfinancial-prod` | Database server (Entra-only auth) |
-| SQL Database | `sqldb-rajfinancial-dev` | `sqldb-rajfinancial-prod` | Free tier (dev) / Basic (prod) |
+| Resource Group | `raj-financial-dev-rg` | `raj-financial-prod-rg` | Container for all resources |
+| SQL Server | `rajfinancial-dev` | `rajfinancial` | Database server (Entra-only auth) |
+| SQL Database | `rajfinancial` | `rajfinancial` | Free tier (dev) / Basic (prod) |
 | Function App | `func-rajfinancial-dev` | `func-rajfinancial-prod` | API backend |
 | Static Web App | `stapp-rajfinancial-dev` | `stapp-rajfinancial-prod` | Blazor WASM frontend |
 | Storage Account | `strajfinancialdev` | `strajfinancialprod` | Documents and blobs |
@@ -117,8 +124,8 @@ Function App ──► Managed Identity ──► SQL Database
 
 **Connection strings contain NO SECRETS:**
 ```
-Server=tcp:sql-rajfinancial-dev.database.windows.net,1433;
-Database=sqldb-rajfinancial-dev;
+Server=tcp:rajfinancial-dev.database.windows.net,1433;
+Database=rajfinancial;
 Authentication=Active Directory Default;
 Encrypt=True;
 ```
@@ -167,14 +174,18 @@ Registers SPA and API applications in Entra External ID:
 - It merges. App roles, scopes, identifier URIs, redirect URIs and requested permissions that are already
   there are kept, missing ones are added, and only the roles and scopes the script defines are updated.
 - It never removes or disables anything. It lists what is live but not in its config.
-- It finds each app by its recorded client ID first (parameter file for the API, `-SpaClientId` or
-  `entra-config-{env}.json` for the SPA), so a renamed app is not duplicated.
+- It changes an app only when it finds it by its recorded client ID (parameter file for the API,
+  `-SpaClientId` or `entra-config-{env}.json` for the SPA), so a renamed app is not duplicated and an app
+  that merely has the same name is never taken over. The plan shows each matched app's name and client ID.
 - It stops before changing anything if a role or scope matches by value or by ID but not both, if the ID
-  and the name point to different apps, if another app holds the identifier URI, or if no app has a
-  recorded ID and `-CreateRecordedApps` is not given. A brand-new API app gets a new client ID: put it in
+  and the name point to different apps, if an app has the name but no ID is recorded, if another app holds
+  the identifier URI, or if an app is missing and `-CreateRecordedApps` is not given. A brand-new API app gets a new client ID: put it in
   the parameter file (`-UpdateBicepParams` does) before running the script again.
 - It reads each app again just before changing it, and after the change checks that nothing listed
-  before is missing.
+  before is missing. Graph has no conditional update, so a change made between that read and the write is
+  overwritten: **do not edit these apps in the Entra portal while the script runs.**
+- A scope that is admin-only (`type` `Admin`) stays admin-only, and a disabled entry stays disabled. Both
+  are reported.
 - A consent grant that lacks a scope gets it added, keeping the scopes it has.
 - Scope IDs are the ones in the script. If a live scope was created with another ID, the script stops:
   change the script to the live ID, not the registration.
@@ -187,6 +198,23 @@ Registers SPA and API applications in Entra External ID:
 
 The script stores nothing in Key Vault: nothing in this repository reads Entra identifiers from there.
 The app's settings come from the Bicep parameter files.
+
+### `create-test-users.ps1` and `reset-test-user-passwords.ps1`
+
+Create the ROPC test users, or give them new passwords:
+
+```powershell
+.\create-test-users.ps1 -Environment dev -AzureSubscriptionId "<id>"
+.\reset-test-user-passwords.ps1 -Environment dev -AzureSubscriptionId "<id>"
+
+# Production only reads and lists unless -Apply is given
+.\reset-test-user-passwords.ps1 -Environment prod
+.\reset-test-user-passwords.ps1 -Environment prod -Apply -AzureSubscriptionId "<id>"
+```
+
+Passwords are never printed: they are stored in Key Vault (or, with `-SkipKeyVault`, you supply them).
+Production gets no test administrator, and the reset leaves an existing one alone; creating the users warns
+if one exists.
 
 ### `configure-sql-access.ps1`
 
@@ -254,7 +282,7 @@ After running `deploy-environment.ps1`:
    // src/Api/local.settings.json
    {
      "Values": {
-       "SqlConnectionString": "Server=tcp:sql-rajfinancial-dev.database.windows.net,1433;Database=sqldb-rajfinancial-dev;Authentication=Active Directory Default;Encrypt=True;"
+       "SqlConnectionString": "Server=tcp:rajfinancial-dev.database.windows.net,1433;Database=rajfinancial;Authentication=Active Directory Default;Encrypt=True;"
      }
    }
    ```
