@@ -11,11 +11,6 @@ function global:az {
     Add-Content -LiteralPath $env:FAKE_AZ_LOG -Value $entry
     $global:LASTEXITCODE = 0
 
-    if ($env:FAKE_AZ_FAIL -and $entry -match $env:FAKE_AZ_FAIL) {
-        $global:LASTEXITCODE = 1
-        return
-    }
-
     $state = Get-Content -Raw -LiteralPath $env:FAKE_AZ_STATE | ConvertFrom-Json -AsHashtable
     $save = { $state | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $env:FAKE_AZ_STATE }
     $ignored = $env:FAKE_AZ_IGNORE -and $entry -match $env:FAKE_AZ_IGNORE
@@ -23,10 +18,21 @@ function global:az {
     $args_ = $args
     # Notes how each file handed to az was protected, to check it afterwards.
     foreach ($flag in '--body', '--file') {
-        if ($args -contains $flag -and -not $IsWindows) {
+        if ($args -contains $flag) {
             $handed = (& $option $flag).TrimStart('@')
-            Add-Content -LiteralPath "$env:FAKE_AZ_LOG.files" -Value "$([System.IO.File]::GetUnixFileMode($handed))|$handed|$entry"
+            $protection = if ($IsWindows) {
+                $acl = Get-Acl -LiteralPath $handed
+                $rules = @($acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier]))
+                $me = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
+                "protected=$($acl.AreAccessRulesProtected);rules=$($rules.Count);owner=$($rules.Count -eq 1 -and $rules[0].IdentityReference -eq $me)"
+            }
+            else { [System.IO.File]::GetUnixFileMode($handed) }
+            Add-Content -LiteralPath "$env:FAKE_AZ_LOG.files" -Value "$protection|$handed|$entry"
         }
+    }
+    if ($env:FAKE_AZ_FAIL -and $entry -match $env:FAKE_AZ_FAIL) {
+        $global:LASTEXITCODE = 1
+        return
     }
     if ($args[0] -eq 'keyvault' -and $args[1] -eq 'secret' -and $args[2] -eq 'set') {
         $state.secrets[(& $option '--name')] = Get-Content -Raw -LiteralPath (& $option '--file')
@@ -130,6 +136,12 @@ function global:az {
         '^GET groups/[^/]+/members$' { $result = @{ value = @($state.members | ForEach-Object { @{ id = $_ } }) } }
         '^POST groups/[^/]+/members/\$ref$' { $state.members = @($state.members) + ($body.'@odata.id' -split '/')[-1] }
         '^GET users$' { $result = @{ value = @(& $filtered $state.users 'userPrincipalName') } }
+        '^GET users/(.+)$' { $id = $Matches[1]; $result = @($state.users | Where-Object { $_.id -eq $id })[0] }
+        '^PATCH users/(.+)$' {
+            $id = $Matches[1]
+            $user = @($state.users | Where-Object { $_.id -eq $id })[0]
+            foreach ($key in @($body.Keys)) { $user[$key] = $body[$key] }
+        }
         '^POST users$' { $body.id = "user-$($body.mailNickname)"; $state.users = @($state.users) + $body; $result = $body }
         '^GET identity/conditionalAccess/policies$' { $result = @{ value = @($state.policies) } }
         '^POST identity/conditionalAccess/policies$' { $body.id = 'policy'; $state.policies = @($body); $result = $body }

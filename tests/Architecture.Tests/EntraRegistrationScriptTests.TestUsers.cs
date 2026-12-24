@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using FluentAssertions;
 
 namespace RajFinancial.Architecture.Tests;
@@ -40,7 +41,7 @@ public sealed partial class EntraRegistrationScriptTests
         }
 
         run.Calls.Where(c => c.StartsWith("keyvault")).Should().OnlyContain(c => c.Contains("--subscription sub"));
-        AssertFilesProtectedAndRemoved();
+        AssertFilesProtectedAndRemoved(run);
     }
 
     [Theory]
@@ -87,7 +88,21 @@ public sealed partial class EntraRegistrationScriptTests
         run.Calls[^1].Should().MatchRegex(failing);
         run.ExitCode.Should().NotBe(0, run.Output);
         run.Output.Should().NotContain("Done!");
-        AssertFilesProtectedAndRemoved();
+        AssertFilesProtectedAndRemoved(run);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("-Apply " + VAULT_ARGUMENTS)]
+    public async Task Existing_production_test_administrator_is_reported(string arguments)
+    {
+        var tenant = TenantWithTestUsers(PROD);
+
+        var run = await TestUsers(PROD, arguments, tenant: tenant);
+
+        run.ExitCode.Should().Be(0, run.Output);
+        run.Output.Should().Contain("test-admin@").And.Contain("WARNING");
+        run.Calls.Should().NotContain(c => c.StartsWith("PATCH "));
     }
 
     private Task<Result> TestUsers(string environment, string arguments, string? failing = null, JsonNode? tenant = null)
@@ -109,17 +124,27 @@ public sealed partial class EntraRegistrationScriptTests
             failing);
     }
 
-    private void AssertFilesProtectedAndRemoved()
+    /// <summary>
+    ///     Every call that was handed a password got it in a file only the current user can read, and
+    ///     the file is gone. On Unix a new temporary file is already private, so only the Windows
+    ///     record shows that the script set the protection itself.
+    /// </summary>
+    private void AssertFilesProtectedAndRemoved(Result run)
     {
         var record = LogFile + ".files";
-        if (!File.Exists(record))
-            return;
+        var files = File.Exists(record)
+            ? File.ReadAllLines(record).Select(line => line.Split('|', 3)).ToArray()
+            : [];
 
-        foreach (var line in File.ReadAllLines(record))
+        run.Calls.Where(c => PasswordCall().IsMatch(c)).Except(files.Select(f => f[2])).Should().BeEmpty();
+        foreach (var file in files)
         {
-            var parts = line.Split('|');
-            parts[0].Should().Be("UserWrite, UserRead", line);
-            File.Exists(parts[1]).Should().BeFalse(line);
+            file[0].Should().Be(OperatingSystem.IsWindows() ? "protected=True;rules=1;owner=True" : "UserWrite, UserRead",
+                file[2]);
+            File.Exists(file[1]).Should().BeFalse(file[2]);
         }
     }
+
+    [GeneratedRegex(@"^keyvault secret set|^POST \S+/users$|^PATCH \S+/users/")]
+    private static partial Regex PasswordCall();
 }
