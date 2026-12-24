@@ -240,12 +240,12 @@ public sealed class AssetAiToolsTests : IDisposable
     {
         Seed(Owner, value: 987654.32m, sensitiveText: "Sentinel");
         using var services = BuildServices("true");
-        var spans = new List<Activity>();
+        var spans = new System.Collections.Concurrent.ConcurrentQueue<Activity>();
         using var listener = new ActivityListener
         {
             ShouldListenTo = _ => true,
             Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
-            ActivityStopped = spans.Add,
+            ActivityStopped = spans.Enqueue,
         };
         ActivitySource.AddActivityListener(listener);
 
@@ -273,12 +273,12 @@ public sealed class AssetAiToolsTests : IDisposable
     public async Task An_undeclared_argument_named_scope_leaves_neither_name_nor_value_on_a_span()
     {
         using var services = BuildServices("true");
-        var spans = new List<Activity>();
+        var spans = new System.Collections.Concurrent.ConcurrentQueue<Activity>();
         using var listener = new ActivityListener
         {
             ShouldListenTo = _ => true,
             Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
-            ActivityStopped = spans.Add,
+            ActivityStopped = spans.Enqueue,
         };
         ActivitySource.AddActivityListener(listener);
 

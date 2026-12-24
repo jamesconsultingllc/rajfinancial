@@ -251,7 +251,7 @@ public partial class ExceptionMiddleware(
                 return new ErrorBody(MiddlewareErrorCodes.DbConcurrencyConflict, ClientErrorMessages.DbConcurrencyConflict);
             case BusinessRuleException brex:
                 LogBusinessRuleViolation(brex, brex.ErrorCode, function, invocation);
-                return new ErrorBody(brex.ErrorCode, brex.ClientMessage);
+                return new ErrorBody(brex.ErrorCode, brex.Message);
             case PreconditionException pex:
                 LogPreconditionNotMet(pex, pex.ErrorCode, function, invocation);
                 return new ErrorBody(pex.ErrorCode, pex.Message);

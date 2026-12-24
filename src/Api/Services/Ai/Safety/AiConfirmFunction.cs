@@ -314,7 +314,7 @@ internal sealed partial class AiConfirmFunction : AIFunction
             ThrowToolBindingMismatch(entry);
         }
 
-        if (HasEntityScopeViolation(ctx, entry))
+        if (HasEntityScopeViolation(ctx, entry, out var callerOwnedReason))
         {
             // Same rollback rationale as the cross-tool binding mismatch above:
             // ClaimAsync has already transitioned the row to InFlight, so a
@@ -323,7 +323,7 @@ internal sealed partial class AiConfirmFunction : AIFunction
             // until TTL cleanup and subsequent retries surface ConfirmInFlight
             // / ExecutionIncomplete instead of the real authorization failure.
             await AbandonQuietlyAsync(token, ctx.CallerSubjectHash).ConfigureAwait(false);
-            ThrowEntityScopeViolation(entry);
+            ThrowEntityScopeViolation(callerOwnedReason);
         }
 
         activity?.SetTag(AiSafetyTelemetry.TagConfirmInnerInvoked, true);
@@ -486,9 +486,9 @@ internal sealed partial class AiConfirmFunction : AIFunction
     /// </summary>
     private void EnsureEntityOwnership(AiRequestContext ctx, ConfirmationTokenEntry entry)
     {
-        if (HasEntityScopeViolation(ctx, entry))
+        if (HasEntityScopeViolation(ctx, entry, out var callerOwnedReason))
         {
-            ThrowEntityScopeViolation(entry);
+            ThrowEntityScopeViolation(callerOwnedReason);
         }
     }
 
@@ -519,8 +519,10 @@ internal sealed partial class AiConfirmFunction : AIFunction
     /// catch of <see cref="AiSafetyInvariantViolationException"/> (which
     /// architecture tests forbid outside CitationValidatingChatClient).
     /// </summary>
-    private bool HasEntityScopeViolation(AiRequestContext ctx, ConfirmationTokenEntry entry)
+    private bool HasEntityScopeViolation(
+        AiRequestContext ctx, ConfirmationTokenEntry entry, out string? callerOwnedReason)
     {
+        callerOwnedReason = null;
         switch (_descriptor.EntityScope)
         {
             case EntityScopeRequirement.RequiresEntityClaim:
@@ -547,7 +549,8 @@ internal sealed partial class AiConfirmFunction : AIFunction
                 return true;
 
             case EntityScopeRequirement.CallerOwned:
-                return HasCallerOwnedViolation(ctx, entry);
+                callerOwnedReason = CallerOwnedViolationReason(ctx, entry);
+                return callerOwnedReason is not null;
 
             case EntityScopeRequirement.None:
             case EntityScopeRequirement.Unknown:
@@ -570,19 +573,19 @@ internal sealed partial class AiConfirmFunction : AIFunction
     /// rejects another caller's token; the caller-hash comparison here is
     /// defence in depth.
     /// </summary>
-    private bool HasCallerOwnedViolation(AiRequestContext ctx, ConfirmationTokenEntry entry)
+    private string? CallerOwnedViolationReason(AiRequestContext ctx, ConfirmationTokenEntry entry)
     {
         var reason = EntityClaimMatcher.CallerOwnedTokenViolation(
             ctx.Principal, ctx.CallerSubjectHash, entry.CallerSubjectHash, entry.EntityId);
         if (reason is null)
         {
-            return false;
+            return null;
         }
 
         // Never log the bound value for a caller-owned tool: it could only
         // have come from a model-supplied argument.
         EmitEntityScopeBypass(entityId: null, reason);
-        return true;
+        return reason;
     }
 
     private void EnforceCallerOwnedBeforeClaim(AIFunctionArguments arguments, AiRequestContext ctx, Activity? activity)
@@ -607,8 +610,7 @@ internal sealed partial class AiConfirmFunction : AIFunction
         activity?.SetTag(AiSafetyTelemetry.TagConfirmOutcome, CALLER_OWNED_REJECTED_OUTCOME);
         LogCallerOwnedPreClaimRejected(
             _inner.Name, _descriptor.Scope, _descriptor.EntityScope.ToString(), ctx.CallerSubjectHash, reason);
-        throw AiSafetyInvariantViolationException.ForCallerOwnedRejection(
-            $"Tool '{_inner.Name}' rejected: {reason}.");
+        throw AiSafetyInvariantViolationException.ForCallerOwnedRejection(reason);
     }
 
     private void EmitEntityScopeBypass(string? entityId, string reason)
@@ -626,11 +628,10 @@ internal sealed partial class AiConfirmFunction : AIFunction
     }
 
     [DoesNotReturn]
-    private void ThrowEntityScopeViolation(ConfirmationTokenEntry entry) =>
-        throw (_descriptor.EntityScope == EntityScopeRequirement.CallerOwned
-            ? AiSafetyInvariantViolationException.ForCallerOwnedRejection(
-                $"Tool '{_inner.Name}' rejected: this confirmation token could not be matched to the verified caller.")
-            : AiSafetyInvariantViolationException.ForCode(AiSafetyErrorCodes.EntityScopeViolation));
+    private void ThrowEntityScopeViolation(string? callerOwnedReason) =>
+        throw (callerOwnedReason is null
+            ? AiSafetyInvariantViolationException.ForCode(AiSafetyErrorCodes.EntityScopeViolation)
+            : AiSafetyInvariantViolationException.ForCallerOwnedTokenMismatch(callerOwnedReason));
 
     private object? RejectMissingArgument(Activity? activity, string argName)
     {

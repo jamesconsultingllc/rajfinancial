@@ -110,7 +110,6 @@ public partial class CallerOwnedScopeTests
     {
         var ex = await act.Should().ThrowAsync<AiSafetyInvariantViolationException>();
         ex.Which.ErrorCode.Should().Be(AiSafetyErrorCodes.EntityScopeViolation);
-        ex.Which.ClientMessage.Should().Be(AiSafetyClientMessages.EntityScopeViolation);
         return ex.Which;
     }
 
@@ -190,7 +189,8 @@ public partial class CallerOwnedScopeTests
         var ex = await ShouldRejectScope(() =>
             fn.InvokeAsync(Args(Services(Principal(authenticated: false), HashOf(CallerA)))).AsTask());
 
-        ex.Message.Should().Contain(AiSafetyTelemetry.ErrorTypeCallerNotAuthenticated);
+        ex.ReasonCode.Should().Be(AiSafetyTelemetry.ErrorTypeCallerNotAuthenticated);
+        ex.Message.Should().Be(AiSafetyClientMessages.EntityScopeViolation);
         counter.Calls.Should().Be(0);
     }
 
@@ -223,7 +223,8 @@ public partial class CallerOwnedScopeTests
                 Principal(objectId),
                 string.IsNullOrWhiteSpace(objectId) ? "any-hash" : HashOf(objectId)))).AsTask());
 
-        ex.Message.Should().Contain(AiSafetyTelemetry.ErrorTypeCallerObjectIdInvalid);
+        ex.ReasonCode.Should().Be(AiSafetyTelemetry.ErrorTypeCallerObjectIdInvalid);
+        ex.Message.Should().Be(AiSafetyClientMessages.EntityScopeViolation);
         counter.Calls.Should().Be(0);
     }
 
@@ -238,7 +239,8 @@ public partial class CallerOwnedScopeTests
         var ex = await ShouldRejectScope(() =>
             fn.InvokeAsync(Args(Services(principal, HashOf(CallerA)))).AsTask());
 
-        ex.Message.Should().Contain(AiSafetyTelemetry.ErrorTypeCallerObjectIdInvalid);
+        ex.ReasonCode.Should().Be(AiSafetyTelemetry.ErrorTypeCallerObjectIdInvalid);
+        ex.Message.Should().Be(AiSafetyClientMessages.EntityScopeViolation);
         counter.Calls.Should().Be(0);
     }
 
@@ -251,7 +253,8 @@ public partial class CallerOwnedScopeTests
         var ex = await ShouldRejectScope(() =>
             fn.InvokeAsync(Args(Services(Principal(CallerA), HashOf(CallerB)))).AsTask());
 
-        ex.Message.Should().Contain(AiSafetyTelemetry.ErrorTypeCallerSubjectMismatch);
+        ex.ReasonCode.Should().Be(AiSafetyTelemetry.ErrorTypeCallerSubjectMismatch);
+        ex.Message.Should().Be(AiSafetyClientMessages.EntityScopeViolation);
         counter.Calls.Should().Be(0);
     }
 
@@ -292,7 +295,8 @@ public partial class CallerOwnedScopeTests
         var ex = await ShouldRejectScope(() =>
             fn.InvokeAsync(Args(Services(Principal(), HashOf(CallerA)), (argumentName, CallerA))).AsTask());
 
-        ex.Message.Should().Contain(AiSafetyTelemetry.ErrorTypeCallerOwnedForbiddenArgument);
+        ex.ReasonCode.Should().Be(AiSafetyTelemetry.ErrorTypeCallerOwnedForbiddenArgument);
+        ex.Message.Should().Be(AiSafetyClientMessages.EntityScopeViolation);
         ex.Message.Should().NotContain(CallerA, "argument values never appear in the error");
         counter.Calls.Should().Be(0);
     }
@@ -323,7 +327,8 @@ public partial class CallerOwnedScopeTests
         var ex = await ShouldRejectScope(() =>
             fn.InvokeAsync(Args(Services(Principal(), HashOf(CallerA)), ("filter", filter))).AsTask());
 
-        ex.Message.Should().Contain(AiSafetyTelemetry.ErrorTypeCallerOwnedForbiddenArgument);
+        ex.ReasonCode.Should().Be(AiSafetyTelemetry.ErrorTypeCallerOwnedForbiddenArgument);
+        ex.Message.Should().Be(AiSafetyClientMessages.EntityScopeViolation);
         counter.Calls.Should().Be(0);
     }
 
@@ -396,7 +401,8 @@ public partial class CallerOwnedScopeTests
         var ex = await ShouldRejectScope(() =>
             fn.InvokeAsync(Args(Services(Principal(), HashOf(CallerA)), ("filter", new { UserId = "x" }))).AsTask());
 
-        ex.Message.Should().Contain(AiSafetyTelemetry.ErrorTypeCallerOwnedArgumentUncheckable);
+        ex.ReasonCode.Should().Be(AiSafetyTelemetry.ErrorTypeCallerOwnedArgumentUncheckable);
+        ex.Message.Should().Be(AiSafetyClientMessages.EntityScopeViolation);
         counter.Calls.Should().Be(0);
     }
 
@@ -412,7 +418,8 @@ public partial class CallerOwnedScopeTests
         var ex = await ShouldRejectScope(() =>
             fn.InvokeAsync(Args(Services(Principal(), HashOf(CallerA)), ("filter", doc.RootElement.Clone()))).AsTask());
 
-        ex.Message.Should().Contain(AiSafetyTelemetry.ErrorTypeCallerOwnedArgumentUncheckable);
+        ex.ReasonCode.Should().Be(AiSafetyTelemetry.ErrorTypeCallerOwnedArgumentUncheckable);
+        ex.Message.Should().Be(AiSafetyClientMessages.EntityScopeViolation);
         counter.Calls.Should().Be(0);
     }
 
@@ -426,7 +433,8 @@ public partial class CallerOwnedScopeTests
         var ex = await ShouldRejectScope(() =>
             fn.InvokeAsync(Args(Services(Principal(), HashOf(CallerA)), ("filter", many))).AsTask());
 
-        ex.Message.Should().Contain(AiSafetyTelemetry.ErrorTypeCallerOwnedArgumentUncheckable);
+        ex.ReasonCode.Should().Be(AiSafetyTelemetry.ErrorTypeCallerOwnedArgumentUncheckable);
+        ex.Message.Should().Be(AiSafetyClientMessages.EntityScopeViolation);
         counter.Calls.Should().Be(0);
     }
 

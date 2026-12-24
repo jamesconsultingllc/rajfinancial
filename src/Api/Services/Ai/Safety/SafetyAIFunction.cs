@@ -166,7 +166,7 @@ internal sealed partial class SafetyAIFunction : AIFunction
         EmitBypassTelemetry(reason);
         LogEntityScopeViolation(_inner.Name, _descriptor.Scope, _descriptor.EntityScope.ToString(), callerSubjectHash, reason);
         throw _descriptor.EntityScope == EntityScopeRequirement.CallerOwned
-            ? AiSafetyInvariantViolationException.ForCallerOwnedRejection($"Tool '{_inner.Name}' rejected: {reason}.")
+            ? AiSafetyInvariantViolationException.ForCallerOwnedRejection(reason)
             : AiSafetyInvariantViolationException.ForCode(AiSafetyErrorCodes.EntityScopeViolation);
     }
 

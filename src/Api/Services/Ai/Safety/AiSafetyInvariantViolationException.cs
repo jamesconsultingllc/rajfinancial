@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using RajFinancial.Api.Middleware.Exception;
 using RajFinancial.Api.Services.Ai.Citation;
 using RajFinancial.Shared.Contracts.Ai;
@@ -83,19 +84,50 @@ internal sealed class AiSafetyInvariantViolationException : BusinessRuleExceptio
         });
 
     /// <summary>
-    /// The entity-scope rejection of a caller-owned tool. <paramref name="detail"/> is the message
-    /// for the code that catches it and may name the tool and a fixed reason code; the client is
-    /// told only the fixed <see cref="AiSafetyClientMessages.EntityScopeViolation"/>.
+    /// The entity-scope rejection of a caller-owned tool, with the fixed client message of its
+    /// error code.
     /// </summary>
-    internal static AiSafetyInvariantViolationException ForCallerOwnedRejection(string detail) =>
-        new(AiSafetyErrorCodes.EntityScopeViolation, detail)
+    internal static AiSafetyInvariantViolationException ForCallerOwnedRejection(string reasonCode) =>
+        new(AiSafetyErrorCodes.EntityScopeViolation, AiSafetyClientMessages.EntityScopeViolation)
         {
-            fixedClientMessage = AiSafetyClientMessages.EntityScopeViolation,
+            ReasonCode = Known(reasonCode),
         };
 
-    private string? fixedClientMessage;
+    /// <summary>
+    /// The entity-scope rejection of a claimed token that no longer matches the verified caller of
+    /// a caller-owned action.
+    /// </summary>
+    internal static AiSafetyInvariantViolationException ForCallerOwnedTokenMismatch(string reasonCode) =>
+        new(AiSafetyErrorCodes.EntityScopeViolation, AiSafetyClientMessages.CallerOwnedTokenMismatch)
+        {
+            ReasonCode = Known(reasonCode),
+        };
 
-    public override string ClientMessage => fixedClientMessage ?? Message;
+    /// <summary>
+    /// Why a caller-owned call was refused, as one of the <see cref="CallerOwnedReasonCodes"/>;
+    /// otherwise <c>null</c>. It is for the code that catches the exception and for the log, and
+    /// never for a response body, the model or a span.
+    /// </summary>
+    internal string? ReasonCode { get; private init; }
+
+    private static readonly FrozenSet<string> CallerOwnedReasonCodes = new[]
+    {
+        AiSafetyTelemetry.ErrorTypeCallerNotAuthenticated,
+        AiSafetyTelemetry.ErrorTypeCallerObjectIdInvalid,
+        AiSafetyTelemetry.ErrorTypeCallerSubjectMismatch,
+        AiSafetyTelemetry.ErrorTypeCallerOwnedForbiddenArgument,
+        AiSafetyTelemetry.ErrorTypeCallerOwnedArgumentUncheckable,
+        AiSafetyTelemetry.ErrorTypeCallerOwnedArgumentUndeclared,
+        AiSafetyTelemetry.ErrorTypeCallerOwnedArgumentTypeMismatch,
+        AiSafetyTelemetry.ErrorTypeCallerOwnedArgumentEmbeddedJson,
+        AiSafetyTelemetry.ErrorTypeCallerOwnedEntityBound,
+    }.ToFrozenSet(StringComparer.Ordinal);
+
+    // The value is not repeated in the error: anything outside the set may hold request text.
+    private static string Known(string reasonCode) =>
+        CallerOwnedReasonCodes.Contains(reasonCode)
+            ? reasonCode
+            : throw new ArgumentOutOfRangeException(nameof(reasonCode), "Not a caller-owned reason code.");
 
     /// <summary>
     /// Structured citation-validation failure metadata when this exception
