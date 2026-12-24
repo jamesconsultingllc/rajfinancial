@@ -1045,6 +1045,15 @@ public class McpEndpointTests
         public void Advance(TimeSpan by) => Interlocked.Add(ref ticks, by.Ticks);
     }
 
+    [Fact]
+    public async Task The_test_host_listens_on_a_free_loopback_port()
+    {
+        await using var host = await McpTestHost.StartAsync();
+
+        host.Address.Host.Should().Be("127.0.0.1");
+        host.Address.Port.Should().NotBe(5000);
+    }
+
     private static List<string> Refusals(McpTestHost host) => host.Logs.Entries
         .Where(e => e.Category.EndsWith("McpRefusalLog", StringComparison.Ordinal))
         .Select(e => e.Text).ToList();
