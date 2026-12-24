@@ -381,6 +381,24 @@ public enum AssetDocumentType
 | `PUT` | `/api/assets/{id}` | Update asset + metadata |
 | `DELETE` | `/api/assets/{id}` | Delete asset (cascades to AssetContactLink + Documents) |
 
+#### Versions
+
+Every asset in a response has an opaque `version`. Responses for one asset also carry it as `ETag`,
+in quotes. A change must send the version it is based on: `If-Match: "<version>"`.
+
+| Status | Code | When |
+|--------|------|------|
+| `428` | `ASSET_VERSION_REQUIRED` | `If-Match` is missing: send the change again with the version |
+| `400` | `ASSET_VERSION_INVALID` | `If-Match` is not one quoted version as the API returned it (`*`, weak tags and lists are refused) |
+| `412` | `ASSET_VERSION_STALE` | The asset has changed since that version: reload it before trying again |
+
+`404` comes before `412`: a caller who may not change the asset cannot tell a stale version from a
+missing asset. The version is the SQL `rowversion` of the row. It is checked again in the statement that
+saves the change, so of several changes sent at once with the same version only one succeeds.
+
+A change between depreciable and other assets updates the row in place. The ID, the creation time, the
+disposal details and the protected values stay; the depreciation details are filled in or emptied.
+
 ### Sensitive Fields
 
 | Method | Route | Description |
@@ -413,8 +431,8 @@ public interface IAssetService
     Task<IEnumerable<AssetSummaryDto>> GetAssetsAsync(string userId, AssetType? filterType = null, bool? isDisposed = null);
     Task<AssetDto> GetAssetByIdAsync(string userId, Guid assetId);
     Task<AssetDto> CreateAssetAsync(string userId, CreateAssetRequest request);
-    Task<AssetDto> UpdateAssetAsync(string userId, Guid assetId, UpdateAssetRequest request);
-    Task DeleteAssetAsync(string userId, Guid assetId);
+    Task<AssetDto> UpdateAssetAsync(string userId, Guid assetId, UpdateAssetRequest request, string expectedVersion);
+    Task DeleteAssetAsync(string userId, Guid assetId, string expectedVersion);
 
     // Documents
     Task<IEnumerable<AssetDocumentDto>> GetDocumentsAsync(string userId, Guid assetId);

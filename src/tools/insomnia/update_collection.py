@@ -15,6 +15,7 @@ for r in existing:
 for r in existing:
     if r['_id'] == 'env_base':
         r['data']['asset_id'] = ''
+        r['data']['asset_version'] = ''
 
 data['__export_date'] = '2026-02-16T00:00:00.000Z'
 
@@ -215,12 +216,13 @@ new_resources = [
         "_id": "req_assets_update",
         "_type": "request",
         "name": "PUT /assets/{id} (Update Asset)",
-        "description": "Updates an existing asset. All fields required for full update. Set asset_id in environment first. Returns 200 OK or 404.",
+        "description": "Updates an existing asset. All fields required for full update. Set asset_id and asset_version (the version field of the last response) in environment first. Returns 200 OK, 404, 412 for an old version or 428 without one.",
         "method": "PUT",
         "url": "{{ _.endpoint }}/assets/{{ _.asset_id }}",
         "headers": [
             {"name": "Content-Type", "value": "application/json"},
-            {"name": "Accept", "value": "application/json"}
+            {"name": "Accept", "value": "application/json"},
+            {"name": "If-Match", "value": "\"{{ _.asset_version }}\""}
         ],
         "authentication": oauth2_auth(),
         "body": {
@@ -245,10 +247,13 @@ new_resources = [
         "_id": "req_assets_delete",
         "_type": "request",
         "name": "DELETE /assets/{id} (Delete Asset)",
-        "description": "Deletes an asset by ID. Beneficiary assignments removed first, then hard-deleted. Set asset_id in environment first. Returns 204 No Content or 404.",
+        "description": "Deletes an asset by ID. Beneficiary assignments removed first, then hard-deleted. Set asset_id and asset_version (the version field of the last response) in environment first. Returns 204 No Content, 404, 412 for an old version or 428 without one.",
         "method": "DELETE",
         "url": "{{ _.endpoint }}/assets/{{ _.asset_id }}",
-        "headers": [{"name": "Accept", "value": "application/json"}],
+        "headers": [
+            {"name": "Accept", "value": "application/json"},
+            {"name": "If-Match", "value": "\"{{ _.asset_version }}\""}
+        ],
         "authentication": oauth2_auth(),
         "body": {},
         "parentId": "fld_assets",
