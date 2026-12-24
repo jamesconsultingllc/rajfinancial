@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Logging;
+using RajFinancial.Api.Middleware;
 using RajFinancial.Api.Services.Ai.Safety;
 
 namespace RajFinancial.Api.Services.Mcp;
@@ -31,16 +32,50 @@ internal static class McpRefusalReason
 }
 
 /// <summary>
-///     Records each refusal of the MCP endpoint: a fixed reason and, only for a token whose signature
-///     was verified, the caller hash and the client. Never text from the request.
+///     Records the refusals of the MCP endpoint: a fixed reason and, only for a token whose signature
+///     was verified, the caller hash and the client. Never text from the request. A verified caller's
+///     refusal writes its own line. Anyone can cause the others, so they are counted, and each reason
+///     writes at most one line in an interval.
 /// </summary>
-internal sealed partial class McpRefusalLog(ILogger<McpRefusalLog> logger)
+internal sealed partial class McpRefusalLog(ILogger<McpRefusalLog> logger, TimeProvider time)
 {
-    public void Record(string reason, string? callerHash = null, string? clientId = null, string? errorType = null) =>
+    private static readonly TimeSpan AnonymousLineInterval = TimeSpan.FromMinutes(1);
+
+    private readonly Lock gate = new();
+
+    // Keyed by McpRefusalReason, so it cannot grow past that list.
+    private readonly Dictionary<string, (long LineAt, long NotLogged)> anonymous = new(StringComparer.Ordinal);
+
+    /// <summary>A refusal of a request whose token was verified.</summary>
+    public void Record(string reason, string? callerHash, string? clientId, string? errorType = null) =>
         LogRefused(reason, callerHash, clientId, errorType);
 
     public void Record(string reason, McpCaller caller) =>
         LogRefused(reason, CallerSubjectHasher.Hash(caller.ObjectId), caller.ClientId, null);
+
+    /// <summary>A refusal before any token was verified.</summary>
+    public void RecordAnonymous(string reason, string? errorType = null)
+    {
+        MiddlewareTelemetry.RecordAnonymousMcpRefusal(reason);
+        if (TryTakeLine(reason, out var notLogged))
+        {
+            LogAnonymous(reason, errorType, notLogged);
+        }
+    }
+
+    // True when this refusal may write a line, with how many of its reason wrote none since the last.
+    private bool TryTakeLine(string reason, out long notLogged)
+    {
+        var now = time.GetTimestamp();
+        lock (gate)
+        {
+            var seen = anonymous.TryGetValue(reason, out var last);
+            var take = !seen || time.GetElapsedTime(last.LineAt, now) >= AnonymousLineInterval;
+            notLogged = take ? last.NotLogged : 0;
+            anonymous[reason] = take ? (now, 0) : (last.LineAt, last.NotLogged + 1);
+            return take;
+        }
+    }
 
     /// <summary>A call of a tool that does not exist. The name it was given is not written down.</summary>
     public void RecordUnknownTool(string? callerHash, string? clientId) =>
@@ -52,6 +87,10 @@ internal sealed partial class McpRefusalLog(ILogger<McpRefusalLog> logger)
     [LoggerMessage(EventId = 5604, Level = LogLevel.Error,
         Message = "MCP server fault while handling a message: errorType={ErrorType}")]
     private partial void LogFault(string errorType);
+
+    [LoggerMessage(EventId = 5605, Level = LogLevel.Warning,
+        Message = "MCP request refused: reason={Reason} errorType={ErrorType} notLogged={NotLogged}")]
+    private partial void LogAnonymous(string reason, string? errorType, long notLogged);
 
     [LoggerMessage(EventId = 5601, Level = LogLevel.Warning,
         Message = "MCP request refused: reason={Reason} callerHash={CallerHash} clientId={ClientId} "

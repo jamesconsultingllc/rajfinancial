@@ -961,6 +961,90 @@ public class McpEndpointTests
             ("ratelimit.requests.rejected.count", RateLimitTelemetry.OutcomeStoreError));
     }
 
+    [Fact]
+    public async Task Many_anonymous_refusals_are_all_counted_and_write_one_line_a_reason_in_an_interval()
+    {
+        var time = new ManualTime();
+        var counted = new ConcurrentBag<(string Meter, string Reason)>();
+        using var listener = ListenToAnonymousRefusals(counted);
+        await using var host = await McpTestHost.StartAsync(replace: services =>
+            services.AddSingleton<TimeProvider>(time));
+
+        await Task.WhenAll(Enumerable.Range(0, 20).SelectMany(_ => new[]
+        {
+            host.PostAsync(token: null),
+            host.PostAsync("marker-not-a-token"),
+        }));
+
+        Refusals(host).Should().HaveCount(2);
+        counted.Select(c => c.Reason).Should().HaveCount(40).And.Contain(["no_token", "invalid_token"]);
+        counted.Should().OnlyContain(c => ObservabilityDomains.All.Contains(c.Meter));
+
+        time.Advance(TimeSpan.FromSeconds(59));
+        await host.PostAsync(token: null);
+        Refusals(host).Should().HaveCount(2);
+
+        time.Advance(TimeSpan.FromSeconds(1));
+        await host.PostAsync(token: null);
+
+        Refusals(host).Should().HaveCount(3);
+        Refusals(host)[^1].Should().Contain(" Reason=no_token ").And.Contain("NotLogged=20 ");
+        counted.Should().HaveCount(42);
+    }
+
+    [Theory]
+    [InlineData("Assets.Write", "")]
+    [InlineData("Assets.Read", null)]
+    public async Task Refusals_of_a_verified_token_each_write_their_line(string scope, string? objectId)
+    {
+        await using var host = await McpTestHost.StartAsync();
+        var token = McpTestHost.Token(scope: scope, objectId: objectId);
+
+        for (var i = 0; i < 5; i++)
+        {
+            await host.PostAsync(token);
+        }
+
+        Refusals(host).Should().HaveCount(5);
+    }
+
+    private static MeterListener ListenToAnonymousRefusals(ConcurrentBag<(string, string)> counted)
+    {
+        var listener = new MeterListener
+        {
+            InstrumentPublished = (instrument, published) =>
+            {
+                if (instrument.Name == "mcp.refusals.anonymous.count")
+                {
+                    published.EnableMeasurementEvents(instrument);
+                }
+            },
+        };
+        listener.SetMeasurementEventCallback<long>((instrument, value, tags, _) =>
+        {
+            foreach (var tag in tags)
+            {
+                if (tag.Key == "reason")
+                {
+                    counted.Add((instrument.Meter.Name, (string)tag.Value!));
+                }
+            }
+        });
+        listener.Start();
+        return listener;
+    }
+
+    private sealed class ManualTime : TimeProvider
+    {
+        private long ticks;
+
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+
+        public override long GetTimestamp() => Interlocked.Read(ref ticks);
+
+        public void Advance(TimeSpan by) => Interlocked.Add(ref ticks, by.Ticks);
+    }
+
     private static List<string> Refusals(McpTestHost host) => host.Logs.Entries
         .Where(e => e.Category.EndsWith("McpRefusalLog", StringComparison.Ordinal))
         .Select(e => e.Text).ToList();

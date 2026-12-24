@@ -41,6 +41,7 @@ internal static class McpServiceCollectionExtensions
             options,
             provider.GetRequiredKeyedService<IConfigurationManager<OpenIdConnectConfiguration>>(SigningKeysKey),
             provider.GetRequiredService<McpRefusalLog>()));
+        services.TryAddSingleton(TimeProvider.System);
         services.AddSingleton<McpRefusalLog>();
         services.AddSingleton<McpAdmission>();
         services.AddSingleton<McpProtocolPipeline>();

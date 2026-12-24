@@ -22,7 +22,7 @@ internal sealed class McpEndpoint(
     {
         if (PlaceRefusal(context.Request) is { } place)
         {
-            refusals.Record(place);
+            refusals.RecordAnonymous(place);
             context.Response.StatusCode = StatusCodes.Status403Forbidden;
             return;
         }
@@ -30,7 +30,7 @@ internal sealed class McpEndpoint(
         var allowed = isMetadata ? HttpMethods.Get : HttpMethods.Post;
         if (!HttpMethods.Equals(context.Request.Method, allowed))
         {
-            refusals.Record(McpRefusalReason.MethodNotAllowed);
+            refusals.RecordAnonymous(McpRefusalReason.MethodNotAllowed);
             context.Response.StatusCode = StatusCodes.Status405MethodNotAllowed;
             context.Response.Headers.Allow = allowed;
             return;

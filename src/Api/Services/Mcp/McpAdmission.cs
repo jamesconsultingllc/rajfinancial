@@ -33,7 +33,7 @@ internal sealed partial class McpAdmission(
         var value = header.Count == 1 ? header[0] : null;
         if (value is null || !value.StartsWith(HttpHeaderNames.BearerSchemePrefix, StringComparison.OrdinalIgnoreCase))
         {
-            refusals.Record(McpRefusalReason.NoToken);
+            refusals.RecordAnonymous(McpRefusalReason.NoToken);
             Challenge(context.Response, StatusCodes.Status401Unauthorized, error: null);
             return null;
         }

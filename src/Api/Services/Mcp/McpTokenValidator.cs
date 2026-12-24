@@ -60,16 +60,16 @@ internal sealed class McpTokenValidator(
             var reason = ex is SecurityTokenExpiredException
                 ? McpRefusalReason.TokenExpired
                 : McpRefusalReason.InvalidToken;
-            return Refuse(McpTokenOutcome.Invalid, reason, errorType: ex.GetType().Name);
+            return RefuseUnverified(McpTokenOutcome.Invalid, reason, ex.GetType().Name);
         }
         catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or IOException)
         {
-            return Refuse(
-                McpTokenOutcome.Unavailable, McpRefusalReason.SigningKeysUnavailable, errorType: ex.GetType().Name);
+            return RefuseUnverified(
+                McpTokenOutcome.Unavailable, McpRefusalReason.SigningKeysUnavailable, ex.GetType().Name);
         }
 
         return principal is null
-            ? Refuse(McpTokenOutcome.Unavailable, McpRefusalReason.IssuerMismatch)
+            ? RefuseUnverified(McpTokenOutcome.Unavailable, McpRefusalReason.IssuerMismatch)
             : Authorize(principal);
     }
 
@@ -169,11 +169,17 @@ internal sealed class McpTokenValidator(
         return values.Count == 1 ? values[0].Value : null;
     }
 
-    private (McpTokenOutcome, McpCaller?) Refuse(
-        McpTokenOutcome outcome, string reason,
-        string? callerHash = null, string? clientId = null, string? errorType = null)
+    private (McpTokenOutcome, McpCaller?) RefuseUnverified(
+        McpTokenOutcome outcome, string reason, string? errorType = null)
     {
-        refusals.Record(reason, callerHash, clientId, errorType);
+        refusals.RecordAnonymous(reason, errorType);
+        return (outcome, null);
+    }
+
+    private (McpTokenOutcome, McpCaller?) Refuse(
+        McpTokenOutcome outcome, string reason, string? callerHash, string? clientId)
+    {
+        refusals.Record(reason, callerHash, clientId);
         return (outcome, null);
     }
 }
