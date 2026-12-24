@@ -405,6 +405,39 @@ saves the change, so of several changes sent at once with the same version only 
 A change between depreciable and other assets updates the row in place. The ID, the creation time, the
 disposal details and the protected values stay; the depreciation details are filled in or emptied.
 
+A `412` does not prove that an own change failed. When a change was saved but its answer was lost, sending
+it again also gives `412`. Reload the asset and compare it instead of assuming that nothing was saved.
+
+#### Errors and Limits
+
+An error body has `code`, `message` and, for a rejected body, `details`: the messages by field, for example
+`"details": { "PurchaseDate": ["..."] }`. Field names are paths such as `Name`, `Metadata.MaturityDate` or
+`Sensitive.AccountNumber`. The body never repeats a protected value.
+
+| Status | Code | When |
+|--------|------|------|
+| `400` | `VALIDATION_FAILED` | The asset ID is not a GUID, or the body is missing, cannot be read or breaks a rule below; see `details` |
+| `400` | `ASSET_VERSION_INVALID` | See [Versions](#versions) |
+| `401` | `AUTH_REQUIRED` | Not signed in |
+| `404` | `ASSET_NOT_FOUND` | The asset does not exist, or the caller may not see or change it |
+| `404` | `USER_NOT_FOUND` | The caller may not see the assets of `ownerUserId` in the list |
+| `412` | `ASSET_VERSION_STALE` | See [Versions](#versions) |
+| `428` | `ASSET_VERSION_REQUIRED` | See [Versions](#versions) |
+
+The rules of a body, all answered with `VALIDATION_FAILED`:
+
+| Members | Rule | Key in `details` |
+|---------|------|------------------|
+| `currentValue`, `purchasePrice`, `salvageValue`, `marketValue` | 0 to 1,000,000,000,000,000 | The member, such as `CurrentValue` |
+| `purchaseDate`, `inServiceDate`, `lastValuationDate` | 1000-01-01 to 9998-12-31 | The member, such as `PurchaseDate` |
+| Dates in `metadata` | 1000-01-01 to 9998-12-31 | The path, such as `Metadata.MaturityDate` |
+| `accountNumber`, `policyNumber`, `routingNumber`, `ein`, `vin` at the top level | Not accepted; the message names the `sensitive` field to use | The member, such as `AccountNumber` |
+| Unknown members of `sensitive` | Not accepted | `Sensitive`, or the field, such as `Sensitive.AccountNumber` |
+
+Each rule also has its own code in `AssetErrorCodes`, such as `ASSET_DATE_OUT_OF_RANGE`. These codes are for
+the server and its tests; a response does not contain them. See [Validation Rules](#validation-rules) and
+[Sensitive Field Handling](#sensitive-field-handling) for the full list of rules.
+
 ### Sensitive Fields
 
 | Method | Route | Description |
