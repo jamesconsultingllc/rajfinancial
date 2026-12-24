@@ -71,6 +71,9 @@ $config = @{
         SpaName = "rajfinancial-spa"
         ApiName = "rajfinancial-api"
         SpaRedirectUris = @(
+            # The web client signs in with the site origin. The update below replaces the whole
+            # list, so a URI added only in the portal is removed.
+            "https://app.rajfinancial.net",
             "https://app.rajfinancial.net/authentication/login-callback"
         )
         SpaLogoutUri = "https://app.rajfinancial.net/authentication/logout-callback"

@@ -160,6 +160,19 @@ public partial class EntraIdentifierInvariantsTests
         copies.Should().NotBeEmpty().And.OnlyContain(value => value == expected);
     }
 
+    /// <summary>
+    ///     The registration script replaces the SPA's redirect URIs, so its production list must hold
+    ///     the one the web client signs in with: the site origin.
+    /// </summary>
+    [Fact]
+    public void Production_redirect_URIs_include_the_web_client_origin()
+    {
+        var script = Read("scripts/infra/register-entra-apps.ps1");
+        var prod = Regex.Match(script, @"(?s)\bprod = @\{.*?SpaRedirectUris = @\((.*?)\)").Groups[1].Value;
+
+        prod.Should().Contain("\"https://app.rajfinancial.net\"");
+    }
+
     /// <summary>The shared reader that the scripts use returns what the parameter files say.</summary>
     [Theory]
     [InlineData(DEV)]
