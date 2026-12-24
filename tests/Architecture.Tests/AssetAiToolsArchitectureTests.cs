@@ -58,7 +58,7 @@ public class AssetAiToolsArchitectureTests
     }
 
     [Fact]
-    public void Asset_AI_tools_read_only_through_the_asset_service()
+    public void Asset_AI_tools_read_only_through_the_asset_services()
     {
         var forbidden = new Regex(@"ApplicationDbContext|\bDbContext\b|EntityFrameworkCore|RajFinancial\.Api\.Data\b",
             RegexOptions.CultureInvariant);
@@ -67,7 +67,7 @@ public class AssetAiToolsArchitectureTests
 
         files.Should().NotBeEmpty();
         files.Where(file => forbidden.IsMatch(File.ReadAllText(file)))
-            .Should().BeEmpty("the tools must not query the database around the service's authorization");
+            .Should().BeEmpty("the tools must not query the database around the services' authorization");
     }
 
     private static string ToolsRoot()

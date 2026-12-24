@@ -110,10 +110,11 @@ registered without it. The Ask endpoint does not offer tools to the model.
 | Data minimization (LLM02) | Allow-listed projection: opaque reference, type, value, dates, counts. No names, descriptions, addresses, notes, institutions, identifiers (masked or not) or custom fields. A unit test pins every returned property. |
 | Bounded results (LLM10) | 25 assets per page; fixed-size items with no free text. |
 | Bounded work (LLM10) | The database orders (by value, then reference, never by name), pages and adds up; a list reads one page of the columns it returns, and no name, text, metadata or protected column. |
-| Bounded tool rounds (LLM10) | At most 5 rounds of tool calls in one request to the provider, then it is offered no tools and has to answer. A round may hold several calls. This applies to every tool, in `ChatClientFactory`. |
+| Bounded tool rounds (LLM10) | At most 5 rounds of tool calls for one chat request; then the model is offered no tools and has to answer. A round may hold several calls. This applies to every tool, in `ChatClientFactory`. |
 | No excessive agency (LLM06) | Read only; no write tool. |
 
 Evidence: `src/Api/Services/Ai/Tools/Assets/`;
+`src/Api/Services/AssetService/AssetValueReader.cs`;
 `tests/Api.Tests/Services/Ai/Tools/Assets/AssetAiToolsTests.cs`.
 
 ---
