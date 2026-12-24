@@ -16,13 +16,23 @@ export interface UserProfileDto {
   currencyCode: string;
   tier: SubscriptionTier;
   subscriptionEndDate?: string;
-  hasByokKey: boolean;
   emailDigestEnabled: boolean;
   alertSyncIssues: boolean;
   alertCoverageGaps: boolean;
   alertTierLimits: boolean;
   theme: ThemePreference;
   createdAt: string;
+  deletionRequestedAt?: string;
+}
+
+/**
+ * Account-level settings used by non-profile tabs (deletion, etc.).
+ * These fields will each get their own API endpoints.
+ */
+export interface AccountSettingsDto {
+  email: string;
+  tier: SubscriptionTier;
+  theme: ThemePreference;
   deletionRequestedAt?: string;
 }
 

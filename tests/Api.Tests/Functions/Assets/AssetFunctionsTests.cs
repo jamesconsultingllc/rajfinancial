@@ -13,7 +13,6 @@
 using System.Collections.Specialized;
 using System.Net;
 using FluentAssertions;
-using Microsoft.Azure.Functions.Worker;
 using Microsoft.Azure.Functions.Worker.Http;
 using Microsoft.Extensions.Logging;
 using Moq;
@@ -24,7 +23,7 @@ using RajFinancial.Api.Middleware.Exception;
 using RajFinancial.Api.Services.AssetService;
 using RajFinancial.Api.Tests.Middleware;
 using RajFinancial.Shared.Contracts.Assets;
-using RajFinancial.Shared.Entities;
+using RajFinancial.Shared.Entities.Assets;
 
 namespace RajFinancial.Api.Tests.Functions.Assets;
 
@@ -34,6 +33,11 @@ namespace RajFinancial.Api.Tests.Functions.Assets;
 /// </summary>
 public class AssetFunctionsTests
 {
+    private const string INVALID_ASSET_ID_MESSAGE = "Invalid asset ID format.";
+
+    /// <summary>A URL-decoded route value carrying CR/LF, as an attacker could send it.</summary>
+    private const string INJECTED_ID = "not-a-guid\r\nX-Injected: 1";
+
     private static readonly Guid TestUserId = Guid.Parse("aaaa0000-0000-0000-0000-000000000001");
     private static readonly Guid TestAssetId = Guid.Parse("bbbb0000-0000-0000-0000-000000000002");
 
@@ -70,10 +74,10 @@ public class AssetFunctionsTests
             .Setup(s => s.GetAssetsAsync(TestUserId, TestUserId, null, false))
             .ReturnsAsync(expectedAssets);
 
-        SetupSerializationResponse(context, req);
+        SetupSerializationResponse(context);
 
         // Act
-        var response = await sut.GetAssets(req.Object, context);
+        await sut.GetAssets(req.Object, context);
 
         // Assert
         assetServiceMock.Verify(
@@ -94,7 +98,7 @@ public class AssetFunctionsTests
             .Setup(s => s.GetAssetsAsync(TestUserId, otherUserId, null, false))
             .ReturnsAsync(new List<AssetDto>());
 
-        SetupSerializationResponse(context, req);
+        SetupSerializationResponse(context);
 
         // Act
         await sut.GetAssets(req.Object, context);
@@ -117,7 +121,7 @@ public class AssetFunctionsTests
             .Setup(s => s.GetAssetsAsync(TestUserId, TestUserId, AssetType.Vehicle, false))
             .ReturnsAsync(new List<AssetDto>());
 
-        SetupSerializationResponse(context, req);
+        SetupSerializationResponse(context);
 
         // Act
         await sut.GetAssets(req.Object, context);
@@ -140,7 +144,7 @@ public class AssetFunctionsTests
             .Setup(s => s.GetAssetsAsync(TestUserId, TestUserId, AssetType.Vehicle, false))
             .ReturnsAsync(new List<AssetDto>());
 
-        SetupSerializationResponse(context, req);
+        SetupSerializationResponse(context);
 
         // Act
         await sut.GetAssets(req.Object, context);
@@ -163,7 +167,7 @@ public class AssetFunctionsTests
             .Setup(s => s.GetAssetsAsync(TestUserId, TestUserId, null, true))
             .ReturnsAsync(new List<AssetDto>());
 
-        SetupSerializationResponse(context, req);
+        SetupSerializationResponse(context);
 
         // Act
         await sut.GetAssets(req.Object, context);
@@ -186,7 +190,7 @@ public class AssetFunctionsTests
             .Setup(s => s.GetAssetsAsync(TestUserId, TestUserId, null, false))
             .ReturnsAsync(new List<AssetDto>());
 
-        SetupSerializationResponse(context, req);
+        SetupSerializationResponse(context);
 
         // Act
         await sut.GetAssets(req.Object, context);
@@ -227,7 +231,7 @@ public class AssetFunctionsTests
             .Setup(s => s.GetAssetByIdAsync(TestUserId, TestAssetId))
             .ReturnsAsync(detail);
 
-        SetupSerializationResponse(context, req);
+        SetupSerializationResponse(context);
 
         // Act
         await sut.GetAssetById(req.Object, context, TestAssetId.ToString());
@@ -246,11 +250,11 @@ public class AssetFunctionsTests
         var req = CreateMockRequest(context);
 
         // Act
-        var act = () => sut.GetAssetById(req.Object, context, "not-a-guid");
+        var act = () => sut.GetAssetById(req.Object, context, INJECTED_ID);
 
         // Assert
         await act.Should().ThrowAsync<ValidationException>()
-            .WithMessage("*not-a-guid*");
+            .WithMessage(INVALID_ASSET_ID_MESSAGE, "the raw route value is never echoed (SEC-004)");
     }
 
     [Fact]
@@ -309,7 +313,7 @@ public class AssetFunctionsTests
             .Setup(s => s.CreateAssetAsync(TestUserId, It.IsAny<CreateAssetRequest>()))
             .ReturnsAsync(createdDto);
 
-        SetupSerializationResponse(context, req);
+        SetupSerializationResponse(context);
 
         // Act
         await sut.CreateAsset(req.Object, context);
@@ -358,7 +362,7 @@ public class AssetFunctionsTests
             .Setup(s => s.UpdateAssetAsync(TestUserId, TestAssetId, It.IsAny<UpdateAssetRequest>()))
             .ReturnsAsync(updatedDto);
 
-        SetupSerializationResponse(context, req);
+        SetupSerializationResponse(context);
 
         // Act
         await sut.UpdateAsset(req.Object, context, TestAssetId.ToString());
@@ -377,11 +381,11 @@ public class AssetFunctionsTests
         var req = CreateMockRequest(context);
 
         // Act
-        var act = () => sut.UpdateAsset(req.Object, context, "bad-id");
+        var act = () => sut.UpdateAsset(req.Object, context, INJECTED_ID);
 
         // Assert
         await act.Should().ThrowAsync<ValidationException>()
-            .WithMessage("*bad-id*");
+            .WithMessage(INVALID_ASSET_ID_MESSAGE, "the raw route value is never echoed (SEC-004)");
     }
 
     [Fact]
@@ -431,11 +435,11 @@ public class AssetFunctionsTests
         var req = CreateMockRequest(context);
 
         // Act
-        var act = () => sut.DeleteAsset(req.Object, context, "invalid");
+        var act = () => sut.DeleteAsset(req.Object, context, INJECTED_ID);
 
         // Assert
         await act.Should().ThrowAsync<ValidationException>()
-            .WithMessage("*invalid*");
+            .WithMessage(INVALID_ASSET_ID_MESSAGE, "the raw route value is never echoed (SEC-004)");
     }
 
     [Fact]
@@ -474,7 +478,7 @@ public class AssetFunctionsTests
             .Setup(s => s.GetAssetsAsync(TestUserId, otherUserId, AssetType.RealEstate, true))
             .ReturnsAsync(new List<AssetDto>());
 
-        SetupSerializationResponse(context, req);
+        SetupSerializationResponse(context);
 
         // Act
         await sut.GetAssets(req.Object, context);
@@ -497,7 +501,7 @@ public class AssetFunctionsTests
             .Setup(s => s.GetAssetsAsync(TestUserId, TestUserId, null, false))
             .ReturnsAsync(new List<AssetDto>());
 
-        SetupSerializationResponse(context, req);
+        SetupSerializationResponse(context);
 
         // Act
         await sut.GetAssets(req.Object, context);
@@ -520,7 +524,7 @@ public class AssetFunctionsTests
             .Setup(s => s.GetAssetsAsync(TestUserId, TestUserId, null, false))
             .ReturnsAsync(new List<AssetDto>());
 
-        SetupSerializationResponse(context, req);
+        SetupSerializationResponse(context);
 
         // Act
         await sut.GetAssets(req.Object, context);
@@ -560,9 +564,7 @@ public class AssetFunctionsTests
     ///     Sets up the <c>CreateSerializedResponseAsync</c> extension method dependencies.
     ///     Configures response content type and serialization factory to return valid bytes.
     /// </summary>
-    private void SetupSerializationResponse(
-        TestFunctionContext context,
-        Mock<HttpRequestData> mockRequest)
+    private void SetupSerializationResponse(TestFunctionContext context)
     {
         context.WithResponseContentType();
 

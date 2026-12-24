@@ -21,6 +21,7 @@ on:
       - 'tests/Api.Tests/**'
       - 'tests/IntegrationTests/**'
       - '.github/workflows/azure-functions.yml'
+      - '.github/actions/functions-warmup/**'
   pull_request:
     branches:
       - main
@@ -31,31 +32,91 @@ on:
       - 'tests/Api.Tests/**'
       - 'tests/IntegrationTests/**'
       - '.github/workflows/azure-functions.yml'
+      - '.github/actions/functions-warmup/**'
+      # PR-only: changes to the notify script get its tests in the build job,
+      # but on their own must not start a post-merge migrate/deploy run.
+      - '.github/scripts/notify-ci-failure.cjs'
+      - '.github/scripts/notify-ci-failure.tests.cjs'
+      # PR-only: architecture-test changes must run those tests, but on their
+      # own must not start a post-merge migrate/deploy run.
+      - 'tests/Architecture.Tests/**'
+      # PR-only: routes.json, allowlist and fixture changes must run the
+      # MemoryPack viewer tripwire/fixture tests (tests/Api.Tests), but a
+      # tool-only change must not start a post-merge migrate/deploy run.
+      - 'tools/insomnia/**'
 
 permissions:
   id-token: write
   contents: read
+  pull-requests: read
+  # NOTE: 'issues: write' lives on the notify-failure job only (least
+  # privilege) — every other job in this workflow has no business opening
+  # GitHub issues.
+
+# Cancel any in-progress run on the same ref when a new commit is pushed.
+# Saves CI minutes on iterative PR pushes — only the latest commit gets a full build.
+# Push events on protected branches (develop, main) are never cancelled.
+concurrency:
+  group: azure-functions-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   DOTNET_VERSION: '10.0.x'
+  # dotnet-ef must equal the Microsoft.EntityFrameworkCore.Design version in the
+  # API project (keep scripts/dev-up.ps1 in step); the build job fails if they drift.
+  DOTNET_EF_VERSION: '10.0.2'
   API_PROJECT_PATH: 'src/Api/RajFinancial.Api.csproj'
   SHARED_PROJECT_PATH: 'src/Shared/RajFinancial.Shared.csproj'
   UNIT_TEST_PROJECT: 'tests/Api.Tests/RajFinancial.Api.Tests.csproj'
+  ARCHITECTURE_TEST_PROJECT: 'tests/Architecture.Tests/RajFinancial.Architecture.Tests.csproj'
   INTEGRATION_TEST_PROJECT: 'tests/IntegrationTests/RajFinancial.IntegrationTests.csproj'
 
 jobs:
   build:
     runs-on: ubuntu-latest
     name: Build and Test
+    # Override deployment permissions: paths-filter needs PR file access, not OIDC.
+    permissions:
+      contents: read
+      pull-requests: read
     outputs:
       migrations_changed: ${{ steps.changes.outputs.migrations }}
     steps:
       - uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
 
+      # The notify-failure module only runs after a real post-merge failure, so
+      # its tests gate every build. Node 22 is the version this runner pool
+      # already provisions for the SWA workflow; node may not be on PATH.
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+
+      - name: Test CI-failure notify script
+        run: node --test .github/scripts/notify-ci-failure.tests.cjs
+
       - name: Setup .NET
         uses: actions/setup-dotnet@2016bd2012dba4e32de620c46fe006a3ac9f0602 # v5.0.1
         with:
           dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      # Reads the evaluated PackageReference, so comments or formatting in the
+      # project file cannot hide a mismatch.
+      - name: Check dotnet-ef version matches EF Core
+        run: |
+          refs="$RUNNER_TEMP/package-references.json"
+          dotnet msbuild "$API_PROJECT_PATH" -getItem:PackageReference -p:Configuration=Release -getResultOutputFile:"$refs"
+          design=$(node -e "const { Items } = JSON.parse(require('fs').readFileSync(process.argv[1], 'utf8')); console.log(Items.PackageReference.filter((i) => i.Identity === 'Microsoft.EntityFrameworkCore.Design').map((i) => i.Version).join(' '))" "$refs")
+          [ "$design" = "$DOTNET_EF_VERSION" ] \
+            || { echo "::error file=$API_PROJECT_PATH::DOTNET_EF_VERSION ($DOTNET_EF_VERSION) must match the Microsoft.EntityFrameworkCore.Design version in $API_PROJECT_PATH (found: ${design:-none})."; exit 1; }
+
+      - name: Cache NuGet packages
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj', '**/Directory.Build.props', '**/Directory.Packages.props', '**/packages.lock.json', '**/NuGet.config', 'global.json') }}
+          restore-keys: |
+            nuget-${{ runner.os }}-
 
       - name: Restore dependencies
         run: dotnet restore ${{ env.API_PROJECT_PATH }}
@@ -66,24 +127,43 @@ jobs:
       - name: Run unit tests
         run: dotnet test ${{ env.UNIT_TEST_PROJECT }} --configuration Release --verbosity normal
 
+      # Layering, telemetry, AI-safety and error-message invariants over src/Api.
+      - name: Run architecture tests
+        run: dotnet test ${{ env.ARCHITECTURE_TEST_PROJECT }} --configuration Release --verbosity normal
+
+      # Decodes every checked-in MemoryPack fixture through the Insomnia viewer
+      # bundle built from the generated TypeScript codecs. npm test rebuilds
+      # src/Shared (regenerating the codecs) and the bundle first.
+      - name: Test MemoryPack viewer decoding
+        working-directory: tools/insomnia/memorypack-viewer
+        run: |
+          npm ci --no-audit --no-fund
+          npm test
+
       - name: Check for migration changes
-        uses: dorny/paths-filter@de90cc6fb38fc0963ad72b210f1f284cd68cea36 # v3.0.2
+        uses: dorny/paths-filter@fbd0ab8f3e69293af611ebaee6363fc25e6d187d # v4.0.1
         id: changes
         with:
           filters: |
             migrations:
               - 'src/Api/Data/Migrations/**'
 
+      # Pinned, job-scoped install called by its full path: RUNNER_TEMP is emptied
+      # for every job, so this neither relies on PATH nor leaves a global tool on
+      # the self-hosted runner (a stale global dotnet-ef is ignored).
       - name: Install EF Core tools
         if: steps.changes.outputs.migrations == 'true'
-        run: dotnet tool install --global dotnet-ef
+        run: dotnet tool install dotnet-ef --version "$DOTNET_EF_VERSION" --tool-path "$RUNNER_TEMP/dotnet-tools"
 
       - name: Generate idempotent migration script
         if: steps.changes.outputs.migrations == 'true'
-        run: dotnet ef migrations script --idempotent --project ${{ env.API_PROJECT_PATH }} --configuration Release --no-build --output migrations.sql
+        run: |
+          "$RUNNER_TEMP/dotnet-tools/dotnet-ef" migrations script --idempotent --project "$API_PROJECT_PATH" --configuration Release --no-build --output migrations.sql
 
+      # Artifacts are only consumed by the migrate/deploy jobs, which never run on
+      # pull requests: skip the uploads there to save artifact storage.
       - name: Upload migration script
-        if: steps.changes.outputs.migrations == 'true'
+        if: steps.changes.outputs.migrations == 'true' && github.event_name != 'pull_request'
         uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
         with:
           name: ef-migration-script
@@ -94,6 +174,7 @@ jobs:
         run: dotnet publish ${{ env.API_PROJECT_PATH }} --configuration Release --output ./publish
 
       - name: Upload artifact
+        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
         with:
           name: function-app
@@ -103,30 +184,42 @@ jobs:
 
   migrate-dev:
     if: (github.ref == 'refs/heads/develop' || (github.event_name == 'workflow_dispatch' && github.event.inputs.environment == 'dev')) && needs.build.outputs.migrations_changed == 'true'
-    runs-on: ubuntu-latest
+    # Windows, not Linux: standard Linux runners may run on AWS, and the Azure SQL firewall admits only Azure IPs. See AGENTS.md#ci-runners.
+    runs-on: windows-latest
     name: Migrate Dev DB
     needs: build
     environment: development
     steps:
+      - name: Checkout (composite actions only)
+        uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
+        with:
+          sparse-checkout: |
+            .github/actions
+          sparse-checkout-cone-mode: false
+
       - name: Download migration script
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: ef-migration-script
 
       - name: Azure Login with OIDC
-        uses: azure/login@a65d910e8af852a8061c627c456678983e180302 # v2.2.0
+        uses: azure/login@532459ea530d8321f2fb9bb10d1e0bcf23869a43 # v3
         with:
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
+      # azure/login's OIDC assertion is short-lived and az can't renew it. Fetch the SQL token
+      # now; az caches it, so later SQL token requests reuse it instead of failing with AADSTS700024.
+      # Keep the trailing slash: the cached token only matches requests for the same resource.
+      - name: Prefetch Azure SQL access token
+        run: az account get-access-token --resource https://database.windows.net/ --output none
+
       - name: Apply migration to dev database
-        shell: pwsh
-        run: |
-          Install-Module -Name SqlServer -Force -AllowClobber -Scope CurrentUser
-          $token = az account get-access-token --resource "https://database.windows.net/" --query accessToken -o tsv
-          Invoke-Sqlcmd -ServerInstance "rajfinancial-dev.database.windows.net" -Database "rajfinancial" -AccessToken $token -InputFile migrations.sql -ErrorAction Stop
-          Write-Host "Migration applied successfully to dev database"
+        uses: ./.github/actions/apply-sql-migration
+        with:
+          server: rajfinancial-dev.database.windows.net
+          database: rajfinancial
 
   deploy-dev:
     runs-on: ubuntu-latest
@@ -135,6 +228,16 @@ jobs:
     if: ${{ always() && (github.ref == 'refs/heads/develop' || (github.event_name == 'workflow_dispatch' && github.event.inputs.environment == 'dev')) && needs.build.result == 'success' && (needs.migrate-dev.result == 'success' || needs.migrate-dev.result == 'skipped') }}
     environment: development
     steps:
+      # Required so the local composite action at .github/actions/functions-warmup
+      # is on disk. Sparse-checkout limits this to just the actions tree — the
+      # rest of the workspace is populated by the artifact download below.
+      - name: Checkout (composite actions only)
+        uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
+        with:
+          sparse-checkout: |
+            .github/actions
+          sparse-checkout-cone-mode: false
+
       - name: Download artifact
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
@@ -142,7 +245,7 @@ jobs:
           path: ./publish
 
       - name: Azure Login with OIDC
-        uses: azure/login@a65d910e8af852a8061c627c456678983e180302 # v2.2.0
+        uses: azure/login@532459ea530d8321f2fb9bb10d1e0bcf23869a43 # v3
         with:
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
@@ -156,39 +259,17 @@ jobs:
           respect-funcignore: true
 
       - name: Health check and warmup
-        run: |
-          BASE_URL="https://func-rajfinancial-dev.azurewebsites.net"
-          echo "Waiting for deployment to stabilize..."
-          for i in 1 2 3 4 5 6; do
-            echo "Health check attempt $i/6..."
-            if curl -sf --max-time 10 "$BASE_URL/api/health"; then
-              echo ""
-              echo "Health check passed!"
-              # Warm up auth middleware by hitting a protected endpoint
-              # Accept any non-503 response (401 = middleware loaded)
-              echo "Warming up auth middleware..."
-              for j in 1 2 3 4 5 6; do
-                echo "Warmup attempt $j/6..."
-                STATUS=$(curl -s -o /dev/null -w "%{http_code}" --max-time 10 "$BASE_URL/api/profile")
-                if [ "$STATUS" != "503" ] && [ "$STATUS" != "000" ]; then
-                  echo "Auth middleware ready (HTTP $STATUS)"
-                  exit 0
-                fi
-                echo "Auth middleware not ready (HTTP $STATUS), retrying in 10s..."
-                sleep 10
-              done
-              echo "Auth middleware warmup failed after 6 attempts"
-              exit 1
-            fi
-            echo "Health check failed, retrying in 10s..."
-            sleep 10
-          done
-          echo "Health check failed after 6 attempts"
-          exit 1
+        uses: ./.github/actions/functions-warmup
+        with:
+          base-url: https://func-rajfinancial-dev.azurewebsites.net
 
+  # Integration tests run against deployed dev environment; LivingDoc HTML is always uploaded
+  # so the report is viewable even when scenarios fail. Requires secrets configured at the
+  # repo or environment level: TEST_*_EMAIL, TEST_*_PASSWORD, SQL_CONNECTION_STRING, ENTRA_*.
   integration-test-dev:
     if: ${{ needs.deploy-dev.result == 'success' }}
-    runs-on: ubuntu-latest
+    # Windows, not Linux: standard Linux runners may run on AWS, and the Azure SQL firewall admits only Azure IPs. See AGENTS.md#ci-runners.
+    runs-on: windows-latest
     name: Integration Tests (Dev)
     needs: deploy-dev
     environment: development
@@ -200,23 +281,59 @@ jobs:
         with:
           dotnet-version: ${{ env.DOTNET_VERSION }}
 
+      - name: Cache NuGet packages
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj', '**/Directory.Build.props', '**/Directory.Packages.props', '**/packages.lock.json', '**/NuGet.config', 'global.json') }}
+          restore-keys: |
+            nuget-${{ runner.os }}-
+
+      - name: Mask sensitive environment variables
+        shell: bash
+        run: |
+          echo "::add-mask::${{ secrets.TEST_ADMINISTRATOR_PASSWORD }}"
+          echo "::add-mask::${{ secrets.TEST_ADVISOR_PASSWORD }}"
+          echo "::add-mask::${{ secrets.TEST_CLIENT_PASSWORD }}"
+          echo "::add-mask::${{ secrets.TEST_ADMINISTRATOR_EMAIL }}"
+          echo "::add-mask::${{ secrets.TEST_ADVISOR_EMAIL }}"
+          echo "::add-mask::${{ secrets.TEST_CLIENT_EMAIL }}"
+          echo "::add-mask::${{ secrets.SQL_CONNECTION_STRING }}"
+          echo "::add-mask::${{ secrets.ENTRA_TENANT_ID }}"
+          echo "::add-mask::${{ secrets.ENTRA_ROPC_CLIENT_ID }}"
+          echo "::add-mask::${{ secrets.ENTRA_API_SCOPE }}"
+
+      # EntityTestDataCleanup opens a direct SqlConnection from the test runner
+      # against rajfinancial-dev.database.windows.net. The connection string
+      # uses `Authentication=Active Directory Default`, which makes SqlClient
+      # invoke DefaultAzureCredential inside this runner — and DAC's chain
+      # has no usable credential here unless we federate first. Without this
+      # step every scenario that touches the cleanup hook fails with
+      # "DefaultAzureCredential failed to retrieve a token..." (61 scenarios
+      # in run 26264017645). The OIDC subject must be granted access on
+      # rajfinancial-dev SQL Server (already configured for migrate-dev).
       - name: Azure Login with OIDC
-        uses: azure/login@a65d910e8af852a8061c627c456678983e180302 # v2.2.0
+        uses: azure/login@532459ea530d8321f2fb9bb10d1e0bcf23869a43 # v3
         with:
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
-      - name: Mask sensitive environment variables
-        run: |
-          echo "::add-mask::${{ secrets.TEST_ADMINISTRATOR_PASSWORD }}"
-          echo "::add-mask::${{ secrets.TEST_ADVISOR_PASSWORD }}"
-          echo "::add-mask::${{ secrets.TEST_CLIENT_PASSWORD }}"
+      # azure/login's OIDC assertion is short-lived and az can't renew it. Fetch the SQL token
+      # now; az caches it, so later SQL token requests reuse it instead of failing with AADSTS700024.
+      # Keep the trailing slash: the cached token only matches requests for the same resource.
+      - name: Prefetch Azure SQL access token
+        run: az account get-access-token --resource https://database.windows.net/ --output none
 
       - name: Run integration tests against dev
+        id: integration_tests
+        continue-on-error: true
         env:
           FunctionsHost__BaseUrl: https://func-rajfinancial-dev.azurewebsites.net
-          SqlConnectionString: ${{ secrets.SQL_CONNECTION_STRING }}
+          ConnectionStrings__SqlConnectionString: ${{ secrets.SQL_CONNECTION_STRING }}
+          # Opt-in allowlist for the dev Azure SQL host so EntityTestDataCleanup's safety guard
+          # accepts it. The guard always rejects any host containing "prod" regardless of this list.
+          INTEGRATION_TEST_ALLOWED_SQL_HOSTS: rajfinancial-dev.database.windows.net
           Entra__TenantId: ${{ secrets.ENTRA_TENANT_ID }}
           Entra__RopcClientId: ${{ secrets.ENTRA_ROPC_CLIENT_ID }}
           Entra__ApiScope: ${{ secrets.ENTRA_API_SCOPE }}
@@ -226,34 +343,80 @@ jobs:
           TEST_ADMINISTRATOR_PASSWORD: ${{ secrets.TEST_ADMINISTRATOR_PASSWORD }}
           TEST_ADVISOR_PASSWORD: ${{ secrets.TEST_ADVISOR_PASSWORD }}
           TEST_CLIENT_PASSWORD: ${{ secrets.TEST_CLIENT_PASSWORD }}
-        run: dotnet test ${{ env.INTEGRATION_TEST_PROJECT }} --configuration Release --verbosity normal
+        run: dotnet test ${{ env.INTEGRATION_TEST_PROJECT }} --configuration Release --verbosity normal --filter "Category!=localJwtOnly"
+
+      - name: Customize LivingDoc title and favicon
+        if: always()
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $html = Get-ChildItem -Path tests/IntegrationTests/bin/Release -Recurse -Filter LivingDoc.html | Select-Object -First 1
+          if ($null -eq $html) {
+            Write-Warning "LivingDoc.html not found under tests/IntegrationTests/bin/Release; skipping post-processing."
+            return
+          }
+          ./scripts/postprocess-livingdoc.ps1 `
+            -HtmlPath $html.FullName `
+            -FaviconPath src/Client/public/favicon.ico `
+            -Title 'RajFinancial Integration Tests'
+
+      - name: Upload LivingDoc report
+        if: always()
+        # Diagnostic report only; don't fail the job if artifact storage is full.
+        continue-on-error: true
+        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
+        with:
+          name: livingdoc-report
+          path: |
+            tests/IntegrationTests/bin/Release/**/LivingDoc.html
+            tests/IntegrationTests/bin/Release/**/LivingDoc.ndjson
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Fail job if integration tests failed
+        if: steps.integration_tests.outcome == 'failure'
+        run: |
+          echo "::error::Integration tests failed — see livingdoc-report artifact for scenario-level results."
+          exit 1
 
   migrate-prod:
     if: (github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && github.event.inputs.environment == 'prod')) && needs.build.outputs.migrations_changed == 'true'
-    runs-on: ubuntu-latest
+    # Windows, not Linux: standard Linux runners may run on AWS, and the Azure SQL firewall admits only Azure IPs. See AGENTS.md#ci-runners.
+    runs-on: windows-latest
     name: Migrate Prod DB
     needs: build
     environment: production
     steps:
+      - name: Checkout (composite actions only)
+        uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
+        with:
+          sparse-checkout: |
+            .github/actions
+          sparse-checkout-cone-mode: false
+
       - name: Download migration script
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: ef-migration-script
 
       - name: Azure Login with OIDC
-        uses: azure/login@a65d910e8af852a8061c627c456678983e180302 # v2.2.0
+        uses: azure/login@532459ea530d8321f2fb9bb10d1e0bcf23869a43 # v3
         with:
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
+      # azure/login's OIDC assertion is short-lived and az can't renew it. Fetch the SQL token
+      # now; az caches it, so later SQL token requests reuse it instead of failing with AADSTS700024.
+      # Keep the trailing slash: the cached token only matches requests for the same resource.
+      - name: Prefetch Azure SQL access token
+        run: az account get-access-token --resource https://database.windows.net/ --output none
+
       - name: Apply migration to prod database
-        shell: pwsh
-        run: |
-          Install-Module -Name SqlServer -Force -AllowClobber -Scope CurrentUser
-          $token = az account get-access-token --resource "https://database.windows.net/" --query accessToken -o tsv
-          Invoke-Sqlcmd -ServerInstance "rajfinancial.database.windows.net" -Database "rajfinancial" -AccessToken $token -InputFile migrations.sql -ErrorAction Stop
-          Write-Host "Migration applied successfully to prod database"
+        uses: ./.github/actions/apply-sql-migration
+        with:
+          server: rajfinancial.database.windows.net
+          database: rajfinancial
 
   deploy-prod:
     runs-on: ubuntu-latest
@@ -262,6 +425,15 @@ jobs:
     if: ${{ always() && (github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && github.event.inputs.environment == 'prod')) && needs.build.result == 'success' && (needs.migrate-prod.result == 'success' || needs.migrate-prod.result == 'skipped') }}
     environment: production
     steps:
+      # Required so the local composite action at .github/actions/functions-warmup
+      # is on disk. Sparse-checkout limits this to just the actions tree.
+      - name: Checkout (composite actions only)
+        uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
+        with:
+          sparse-checkout: |
+            .github/actions
+          sparse-checkout-cone-mode: false
+
       - name: Download artifact
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
@@ -269,7 +441,7 @@ jobs:
           path: ./publish
 
       - name: Azure Login with OIDC
-        uses: azure/login@a65d910e8af852a8061c627c456678983e180302 # v2.2.0
+        uses: azure/login@532459ea530d8321f2fb9bb10d1e0bcf23869a43 # v3
         with:
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
@@ -283,74 +455,108 @@ jobs:
           respect-funcignore: true
 
       - name: Health check and warmup
-        run: |
-          BASE_URL="https://func-rajfinancial-prod.azurewebsites.net"
-          echo "Waiting for deployment to stabilize..."
-          for i in 1 2 3 4 5 6; do
-            echo "Health check attempt $i/6..."
-            if curl -sf --max-time 10 "$BASE_URL/api/health"; then
-              echo ""
-              echo "Health check passed!"
-              # Warm up auth middleware by hitting a protected endpoint
-              # Accept any non-503 response (401 = middleware loaded)
-              echo "Warming up auth middleware..."
-              for j in 1 2 3 4 5 6; do
-                echo "Warmup attempt $j/6..."
-                STATUS=$(curl -s -o /dev/null -w "%{http_code}" --max-time 10 "$BASE_URL/api/profile")
-                if [ "$STATUS" != "503" ] && [ "$STATUS" != "000" ]; then
-                  echo "Auth middleware ready (HTTP $STATUS)"
-                  exit 0
-                fi
-                echo "Auth middleware not ready (HTTP $STATUS), retrying in 10s..."
-                sleep 10
-              done
-              echo "Auth middleware warmup failed after 6 attempts"
-              exit 1
-            fi
-            echo "Health check failed, retrying in 10s..."
-            sleep 10
-          done
-          echo "Health check failed after 6 attempts"
-          exit 1
+        uses: ./.github/actions/functions-warmup
+        with:
+          base-url: https://func-rajfinancial-prod.azurewebsites.net
 
-  integration-test-prod:
-    if: ${{ needs.deploy-prod.result == 'success' }}
+  # TODO: Re-enable once CIAM tenant secrets and test user credentials are stable
+  # integration-test-prod:
+  #   if: ${{ needs.deploy-prod.result == 'success' }}
+  #   runs-on: windows-latest
+  #   name: Integration Tests (Prod)
+  #   needs: deploy-prod
+  #   environment: production
+  #   steps:
+  #     - uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
+  #
+  #     - name: Setup .NET
+  #       uses: actions/setup-dotnet@2016bd2012dba4e32de620c46fe006a3ac9f0602 # v5.0.1
+  #       with:
+  #         dotnet-version: ${{ env.DOTNET_VERSION }}
+  #
+  #     - name: Azure Login with OIDC
+  #       uses: azure/login@532459ea530d8321f2fb9bb10d1e0bcf23869a43 # v3
+  #       with:
+  #         client-id: ${{ secrets.AZURE_CLIENT_ID }}
+  #         tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+  #         subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+  #
+  #     # Prod integration tests must not connect to Azure SQL; don't prefetch a prod SQL token.
+  #
+  #     - name: Mask sensitive environment variables
+  #       shell: bash
+  #       run: |
+  #         echo "::add-mask::${{ secrets.TEST_ADMINISTRATOR_PASSWORD }}"
+  #         echo "::add-mask::${{ secrets.TEST_ADVISOR_PASSWORD }}"
+  #         echo "::add-mask::${{ secrets.TEST_CLIENT_PASSWORD }}"
+  #
+  #     - name: Run integration tests against prod
+  #       env:
+  #         FunctionsHost__BaseUrl: https://func-rajfinancial-prod.azurewebsites.net
+  #         SqlConnectionString: ${{ secrets.SQL_CONNECTION_STRING }}
+  #         Entra__TenantId: ${{ secrets.ENTRA_TENANT_ID }}
+  #         Entra__RopcClientId: ${{ secrets.ENTRA_ROPC_CLIENT_ID }}
+  #         Entra__ApiScope: ${{ secrets.ENTRA_API_SCOPE }}
+  #         Entra__TestUsers__Administrator: ${{ secrets.TEST_ADMINISTRATOR_EMAIL }}
+  #         Entra__TestUsers__Client: ${{ secrets.TEST_CLIENT_EMAIL }}
+  #         Entra__TestUsers__Advisor: ${{ secrets.TEST_ADVISOR_EMAIL }}
+  #         TEST_ADMINISTRATOR_PASSWORD: ${{ secrets.TEST_ADMINISTRATOR_PASSWORD }}
+  #         TEST_ADVISOR_PASSWORD: ${{ secrets.TEST_ADVISOR_PASSWORD }}
+  #         TEST_CLIENT_PASSWORD: ${{ secrets.TEST_CLIENT_PASSWORD }}
+  #       run: dotnet test ${{ env.INTEGRATION_TEST_PROJECT }} --configuration Release --verbosity normal --filter "Category!=devOnly"
+
+  notify-failure:
+    # Opens (or appends to) a GitHub issue when any post-merge job on develop or main fails.
+    # Prevents silent CI breakage like the 10-day Foundry deploy outage in May 2026 (#142):
+    # build/migrate/deploy were dying with no one noticing because there was no notification.
+    name: Notify on failure
     runs-on: ubuntu-latest
-    name: Integration Tests (Prod)
-    needs: deploy-prod
-    environment: production
+    needs: [build, migrate-dev, deploy-dev, integration-test-dev, migrate-prod, deploy-prod]
+    if: |
+      always() &&
+      github.event_name == 'push' &&
+      (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main') &&
+      (needs.build.result == 'failure' ||
+       needs.migrate-dev.result == 'failure' ||
+       needs.deploy-dev.result == 'failure' ||
+       needs.integration-test-dev.result == 'failure' ||
+       needs.migrate-prod.result == 'failure' ||
+       needs.deploy-prod.result == 'failure')
+    permissions:
+      issues: write
+      contents: read
+    # Serialize notify-failure per branch so back-to-back failing pushes can't
+    # race the create-vs-comment logic and end up opening duplicate
+    # ci-failure issues. cancel-in-progress is intentionally false: we want
+    # every failure run to either open or comment on the tracking issue, not
+    # be cancelled by a newer one.
+    concurrency:
+      group: ci-failure-${{ github.ref }}
+      cancel-in-progress: false
     steps:
-      - uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
-
-      - name: Setup .NET
-        uses: actions/setup-dotnet@2016bd2012dba4e32de620c46fe006a3ac9f0602 # v5.0.1
+      # The runner has no gh CLI, so the issue is filed through github-script
+      # (bundled Node, GITHUB_TOKEN) by a tested module from this checkout.
+      - name: Checkout notify script
+        uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
         with:
-          dotnet-version: ${{ env.DOTNET_VERSION }}
+          sparse-checkout: |
+            .github/scripts
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
 
-      - name: Azure Login with OIDC
-        uses: azure/login@a65d910e8af852a8061c627c456678983e180302 # v2.2.0
-        with:
-          client-id: ${{ secrets.AZURE_CLIENT_ID }}
-          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
-          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
-
-      - name: Mask sensitive environment variables
-        run: |
-          echo "::add-mask::${{ secrets.TEST_ADMINISTRATOR_PASSWORD }}"
-          echo "::add-mask::${{ secrets.TEST_ADVISOR_PASSWORD }}"
-          echo "::add-mask::${{ secrets.TEST_CLIENT_PASSWORD }}"
-
-      - name: Run integration tests against prod
+      - name: Open or update CI-failure issue
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
-          FunctionsHost__BaseUrl: https://func-rajfinancial-prod.azurewebsites.net
-          SqlConnectionString: ${{ secrets.SQL_CONNECTION_STRING }}
-          Entra__TenantId: ${{ secrets.ENTRA_TENANT_ID }}
-          Entra__RopcClientId: ${{ secrets.ENTRA_ROPC_CLIENT_ID }}
-          Entra__ApiScope: ${{ secrets.ENTRA_API_SCOPE }}
-          Entra__TestUsers__Administrator: ${{ secrets.TEST_ADMINISTRATOR_EMAIL }}
-          Entra__TestUsers__Client: ${{ secrets.TEST_CLIENT_EMAIL }}
-          Entra__TestUsers__Advisor: ${{ secrets.TEST_ADVISOR_EMAIL }}
-          TEST_ADMINISTRATOR_PASSWORD: ${{ secrets.TEST_ADMINISTRATOR_PASSWORD }}
-          TEST_ADVISOR_PASSWORD: ${{ secrets.TEST_ADVISOR_PASSWORD }}
-          TEST_CLIENT_PASSWORD: ${{ secrets.TEST_CLIENT_PASSWORD }}
-        run: dotnet test ${{ env.INTEGRATION_TEST_PROJECT }} --configuration Release --verbosity normal --filter "Category!=devOnly"
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          BRANCH: ${{ github.ref_name }}
+          COMMIT: ${{ github.sha }}
+          BUILD: ${{ needs.build.result }}
+          MIGRATE_DEV: ${{ needs.migrate-dev.result }}
+          DEPLOY_DEV: ${{ needs.deploy-dev.result }}
+          INTEGRATION_DEV: ${{ needs.integration-test-dev.result }}
+          MIGRATE_PROD: ${{ needs.migrate-prod.result }}
+          DEPLOY_PROD: ${{ needs.deploy-prod.result }}
+        with:
+          script: |
+            const notify = require('./.github/scripts/notify-ci-failure.cjs');
+            await notify({ github, context, core, env: process.env });

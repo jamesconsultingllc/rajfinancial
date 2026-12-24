@@ -15,6 +15,15 @@ param entraExternalIdTenantId = 'cc4d96fb-ebb5-4aef-8ac3-1d4f947dd2b6'
 // API App Registration (rajfinancial-api)
 param entraExternalIdClientId = '8914457b-06ae-447b-bbc1-f2fba572bc99'
 
+// Entra External ID authority for CIAM token issuance + OIDC discovery
+param entraExternalIdInstance = 'https://rajfinancialprod.ciamlogin.com/'
+
+// Accepted audiences for the JWT 'aud' claim.
+param entraExternalIdValidAudiences = [
+  'api://rajfinancial-api'
+  '8914457b-06ae-447b-bbc1-f2fba572bc99'
+]
+
 // App Roles (defined in API app registration)
 param appRoleClient = '45b703ca-e11c-43b5-bb49-3d8843775793'
 param appRoleAdministrator = '073dcf8c-01ab-497e-9cf0-7c4422830793'
@@ -34,6 +43,21 @@ param sqlLocation = 'centralus'
 
 // Function App location override (no Dynamic VM quota in South Central US)
 param functionAppLocation = 'centralus'
+
+// Foundry/Azure OpenAI region — AB#687 upgrade kept East US 2 for continuity
+// with the prior gpt-4.1 deployment. The gpt-5 family is listed as available
+// in East US 2 in the Microsoft Foundry models region-availability docs; the
+// underlying models that the bicep deploys are gpt-5-mini (chat) and gpt-5
+// (vision/PDF). Subscription quota on standard tier for those models is NOT
+// validated by anything in this repo — check Quotas on the Foundry account
+// (Azure portal → Foundry → Quotas, or `az cognitiveservices usage list`)
+// before applying. Deployment names match the underlying model names — no
+// more gpt-4o-named indirection (see infra/modules/foundry.bicep header).
+param foundryLocation = 'eastus2'
+
+// AI telemetry merchant-hash secret. Sourced from a GitHub Actions secret
+// (AI_MERCHANT_HASH_SECRET_PROD) at infra-deploy time.
+param aiTelemetryMerchantHashSecret = readEnvironmentVariable('AI_MERCHANT_HASH_SECRET_PROD', '')
 
 param tags = {
   Project: 'RAJ Financial'

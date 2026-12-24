@@ -1,182 +1,183 @@
-using FluentValidation;
 using Microsoft.Azure.Functions.Worker.Builder;
-using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Microsoft.IdentityModel.Protocols;
+using Microsoft.IdentityModel.Protocols.OpenIdConnect;
+using RajFinancial.Api;
 using RajFinancial.Api.Configuration;
-using RajFinancial.Api.Data;
 using RajFinancial.Api.Middleware;
 using RajFinancial.Api.Middleware.Authorization;
 using RajFinancial.Api.Middleware.Content;
 using RajFinancial.Api.Middleware.Exception;
-using RajFinancial.Api.Services.AssetService;
-using RajFinancial.Api.Services.Authorization;
-using RajFinancial.Api.Services.ClientManagement;
-using RajFinancial.Api.Services.UserProfiles;
-using RajFinancial.Api.Validators;
-using RajFinancial.Shared.Contracts.Assets;
-using RajFinancial.Shared.Contracts.Auth;
+using RajFinancial.Api.Services.Ai.Ask;
+using RajFinancial.Api.Services.Auth;
+
+// ============================================================================
+// Security guard — must run BEFORE anything else.
+// AUTH__USE_UNSIGNED_LOCAL_VALIDATOR replaces the production JWT validator with
+// one that skips signature verification. It is intended for local integration
+// tests only. Fail loudly if the flag is ever left on in App Service.
+// ============================================================================
+var useUnsignedLocalValidator = string.Equals(
+    Environment.GetEnvironmentVariable(EnvironmentVariableNames.UseUnsignedLocalValidator),
+    "true",
+    StringComparison.OrdinalIgnoreCase);
+
+if (useUnsignedLocalValidator && !string.IsNullOrEmpty(Environment.GetEnvironmentVariable(EnvironmentVariableNames.WebsiteSiteName)))
+{
+    await Console.Error.WriteLineAsync(
+        $"FATAL: {EnvironmentVariableNames.UseUnsignedLocalValidator}=true detected while {EnvironmentVariableNames.WebsiteSiteName} is set " +
+        "(running on Azure App Service). The unsigned JWT validator must never run outside local development.");
+    throw new InvalidOperationException(
+        $"Refusing to start: {EnvironmentVariableNames.UseUnsignedLocalValidator} is enabled on Azure App Service.");
+}
 
 var builder = FunctionsApplication.CreateBuilder(args);
 
 // ============================================================================
+// Security guard (post-builder) — also fail fast when the unsigned validator
+// is requested outside Development environments. This catches non-App-Service
+// deployments (e.g., container hosts, AKS) where WEBSITE_SITE_NAME is absent
+// but the host is still serving production traffic.
+// ============================================================================
+if (useUnsignedLocalValidator && !builder.Environment.IsDevelopment())
+{
+    await Console.Error.WriteLineAsync(
+        $"FATAL: {EnvironmentVariableNames.UseUnsignedLocalValidator}=true is only permitted when " +
+        $"the Functions environment is Development. Current environment: {builder.Environment.EnvironmentName}.");
+    throw new InvalidOperationException(
+        $"Refusing to start: {EnvironmentVariableNames.UseUnsignedLocalValidator} requires Development environment " +
+        $"(was '{builder.Environment.EnvironmentName}').");
+}
+
+// ============================================================================
 // Configuration Sources (order matters - later sources override earlier)
 // ============================================================================
-// Azure Functions automatically loads:
-// - local.settings.json (local dev)
-// - Environment variables (Azure App Settings in production)
-// We add appsettings.json for additional flexibility
+// Azure Functions automatically loads local.settings.json (local dev) and
+// Environment variables (Azure App Settings in production). We add
+// appsettings.json for additional flexibility.
 // ============================================================================
 builder.Configuration
     .SetBasePath(Directory.GetCurrentDirectory())
     .AddJsonFile("appsettings.json", optional: true, reloadOnChange: false)
     .AddJsonFile($"appsettings.{builder.Environment.EnvironmentName}.json", optional: true, reloadOnChange: false)
-    .AddEnvironmentVariables(); // Ensure environment variables (Azure App Settings) always take precedence
+    .AddEnvironmentVariables();
 
-// Configure Functions web application for HTTP triggers
 builder.ConfigureFunctionsWebApplication();
 
 // ============================================================================
 // Middleware Pipeline (order matters!)
-// ============================================================================
-// 1. Exception handling - catches all errors and formats responses
-// 2. Authentication - extracts user context from JWT
-// 3. UserProfile provisioning - JIT creates/syncs local DB shadow of Entra user
-// 4. Authorization - enforces [RequireAuthentication] and [RequireRole] attributes
-// 5. Content negotiation - handles JSON/MemoryPack serialization
-// 6. Validation - validates request bodies
+// 1. Exception handling        — catches all errors and formats responses
+// 2. Authentication            — extracts user context from JWT
+// 3. UserProfile provisioning  — JIT creates/syncs local shadow of Entra user
+// 4. Telemetry enrichment      — tags Activity with user/tenant/route ids
+// 5. Authorization             — enforces [RequireAuthentication] / [RequireRole]
+// 6. Rate limit                — per-policy budget gate (AI / tool endpoints)
+// 7. Content negotiation       — handles JSON/MemoryPack serialization
+// 8. Validation                — validates request bodies
 // ============================================================================
 builder.UseMiddleware<ExceptionMiddleware>();
 builder.UseMiddleware<AuthenticationMiddleware>();
 builder.UseMiddleware<UserProfileProvisioningMiddleware>();
+builder.UseMiddleware<TelemetryEnrichmentMiddleware>();
 builder.UseMiddleware<AuthorizationMiddleware>();
+builder.UseMiddleware<RajFinancial.Api.Middleware.RateLimit.RateLimitMiddleware>();
 builder.UseMiddleware<ContentNegotiationMiddleware>();
 builder.UseMiddleware<ValidationMiddleware>();
-
-// TODO: Enable Application Insights telemetry once ConfigureFunctionsApplicationInsights API
-// is verified for Microsoft.Azure.Functions.Worker.ApplicationInsights v2.50.0.
-// The infra already provisions App Insights and injects APPINSIGHTS_INSTRUMENTATIONKEY.
-// builder.Services.AddApplicationInsightsTelemetryWorkerService();
-// builder.Services.ConfigureFunctionsApplicationInsights();
+// B2 v5 (AB#649) — populates IAiRequestContextAccessor (AsyncLocal singleton)
+// for AI decorators and the FunctionInvoker hook in ChatClientFactory. Must run
+// after authentication so ClaimsPrincipal is available; anonymous requests are
+// skipped silently.
+builder.UseMiddleware<RajFinancial.Api.Middleware.Ai.AiRequestContextMiddleware>();
 
 // ============================================================================
-// Serialization
+// Service registrations (grouped in ServiceCollectionExtensions)
 // ============================================================================
-
-// Register serialization factory for JSON/MemoryPack content negotiation
-// Development: Always JSON for easy debugging
-// Production: MemoryPack for 7-8x faster serialization, 60% smaller payloads
+builder.Services.AddApplicationObservability(builder.Environment, builder.Configuration);
+builder.Services.AddApplicationHealthChecks();
 builder.Services.AddSingleton<ISerializationFactory, SerializationFactory>();
-
-// ============================================================================
-// Configuration
-// ============================================================================
-
-// Configure AppRoleOptions from configuration (used for role claim validation)
 builder.Services.Configure<AppRoleOptions>(
     builder.Configuration.GetSection(AppRoleOptions.SectionName));
-
-// Make configuration available for dependency injection
 builder.Services.AddSingleton(builder.Configuration);
 
-// ============================================================================
-// Database (Entity Framework Core with Managed Identity)
-// ============================================================================
+// ---------------------------------------------------------------------------
+// Authentication / JWT bearer validator
+// ---------------------------------------------------------------------------
+// - Bind EntraExternalIdOptions (Instance, TenantId, ClientId, ValidAudiences).
+// - Register a singleton ConfigurationManager<OpenIdConnectConfiguration> so
+//   the OIDC discovery document + signing keys are cached and auto-rotated.
+// - Register IJwtBearerValidator as a singleton. In normal operation this is
+//   JwtBearerValidator; the unsigned local-only validator is swapped in when
+//   AUTH__USE_UNSIGNED_LOCAL_VALIDATOR=true (gated above).
+// ---------------------------------------------------------------------------
+builder.Services.Configure<EntraExternalIdOptions>(
+    builder.Configuration.GetSection(EntraExternalIdOptions.SectionName));
 
-// Azure Functions infra sets this as an app setting (not under ConnectionStrings section)
-var sqlConnectionString = builder.Configuration["SqlConnectionString"]
-                          ?? builder.Configuration.GetConnectionString("SqlConnectionString");
-var useManagedIdentity = builder.Configuration.GetValue("UseManagedIdentity", defaultValue: true);
-
-if (!string.IsNullOrEmpty(sqlConnectionString))
+builder.Services.AddSingleton<IConfigurationManager<OpenIdConnectConfiguration>>(sp =>
 {
-    // Register the Managed Identity interceptor for Azure AD authentication
-    // Uses DefaultAzureCredential which works with:
-    // - Managed Identity (in Azure)
-    // - Azure CLI (local development)
-    // - Visual Studio credentials (local development)
-    if (useManagedIdentity)
-    {
-        builder.Services.AddSingleton<ManagedIdentityConnectionInterceptor>();
-    }
+    var options = sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<EntraExternalIdOptions>>().Value;
+    var metadataAddress = OidcMetadataAddress.Build(options);
+    return new ConfigurationManager<OpenIdConnectConfiguration>(
+        metadataAddress,
+        new OpenIdConnectConfigurationRetriever(),
+        new HttpDocumentRetriever());
+});
 
-    builder.Services.AddDbContext<ApplicationDbContext>((serviceProvider, options) =>
-    {
-        options.UseSqlServer(sqlConnectionString, sqlOptions =>
-        {
-            // Enable retry on failure for transient errors (Azure SQL best practice)
-            sqlOptions.EnableRetryOnFailure(
-                maxRetryCount: 3,
-                maxRetryDelay: TimeSpan.FromSeconds(10),
-                errorNumbersToAdd: null);
-
-            // Command timeout for long-running queries
-            sqlOptions.CommandTimeout(30);
-        });
-
-        // Add the Managed Identity interceptor if enabled
-        if (useManagedIdentity)
-        {
-            var interceptor = serviceProvider.GetRequiredService<ManagedIdentityConnectionInterceptor>();
-            options.AddInterceptors(interceptor);
-        }
-
-        // Enable detailed errors and sensitive data logging in development only
-        if (builder.Environment.IsDevelopment())
-        {
-            options.EnableDetailedErrors();
-            options.EnableSensitiveDataLogging();
-        }
-    });
+if (useUnsignedLocalValidator)
+{
+    builder.Services.AddSingleton<IJwtBearerValidator, LocalUnsignedJwtValidator>();
 }
 else
 {
-    // For local development without Azure SQL, use in-memory database
-    // This should only happen during local development
-    builder.Services.AddDbContext<ApplicationDbContext>(options =>
-    {
-        options.UseInMemoryDatabase("RajFinancial_Dev");
-
-        if (builder.Environment.IsDevelopment())
-        {
-            options.EnableDetailedErrors();
-            options.EnableSensitiveDataLogging();
-        }
-    });
+    builder.Services.AddSingleton<IJwtBearerValidator, JwtBearerValidator>();
 }
 
-// ============================================================================
-// Application Services
-// ============================================================================
-
-// JIT user profile provisioning (creates/syncs local shadow of Entra user)
-builder.Services.AddScoped<IUserProfileService, UserProfileService>();
-
-// Resource-level authorization (three-tier: owner → grant → admin)
-builder.Services.AddScoped<IAuthorizationService, AuthorizationService>();
-
-// Advisor–client data-access grant management
-builder.Services.AddScoped<IClientManagementService, ClientManagementService>();
-
-// Asset management
-builder.Services.AddScoped<IAssetService, AssetService>();
-
-// Services will be registered as they are implemented:
-// builder.Services.AddScoped<IAccountService, AccountService>();
-// builder.Services.AddScoped<IBeneficiaryService, BeneficiaryService>();
-
-// ============================================================================
-// Validators (FluentValidation)
-// ============================================================================
-
-builder.Services.AddScoped<IValidator<CreateAssetRequest>, CreateAssetRequestValidator>();
-builder.Services.AddScoped<IValidator<UpdateAssetRequest>, UpdateAssetRequestValidator>();
-builder.Services.AddScoped<IValidator<AssignClientRequest>, AssignClientRequestValidator>();
-
-// Register validators as they are implemented:
-// builder.Services.AddScoped<IValidator<CreateBeneficiaryRequest>, CreateBeneficiaryRequestValidator>();
-// builder.Services.AddScoped<IValidator<DebtPayoffRequest>, DebtPayoffRequestValidator>();
+builder.Services.AddApplicationDatabase(builder.Configuration, builder.Environment);
+builder.Services.AddContactResolver(builder.Environment);
+builder.Services.AddApplicationServices(builder.Configuration);
+builder.Services.AddApplicationValidators();
 
 var host = builder.Build();
+
+// Report unsafe or invalid attachment settings at startup, before the first Ask request.
+_ = host.Services.GetRequiredService<AiAskAttachmentGate>();
+
+// Surface validator selection in the host log so operators can spot accidental
+// unsigned-validator usage immediately after startup.
+var startupLogger = host.Services.GetRequiredService<ILoggerFactory>().CreateLogger(StartupLog.Category);
+if (useUnsignedLocalValidator)
+{
+    StartupLog.UsingUnsignedValidator(startupLogger);
+}
+else
+{
+    StartupLog.UsingProductionValidator(startupLogger);
+}
+
 await host.RunAsync();
+
+namespace RajFinancial.Api
+{
+    /// <summary>
+    ///     Source-generated logger for the startup banner so we honour CA1848 without
+    ///     polluting regular product code with new partial types.
+    /// </summary>
+    internal static partial class StartupLog
+    {
+        /// <summary>
+        ///     Logger category used for the startup banner. Centralised so tests and log
+        ///     queries can reference the same constant instead of a magic string literal.
+        /// </summary>
+        public const string Category = "RajFinancial.Api.Startup";
+
+        [LoggerMessage(EventId = 1105, Level = LogLevel.Information,
+            Message = "Auth validator: JwtBearerValidator (production)")]
+        public static partial void UsingProductionValidator(ILogger logger);
+
+        [LoggerMessage(EventId = 1108, Level = LogLevel.Warning,
+            Message = "Auth validator: LocalUnsignedJwtValidator (UNSIGNED — DEV ONLY)")]
+        public static partial void UsingUnsignedValidator(ILogger logger);
+    }
+}

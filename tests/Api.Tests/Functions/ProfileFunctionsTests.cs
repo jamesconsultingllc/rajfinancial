@@ -1,14 +1,16 @@
 using System.Net;
+using System.Text;
+using System.Text.Json;
 using FluentAssertions;
-using Microsoft.Azure.Functions.Worker;
 using Microsoft.Azure.Functions.Worker.Http;
 using Microsoft.Extensions.Logging;
 using Moq;
-using RajFinancial.Api.Functions;
 using RajFinancial.Api.Middleware;
-using RajFinancial.Api.Services.UserProfiles;
+using RajFinancial.Api.Functions;
+using RajFinancial.Api.Middleware.Content;
+using RajFinancial.Api.Services.UserProfile;
 using RajFinancial.Api.Tests.Middleware;
-using RajFinancial.Shared.Entities;
+using RajFinancial.Shared.Entities.Users;
 
 namespace RajFinancial.Api.Tests.Functions;
 
@@ -21,26 +23,41 @@ public class ProfileFunctionsTests
 {
     private readonly Mock<ILogger<ProfileFunctions>> loggerMock;
     private readonly Mock<IUserProfileService> userProfileServiceMock;
+    private readonly Mock<ISerializationFactory> serializationFactoryMock;
 
-    private static readonly Guid testUserId = Guid.Parse("aaaa0000-0000-0000-0000-000000000001");
-    private static readonly Guid testTenantId = Guid.Parse("bbbb0000-0000-0000-0000-000000000002");
+    private static readonly Guid TestUserId = Guid.Parse("aaaa0000-0000-0000-0000-000000000001");
+    private static readonly Guid TestTenantId = Guid.Parse("bbbb0000-0000-0000-0000-000000000002");
 
     public ProfileFunctionsTests()
     {
         loggerMock = new Mock<ILogger<ProfileFunctions>>();
         userProfileServiceMock = new Mock<IUserProfileService>();
+        serializationFactoryMock = new Mock<ISerializationFactory>();
+
+        // Default: serialize any object to JSON bytes (camelCase to match API output)
+        var jsonOptions = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+        serializationFactoryMock
+            .Setup(s => s.SerializeAsync(It.IsAny<object>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Returns<object, string, CancellationToken>((data, _, _) =>
+                Task.FromResult(Encoding.UTF8.GetBytes(
+                    JsonSerializer.Serialize(data, jsonOptions))));
     }
 
     private ProfileFunctions CreateFunctions()
-        => new(loggerMock.Object, userProfileServiceMock.Object);
+        => new(loggerMock.Object, userProfileServiceMock.Object, serializationFactoryMock.Object);
 
     private static (HttpRequestData Request, TestFunctionContext Context) CreateAuthenticatedRequest(
         Guid userId)
     {
-        var context = new TestFunctionContext();
-        context.Items["IsAuthenticated"] = true;
-        context.Items["UserId"] = userId.ToString();
-        context.Items["UserIdGuid"] = userId;
+        var context = new TestFunctionContext
+        {
+            Items =
+            {
+                [FunctionContextKeys.IsAuthenticated] = true,
+                [FunctionContextKeys.UserId] = userId.ToString(),
+                [FunctionContextKeys.UserIdGuid] = userId
+            }
+        };
 
         var mockRequest = new Mock<HttpRequestData>(context);
         mockRequest.SetupGet(r => r.Url).Returns(new Uri("https://localhost/api/profile/me"));
@@ -69,9 +86,9 @@ public class ProfileFunctionsTests
     {
         // Arrange
         var functions = CreateFunctions();
-        var (request, context) = CreateAuthenticatedRequest(testUserId);
+        var (request, context) = CreateAuthenticatedRequest(TestUserId);
         userProfileServiceMock
-            .Setup(s => s.GetByIdAsync(testUserId, It.IsAny<CancellationToken>()))
+            .Setup(s => s.GetByIdAsync(TestUserId, It.IsAny<CancellationToken>()))
             .ReturnsAsync(CreateTestProfile());
 
         // Act
@@ -86,9 +103,9 @@ public class ProfileFunctionsTests
     {
         // Arrange
         var functions = CreateFunctions();
-        var (request, context) = CreateAuthenticatedRequest(testUserId);
+        var (request, context) = CreateAuthenticatedRequest(TestUserId);
         userProfileServiceMock
-            .Setup(s => s.GetByIdAsync(testUserId, It.IsAny<CancellationToken>()))
+            .Setup(s => s.GetByIdAsync(TestUserId, It.IsAny<CancellationToken>()))
             .ReturnsAsync(CreateTestProfile());
 
         // Act
@@ -96,35 +113,37 @@ public class ProfileFunctionsTests
 
         // Assert
         var body = await ReadResponseBody(response);
-        body.Should().Contain(testUserId.ToString());
+        body.Should().Contain(TestUserId.ToString());
     }
 
     [Fact]
-    public async Task GetMyProfile_ExistingProfile_ReturnsEmail()
+    public async Task GetMyProfile_ExistingProfile_ReturnsLocaleDefaults()
     {
         // Arrange
         var functions = CreateFunctions();
-        var (request, context) = CreateAuthenticatedRequest(testUserId);
+        var (request, context) = CreateAuthenticatedRequest(TestUserId);
         userProfileServiceMock
-            .Setup(s => s.GetByIdAsync(testUserId, It.IsAny<CancellationToken>()))
+            .Setup(s => s.GetByIdAsync(TestUserId, It.IsAny<CancellationToken>()))
             .ReturnsAsync(CreateTestProfile());
 
         // Act
         var response = await functions.GetMyProfile(request, context);
 
-        // Assert
+        // Assert — defaults when no PreferencesJson
         var body = await ReadResponseBody(response);
-        body.Should().Contain("user@rajfinancial.com");
+        body.Should().Contain("\"locale\":\"en-US\"");
+        body.Should().Contain("\"timezone\":\"America/New_York\"");
+        body.Should().Contain("\"currency\":\"USD\"");
     }
 
     [Fact]
-    public async Task GetMyProfile_ExistingProfile_ReturnsRole()
+    public async Task GetMyProfile_ExistingProfile_ReturnsCreatedAt()
     {
         // Arrange
         var functions = CreateFunctions();
-        var (request, context) = CreateAuthenticatedRequest(testUserId);
+        var (request, context) = CreateAuthenticatedRequest(TestUserId);
         userProfileServiceMock
-            .Setup(s => s.GetByIdAsync(testUserId, It.IsAny<CancellationToken>()))
+            .Setup(s => s.GetByIdAsync(TestUserId, It.IsAny<CancellationToken>()))
             .ReturnsAsync(CreateTestProfile());
 
         // Act
@@ -132,7 +151,7 @@ public class ProfileFunctionsTests
 
         // Assert
         var body = await ReadResponseBody(response);
-        body.Should().Contain("Client");
+        body.Should().Contain("\"createdAt\":");
     }
 
     [Fact]
@@ -140,11 +159,11 @@ public class ProfileFunctionsTests
     {
         // Arrange
         var functions = CreateFunctions();
-        var (request, context) = CreateAuthenticatedRequest(testUserId);
+        var (request, context) = CreateAuthenticatedRequest(TestUserId);
         var profile = CreateTestProfile();
         profile.DisplayName = "John Doe";
         userProfileServiceMock
-            .Setup(s => s.GetByIdAsync(testUserId, It.IsAny<CancellationToken>()))
+            .Setup(s => s.GetByIdAsync(TestUserId, It.IsAny<CancellationToken>()))
             .ReturnsAsync(profile);
 
         // Act
@@ -164,10 +183,10 @@ public class ProfileFunctionsTests
     {
         // Arrange
         var functions = CreateFunctions();
-        var (request, context) = CreateAuthenticatedRequest(testUserId);
+        var (request, context) = CreateAuthenticatedRequest(TestUserId);
         userProfileServiceMock
-            .Setup(s => s.GetByIdAsync(testUserId, It.IsAny<CancellationToken>()))
-            .ReturnsAsync((Shared.Entities.UserProfile?)null);
+            .Setup(s => s.GetByIdAsync(TestUserId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync((UserProfile?)null);
 
         // Act
         var response = await functions.GetMyProfile(request, context);
@@ -181,10 +200,10 @@ public class ProfileFunctionsTests
     {
         // Arrange
         var functions = CreateFunctions();
-        var (request, context) = CreateAuthenticatedRequest(testUserId);
+        var (request, context) = CreateAuthenticatedRequest(TestUserId);
         userProfileServiceMock
-            .Setup(s => s.GetByIdAsync(testUserId, It.IsAny<CancellationToken>()))
-            .ReturnsAsync((Shared.Entities.UserProfile?)null);
+            .Setup(s => s.GetByIdAsync(TestUserId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync((UserProfile?)null);
 
         // Act
         var response = await functions.GetMyProfile(request, context);
@@ -203,9 +222,14 @@ public class ProfileFunctionsTests
     {
         // Arrange
         var functions = CreateFunctions();
-        var context = new TestFunctionContext();
-        context.Items["IsAuthenticated"] = true;
-        context.Items["UserId"] = "not-a-guid";
+        var context = new TestFunctionContext
+        {
+            Items =
+            {
+                [FunctionContextKeys.IsAuthenticated] = true,
+                [FunctionContextKeys.UserId] = "not-a-guid"
+            }
+        };
         // No UserIdGuid
 
         var mockRequest = new Mock<HttpRequestData>(context);
@@ -232,18 +256,18 @@ public class ProfileFunctionsTests
     // Helpers
     // =========================================================================
 
-    private static Shared.Entities.UserProfile CreateTestProfile()
+    private static UserProfile CreateTestProfile()
     {
-        return new Shared.Entities.UserProfile
+        return new UserProfile
         {
-            Id = testUserId,
+            Id = TestUserId,
             Email = "user@rajfinancial.com",
             DisplayName = "Test User",
             Role = UserRole.Client,
-            TenantId = testTenantId,
+            TenantId = TestTenantId,
             IsActive = true,
-            CreatedAt = DateTimeOffset.UtcNow.AddDays(-30),
-            LastLoginAt = DateTimeOffset.UtcNow
+            CreatedAt = DateTime.UtcNow.AddDays(-30),
+            LastLoginAt = DateTime.UtcNow
         };
     }
 

@@ -6,9 +6,10 @@
 // ============================================================================
 
 using FluentValidation;
-
 using RajFinancial.Shared.Contracts.Auth;
-using RajFinancial.Shared.Entities;
+using RajFinancial.Shared.Entities.Access;
+
+using RajFinancial.Api.Middleware.Exception;
 
 namespace RajFinancial.Api.Validators;
 
@@ -19,7 +20,7 @@ namespace RajFinancial.Api.Validators;
 ///     <para>Validation rules:</para>
 ///     <list type="bullet">
 ///         <item>ClientEmail: Required, valid email format</item>
-///         <item>AccessType: Required, must be a valid <see cref="Entities.AccessType" /> value (excluding Owner)</item>
+///         <item>AccessType: Required, must be a valid <see cref="AccessType" /> value (excluding Owner)</item>
 ///         <item>Categories: Required, at least one item</item>
 ///     </list>
 /// </remarks>
@@ -42,23 +43,23 @@ public class AssignClientRequestValidator : AbstractValidator<AssignClientReques
         RuleFor(x => x.ClientEmail)
             .NotEmpty()
             .WithMessage("Client email is required")
-            .WithErrorCode("VALIDATION_FAILED")
+            .WithErrorCode(MiddlewareErrorCodes.ValidationFailed)
             .EmailAddress()
             .WithMessage("Client email must be a valid email address")
-            .WithErrorCode("VALIDATION_FAILED");
+            .WithErrorCode(MiddlewareErrorCodes.ValidationFailed);
 
         RuleFor(x => x.AccessType)
             .NotEmpty()
             .WithMessage("Access type is required")
-            .WithErrorCode("VALIDATION_FAILED")
+            .WithErrorCode(MiddlewareErrorCodes.ValidationFailed)
             .Must(at => AssignableAccessTypes.Contains(at))
             .When(x => !string.IsNullOrEmpty(x.AccessType))
             .WithMessage($"Access type must be one of: {string.Join(", ", AssignableAccessTypes)}")
-            .WithErrorCode("VALIDATION_FAILED");
+            .WithErrorCode(MiddlewareErrorCodes.ValidationFailed);
 
         RuleFor(x => x.Categories)
             .NotEmpty()
             .WithMessage("At least one data category is required")
-            .WithErrorCode("VALIDATION_FAILED");
+            .WithErrorCode(MiddlewareErrorCodes.ValidationFailed);
     }
 }

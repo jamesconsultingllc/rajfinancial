@@ -4,8 +4,8 @@
   "metadata": {
     "_generator": {
       "name": "bicep",
-      "version": "0.40.2.10011",
-      "templateHash": "7964813067211776627"
+      "version": "0.43.8.12551",
+      "templateHash": "1421406838142725951"
     }
   },
   "parameters": {
@@ -50,6 +50,20 @@
       "type": "string",
       "metadata": {
         "description": "Entra External ID API Client ID (from API app registration)"
+      }
+    },
+    "entraExternalIdInstance": {
+      "type": "string",
+      "minLength": 1,
+      "metadata": {
+        "description": "Entra External ID authority instance URL (e.g., https://rajfinancialdev.ciamlogin.com/)"
+      }
+    },
+    "entraExternalIdValidAudiences": {
+      "type": "array",
+      "minLength": 1,
+      "metadata": {
+        "description": "Accepted JWT audiences (App ID URI and client-id GUID forms)"
       }
     },
     "appRoleClient": {
@@ -115,6 +129,27 @@
         "description": "Override location for Function App (some regions have quota issues)"
       }
     },
+    "foundryLocation": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "Override location for the Azure AI Foundry account. The gpt-5 family (gpt-5-mini chat + gpt-5 vision; the underlying models deployed post-AB#687) is listed as available in East US 2 in the Microsoft Foundry models region-availability docs; subscription quota on standard tier for those models is NOT validated by anything in this repo — operators must check Quotas on the Foundry account (Azure portal → Foundry → Quotas, or `az cognitiveservices usage list`) before applying. Falls back to the global location param if unset."
+      }
+    },
+    "aiTelemetryMerchantHashSecret": {
+      "type": "securestring",
+      "minLength": 32,
+      "metadata": {
+        "description": "Secret used by Ai:Telemetry:MerchantHashSecret to hash merchant strings before they enter telemetry. Must be at least 32 characters of high-entropy random material AND must NOT equal the committed dev placeholder \"rajfin-telemetry-dev-only-do-not-use-in-prod\" (the runtime validator rejects it; the scripted infra path scripts/infra/deploy-environment.ps1 also rejects it before deployment). Source from a GitHub Actions secret / env var via .bicepparam; Bicep can only enforce length here without enabling the experimental \"Assertions\" feature."
+      }
+    },
+    "enableContactTestSeeding": {
+      "type": "bool",
+      "defaultValue": false,
+      "metadata": {
+        "description": "Enable the /api/testing/seed-contact endpoint. Set true in dev so integration tests can seed contacts via the API; must stay false in prod."
+      }
+    },
     "tags": {
       "type": "object",
       "defaultValue": {
@@ -133,6 +168,7 @@
     "sqlDatabaseName": "[parameters('baseName')]",
     "functionAppName": "[format('func-{0}-{1}', parameters('baseName'), parameters('environment'))]",
     "storageAccountName": "[format('st{0}{1}', parameters('baseName'), parameters('environment'))]",
+    "foundryAccountName": "[format('cog-{0}-{1}', parameters('baseName'), parameters('environment'))]",
     "appInsightsName": "[format('appi-{0}-{1}', parameters('baseName'), parameters('environment'))]",
     "logAnalyticsName": "[format('log-{0}-{1}', parameters('baseName'), parameters('environment'))]"
   },
@@ -174,8 +210,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.40.2.10011",
-              "templateHash": "11752943314507995467"
+              "version": "0.43.8.12551",
+              "templateHash": "3097504811377528548"
             }
           },
           "parameters": {
@@ -294,8 +330,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.40.2.10011",
-              "templateHash": "5368000889170308306"
+              "version": "0.43.8.12551",
+              "templateHash": "9195201222688991508"
             }
           },
           "parameters": {
@@ -442,8 +478,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.40.2.10011",
-              "templateHash": "6989527257126607022"
+              "version": "0.43.8.12551",
+              "templateHash": "6085062757848037571"
             }
           },
           "parameters": {
@@ -628,6 +664,206 @@
     {
       "type": "Microsoft.Resources/deployments",
       "apiVersion": "2025-04-01",
+      "name": "foundry-deployment",
+      "resourceGroup": "[variables('resourceGroupName')]",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "location": "[if(not(equals(parameters('foundryLocation'), '')), createObject('value', parameters('foundryLocation')), createObject('value', parameters('location')))]",
+          "foundryAccountName": {
+            "value": "[variables('foundryAccountName')]"
+          },
+          "tags": {
+            "value": "[parameters('tags')]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.43.8.12551",
+              "templateHash": "8074367048020408408"
+            }
+          },
+          "parameters": {
+            "location": {
+              "type": "string",
+              "metadata": {
+                "description": "The Azure region for the Foundry account. Required — no module-level default. Callers (main.bicep) supply East US 2 via foundryLocation in infra/parameters/<env>.bicepparam. The AB#687 upgrade kept this region for continuity with the prior gpt-4.1 deployment; the gpt-5 family is listed as available in East US 2 in the Microsoft Foundry models region-availability docs (https://learn.microsoft.com/azure/ai-foundry/foundry-models/concepts/models-sold-directly-by-azure-region-availability). Subscription quota for the gpt-5 family on standard tier is NOT verified by anything in this repo — operators must check quota on the Foundry account before applying (Azure portal → Foundry account → Quotas, or `az cognitiveservices usage list`)."
+              }
+            },
+            "foundryAccountName": {
+              "type": "string",
+              "metadata": {
+                "description": "The name of the Azure OpenAI / Cognitive Services account."
+              }
+            },
+            "chatModelDeploymentName": {
+              "type": "string",
+              "defaultValue": "gpt-5-mini",
+              "metadata": {
+                "description": "The chat model DEPLOYMENT name (also used as Ai:Providers:Foundry:Model). Matches the underlying model name post-AB#687 — no more gpt-4o-named indirection."
+              }
+            },
+            "chatModelName": {
+              "type": "string",
+              "defaultValue": "gpt-5-mini",
+              "metadata": {
+                "description": "The underlying chat model name. gpt-5-mini is the AB#687 successor to gpt-4.1-mini: reasoning support, 400K context, 128K max output, multimodal input. Snapshot 2025-08-07 is GA in East US 2."
+              }
+            },
+            "chatModelVersion": {
+              "type": "string",
+              "defaultValue": "2025-08-07",
+              "metadata": {
+                "description": "The chat model version. Pin to a specific snapshot to avoid silent rollouts; use \"0\" with VersionUpgradeOption=OnceCurrentVersionExpired for auto-upgrade."
+              }
+            },
+            "chatModelCapacity": {
+              "type": "int",
+              "defaultValue": 10,
+              "minValue": 1,
+              "maxValue": 2000,
+              "metadata": {
+                "description": "TPM (tokens-per-minute) capacity in thousands for the chat deployment. Standard tier baseline is 10 (10K TPM). Increase if rate-limit telemetry shows 429s on chat path."
+              }
+            },
+            "visionModelDeploymentName": {
+              "type": "string",
+              "defaultValue": "gpt-5",
+              "metadata": {
+                "description": "The vision/PDF model DEPLOYMENT name. Matches the underlying model name post-AB#687. gpt-5 is multimodal so this deployment serves the image/PDF attachment path; the routing layer selects this deployment only when an attachment is present."
+              }
+            },
+            "visionModelName": {
+              "type": "string",
+              "defaultValue": "gpt-5",
+              "metadata": {
+                "description": "The underlying vision model name. gpt-5 is the AB#687 successor to gpt-4.1: reasoning support, 400K context, 128K max output, multimodal input. Same 2025-08-07 GA snapshot as gpt-5-mini, keeping both deployments on the same upgrade cadence."
+              }
+            },
+            "visionModelVersion": {
+              "type": "string",
+              "defaultValue": "2025-08-07",
+              "metadata": {
+                "description": "The vision model version snapshot."
+              }
+            },
+            "visionModelCapacity": {
+              "type": "int",
+              "defaultValue": 10,
+              "minValue": 1,
+              "maxValue": 2000,
+              "metadata": {
+                "description": "TPM (tokens-per-minute) capacity in thousands for the vision deployment. Standard tier baseline is 10 (10K TPM). Vision requests cost more tokens; size up if statement-parsing volume grows."
+              }
+            },
+            "tags": {
+              "type": "object",
+              "metadata": {
+                "description": "Tags to apply to the Foundry account."
+              }
+            }
+          },
+          "resources": [
+            {
+              "type": "Microsoft.CognitiveServices/accounts",
+              "apiVersion": "2024-10-01",
+              "name": "[parameters('foundryAccountName')]",
+              "location": "[parameters('location')]",
+              "tags": "[parameters('tags')]",
+              "kind": "OpenAI",
+              "sku": {
+                "name": "S0"
+              },
+              "identity": {
+                "type": "None"
+              },
+              "properties": {
+                "customSubDomainName": "[parameters('foundryAccountName')]",
+                "disableLocalAuth": true,
+                "publicNetworkAccess": "Enabled",
+                "networkAcls": {
+                  "defaultAction": "Allow"
+                }
+              }
+            },
+            {
+              "type": "Microsoft.CognitiveServices/accounts/deployments",
+              "apiVersion": "2024-10-01",
+              "name": "[format('{0}/{1}', parameters('foundryAccountName'), parameters('chatModelDeploymentName'))]",
+              "sku": {
+                "name": "GlobalStandard",
+                "capacity": "[parameters('chatModelCapacity')]"
+              },
+              "properties": {
+                "model": {
+                  "format": "OpenAI",
+                  "name": "[parameters('chatModelName')]",
+                  "version": "[parameters('chatModelVersion')]"
+                },
+                "versionUpgradeOption": "OnceCurrentVersionExpired",
+                "raiPolicyName": "Microsoft.DefaultV2"
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.CognitiveServices/accounts', parameters('foundryAccountName'))]"
+              ]
+            },
+            {
+              "type": "Microsoft.CognitiveServices/accounts/deployments",
+              "apiVersion": "2024-10-01",
+              "name": "[format('{0}/{1}', parameters('foundryAccountName'), parameters('visionModelDeploymentName'))]",
+              "sku": {
+                "name": "GlobalStandard",
+                "capacity": "[parameters('visionModelCapacity')]"
+              },
+              "properties": {
+                "model": {
+                  "format": "OpenAI",
+                  "name": "[parameters('visionModelName')]",
+                  "version": "[parameters('visionModelVersion')]"
+                },
+                "versionUpgradeOption": "OnceCurrentVersionExpired",
+                "raiPolicyName": "Microsoft.DefaultV2"
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.CognitiveServices/accounts/deployments', parameters('foundryAccountName'), parameters('chatModelDeploymentName'))]",
+                "[resourceId('Microsoft.CognitiveServices/accounts', parameters('foundryAccountName'))]"
+              ]
+            }
+          ],
+          "outputs": {
+            "foundryAccountName": {
+              "type": "string",
+              "value": "[parameters('foundryAccountName')]"
+            },
+            "foundryEndpoint": {
+              "type": "string",
+              "value": "[reference(resourceId('Microsoft.CognitiveServices/accounts', parameters('foundryAccountName')), '2024-10-01').endpoint]"
+            },
+            "chatModelDeploymentName": {
+              "type": "string",
+              "value": "[parameters('chatModelDeploymentName')]"
+            },
+            "visionModelDeploymentName": {
+              "type": "string",
+              "value": "[parameters('visionModelDeploymentName')]"
+            }
+          }
+        }
+      },
+      "dependsOn": [
+        "[subscriptionResourceId('Microsoft.Resources/resourceGroups', variables('resourceGroupName'))]"
+      ]
+    },
+    {
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
       "name": "functions-deployment",
       "resourceGroup": "[variables('resourceGroupName')]",
       "properties": {
@@ -664,6 +900,12 @@
           "entraExternalIdClientId": {
             "value": "[parameters('entraExternalIdClientId')]"
           },
+          "entraExternalIdInstance": {
+            "value": "[parameters('entraExternalIdInstance')]"
+          },
+          "entraExternalIdValidAudiences": {
+            "value": "[parameters('entraExternalIdValidAudiences')]"
+          },
           "appRoleClient": {
             "value": "[parameters('appRoleClient')]"
           },
@@ -672,6 +914,18 @@
           },
           "appRoleAdvisor": {
             "value": "[parameters('appRoleAdvisor')]"
+          },
+          "aiTelemetryMerchantHashSecret": {
+            "value": "[parameters('aiTelemetryMerchantHashSecret')]"
+          },
+          "foundryEndpoint": {
+            "value": "[reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, variables('resourceGroupName')), 'Microsoft.Resources/deployments', 'foundry-deployment'), '2025-04-01').outputs.foundryEndpoint.value]"
+          },
+          "foundryChatModelDeploymentName": {
+            "value": "[reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, variables('resourceGroupName')), 'Microsoft.Resources/deployments', 'foundry-deployment'), '2025-04-01').outputs.chatModelDeploymentName.value]"
+          },
+          "enableContactTestSeeding": {
+            "value": "[parameters('enableContactTestSeeding')]"
           },
           "tags": {
             "value": "[parameters('tags')]"
@@ -683,8 +937,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.40.2.10011",
-              "templateHash": "4510191872344432149"
+              "version": "0.43.8.12551",
+              "templateHash": "5037399920970524629"
             }
           },
           "parameters": {
@@ -748,6 +1002,20 @@
                 "description": "Entra External ID API Client ID"
               }
             },
+            "entraExternalIdInstance": {
+              "type": "string",
+              "minLength": 1,
+              "metadata": {
+                "description": "Entra External ID authority instance URL (e.g., https://rajfinancialdev.ciamlogin.com/). Used by JwtBearerValidator to build the OIDC discovery URL."
+              }
+            },
+            "entraExternalIdValidAudiences": {
+              "type": "array",
+              "minLength": 1,
+              "metadata": {
+                "description": "Accepted values for the JWT aud claim. Include both the App ID URI (api://...) and the client-id GUID to tolerate token issuance variants."
+              }
+            },
             "appRoleClient": {
               "type": "string",
               "metadata": {
@@ -766,6 +1034,34 @@
                 "description": "Advisor App Role GUID"
               }
             },
+            "aiTelemetryMerchantHashSecret": {
+              "type": "securestring",
+              "minLength": 32,
+              "metadata": {
+                "description": "Secret used by Ai:Telemetry:MerchantHashSecret to hash merchant strings before they enter telemetry. Must be at least 32 characters of high-entropy random material AND must NOT equal the committed dev placeholder \"rajfin-telemetry-dev-only-do-not-use-in-prod\" (defined in src/Api/Services/Ai/Telemetry/AiTelemetryRedactorOptions.cs as DevPlaceholderSecret). The placeholder is rejected by scripts/infra/deploy-environment.ps1 (preflight) and by AiTelemetryRedactorOptionsValidator (runtime, last line of defense). Bicep itself can only enforce length here without enabling the experimental \"Assertions\" feature; the two enforcement layers above cover the value check."
+              }
+            },
+            "foundryEndpoint": {
+              "type": "string",
+              "minLength": 1,
+              "metadata": {
+                "description": "Azure AI Foundry endpoint URL (https://<account>.openai.azure.com/). Emitted as Ai__Providers__Foundry__BaseUrl. AB#683."
+              }
+            },
+            "foundryChatModelDeploymentName": {
+              "type": "string",
+              "minLength": 1,
+              "metadata": {
+                "description": "Azure AI Foundry chat model deployment name (default gpt-5-mini post-AB#687). Emitted as Ai__Providers__Foundry__Model."
+              }
+            },
+            "enableContactTestSeeding": {
+              "type": "bool",
+              "defaultValue": false,
+              "metadata": {
+                "description": "Enable the /api/testing/seed-contact endpoint (dev only). Required by integration tests that seed contacts via the API. Must remain false in production — the API itself fails closed in IsProduction(), but defense in depth lives here too."
+              }
+            },
             "tags": {
               "type": "object",
               "metadata": {
@@ -774,6 +1070,16 @@
             }
           },
           "variables": {
+            "copy": [
+              {
+                "name": "validAudiencesAppSettings",
+                "count": "[length(parameters('entraExternalIdValidAudiences'))]",
+                "input": {
+                  "name": "[format('EntraExternalId__ValidAudiences__{0}', copyIndex('validAudiencesAppSettings'))]",
+                  "value": "[parameters('entraExternalIdValidAudiences')[copyIndex('validAudiencesAppSettings')]]"
+                }
+              }
+            ],
             "planName": "[format('asp-{0}', parameters('functionAppName'))]"
           },
           "resources": [
@@ -820,60 +1126,7 @@
                     ],
                     "supportCredentials": true
                   },
-                  "appSettings": [
-                    {
-                      "name": "AzureWebJobsStorage__accountName",
-                      "value": "[parameters('storageAccountName')]"
-                    },
-                    {
-                      "name": "FUNCTIONS_EXTENSION_VERSION",
-                      "value": "~4"
-                    },
-                    {
-                      "name": "FUNCTIONS_WORKER_RUNTIME",
-                      "value": "dotnet-isolated"
-                    },
-                    {
-                      "name": "WEBSITE_RUN_FROM_PACKAGE",
-                      "value": "1"
-                    },
-                    {
-                      "name": "APPLICATIONINSIGHTS_CONNECTION_STRING",
-                      "value": "[parameters('appInsightsConnectionString')]"
-                    },
-                    {
-                      "name": "APPINSIGHTS_INSTRUMENTATIONKEY",
-                      "value": "[parameters('appInsightsInstrumentationKey')]"
-                    },
-                    {
-                      "name": "SqlConnectionString",
-                      "value": "[format('Server=tcp:{0},1433;Initial Catalog={1};Encrypt=True;TrustServerCertificate=False;Connection Timeout=30;Authentication=Active Directory Default', parameters('sqlServerFqdn'), parameters('sqlDatabaseName'))]"
-                    },
-                    {
-                      "name": "EntraExternalId__TenantId",
-                      "value": "[parameters('entraExternalIdTenantId')]"
-                    },
-                    {
-                      "name": "EntraExternalId__ClientId",
-                      "value": "[parameters('entraExternalIdClientId')]"
-                    },
-                    {
-                      "name": "EntraExternalId__ServicePrincipalId",
-                      "value": "[parameters('entraServicePrincipalId')]"
-                    },
-                    {
-                      "name": "AppRoles__Client",
-                      "value": "[parameters('appRoleClient')]"
-                    },
-                    {
-                      "name": "AppRoles__Administrator",
-                      "value": "[parameters('appRoleAdministrator')]"
-                    },
-                    {
-                      "name": "AppRoles__Advisor",
-                      "value": "[parameters('appRoleAdvisor')]"
-                    }
-                  ]
+                  "appSettings": "[concat(createArray(createObject('name', 'AzureWebJobsStorage__accountName', 'value', parameters('storageAccountName')), createObject('name', 'AzureStorageConnection', 'value', format('DefaultEndpointsProtocol=https;AccountName={0};AccountKey={1};EndpointSuffix=core.windows.net', parameters('storageAccountName'), listKeys(resourceId('Microsoft.Storage/storageAccounts', parameters('storageAccountName')), '2023-01-01').keys[0].value)), createObject('name', 'FUNCTIONS_EXTENSION_VERSION', 'value', '~4'), createObject('name', 'FUNCTIONS_WORKER_RUNTIME', 'value', 'dotnet-isolated'), createObject('name', 'WEBSITE_RUN_FROM_PACKAGE', 'value', '1'), createObject('name', 'Ai__Safety__Confirm__Storage__Type', 'value', 'Azure'), createObject('name', 'Ai__Safety__Confirm__Storage__ConnectionStringName', 'value', 'AzureStorageConnection'), createObject('name', 'Ai__Safety__Confirm__Storage__TableName', 'value', 'AiConfirmTokens'), createObject('name', 'Ai__Telemetry__MerchantHashSecret', 'value', parameters('aiTelemetryMerchantHashSecret')), createObject('name', 'Ai__Providers__Foundry__BaseUrl', 'value', parameters('foundryEndpoint')), createObject('name', 'Ai__Providers__Foundry__Model', 'value', parameters('foundryChatModelDeploymentName')), createObject('name', 'RateLimit__StorageConnectionName', 'value', 'AzureStorageConnection'), createObject('name', 'APPLICATIONINSIGHTS_CONNECTION_STRING', 'value', parameters('appInsightsConnectionString')), createObject('name', 'APPINSIGHTS_INSTRUMENTATIONKEY', 'value', parameters('appInsightsInstrumentationKey')), createObject('name', 'SqlConnectionString', 'value', format('Server=tcp:{0},1433;Initial Catalog={1};Encrypt=True;TrustServerCertificate=False;Connection Timeout=30;Authentication=Active Directory Default', parameters('sqlServerFqdn'), parameters('sqlDatabaseName'))), createObject('name', 'EntraExternalId__TenantId', 'value', parameters('entraExternalIdTenantId')), createObject('name', 'EntraExternalId__ClientId', 'value', parameters('entraExternalIdClientId')), createObject('name', 'EntraExternalId__Instance', 'value', parameters('entraExternalIdInstance')), createObject('name', 'EntraExternalId__ServicePrincipalId', 'value', parameters('entraServicePrincipalId')), createObject('name', 'AppRoles__Client', 'value', parameters('appRoleClient')), createObject('name', 'AppRoles__Administrator', 'value', parameters('appRoleAdministrator')), createObject('name', 'AppRoles__Advisor', 'value', parameters('appRoleAdvisor'))), variables('validAudiencesAppSettings'), if(parameters('enableContactTestSeeding'), createArray(createObject('name', 'ENABLE_CONTACT_TEST_SEEDING', 'value', 'true')), createArray()))]"
                 }
               },
               "dependsOn": [
@@ -906,6 +1159,7 @@
         }
       },
       "dependsOn": [
+        "[extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, variables('resourceGroupName')), 'Microsoft.Resources/deployments', 'foundry-deployment')]",
         "[extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, variables('resourceGroupName')), 'Microsoft.Resources/deployments', 'monitoring-deployment')]",
         "[subscriptionResourceId('Microsoft.Resources/resourceGroups', variables('resourceGroupName'))]",
         "[extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, variables('resourceGroupName')), 'Microsoft.Resources/deployments', 'sql-deployment')]",
@@ -928,6 +1182,9 @@
           },
           "storageAccountName": {
             "value": "[reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, variables('resourceGroupName')), 'Microsoft.Resources/deployments', 'storage-deployment'), '2025-04-01').outputs.storageAccountName.value]"
+          },
+          "foundryAccountName": {
+            "value": "[reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, variables('resourceGroupName')), 'Microsoft.Resources/deployments', 'foundry-deployment'), '2025-04-01').outputs.foundryAccountName.value]"
           }
         },
         "template": {
@@ -936,8 +1193,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.40.2.10011",
-              "templateHash": "2531576754434807378"
+              "version": "0.43.8.12551",
+              "templateHash": "4295387044618769772"
             }
           },
           "parameters": {
@@ -952,11 +1209,18 @@
               "metadata": {
                 "description": "The name of the Storage Account"
               }
+            },
+            "foundryAccountName": {
+              "type": "string",
+              "metadata": {
+                "description": "The name of the Azure AI Foundry (Cognitive Services) account. The Function App MI is granted Cognitive Services OpenAI User (data-plane inference role) on this account so it can call OpenAI inference endpoints without an API key (AB#683)."
+              }
             }
           },
           "variables": {
             "storageBlobDataContributorRoleId": "ba92f5b4-2d11-453d-a403-e96b0029c9fe",
-            "storageQueueDataContributorRoleId": "974c5e8b-45b9-4653-ba55-5f855dd0fb88"
+            "storageQueueDataContributorRoleId": "974c5e8b-45b9-4653-ba55-5f855dd0fb88",
+            "cognitiveServicesOpenAIUserRoleId": "5e0bd9bd-7b93-4f28-af87-19fc36ad61bd"
           },
           "resources": [
             {
@@ -980,11 +1244,23 @@
                 "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('storageQueueDataContributorRoleId'))]",
                 "principalType": "ServicePrincipal"
               }
+            },
+            {
+              "type": "Microsoft.Authorization/roleAssignments",
+              "apiVersion": "2022-04-01",
+              "scope": "[resourceId('Microsoft.CognitiveServices/accounts', parameters('foundryAccountName'))]",
+              "name": "[guid(resourceId('Microsoft.CognitiveServices/accounts', parameters('foundryAccountName')), parameters('functionAppPrincipalId'), variables('cognitiveServicesOpenAIUserRoleId'))]",
+              "properties": {
+                "principalId": "[parameters('functionAppPrincipalId')]",
+                "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('cognitiveServicesOpenAIUserRoleId'))]",
+                "principalType": "ServicePrincipal"
+              }
             }
           ]
         }
       },
       "dependsOn": [
+        "[extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, variables('resourceGroupName')), 'Microsoft.Resources/deployments', 'foundry-deployment')]",
         "[extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, variables('resourceGroupName')), 'Microsoft.Resources/deployments', 'functions-deployment')]",
         "[subscriptionResourceId('Microsoft.Resources/resourceGroups', variables('resourceGroupName'))]",
         "[extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, variables('resourceGroupName')), 'Microsoft.Resources/deployments', 'storage-deployment')]"
@@ -1011,6 +1287,14 @@
     "appInsightsConnectionString": {
       "type": "string",
       "value": "[reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, variables('resourceGroupName')), 'Microsoft.Resources/deployments', 'monitoring-deployment'), '2025-04-01').outputs.appInsightsConnectionString.value]"
+    },
+    "foundryEndpoint": {
+      "type": "string",
+      "value": "[reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, variables('resourceGroupName')), 'Microsoft.Resources/deployments', 'foundry-deployment'), '2025-04-01').outputs.foundryEndpoint.value]"
+    },
+    "foundryAccountName": {
+      "type": "string",
+      "value": "[reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, variables('resourceGroupName')), 'Microsoft.Resources/deployments', 'foundry-deployment'), '2025-04-01').outputs.foundryAccountName.value]"
     }
   }
 }

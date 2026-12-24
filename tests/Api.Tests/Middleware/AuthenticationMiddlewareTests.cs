@@ -1,13 +1,12 @@
-using System.IdentityModel.Tokens.Jwt;
-using System.Net;
 using System.Security.Claims;
 using FluentAssertions;
 using Microsoft.Azure.Functions.Worker;
 using Microsoft.Azure.Functions.Worker.Http;
-using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Moq;
 using RajFinancial.Api.Middleware;
+using RajFinancial.Api.Observability;
+using RajFinancial.Api.Services.Auth;
 
 namespace RajFinancial.Api.Tests.Middleware;
 
@@ -19,93 +18,71 @@ public class AuthenticationMiddlewareTests
 {
     private readonly AuthenticationMiddleware middleware;
     private readonly Mock<ILogger<AuthenticationMiddleware>> loggerMock;
-    private readonly Mock<IHostEnvironment> environmentMock;
+    private readonly Mock<IJwtBearerValidator> validatorMock;
 
     public AuthenticationMiddlewareTests()
     {
         loggerMock = new Mock<ILogger<AuthenticationMiddleware>>();
-        environmentMock = new Mock<IHostEnvironment>();
-        environmentMock.Setup(e => e.EnvironmentName).Returns("Development");
-        middleware = new AuthenticationMiddleware(loggerMock.Object, environmentMock.Object);
+        loggerMock.Setup(l => l.IsEnabled(It.IsAny<LogLevel>())).Returns(true);
+        validatorMock = new Mock<IJwtBearerValidator>();
+        middleware = new AuthenticationMiddleware(loggerMock.Object, validatorMock.Object);
     }
 
     // =========================================================================
-    // Authenticated user context population
+    // Authenticated user context population (Items[ClaimsPrincipal] path)
     // =========================================================================
 
     [Fact]
     public async Task Invoke_WithAuthenticatedPrincipal_SetsUserIdInContext()
     {
-        // Arrange
         var context = new TestFunctionContext();
         var principal = CreatePrincipal(objectId: "user-123");
-        context.Items["ClaimsPrincipal"] = principal;
+        context.Items[FunctionContextKeys.ClaimsPrincipal] = principal;
 
         var nextCalled = false;
-        Task Next(FunctionContext _)
-        {
-            nextCalled = true;
-            return Task.CompletedTask;
-        }
+        Task Next(FunctionContext _) { nextCalled = true; return Task.CompletedTask; }
 
-        // Act
         await middleware.Invoke(context, Next);
 
-        // Assert
         nextCalled.Should().BeTrue();
-        context.Items["UserId"].Should().Be("user-123");
-        context.Items["IsAuthenticated"].Should().Be(true);
+        context.Items[FunctionContextKeys.UserId].Should().Be("user-123");
+        context.Items[FunctionContextKeys.IsAuthenticated].Should().Be(true);
     }
 
     [Fact]
     public async Task Invoke_WithAuthenticatedPrincipal_SetsEmailInContext()
     {
-        // Arrange
         var context = new TestFunctionContext();
         var principal = CreatePrincipal(objectId: "user-123", email: "test@rajfinancial.com");
-        context.Items["ClaimsPrincipal"] = principal;
+        context.Items[FunctionContextKeys.ClaimsPrincipal] = principal;
 
-        Task Next(FunctionContext _) => Task.CompletedTask;
+        await middleware.Invoke(context, _ => Task.CompletedTask);
 
-        // Act
-        await middleware.Invoke(context, Next);
-
-        // Assert
-        context.Items["UserEmail"].Should().Be("test@rajfinancial.com");
+        context.Items[FunctionContextKeys.UserEmail].Should().Be("test@rajfinancial.com");
     }
 
     [Fact]
     public async Task Invoke_WithAuthenticatedPrincipal_SetsNameInContext()
     {
-        // Arrange
         var context = new TestFunctionContext();
         var principal = CreatePrincipal(objectId: "user-123", name: "John Doe");
-        context.Items["ClaimsPrincipal"] = principal;
+        context.Items[FunctionContextKeys.ClaimsPrincipal] = principal;
 
-        Task Next(FunctionContext _) => Task.CompletedTask;
+        await middleware.Invoke(context, _ => Task.CompletedTask);
 
-        // Act
-        await middleware.Invoke(context, Next);
-
-        // Assert
-        context.Items["UserName"].Should().Be("John Doe");
+        context.Items[FunctionContextKeys.UserName].Should().Be("John Doe");
     }
 
     [Fact]
     public async Task Invoke_WithAuthenticatedPrincipal_SetsRolesInContext()
     {
-        // Arrange
         var context = new TestFunctionContext();
         var principal = CreatePrincipal(objectId: "user-123", roles: ["Client", "Administrator"]);
-        context.Items["ClaimsPrincipal"] = principal;
+        context.Items[FunctionContextKeys.ClaimsPrincipal] = principal;
 
-        Task Next(FunctionContext _) => Task.CompletedTask;
+        await middleware.Invoke(context, _ => Task.CompletedTask);
 
-        // Act
-        await middleware.Invoke(context, Next);
-
-        // Assert
-        var roles = context.Items["UserRoles"] as IReadOnlyList<string>;
+        var roles = context.Items[FunctionContextKeys.UserRoles] as IReadOnlyList<string>;
         roles.Should().NotBeNull();
         roles.Should().Contain("Client");
         roles.Should().Contain("Administrator");
@@ -114,18 +91,13 @@ public class AuthenticationMiddlewareTests
     [Fact]
     public async Task Invoke_WithAuthenticatedPrincipal_SetsClaimsPrincipalInContext()
     {
-        // Arrange
         var context = new TestFunctionContext();
         var principal = CreatePrincipal(objectId: "user-123");
-        context.Items["ClaimsPrincipal"] = principal;
+        context.Items[FunctionContextKeys.ClaimsPrincipal] = principal;
 
-        Task Next(FunctionContext _) => Task.CompletedTask;
+        await middleware.Invoke(context, _ => Task.CompletedTask);
 
-        // Act
-        await middleware.Invoke(context, Next);
-
-        // Assert
-        context.Items["ClaimsPrincipal"].Should().Be(principal);
+        context.Items[FunctionContextKeys.ClaimsPrincipal].Should().Be(principal);
     }
 
     // =========================================================================
@@ -135,53 +107,35 @@ public class AuthenticationMiddlewareTests
     [Fact]
     public async Task Invoke_WithUnauthenticatedPrincipal_SetsIsAuthenticatedFalse()
     {
-        // Arrange
         var context = new TestFunctionContext();
         var identity = new ClaimsIdentity(); // Not authenticated (no auth type)
         var principal = new ClaimsPrincipal(identity);
-        context.Items["ClaimsPrincipal"] = principal;
+        context.Items[FunctionContextKeys.ClaimsPrincipal] = principal;
 
-        Task Next(FunctionContext _) => Task.CompletedTask;
+        await middleware.Invoke(context, _ => Task.CompletedTask);
 
-        // Act
-        await middleware.Invoke(context, Next);
-
-        // Assert
-        context.Items["IsAuthenticated"].Should().Be(false);
+        context.Items[FunctionContextKeys.IsAuthenticated].Should().Be(false);
     }
 
     [Fact]
     public async Task Invoke_WithNoPrincipal_SetsIsAuthenticatedFalse()
     {
-        // Arrange
         var context = new TestFunctionContext();
 
-        Task Next(FunctionContext _) => Task.CompletedTask;
+        await middleware.Invoke(context, _ => Task.CompletedTask);
 
-        // Act
-        await middleware.Invoke(context, Next);
-
-        // Assert
-        context.Items["IsAuthenticated"].Should().Be(false);
+        context.Items[FunctionContextKeys.IsAuthenticated].Should().Be(false);
     }
 
     [Fact]
     public async Task Invoke_AlwaysCallsNext()
     {
-        // Arrange
         var context = new TestFunctionContext();
         var nextCalled = false;
+        Task Next(FunctionContext _) { nextCalled = true; return Task.CompletedTask; }
 
-        Task Next(FunctionContext _)
-        {
-            nextCalled = true;
-            return Task.CompletedTask;
-        }
-
-        // Act
         await middleware.Invoke(context, Next);
 
-        // Assert
         nextCalled.Should().BeTrue();
     }
 
@@ -192,69 +146,48 @@ public class AuthenticationMiddlewareTests
     [Fact]
     public async Task Invoke_WithOidClaim_ExtractsUserId()
     {
-        // Arrange - Entra uses 'oid' as alternative claim for object ID
         var context = new TestFunctionContext();
-        var claims = new List<Claim>
-        {
-            new("oid", "user-alt-123")
-        };
-        var identity = new ClaimsIdentity(claims, "Bearer");
-        var principal = new ClaimsPrincipal(identity);
-        context.Items["ClaimsPrincipal"] = principal;
+        var claims = new List<Claim> { new("oid", "user-alt-123") };
+        var principal = new ClaimsPrincipal(new ClaimsIdentity(claims, "Bearer"));
+        context.Items[FunctionContextKeys.ClaimsPrincipal] = principal;
 
-        Task Next(FunctionContext _) => Task.CompletedTask;
+        await middleware.Invoke(context, _ => Task.CompletedTask);
 
-        // Act
-        await middleware.Invoke(context, Next);
-
-        // Assert
-        context.Items["UserId"].Should().Be("user-alt-123");
+        context.Items[FunctionContextKeys.UserId].Should().Be("user-alt-123");
     }
 
     [Fact]
     public async Task Invoke_WithEmailsClaim_ExtractsEmail()
     {
-        // Arrange - Entra External ID uses 'emails' claim
         var context = new TestFunctionContext();
         var claims = new List<Claim>
         {
             new("http://schemas.microsoft.com/identity/claims/objectidentifier", "user-123"),
             new("emails", "external@rajfinancial.com")
         };
-        var identity = new ClaimsIdentity(claims, "Bearer");
-        var principal = new ClaimsPrincipal(identity);
-        context.Items["ClaimsPrincipal"] = principal;
+        var principal = new ClaimsPrincipal(new ClaimsIdentity(claims, "Bearer"));
+        context.Items[FunctionContextKeys.ClaimsPrincipal] = principal;
 
-        Task Next(FunctionContext _) => Task.CompletedTask;
+        await middleware.Invoke(context, _ => Task.CompletedTask);
 
-        // Act
-        await middleware.Invoke(context, Next);
-
-        // Assert
-        context.Items["UserEmail"].Should().Be("external@rajfinancial.com");
+        context.Items[FunctionContextKeys.UserEmail].Should().Be("external@rajfinancial.com");
     }
 
     [Fact]
     public async Task Invoke_WithStandardEmailClaim_ExtractsEmail()
     {
-        // Arrange - fallback to standard email claim
         var context = new TestFunctionContext();
         var claims = new List<Claim>
         {
             new("http://schemas.microsoft.com/identity/claims/objectidentifier", "user-123"),
             new("email", "standard@rajfinancial.com")
         };
-        var identity = new ClaimsIdentity(claims, "Bearer");
-        var principal = new ClaimsPrincipal(identity);
-        context.Items["ClaimsPrincipal"] = principal;
+        var principal = new ClaimsPrincipal(new ClaimsIdentity(claims, "Bearer"));
+        context.Items[FunctionContextKeys.ClaimsPrincipal] = principal;
 
-        Task Next(FunctionContext _) => Task.CompletedTask;
+        await middleware.Invoke(context, _ => Task.CompletedTask);
 
-        // Act
-        await middleware.Invoke(context, Next);
-
-        // Assert
-        context.Items["UserEmail"].Should().Be("standard@rajfinancial.com");
+        context.Items[FunctionContextKeys.UserEmail].Should().Be("standard@rajfinancial.com");
     }
 
     // =========================================================================
@@ -264,7 +197,6 @@ public class AuthenticationMiddlewareTests
     [Fact]
     public async Task Invoke_WithDuplicateRoles_DeduplicatesRoles()
     {
-        // Arrange - roles and ClaimTypes.Role may overlap
         var context = new TestFunctionContext();
         var claims = new List<Claim>
         {
@@ -272,17 +204,12 @@ public class AuthenticationMiddlewareTests
             new("roles", "Administrator"),
             new(ClaimTypes.Role, "Administrator")
         };
-        var identity = new ClaimsIdentity(claims, "Bearer");
-        var principal = new ClaimsPrincipal(identity);
-        context.Items["ClaimsPrincipal"] = principal;
+        var principal = new ClaimsPrincipal(new ClaimsIdentity(claims, "Bearer"));
+        context.Items[FunctionContextKeys.ClaimsPrincipal] = principal;
 
-        Task Next(FunctionContext _) => Task.CompletedTask;
+        await middleware.Invoke(context, _ => Task.CompletedTask);
 
-        // Act
-        await middleware.Invoke(context, Next);
-
-        // Assert
-        var roles = context.Items["UserRoles"] as IReadOnlyList<string>;
+        var roles = context.Items[FunctionContextKeys.UserRoles] as IReadOnlyList<string>;
         roles.Should().NotBeNull();
         roles.Should().HaveCount(1);
         roles.Should().Contain("Administrator");
@@ -295,23 +222,16 @@ public class AuthenticationMiddlewareTests
     [Fact]
     public async Task Invoke_WithAuthenticatedButNoObjectId_DoesNotSetUserId()
     {
-        // Arrange - authenticated but missing object ID claim
         var context = new TestFunctionContext();
-        var claims = new List<Claim>
-        {
-            new("email", "noid@rajfinancial.com")
-        };
-        var identity = new ClaimsIdentity(claims, "Bearer");
-        var principal = new ClaimsPrincipal(identity);
-        context.Items["ClaimsPrincipal"] = principal;
+        var claims = new List<Claim> { new("email", "noid@rajfinancial.com") };
+        var principal = new ClaimsPrincipal(new ClaimsIdentity(claims, "Bearer"));
+        context.Items[FunctionContextKeys.ClaimsPrincipal] = principal;
 
-        Task Next(FunctionContext _) => Task.CompletedTask;
+        await middleware.Invoke(context, _ => Task.CompletedTask);
 
-        // Act
-        await middleware.Invoke(context, Next);
-
-        // Assert
-        context.Items.Should().NotContainKey("UserId");
+        context.Items.Should().NotContainKey(FunctionContextKeys.UserId);
+        context.Items.Should().ContainKey(FunctionContextKeys.IsAuthenticated)
+            .WhoseValue.Should().Be(false, "an authenticated principal with no usable subject claim must be downgraded to unauthenticated so downstream authorization fails closed");
     }
 
     // =========================================================================
@@ -321,17 +241,12 @@ public class AuthenticationMiddlewareTests
     [Fact]
     public async Task Invoke_WithAuthenticatedUser_LogsDebugMessage()
     {
-        // Arrange
         var context = new TestFunctionContext();
         var principal = CreatePrincipal(objectId: "user-for-log", roles: ["Client"]);
-        context.Items["ClaimsPrincipal"] = principal;
+        context.Items[FunctionContextKeys.ClaimsPrincipal] = principal;
 
-        Task Next(FunctionContext _) => Task.CompletedTask;
+        await middleware.Invoke(context, _ => Task.CompletedTask);
 
-        // Act
-        await middleware.Invoke(context, Next);
-
-        // Assert
         loggerMock.Verify(
             x => x.Log(
                 LogLevel.Debug,
@@ -349,113 +264,171 @@ public class AuthenticationMiddlewareTests
     [Fact]
     public async Task Invoke_WithValidGuidObjectId_SetsUserIdGuidInContext()
     {
-        // Arrange
         var guid = Guid.Parse("aaaa0000-0000-0000-0000-000000000001");
         var context = new TestFunctionContext();
         var principal = CreatePrincipal(objectId: guid.ToString());
-        context.Items["ClaimsPrincipal"] = principal;
+        context.Items[FunctionContextKeys.ClaimsPrincipal] = principal;
 
-        Task Next(FunctionContext _) => Task.CompletedTask;
+        await middleware.Invoke(context, _ => Task.CompletedTask);
 
-        // Act
-        await middleware.Invoke(context, Next);
-
-        // Assert
-        context.Items["UserIdGuid"].Should().Be(guid);
+        context.Items[FunctionContextKeys.UserIdGuid].Should().Be(guid);
     }
 
     [Fact]
     public async Task Invoke_WithNonGuidObjectId_DoesNotSetUserIdGuid()
     {
-        // Arrange — "user-123" is not a valid Guid
         var context = new TestFunctionContext();
         var principal = CreatePrincipal(objectId: "user-123");
-        context.Items["ClaimsPrincipal"] = principal;
+        context.Items[FunctionContextKeys.ClaimsPrincipal] = principal;
 
-        Task Next(FunctionContext _) => Task.CompletedTask;
+        await middleware.Invoke(context, _ => Task.CompletedTask);
 
-        // Act
-        await middleware.Invoke(context, Next);
-
-        // Assert
-        context.Items["UserId"].Should().Be("user-123");
-        context.Items.Should().NotContainKey("UserIdGuid");
+        context.Items[FunctionContextKeys.UserId].Should().Be("user-123");
+        context.Items.Should().NotContainKey(FunctionContextKeys.UserIdGuid);
     }
 
     // =========================================================================
-    // JWT parsing — environment gating (Finding #1 security fix)
+    // tid (tenant id) claim extraction
     // =========================================================================
 
     [Fact]
-    public async Task Invoke_ProductionEnvironment_RejectsUnvalidatedJwt()
+    public async Task Invoke_WithValidTidClaim_SetsTenantIdInContext()
     {
-        // Arrange — create middleware with Production environment
-        var prodEnv = new Mock<IHostEnvironment>();
-        prodEnv.Setup(e => e.EnvironmentName).Returns("Production");
-        var prodMiddleware = new AuthenticationMiddleware(loggerMock.Object, prodEnv.Object);
+        var tenantId = Guid.Parse("496527a2-41f8-4297-a979-c916e7255a22");
+        var context = new TestFunctionContext();
+        var claims = new List<Claim>
+        {
+            new("http://schemas.microsoft.com/identity/claims/objectidentifier", Guid.NewGuid().ToString()),
+            new("tid", tenantId.ToString())
+        };
+        var principal = new ClaimsPrincipal(new ClaimsIdentity(claims, "Bearer"));
+        context.Items[FunctionContextKeys.ClaimsPrincipal] = principal;
 
-        // Build a minimal JWT token (unvalidated) to pass via Authorization header
-        var handler = new JwtSecurityTokenHandler();
-        var token = handler.CreateEncodedJwt(
-            issuer: "https://fake-issuer",
-            audience: "fake-audience",
-            subject: new ClaimsIdentity([
-                new Claim("oid", Guid.NewGuid().ToString()),
-                new Claim("roles", "Administrator")
-            ]),
-            notBefore: DateTime.UtcNow.AddMinutes(-5),
-            expires: DateTime.UtcNow.AddHours(1),
-            issuedAt: DateTime.UtcNow,
-            signingCredentials: null);
+        await middleware.Invoke(context, _ => Task.CompletedTask);
 
-        var context = CreateContextWithAuthorizationHeader($"Bearer {token}");
-        Task Next(FunctionContext _) => Task.CompletedTask;
-
-        // Act
-        await prodMiddleware.Invoke(context, Next);
-
-        // Assert — token must be rejected; user must NOT be authenticated
-        context.Items["IsAuthenticated"].Should().Be(false);
-        context.Items.Should().NotContainKey("UserId");
-
-        // Verify warning was logged
-        loggerMock.Verify(
-            x => x.Log(
-                LogLevel.Warning,
-                It.IsAny<EventId>(),
-                It.Is<It.IsAnyType>((v, _) => v.ToString()!.Contains("Rejecting unvalidated token")),
-                null,
-                It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
-            Times.Once);
+        context.Items[FunctionContextKeys.TenantId].Should().Be(tenantId);
     }
 
     [Fact]
-    public async Task Invoke_DevelopmentEnvironment_ParsesUnvalidatedJwt()
+    public async Task Invoke_WithNonGuidTidClaim_DoesNotSetTenantId()
     {
-        // Arrange — default fixture middleware uses Development environment
-        var handler = new JwtSecurityTokenHandler();
+        var context = new TestFunctionContext();
+        var claims = new List<Claim>
+        {
+            new("http://schemas.microsoft.com/identity/claims/objectidentifier", Guid.NewGuid().ToString()),
+            new("tid", "not-a-guid")
+        };
+        var principal = new ClaimsPrincipal(new ClaimsIdentity(claims, "Bearer"));
+        context.Items[FunctionContextKeys.ClaimsPrincipal] = principal;
+
+        await middleware.Invoke(context, _ => Task.CompletedTask);
+
+        context.Items.Should().NotContainKey(FunctionContextKeys.TenantId);
+    }
+
+    [Fact]
+    public async Task Invoke_WithMissingTidClaim_DoesNotSetTenantId()
+    {
+        var context = new TestFunctionContext();
+        var principal = CreatePrincipal(objectId: Guid.NewGuid().ToString());
+        context.Items[FunctionContextKeys.ClaimsPrincipal] = principal;
+
+        await middleware.Invoke(context, _ => Task.CompletedTask);
+
+        context.Items.Should().NotContainKey(FunctionContextKeys.TenantId);
+    }
+
+    // =========================================================================
+    // Validator-based Bearer token path
+    // =========================================================================
+
+    [Fact]
+    public async Task Invoke_WithBearerToken_InvokesValidatorAndPopulatesContext()
+    {
         var userId = Guid.NewGuid().ToString();
-        var token = handler.CreateEncodedJwt(
-            issuer: "https://fake-issuer",
-            audience: "fake-audience",
-            subject: new ClaimsIdentity([
-                new Claim("oid", userId),
-                new Claim("roles", "Client")
-            ]),
-            notBefore: DateTime.UtcNow.AddMinutes(-5),
-            expires: DateTime.UtcNow.AddHours(1),
-            issuedAt: DateTime.UtcNow,
-            signingCredentials: null);
+        var principal = CreatePrincipal(objectId: userId);
+        validatorMock
+            .Setup(v => v.ValidateAsync("opaque-token", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(JwtValidationResult.Success(principal));
 
-        var context = CreateContextWithAuthorizationHeader($"Bearer {token}");
-        Task Next(FunctionContext _) => Task.CompletedTask;
+        var context = CreateContextWithAuthorizationHeader("Bearer opaque-token");
 
-        // Act
-        await middleware.Invoke(context, Next);
+        await middleware.Invoke(context, _ => Task.CompletedTask);
 
-        // Assert — in Development, the unvalidated JWT should be trusted
-        context.Items["IsAuthenticated"].Should().Be(true);
-        context.Items["UserId"].Should().Be(userId);
+        context.Items[FunctionContextKeys.IsAuthenticated].Should().Be(true);
+        context.Items[FunctionContextKeys.UserId].Should().Be(userId);
+        validatorMock.Verify(v => v.ValidateAsync("opaque-token", It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task Invoke_WithBearerToken_ValidatorReturnsNull_IsUnauthenticated()
+    {
+        validatorMock
+            .Setup(v => v.ValidateAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(JwtValidationResult.Failure(AuthTelemetry.ReasonInvalidSignature));
+
+        var context = CreateContextWithAuthorizationHeader("Bearer forged-or-expired");
+
+        await middleware.Invoke(context, _ => Task.CompletedTask);
+
+        context.Items[FunctionContextKeys.IsAuthenticated].Should().Be(false);
+        context.Items.Should().NotContainKey(FunctionContextKeys.UserId);
+    }
+
+    [Fact]
+    public async Task Invoke_PassesContextCancellationTokenToValidator()
+    {
+        // Arrange — capture the CancellationToken passed to the validator and confirm
+        // it is the same instance the caller's FunctionContext exposes (not
+        // CancellationToken.None), so request shutdown propagates into OIDC discovery.
+        CancellationToken capturedToken = default;
+        validatorMock
+            .Setup(v => v.ValidateAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Callback<string, CancellationToken>((_, ct) => capturedToken = ct)
+            .ReturnsAsync(JwtValidationResult.Failure(AuthTelemetry.ReasonInvalidToken));
+
+        using var cts = new CancellationTokenSource();
+        var context = CreateContextWithAuthorizationHeader("Bearer abc");
+        context.SetCancellationToken(cts.Token);
+
+        await middleware.Invoke(context, _ => Task.CompletedTask);
+
+        capturedToken.Should().Be(cts.Token);
+    }
+
+    [Fact]
+    public async Task Invoke_WithoutBearerPrefix_DoesNotInvokeValidator()
+    {
+        var context = CreateContextWithAuthorizationHeader("Basic abc123");
+
+        await middleware.Invoke(context, _ => Task.CompletedTask);
+
+        context.Items[FunctionContextKeys.IsAuthenticated].Should().Be(false);
+        validatorMock.Verify(v => v.ValidateAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task Invoke_WithNoHttpRequestData_DoesNotInvokeValidator()
+    {
+        var context = new TestFunctionContext();
+
+        await middleware.Invoke(context, _ => Task.CompletedTask);
+
+        context.Items[FunctionContextKeys.IsAuthenticated].Should().Be(false);
+        validatorMock.Verify(v => v.ValidateAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task Invoke_ItemsClaimsPrincipal_TakesPriorityOverAuthorizationHeader()
+    {
+        var itemsUserId = Guid.NewGuid().ToString();
+        var context = CreateContextWithAuthorizationHeader("Bearer should-not-be-used");
+        context.Items[FunctionContextKeys.ClaimsPrincipal] = CreatePrincipal(objectId: itemsUserId);
+
+        await middleware.Invoke(context, _ => Task.CompletedTask);
+
+        context.Items[FunctionContextKeys.UserId].Should().Be(itemsUserId);
+        validatorMock.Verify(v => v.ValidateAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     // =========================================================================
@@ -476,31 +449,25 @@ public class AuthenticationMiddlewareTests
             new("http://schemas.microsoft.com/identity/claims/objectidentifier", objectId)
         };
 
-        if (email is not null)
-            claims.Add(new Claim("emails", email));
-
-        if (name is not null)
-            claims.Add(new Claim("name", name));
-
+        if (email is not null) claims.Add(new Claim("emails", email));
+        if (name is not null) claims.Add(new Claim("name", name));
         if (roles is not null)
         {
             foreach (var role in roles)
                 claims.Add(new Claim("roles", role));
         }
 
-        var identity = new ClaimsIdentity(claims, "Bearer");
-        return new ClaimsPrincipal(identity);
+        return new ClaimsPrincipal(new ClaimsIdentity(claims, "Bearer"));
     }
 
     /// <summary>
     /// Creates a <see cref="TestFunctionContext"/> with an HTTP request containing
-    /// an Authorization header. Used to test the JWT parsing path (no EasyAuth principal).
+    /// an Authorization header. Used to drive the validator path.
     /// </summary>
     private static TestFunctionContext CreateContextWithAuthorizationHeader(string authorizationHeader)
     {
         var context = new TestFunctionContext();
-        var headers = new HttpHeadersCollection();
-        headers.Add("Authorization", authorizationHeader);
+        var headers = new HttpHeadersCollection { { HttpHeaderNames.Authorization, authorizationHeader } };
         context.SetHttpRequestHeaders(headers);
         return context;
     }

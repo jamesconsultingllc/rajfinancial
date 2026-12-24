@@ -37,7 +37,7 @@
 | Decision | Choice | Rationale |
 |----------|--------|-----------|
 | Monetary field type | `decimal` (C#) / `number` (TS) | Financial precision; `double` rounds incorrectly |
-| Serializer | **MemoryPack** (DTOs) / **System.Text.Json** (public APIs only) | MemoryPack for internal API (React client) — fast binary format. STJ reserved for future public REST endpoints. DTOs use `double`/`DateTime` (MemoryPack-compatible); entities use `decimal`/`DateTimeOffset` with service-layer conversion. See `AGENT.md` §Serialization |
+| Serializer | **MemoryPack** (DTOs) / **System.Text.Json** (public APIs only) | MemoryPack for internal API (React client) — fast binary format. STJ reserved for future public REST endpoints. DTOs use `double`/`DateTime` (MemoryPack-compatible); entities use `decimal`/`DateTimeOffset` with service-layer conversion. See `AGENTS.md` §Serialization |
 | `currentValue` | **Optional** (`decimal?`) | User may not know value at time of entry |
 | Per-type metadata | **Typed metadata object on DTO** | Discriminated by `AssetType` enum; each type has its own interface |
 | Financial accounts | **Abstract FinancialAccount layer** | `accountNumber` + `institutionName` shared by Investment, Retirement, BankAccount, Insurance, Cryptocurrency |
@@ -1083,15 +1083,64 @@ AssetContactLink {
 | **EF Core Entities** (database) | N/A (EF handles) | `decimal`, `DateTimeOffset` | Financial precision; DB-native types |
 | **Public REST APIs** (future) | **System.Text.Json** | `decimal`, `DateTimeOffset` | Browser compatibility; human-readable JSON |
 
-> **Authoritative reference**: `AGENT.md` §Dual Serialization Strategy
+> **Authoritative reference**: `AGENTS.md` §Dual Serialization Strategy
 
 ### Type mapping rules
 
 | Entity (DB) | DTO (MemoryPack) | Notes |
 |-------------|-----------------|-------|
 | `decimal` | `double` | Monetary fields — converted in service/mapping layer |
-| `DateTimeOffset` | `DateTime` | Timestamps — `.DateTime` or `.UtcDateTime` |
+| `DateTimeOffset` | `DtoDateTime` | Timestamps — implicit conversion via wrapper struct (see below) |
 | `List<T>` | `T[]` | MemoryPack prefers arrays |
+
+### DtoDateTime Wrapper
+
+**Problem**: Entities use `DateTimeOffset` for proper timezone handling, while DTOs use `DateTime` for MemoryPack compatibility. Without a helper, every mapping requires manual `.UtcDateTime` calls:
+
+```csharp
+// ❌ Without DtoDateTime — verbose, error-prone
+var dto = new AssetDto
+{
+    CreatedAt = asset.CreatedAt.UtcDateTime,
+    UpdatedAt = asset.UpdatedAt?.UtcDateTime,
+    PurchaseDate = asset.PurchaseDate?.UtcDateTime,
+};
+```
+
+**Solution**: `DtoDateTime` is a MemoryPack-compatible wrapper struct with implicit conversions:
+
+```csharp
+// ✅ With DtoDateTime — clean, automatic
+var dto = new AssetDto
+{
+    CreatedAt = asset.CreatedAt,    // DateTimeOffset → DtoDateTime (implicit)
+    UpdatedAt = asset.UpdatedAt,    // DateTimeOffset? → DtoDateTime? (implicit)
+};
+
+// Reverse mapping also works
+entity.CreatedAt = dto.CreatedAt;   // DtoDateTime → DateTimeOffset (implicit)
+```
+
+**Location**: `src/Shared/DtoDateTime.cs`
+
+**Usage in DTOs**:
+```csharp
+[MemoryPackable]
+public sealed partial record UserProfileResponse
+{
+    [MemoryPackOrder(5)]
+    public DtoDateTime CreatedAt { get; init; }
+
+    [MemoryPackOrder(6)]
+    public DtoDateTime? UpdatedAt { get; init; }
+}
+```
+
+**Benefits**:
+- Eliminates manual `.UtcDateTime` calls at every mapping point
+- Compile-time safety — no runtime overhead
+- MemoryPack serializes it as a raw `DateTime` (8 bytes, no overhead)
+- Implements `IEquatable<T>`, `IComparable<T>` for proper value semantics
 
 ### Metadata serialization
 

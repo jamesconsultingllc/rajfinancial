@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using Microsoft.Azure.Functions.Worker;
 using Microsoft.Azure.Functions.Worker.Http;
@@ -6,9 +7,10 @@ using RajFinancial.Api.Middleware;
 using RajFinancial.Api.Middleware.Authorization;
 using RajFinancial.Api.Middleware.Content;
 using RajFinancial.Api.Middleware.Exception;
+using RajFinancial.Api.Observability;
 using RajFinancial.Api.Services.AssetService;
 using RajFinancial.Shared.Contracts.Assets;
-using RajFinancial.Shared.Entities;
+using RajFinancial.Shared.Entities.Assets;
 
 namespace RajFinancial.Api.Functions.Assets;
 
@@ -34,11 +36,14 @@ namespace RajFinancial.Api.Functions.Assets;
 ///         </list>
 ///     </para>
 /// </remarks>
-public class AssetFunctions(
+public partial class AssetFunctions(
     IAssetService assetService,
     ISerializationFactory serializationFactory,
     ILogger<AssetFunctions> logger)
 {
+    // Route values are URL-decoded and can carry CR/LF; they are never echoed in a message.
+    private const string INVALID_ASSET_ID_MESSAGE = "Invalid asset ID format.";
+
     // =========================================================================
     // GET /api/assets
     // =========================================================================
@@ -73,16 +78,31 @@ public class AssetFunctions(
         var filterType = ParseAssetType(req);
         var includeDisposed = ParseBool(req, "includeDisposed");
 
-        logger.LogInformation(
-            "Fetching assets for owner {OwnerUserId} (requested by {UserId}, type={FilterType}, includeDisposed={IncludeDisposed})",
-            ownerUserId, userId, filterType, includeDisposed);
+        using var activity = AssetsTelemetry.ActivitySource.StartActivity(AssetsTelemetry.ActivityGetList);
+        if (filterType.HasValue)
+            activity?.SetTag(AssetsTelemetry.TagAssetType, filterType.Value.ToString());
 
-        var assets = await assetService.GetAssetsAsync(userId, ownerUserId, filterType, includeDisposed);
+        try
+        {
+            LogFetchingAssets(ownerUserId, userId, filterType, includeDisposed);
 
-        logger.LogInformation("Returned {Count} assets for owner {OwnerUserId}", assets.Count, ownerUserId);
+            var assets = await assetService.GetAssetsAsync(userId, ownerUserId, filterType, includeDisposed);
 
-        return await context.CreateSerializedResponseAsync(
-            req, HttpStatusCode.OK, assets, serializationFactory);
+            // Tag owner.user.id only after the service call (which performs
+            // authorization) succeeds, so denied requests don't leak the
+            // requested owner id (user-supplied) into telemetry.
+            activity?.SetTag(AssetsTelemetry.TagOwnerUserId, ownerUserId);
+            activity?.SetTag(AssetsTelemetry.TagAssetsCount, assets.Count);
+            LogAssetsReturned(assets.Count, ownerUserId);
+
+            return await context.CreateSerializedResponseAsync(
+                req, HttpStatusCode.OK, assets, serializationFactory);
+        }
+        catch (Exception ex)
+        {
+            activity?.RecordExceptionOutcome(ex);
+            throw;
+        }
     }
 
     // =========================================================================
@@ -113,18 +133,29 @@ public class AssetFunctions(
                      ?? throw new UnauthorizedException("User ID not found");
 
         if (!Guid.TryParse(id, out var assetId))
-            throw new ValidationException($"Invalid asset ID format: '{id}'");
+            throw new ValidationException(INVALID_ASSET_ID_MESSAGE);
 
-        logger.LogInformation("Fetching asset {AssetId} for user {UserId}", assetId, userId);
+        using var activity = AssetsTelemetry.ActivitySource.StartActivity(AssetsTelemetry.ActivityGetById);
+        activity?.SetTag(AssetsTelemetry.TagAssetId, assetId);
 
-        var asset = await assetService.GetAssetByIdAsync(userId, assetId)
-                    ?? throw NotFoundException.Asset(assetId);
+        try
+        {
+            LogFetchingAssetById(assetId, userId);
 
-        logger.LogInformation("Returned asset {AssetId} ({AssetName}) for user {UserId}",
-            asset.Id, asset.Name, userId);
+            var asset = await assetService.GetAssetByIdAsync(userId, assetId)
+                        ?? throw NotFoundException.Asset(assetId);
 
-        return await context.CreateSerializedResponseAsync(
-            req, HttpStatusCode.OK, asset, serializationFactory);
+            activity?.SetTag(AssetsTelemetry.TagAssetType, asset.Type.ToString());
+            LogAssetByIdReturned(asset.Id, asset.Name, userId);
+
+            return await context.CreateSerializedResponseAsync(
+                req, HttpStatusCode.OK, asset, serializationFactory);
+        }
+        catch (Exception ex)
+        {
+            activity?.RecordExceptionOutcome(ex);
+            throw;
+        }
     }
 
     // =========================================================================
@@ -155,15 +186,27 @@ public class AssetFunctions(
 
         var request = await context.GetValidatedBodyAsync<CreateAssetRequest>();
 
-        logger.LogInformation("Creating asset for user {UserId}: {AssetName} ({AssetType})",
-            userId, request.Name, request.Type);
+        using var activity = AssetsTelemetry.ActivitySource.StartActivity(AssetsTelemetry.ActivityCreate);
+        activity?.SetTag(AssetsTelemetry.TagOwnerUserId, userId);
+        activity?.SetTag(AssetsTelemetry.TagAssetType, request.Type.ToString());
 
-        var asset = await assetService.CreateAssetAsync(userId, request);
+        try
+        {
+            LogCreatingAsset(userId, request.Name, request.Type);
 
-        logger.LogInformation("Asset {AssetId} created for user {UserId}", asset.Id, userId);
+            var asset = await assetService.CreateAssetAsync(userId, request);
 
-        return await context.CreateSerializedResponseAsync(
-            req, HttpStatusCode.Created, asset, serializationFactory);
+            activity?.SetTag(AssetsTelemetry.TagAssetId, asset.Id);
+            LogAssetCreated(asset.Id, userId);
+
+            return await context.CreateSerializedResponseAsync(
+                req, HttpStatusCode.Created, asset, serializationFactory);
+        }
+        catch (Exception ex)
+        {
+            activity?.RecordExceptionOutcome(ex);
+            throw;
+        }
     }
 
     // =========================================================================
@@ -197,19 +240,30 @@ public class AssetFunctions(
                      ?? throw new UnauthorizedException("User ID not found");
 
         if (!Guid.TryParse(id, out var assetId))
-            throw new ValidationException($"Invalid asset ID format: '{id}'");
+            throw new ValidationException(INVALID_ASSET_ID_MESSAGE);
 
         var request = await context.GetValidatedBodyAsync<UpdateAssetRequest>();
 
-        logger.LogInformation("Updating asset {AssetId} for user {UserId}: {AssetName} ({AssetType})",
-            assetId, userId, request.Name, request.Type);
+        using var activity = AssetsTelemetry.ActivitySource.StartActivity(AssetsTelemetry.ActivityUpdate);
+        activity?.SetTag(AssetsTelemetry.TagAssetId, assetId);
+        activity?.SetTag(AssetsTelemetry.TagAssetType, request.Type.ToString());
 
-        var asset = await assetService.UpdateAssetAsync(userId, assetId, request);
+        try
+        {
+            LogUpdatingAsset(assetId, userId, request.Name, request.Type);
 
-        logger.LogInformation("Asset {AssetId} updated by user {UserId}", assetId, userId);
+            var asset = await assetService.UpdateAssetAsync(userId, assetId, request);
 
-        return await context.CreateSerializedResponseAsync(
-            req, HttpStatusCode.OK, asset, serializationFactory);
+            LogAssetUpdated(assetId, userId);
+
+            return await context.CreateSerializedResponseAsync(
+                req, HttpStatusCode.OK, asset, serializationFactory);
+        }
+        catch (Exception ex)
+        {
+            activity?.RecordExceptionOutcome(ex);
+            throw;
+        }
     }
 
     // =========================================================================
@@ -240,15 +294,26 @@ public class AssetFunctions(
                      ?? throw new UnauthorizedException("User ID not found");
 
         if (!Guid.TryParse(id, out var assetId))
-            throw new ValidationException($"Invalid asset ID format: '{id}'");
+            throw new ValidationException(INVALID_ASSET_ID_MESSAGE);
 
-        logger.LogInformation("Deleting asset {AssetId} for user {UserId}", assetId, userId);
+        using var activity = AssetsTelemetry.ActivitySource.StartActivity(AssetsTelemetry.ActivityDelete);
+        activity?.SetTag(AssetsTelemetry.TagAssetId, assetId);
 
-        await assetService.DeleteAssetAsync(userId, assetId);
+        try
+        {
+            LogDeletingAsset(assetId, userId);
 
-        logger.LogInformation("Asset {AssetId} deleted by user {UserId}", assetId, userId);
+            await assetService.DeleteAssetAsync(userId, assetId);
 
-        return req.CreateResponse(HttpStatusCode.NoContent);
+            LogAssetDeleted(assetId, userId);
+
+            return req.CreateResponse(HttpStatusCode.NoContent);
+        }
+        catch (Exception ex)
+        {
+            activity?.RecordExceptionOutcome(ex);
+            throw;
+        }
     }
 
     // =========================================================================
@@ -290,4 +355,35 @@ public class AssetFunctions(
         var value = req.Query[name];
         return bool.TryParse(value, out var parsed) && parsed;
     }
+
+    [LoggerMessage(EventId = 2001, Level = LogLevel.Information,
+        Message = "Fetching assets for owner {OwnerUserId} (requested by {UserId}, type={FilterType}, includeDisposed={IncludeDisposed})")]
+    private partial void LogFetchingAssets(Guid ownerUserId, Guid userId, AssetType? filterType, bool includeDisposed);
+
+    [LoggerMessage(EventId = 2002, Level = LogLevel.Information, Message = "Returned {Count} assets for owner {OwnerUserId}")]
+    private partial void LogAssetsReturned(int count, Guid ownerUserId);
+
+    [LoggerMessage(EventId = 2003, Level = LogLevel.Information, Message = "Fetching asset {AssetId} for user {UserId}")]
+    private partial void LogFetchingAssetById(Guid assetId, Guid userId);
+
+    [LoggerMessage(EventId = 2004, Level = LogLevel.Information, Message = "Returned asset {AssetId} ({AssetName}) for user {UserId}")]
+    private partial void LogAssetByIdReturned(Guid assetId, string assetName, Guid userId);
+
+    [LoggerMessage(EventId = 2005, Level = LogLevel.Information, Message = "Creating asset for user {UserId}: {AssetName} ({AssetType})")]
+    private partial void LogCreatingAsset(Guid userId, string assetName, AssetType assetType);
+
+    [LoggerMessage(EventId = 2006, Level = LogLevel.Information, Message = "Asset {AssetId} created for user {UserId}")]
+    private partial void LogAssetCreated(Guid assetId, Guid userId);
+
+    [LoggerMessage(EventId = 2007, Level = LogLevel.Information, Message = "Updating asset {AssetId} for user {UserId}: {AssetName} ({AssetType})")]
+    private partial void LogUpdatingAsset(Guid assetId, Guid userId, string assetName, AssetType assetType);
+
+    [LoggerMessage(EventId = 2008, Level = LogLevel.Information, Message = "Asset {AssetId} updated by user {UserId}")]
+    private partial void LogAssetUpdated(Guid assetId, Guid userId);
+
+    [LoggerMessage(EventId = 2009, Level = LogLevel.Information, Message = "Deleting asset {AssetId} for user {UserId}")]
+    private partial void LogDeletingAsset(Guid assetId, Guid userId);
+
+    [LoggerMessage(EventId = 2010, Level = LogLevel.Information, Message = "Asset {AssetId} deleted by user {UserId}")]
+    private partial void LogAssetDeleted(Guid assetId, Guid userId);
 }

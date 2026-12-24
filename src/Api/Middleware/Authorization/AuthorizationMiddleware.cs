@@ -1,9 +1,11 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Reflection;
 using Microsoft.Azure.Functions.Worker;
 using Microsoft.Azure.Functions.Worker.Middleware;
 using Microsoft.Extensions.Logging;
 using RajFinancial.Api.Middleware.Exception;
+using RajFinancial.Api.Observability;
 
 namespace RajFinancial.Api.Middleware.Authorization;
 
@@ -42,47 +44,68 @@ namespace RajFinancial.Api.Middleware.Authorization;
 /// </para>
 /// </remarks>
 // ReSharper disable once ClassNeverInstantiated.Global
-public class AuthorizationMiddleware(ILogger<AuthorizationMiddleware> logger) : IFunctionsWorkerMiddleware
+public partial class AuthorizationMiddleware(ILogger<AuthorizationMiddleware> logger) : IFunctionsWorkerMiddleware
 {
     private readonly ConcurrentDictionary<string, MethodInfo?> methodCache = new();
 
     public async Task Invoke(FunctionContext context, FunctionExecutionDelegate next)
     {
-        var targetMethod = GetTargetMethod(context);
+        using var activity = MiddlewareTelemetry.StartActivity(MiddlewareTelemetry.ActivityAuthorization);
+        activity?.SetTag(MiddlewareTelemetry.MiddlewareNameTag, nameof(AuthorizationMiddleware));
+        activity?.SetTag(MiddlewareTelemetry.CodeFunctionTag, context.FunctionDefinition.Name);
 
-        if (targetMethod is not null)
+        var sw = Stopwatch.StartNew();
+        try
         {
-            // Check [RequireRole] first — it implies authentication
-            var requireRole = targetMethod.GetCustomAttribute<RequireRoleAttribute>()
-                ?? targetMethod.DeclaringType?.GetCustomAttribute<RequireRoleAttribute>();
+            var targetMethod = GetTargetMethod(context);
 
-            if (requireRole is not null)
+            if (targetMethod is not null)
             {
-                EnsureAuthenticated(context);
-                EnsureHasRole(context, requireRole.Roles);
+                // Check [RequireRole] first — it implies authentication
+                var requireRole = targetMethod.GetCustomAttribute<RequireRoleAttribute>()
+                    ?? targetMethod.DeclaringType?.GetCustomAttribute<RequireRoleAttribute>();
 
-                logger.LogDebug(
-                    "Authorization passed for {Function}: user has required role",
-                    context.FunctionDefinition?.Name ?? "unknown");
-            }
-            else
-            {
-                // Check [RequireAuthentication] — authentication only, no role check
-                var requireAuth = targetMethod.GetCustomAttribute<RequireAuthenticationAttribute>()
-                    ?? targetMethod.DeclaringType?.GetCustomAttribute<RequireAuthenticationAttribute>();
-
-                if (requireAuth is not null)
+                if (requireRole is not null)
                 {
+                    activity?.SetTag("authz.required_roles", string.Join(",", requireRole.Roles));
                     EnsureAuthenticated(context);
+                    EnsureHasRole(context, requireRole.Roles);
 
-                    logger.LogDebug(
-                        "Authentication verified for {Function}",
-                        context.FunctionDefinition?.Name ?? "unknown");
+                    LogAuthorizationPassed(context.FunctionDefinition.Name);
+                }
+                else
+                {
+                    // Check [RequireAuthentication] — authentication only, no role check
+                    var requireAuth = targetMethod.GetCustomAttribute<RequireAuthenticationAttribute>()
+                        ?? targetMethod.DeclaringType?.GetCustomAttribute<RequireAuthenticationAttribute>();
+
+                    if (requireAuth is not null)
+                    {
+                        EnsureAuthenticated(context);
+
+                        LogAuthenticationVerified(context.FunctionDefinition.Name);
+                    }
                 }
             }
-        }
 
-        await next(context);
+            await next(context);
+        }
+        catch (System.Exception ex) when (ex is UnauthorizedException or ForbiddenException)
+        {
+            // Record per-middleware with the known status so operators can slice by
+            // middleware.name. ExceptionMiddleware will re-record with the same exception
+            // (tagged middleware=ExceptionMiddleware); aggregate with group-by on the
+            // "middleware" tag to prevent double counting.
+            var statusCode = ex is UnauthorizedException ? 401 : 403;
+            MiddlewareTelemetry.RecordException(nameof(AuthorizationMiddleware), ex.GetType().Name, statusCode);
+            activity?.RecordExceptionOutcome(ex);
+            throw;
+        }
+        finally
+        {
+            sw.Stop();
+            MiddlewareTelemetry.RecordDuration(nameof(AuthorizationMiddleware), sw.Elapsed.TotalMilliseconds);
+        }
     }
 
     /// <summary>
@@ -91,17 +114,17 @@ public class AuthorizationMiddleware(ILogger<AuthorizationMiddleware> logger) : 
     /// </summary>
     private MethodInfo? GetTargetMethod(FunctionContext context)
     {
-        var entryPoint = context.FunctionDefinition?.EntryPoint;
+        var entryPoint = context.FunctionDefinition.EntryPoint;
         if (string.IsNullOrEmpty(entryPoint))
             return null;
 
-        var assemblyPath = context.FunctionDefinition?.PathToAssembly;
+        var assemblyPath = context.FunctionDefinition.PathToAssembly;
         return methodCache.GetOrAdd(entryPoint, ep => ResolveMethod(ep, assemblyPath));
     }
 
     /// <summary>
     /// Parses the entry point string ("Namespace.Class.Method") and resolves the MethodInfo
-    /// by searching loaded assemblies, falling back to <see cref="Assembly.LoadFrom"/>.
+    /// by searching loaded assemblies, falling back to <see cref="Assembly.LoadFrom(string)"/>.
     /// </summary>
     private MethodInfo? ResolveMethod(string entryPoint, string? assemblyPath)
     {
@@ -118,10 +141,14 @@ public class AuthorizationMiddleware(ILogger<AuthorizationMiddleware> logger) : 
                 .Select(a => a.GetType(typeName))
                 .FirstOrDefault(t => t is not null);
 
-            // Fall back to loading from PathToAssembly if type not found
+            // Fall back to loading from PathToAssembly if type not found.
+            // S3885 justification: Assembly.Load(string) takes an assembly *name*; we have a
+            // file *path* from FunctionDefinition.PathToAssembly, which requires LoadFrom.
             if (targetType is null && !string.IsNullOrEmpty(assemblyPath))
             {
+#pragma warning disable S3885
                 var assembly = Assembly.LoadFrom(assemblyPath);
+#pragma warning restore S3885
                 targetType = assembly.GetType(typeName);
             }
 
@@ -130,7 +157,7 @@ public class AuthorizationMiddleware(ILogger<AuthorizationMiddleware> logger) : 
         }
         catch (System.Exception ex) when (ex is FileNotFoundException or FileLoadException or BadImageFormatException or TypeLoadException)
         {
-            logger.LogWarning(ex, "Failed to resolve target method for entry point: {EntryPoint}", entryPoint);
+            LogMethodResolveFailed(ex, entryPoint);
             return null;
         }
     }
@@ -142,7 +169,7 @@ public class AuthorizationMiddleware(ILogger<AuthorizationMiddleware> logger) : 
     /// <exception cref="UnauthorizedException">Thrown when the user is not authenticated.</exception>
     private static void EnsureAuthenticated(FunctionContext context)
     {
-        var isAuthenticated = context.Items.TryGetValue("IsAuthenticated", out var authValue)
+        var isAuthenticated = context.Items.TryGetValue(FunctionContextKeys.IsAuthenticated, out var authValue)
                               && authValue is true;
 
         if (!isAuthenticated)
@@ -156,7 +183,7 @@ public class AuthorizationMiddleware(ILogger<AuthorizationMiddleware> logger) : 
     /// <exception cref="ForbiddenException">Thrown when the user lacks all required roles.</exception>
     private void EnsureHasRole(FunctionContext context, string[] requiredRoles)
     {
-        var userRoles = context.Items.TryGetValue("UserRoles", out var rolesObj)
+        var userRoles = context.Items.TryGetValue(FunctionContextKeys.UserRoles, out var rolesObj)
             ? rolesObj as IReadOnlyList<string> ?? []
             : [];
 
@@ -167,12 +194,25 @@ public class AuthorizationMiddleware(ILogger<AuthorizationMiddleware> logger) : 
 
         if (!hasRole)
         {
-            logger.LogWarning(
-                "User lacks required roles [{Roles}] for {Function}",
-                string.Join(", ", requiredRoles),
-                context.FunctionDefinition?.Name ?? "unknown");
+            LogUserLacksRoles(string.Join(", ", requiredRoles), context.FunctionDefinition.Name);
 
             throw new ForbiddenException();
         }
     }
+
+    [LoggerMessage(EventId = 5301, Level = LogLevel.Debug,
+        Message = "Authorization passed for {Function}: user has required role")]
+    private partial void LogAuthorizationPassed(string function);
+
+    [LoggerMessage(EventId = 5302, Level = LogLevel.Debug,
+        Message = "Authentication verified for {Function}")]
+    private partial void LogAuthenticationVerified(string function);
+
+    [LoggerMessage(EventId = 5303, Level = LogLevel.Warning,
+        Message = "Failed to resolve target method for entry point: {EntryPoint}")]
+    private partial void LogMethodResolveFailed(System.Exception ex, string entryPoint);
+
+    [LoggerMessage(EventId = 5304, Level = LogLevel.Warning,
+        Message = "User lacks required roles [{Roles}] for {Function}")]
+    private partial void LogUserLacksRoles(string roles, string function);
 }

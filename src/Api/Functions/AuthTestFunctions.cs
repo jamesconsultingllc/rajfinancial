@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using System.Text.Json;
 using Microsoft.Azure.Functions.Worker;
@@ -7,6 +8,7 @@ using Microsoft.Extensions.Options;
 using RajFinancial.Api.Configuration;
 using RajFinancial.Api.Middleware;
 using RajFinancial.Api.Middleware.Authorization;
+using RajFinancial.Api.Observability;
 
 namespace RajFinancial.Api.Functions;
 
@@ -25,7 +27,7 @@ namespace RajFinancial.Api.Functions;
 ///         </list>
 ///     </para>
 /// </remarks>
-public class AuthTestFunctions(
+public partial class AuthTestFunctions(
     ILogger<AuthTestFunctions> logger,
     IOptions<AppRoleOptions> appRoleOptions)
 {
@@ -47,15 +49,18 @@ public class AuthTestFunctions(
         HttpRequestData req,
         FunctionContext context)
     {
+        using var activity = AuthTelemetry.StartActivity(AuthTelemetry.ActivityStatus);
+
         var userId = context.GetUserId();
         var email = context.GetUserEmail();
         var name = context.GetUserName();
         var roles = context.GetUserRoles();
 
-        logger.LogInformation("User {UserId} accessed /api/auth/me", userId);
+        AuthTelemetry.RecordSuccess(new TagList { { AuthTelemetry.EndpointTag, AuthTelemetry.RouteAuthStatus } });
+        LogAuthStatusAccessed(userId);
 
         var response = req.CreateResponse(HttpStatusCode.OK);
-        response.Headers.Add("Content-Type", "application/json; charset=utf-8");
+        response.Headers.Add(HttpHeaderNames.ContentType, FunctionHelpers.JsonContentType);
 
         var payload = new
         {
@@ -83,11 +88,14 @@ public class AuthTestFunctions(
         HttpRequestData req,
         FunctionContext context)
     {
+        using var activity = AuthTelemetry.StartActivity(AuthTelemetry.ActivityClient);
+
         var userId = context.GetUserId();
-        logger.LogInformation("Client {UserId} accessed /api/auth/client", userId);
+        AuthTelemetry.RecordSuccess(new TagList { { AuthTelemetry.EndpointTag, AuthTelemetry.RouteAuthClient } });
+        LogClientEndpointAccessed(userId);
 
         var response = req.CreateResponse(HttpStatusCode.OK);
-        response.Headers.Add("Content-Type", "application/json; charset=utf-8");
+        response.Headers.Add(HttpHeaderNames.ContentType, FunctionHelpers.JsonContentType);
 
         var payload = new
         {
@@ -113,11 +121,14 @@ public class AuthTestFunctions(
         HttpRequestData req,
         FunctionContext context)
     {
+        using var activity = AuthTelemetry.StartActivity(AuthTelemetry.ActivityAdmin);
+
         var adminUserId = context.GetUserId();
-        logger.LogInformation("Administrator {UserId} accessed /api/auth/admin", adminUserId);
+        AuthTelemetry.RecordSuccess(new TagList { { AuthTelemetry.EndpointTag, AuthTelemetry.RouteAuthAdmin } });
+        LogAdminEndpointAccessed(adminUserId);
 
         var response = req.CreateResponse(HttpStatusCode.OK);
-        response.Headers.Add("Content-Type", "application/json; charset=utf-8");
+        response.Headers.Add(HttpHeaderNames.ContentType, FunctionHelpers.JsonContentType);
 
         var payload = new
         {
@@ -143,13 +154,16 @@ public class AuthTestFunctions(
         HttpRequestData req,
         FunctionContext context)
     {
+        using var activity = AuthTelemetry.StartActivity(AuthTelemetry.ActivityPublic);
+
         var isAuthenticated = context.IsAuthenticated();
         var userId = isAuthenticated ? context.GetUserId() : null;
+        activity?.SetTag("auth.authenticated", isAuthenticated);
 
-        logger.LogInformation("Public endpoint accessed. Authenticated: {IsAuthenticated}", isAuthenticated);
+        LogPublicEndpointAccessed(isAuthenticated);
 
         var response = req.CreateResponse(HttpStatusCode.OK);
-        response.Headers.Add("Content-Type", "application/json; charset=utf-8");
+        response.Headers.Add(HttpHeaderNames.ContentType, FunctionHelpers.JsonContentType);
 
         var payload = new
         {
@@ -164,4 +178,16 @@ public class AuthTestFunctions(
 
         return response;
     }
+
+    [LoggerMessage(EventId = 9001, Level = LogLevel.Information, Message = "User {UserId} accessed /api/auth/status")]
+    private partial void LogAuthStatusAccessed(string? userId);
+
+    [LoggerMessage(EventId = 9002, Level = LogLevel.Information, Message = "Client {UserId} accessed /api/auth/client")]
+    private partial void LogClientEndpointAccessed(string? userId);
+
+    [LoggerMessage(EventId = 9003, Level = LogLevel.Information, Message = "Administrator {UserId} accessed /api/auth/admin")]
+    private partial void LogAdminEndpointAccessed(string? userId);
+
+    [LoggerMessage(EventId = 9004, Level = LogLevel.Information, Message = "Public endpoint accessed. Authenticated: {IsAuthenticated}")]
+    private partial void LogPublicEndpointAccessed(bool isAuthenticated);
 }

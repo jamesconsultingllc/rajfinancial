@@ -6,15 +6,18 @@
 // Blazor WASM client for UI-level access control.
 // ============================================================================
 
+using System.Diagnostics;
 using System.Net;
 using System.Text.Json;
 using Microsoft.Azure.Functions.Worker;
 using Microsoft.Azure.Functions.Worker.Http;
 using Microsoft.Extensions.Logging;
 using RajFinancial.Api.Middleware;
+using RajFinancial.Api.Middleware.Exception;
 using RajFinancial.Api.Middleware.Authorization;
-using RajFinancial.Api.Services.UserProfiles;
+using RajFinancial.Api.Services.UserProfile;
 using RajFinancial.Shared.Contracts.Auth;
+using RajFinancial.Api.Observability;
 
 namespace RajFinancial.Api.Functions;
 
@@ -37,11 +40,10 @@ namespace RajFinancial.Api.Functions;
 ///         <see cref="UserProfileResponse"/> contract shaped for client consumption.
 ///     </para>
 /// </remarks>
-public class AuthFunctions(
+public partial class AuthFunctions(
     ILogger<AuthFunctions> logger,
     IUserProfileService userProfileService)
 {
-
     /// <summary>
     /// Returns the authenticated user's profile, triggering JIT provisioning
     /// for first-time users and syncing mutable claims for returning users.
@@ -62,13 +64,17 @@ public class AuthFunctions(
         HttpRequestData req,
         FunctionContext context)
     {
+        using var activity = AuthTelemetry.StartActivity(AuthTelemetry.ActivityGetMe);
+
         var userIdGuid = context.GetUserIdAsGuid();
 
         if (!userIdGuid.HasValue)
         {
-            logger.LogWarning("AuthMe called without UserIdGuid in context");
+            activity?.SetTag(AuthTelemetry.AuthOutcomeTag, AuthTelemetry.OutcomeMissingContext);
+            AuthTelemetry.RecordFailure(new TagList { { AuthTelemetry.ReasonTag, AuthTelemetry.OutcomeMissingContext } });
+            LogAuthMeMissingContext();
             return await FunctionHelpers.WriteErrorResponse(req, HttpStatusCode.Unauthorized,
-                "AUTH_REQUIRED", "Authentication is required");
+                MiddlewareErrorCodes.AuthRequired, "Authentication is required");
         }
 
         var email = context.GetUserEmail() ?? string.Empty;
@@ -81,25 +87,25 @@ public class AuthFunctions(
             email,
             displayName,
             roles,
-            cancellationToken: default);
+            tenantId: context.GetTenantId(),
+            cancellationToken: context.CancellationToken);
 
         var responseDto = new UserProfileResponse
         {
             UserId = profile.Id.ToString(),
-            Email = profile.Email,
-            DisplayName = profile.DisplayName ?? string.Empty,
-            Role = profile.Role.ToString(),
-            IsProfileComplete = profile.IsProfileComplete,
-            IsAdministrator = profile.Role == Shared.Entities.UserRole.Administrator
+            DisplayName = profile.DisplayName,
+            Locale = "en-US",
+            Timezone = "America/New_York",
+            Currency = "USD",
+            CreatedAt = profile.CreatedAt,  // Implicit DateTimeOffset → DtoDateTime
         };
 
-        logger.LogInformation(
-            "AuthMe returning profile for user {UserId}",
-            userIdGuid.Value);
+        AuthTelemetry.RecordSuccess(new TagList { { AuthTelemetry.EndpointTag, AuthTelemetry.RouteAuthMe } });
+        LogAuthMeReturning(userIdGuid.Value);
 
         var response = req.CreateResponse(HttpStatusCode.OK);
-        response.Headers.Add("Content-Type", "application/json; charset=utf-8");
-        // TODO: Align with ContentNegotiationMiddleware for MemoryPack support
+        response.Headers.Add(HttpHeaderNames.ContentType, FunctionHelpers.JsonContentType);
+        // NOTE: Align with ContentNegotiationMiddleware for MemoryPack support (tracked separately).
         await response.WriteStringAsync(
             JsonSerializer.Serialize(responseDto, FunctionHelpers.JsonOptions));
 
@@ -130,13 +136,17 @@ public class AuthFunctions(
         HttpRequestData req,
         FunctionContext context)
     {
+        using var activity = AuthTelemetry.StartActivity(AuthTelemetry.ActivityGetRoles);
+
         var userIdGuid = context.GetUserIdAsGuid();
 
         if (!userIdGuid.HasValue)
         {
-            logger.LogWarning("AuthRoles called without UserIdGuid in context");
+            activity?.SetTag(AuthTelemetry.AuthOutcomeTag, AuthTelemetry.OutcomeMissingContext);
+            AuthTelemetry.RecordFailure(new TagList { { AuthTelemetry.ReasonTag, AuthTelemetry.OutcomeMissingContext } });
+            LogAuthRolesMissingContext();
             return await FunctionHelpers.WriteErrorResponse(req, HttpStatusCode.Unauthorized,
-                "AUTH_REQUIRED", "Authentication is required");
+                MiddlewareErrorCodes.AuthRequired, "Authentication is required");
         }
 
         var roles = context.GetUserRoles();
@@ -144,21 +154,32 @@ public class AuthFunctions(
 
         var responseDto = new UserRolesResponse
         {
-            Roles = roles,
+            Roles = roles.ToArray(),
             IsAdministrator = isAdministrator
         };
 
-        logger.LogInformation(
-            "AuthRoles returning {RoleCount} role(s) for user {UserId}",
-            roles.Count,
-            userIdGuid.Value);
+        activity?.SetTag(AuthTelemetry.AuthRolesCountTag, roles.Count);
+        AuthTelemetry.RecordSuccess(new TagList { { AuthTelemetry.EndpointTag, AuthTelemetry.RouteAuthRoles } });
+        LogAuthRolesReturning(roles.Count, userIdGuid.Value);
 
         var response = req.CreateResponse(HttpStatusCode.OK);
-        response.Headers.Add("Content-Type", "application/json; charset=utf-8");
-        // TODO: Align with ContentNegotiationMiddleware for MemoryPack support
+        response.Headers.Add(HttpHeaderNames.ContentType, FunctionHelpers.JsonContentType);
+        // NOTE: Align with ContentNegotiationMiddleware for MemoryPack support (tracked separately).
         await response.WriteStringAsync(
             JsonSerializer.Serialize(responseDto, FunctionHelpers.JsonOptions));
 
         return response;
     }
+
+    [LoggerMessage(EventId = 1001, Level = LogLevel.Warning, Message = "AuthMe called without UserIdGuid in context")]
+    private partial void LogAuthMeMissingContext();
+
+    [LoggerMessage(EventId = 1002, Level = LogLevel.Information, Message = "AuthMe returning profile for user {UserId}")]
+    private partial void LogAuthMeReturning(Guid userId);
+
+    [LoggerMessage(EventId = 1003, Level = LogLevel.Warning, Message = "AuthRoles called without UserIdGuid in context")]
+    private partial void LogAuthRolesMissingContext();
+
+    [LoggerMessage(EventId = 1004, Level = LogLevel.Information, Message = "AuthRoles returning {RoleCount} role(s) for user {UserId}")]
+    private partial void LogAuthRolesReturning(int roleCount, Guid userId);
 }

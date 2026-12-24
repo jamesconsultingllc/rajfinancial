@@ -1,4 +1,4 @@
-using RajFinancial.Shared.Entities;
+using RajFinancial.Shared.Entities.Access;
 
 namespace RajFinancial.Api.Services.Authorization;
 
@@ -13,7 +13,7 @@ namespace RajFinancial.Api.Services.Authorization;
 ///         If yes, access is granted with <see cref="AccessType.Owner"/>.</item>
 ///   <item><b>Tier 2 — Data Access Grant:</b> Does the requesting user hold a valid
 ///         <see cref="DataAccessGrant"/> (status <see cref="GrantStatus.Active"/>) covering
-///         the requested <paramref name="category"/> and <paramref name="requiredLevel"/>?</item>
+///         the requested <c>category</c> and <c>requiredLevel</c>?</item>
 ///   <item><b>Tier 3 — Administrator:</b> Does the requesting user have the Administrator role?
 ///         Administrators can access any resource with <see cref="AccessType.Full"/>.</item>
 /// </list>
@@ -28,8 +28,14 @@ namespace RajFinancial.Api.Services.Authorization;
 /// </list>
 /// </para>
 /// <para>
-/// <b>Usage:</b> Inject this service into Azure Function handlers to gate access to
-/// user-scoped resources (accounts, assets, beneficiaries, documents).
+/// <b>Usage:</b> Inject this service into the <b>service layer</b> (e.g.,
+/// <c>AssetService</c>, <c>EntityService</c>) to gate access to user-scoped resources
+/// (accounts, assets, beneficiaries, documents). Azure Function handlers must NOT take
+/// a direct dependency on this interface — Mode A authorization runs inside the service
+/// alongside the data access so the deny path can shape responses identically to a true
+/// missing-id (ADR 0001 — IDOR returns 404). The
+/// <c>FunctionInvariantsTests.Functions_ShouldNotReferenceIAuthorizationService</c>
+/// architecture test enforces this boundary.
 /// </para>
 /// </remarks>
 public interface IAuthorizationService

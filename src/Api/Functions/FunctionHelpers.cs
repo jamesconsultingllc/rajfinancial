@@ -23,6 +23,11 @@ namespace RajFinancial.Api.Functions;
 internal static class FunctionHelpers
 {
     /// <summary>
+    /// Canonical JSON content type used by all HTTP function responses.
+    /// </summary>
+    internal const string JsonContentType = "application/json; charset=utf-8";
+
+    /// <summary>
     /// Shared JSON serializer options: camelCase naming, null-value omission.
     /// </summary>
     internal static readonly JsonSerializerOptions JsonOptions = new()
@@ -47,7 +52,7 @@ internal static class FunctionHelpers
         string message)
     {
         var response = req.CreateResponse(statusCode);
-        response.Headers.Add("Content-Type", "application/json; charset=utf-8");
+        response.Headers.Add(HttpHeaderNames.ContentType, JsonContentType);
         await response.WriteStringAsync(
             JsonSerializer.Serialize(new ApiErrorResponse
             {

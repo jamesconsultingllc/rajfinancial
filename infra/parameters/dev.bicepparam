@@ -15,6 +15,16 @@ param entraExternalIdTenantId = '496527a2-41f8-4297-a979-c916e7255a22'
 // API App Registration (rajfinancial-api-dev)
 param entraExternalIdClientId = '211438af-9f00-47be-a367-796dd7770113'
 
+// Entra External ID authority for CIAM token issuance + OIDC discovery
+param entraExternalIdInstance = 'https://rajfinancialdev.ciamlogin.com/'
+
+// Accepted audiences for the JWT 'aud' claim. CIAM may emit either the App ID URI
+// or the client-id GUID form; accept both.
+param entraExternalIdValidAudiences = [
+  'api://rajfinancial-api-dev'
+  '211438af-9f00-47be-a367-796dd7770113'
+]
+
 // App Roles (defined in API app registration)
 param appRoleClient = 'bc34bd6c-38b8-46a6-9d4c-d338afeea81f'
 param appRoleAdministrator = '2202014c-e4b9-4ab9-9e6a-4cc53e13598f'
@@ -33,6 +43,28 @@ param sqlLocation = 'centralus'
 
 // Function App location override (no Dynamic VM quota in South Central US)
 param functionAppLocation = 'centralus'
+
+// Foundry/Azure OpenAI region — AB#687 upgrade kept East US 2 for continuity
+// with the prior gpt-4.1 deployment. The gpt-5 family is listed as available
+// in East US 2 in the Microsoft Foundry models region-availability docs; the
+// underlying models that the bicep deploys are gpt-5-mini (chat) and gpt-5
+// (vision/PDF). Subscription quota on standard tier for those models is NOT
+// validated by anything in this repo — check Quotas on the Foundry account
+// (Azure portal → Foundry → Quotas, or `az cognitiveservices usage list`)
+// before applying. Deployment names match the underlying model names — no
+// more gpt-4o-named indirection (see infra/modules/foundry.bicep header).
+param foundryLocation = 'eastus2'
+
+// AI telemetry merchant-hash secret. Sourced from a GitHub Actions secret
+// (AI_MERCHANT_HASH_SECRET_DEV) at infra-deploy time. The default empty
+// fallback intentionally fails Bicep's @minLength(32) validation if the env
+// var is not set — this is a hard gate, not a soft warning.
+param aiTelemetryMerchantHashSecret = readEnvironmentVariable('AI_MERCHANT_HASH_SECRET_DEV', '')
+
+// Dev integration tests seed contacts via /api/testing/seed-contact. The API
+// guard in ContactResolverRegistration still refuses to honour this in
+// IsProduction() — this only enables the endpoint in dev.
+param enableContactTestSeeding = true
 
 param tags = {
   Project: 'RAJ Financial'

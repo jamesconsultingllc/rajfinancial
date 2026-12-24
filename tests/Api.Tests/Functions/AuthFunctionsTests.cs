@@ -1,14 +1,13 @@
 using System.Net;
 using FluentAssertions;
-using Microsoft.Azure.Functions.Worker;
 using Microsoft.Azure.Functions.Worker.Http;
 using Microsoft.Extensions.Logging;
 using Moq;
-using RajFinancial.Api.Functions;
 using RajFinancial.Api.Middleware;
-using RajFinancial.Api.Services.UserProfiles;
+using RajFinancial.Api.Functions;
+using RajFinancial.Api.Services.UserProfile;
 using RajFinancial.Api.Tests.Middleware;
-using RajFinancial.Shared.Entities;
+using RajFinancial.Shared.Entities.Users;
 
 namespace RajFinancial.Api.Tests.Functions;
 
@@ -18,7 +17,7 @@ namespace RajFinancial.Api.Tests.Functions;
 /// </summary>
 /// <remarks>
 ///     <para>
-///         These tests follow AGENT.md step 3 (security unit tests) and are
+///         These tests follow AGENTS.md step 3 (security unit tests) and are
 ///         written before the implementation (red-green-refactor TDD).
 ///     </para>
 ///     <para>
@@ -60,13 +59,18 @@ public class AuthFunctionsTests
     {
         roles ??= new List<string> { "Client" };
 
-        var context = new TestFunctionContext();
-        context.Items["IsAuthenticated"] = true;
-        context.Items["UserId"] = userId.ToString();
-        context.Items["UserIdGuid"] = userId;
-        context.Items["UserEmail"] = email;
-        context.Items["UserName"] = displayName;
-        context.Items["UserRoles"] = roles;
+        var context = new TestFunctionContext
+        {
+            Items =
+            {
+                [FunctionContextKeys.IsAuthenticated] = true,
+                [FunctionContextKeys.UserId] = userId.ToString(),
+                [FunctionContextKeys.UserIdGuid] = userId,
+                [FunctionContextKeys.UserEmail] = email,
+                [FunctionContextKeys.UserName] = displayName,
+                [FunctionContextKeys.UserRoles] = roles
+            }
+        };
 
         var mockRequest = new Mock<HttpRequestData>(context);
         mockRequest.SetupGet(r => r.Url).Returns(new Uri($"https://localhost/api/{route}"));
@@ -120,13 +124,11 @@ public class AuthFunctionsTests
         return await reader.ReadToEndAsync();
     }
 
-    private static UserProfile CreateTestProfile(
-        Guid? userId = null,
+    private static UserProfile CreateTestProfile(Guid? userId = null,
         string email = "user@rajfinancial.com",
         string displayName = "Test User",
         UserRole role = UserRole.Client,
-        bool isProfileComplete = false,
-        bool isActive = true)
+        bool isProfileComplete = false)
     {
         return new UserProfile
         {
@@ -136,9 +138,8 @@ public class AuthFunctionsTests
             Role = role,
             TenantId = TestTenantId,
             IsProfileComplete = isProfileComplete,
-            IsActive = isActive,
-            CreatedAt = DateTimeOffset.UtcNow.AddDays(-30),
-            LastLoginAt = DateTimeOffset.UtcNow
+            CreatedAt = DateTime.UtcNow.AddDays(-30),
+            LastLoginAt = DateTime.UtcNow
         };
     }
 
@@ -151,7 +152,7 @@ public class AuthFunctionsTests
     {
         // Arrange
         var functions = CreateFunctions();
-        var (request, context) = CreateUnauthenticatedRequest("auth/me");
+        var (request, context) = CreateUnauthenticatedRequest();
 
         // Act
         var response = await functions.GetMe(request, context);
@@ -165,7 +166,7 @@ public class AuthFunctionsTests
     {
         // Arrange
         var functions = CreateFunctions();
-        var (request, context) = CreateUnauthenticatedRequest("auth/me");
+        var (request, context) = CreateUnauthenticatedRequest();
 
         // Act
         var response = await functions.GetMe(request, context);
@@ -180,9 +181,14 @@ public class AuthFunctionsTests
     {
         // Arrange
         var functions = CreateFunctions();
-        var context = new TestFunctionContext();
-        context.Items["IsAuthenticated"] = true;
-        context.Items["UserId"] = "not-a-guid";
+        var context = new TestFunctionContext
+        {
+            Items =
+            {
+                [FunctionContextKeys.IsAuthenticated] = true,
+                [FunctionContextKeys.UserId] = "not-a-guid"
+            }
+        };
         // No UserIdGuid — malformed auth context
 
         var mockRequest = new Mock<HttpRequestData>(context);
@@ -249,7 +255,7 @@ public class AuthFunctionsTests
     }
 
     [Fact]
-    public async Task GetMe_AuthenticatedUser_ReturnsEmail()
+    public async Task GetMe_AuthenticatedUser_DoesNotLeakEmail()
     {
         // Arrange
         var functions = CreateFunctions();
@@ -264,9 +270,10 @@ public class AuthFunctionsTests
         // Act
         var response = await functions.GetMe(request, context);
 
-        // Assert
+        // Assert — email is NOT in the profile response (comes from Entra claims instead)
         var body = await ReadResponseBody(response);
-        body.Should().Contain("advisor@rajfinancial.com");
+        body.Should().NotContain("advisor@rajfinancial.com");
+        body.Should().Contain(TestUserId.ToString());
     }
 
     [Fact]
@@ -290,88 +297,41 @@ public class AuthFunctionsTests
     }
 
     [Fact]
-    public async Task GetMe_AuthenticatedUser_ReturnsRole()
-    {
-        // Arrange
-        var functions = CreateFunctions();
-        var (request, context) = CreateAuthenticatedRequest(
-            TestUserId,
-            roles: ["Advisor"]);
-
-        SetupEnsureProfileExists("user@rajfinancial.com", "Test User", ["Advisor"],
-            CreateTestProfile(role: UserRole.Advisor));
-
-        // Act
-        var response = await functions.GetMe(request, context);
-
-        // Assert
-        var body = await ReadResponseBody(response);
-        body.Should().Contain("Advisor");
-    }
-
-    [Fact]
-    public async Task GetMe_AuthenticatedUser_ReturnsIsProfileComplete()
+    public async Task GetMe_AuthenticatedUser_ReturnsLocaleDefaults()
     {
         // Arrange
         var functions = CreateFunctions();
         var (request, context) = CreateAuthenticatedRequest(TestUserId);
 
         SetupEnsureProfileExists("user@rajfinancial.com", "Test User", ["Client"],
-            CreateTestProfile(isProfileComplete: true));
+            CreateTestProfile());
 
         // Act
         var response = await functions.GetMe(request, context);
 
-        // Assert
+        // Assert — defaults when no PreferencesJson set
         var body = await ReadResponseBody(response);
-        body.Should().Contain("\"isProfileComplete\":true");
-    }
-
-    // =========================================================================
-    // GET /api/auth/me — isAdministrator flag
-    // =========================================================================
-
-    [Fact]
-    public async Task GetMe_AdminUser_ReturnsIsAdministratorTrue()
-    {
-        // Arrange
-        var functions = CreateFunctions();
-        var (request, context) = CreateAuthenticatedRequest(
-            TestUserId,
-            email: "admin@rajfinancial.com",
-            displayName: "Admin User",
-            roles: ["Administrator"]);
-
-        SetupEnsureProfileExists("admin@rajfinancial.com", "Admin User", ["Administrator"],
-            CreateTestProfile(email: "admin@rajfinancial.com", displayName: "Admin User",
-                role: UserRole.Administrator));
-
-        // Act
-        var response = await functions.GetMe(request, context);
-
-        // Assert
-        var body = await ReadResponseBody(response);
-        body.Should().Contain("\"isAdministrator\":true");
+        body.Should().Contain("\"locale\":\"en-US\"");
+        body.Should().Contain("\"timezone\":\"America/New_York\"");
+        body.Should().Contain("\"currency\":\"USD\"");
     }
 
     [Fact]
-    public async Task GetMe_NonAdminUser_ReturnsIsAdministratorFalse()
+    public async Task GetMe_AuthenticatedUser_ReturnsCreatedAt()
     {
         // Arrange
         var functions = CreateFunctions();
-        var (request, context) = CreateAuthenticatedRequest(
-            TestUserId,
-            roles: ["Client"]);
+        var (request, context) = CreateAuthenticatedRequest(TestUserId);
 
         SetupEnsureProfileExists("user@rajfinancial.com", "Test User", ["Client"],
-            CreateTestProfile(role: UserRole.Client));
+            CreateTestProfile());
 
         // Act
         var response = await functions.GetMe(request, context);
 
         // Assert
         var body = await ReadResponseBody(response);
-        body.Should().Contain("\"isAdministrator\":false");
+        body.Should().Contain("\"createdAt\":");
     }
 
     // =========================================================================
@@ -391,7 +351,7 @@ public class AuthFunctionsTests
             roles: ["Client"]);
 
         SetupEnsureProfileExists("newuser@rajfinancial.com", "New User", ["Client"],
-            CreateTestProfile(newUserId, "newuser@rajfinancial.com", "New User", UserRole.Client));
+            CreateTestProfile(newUserId, "newuser@rajfinancial.com", "New User"));
 
         // Act
         await functions.GetMe(request, context);
@@ -421,7 +381,7 @@ public class AuthFunctionsTests
             roles: ["Client"]);
 
         SetupEnsureProfileExists("newuser@rajfinancial.com", "New User", ["Client"],
-            CreateTestProfile(newUserId, "newuser@rajfinancial.com", "New User", UserRole.Client));
+            CreateTestProfile(newUserId, "newuser@rajfinancial.com", "New User"));
 
         // Act
         var response = await functions.GetMe(request, context);
@@ -473,7 +433,7 @@ public class AuthFunctionsTests
     // =========================================================================
 
     [Fact]
-    public async Task GetMe_MultipleRolesIncludingAdmin_ReturnsAdministratorRole()
+    public async Task GetMe_MultipleRolesIncludingAdmin_ReturnsProfile()
     {
         // Arrange — BDD: User with "Client,Administrator" => role = "Administrator"
         var multiRoleUserId = Guid.Parse("990e8400-e29b-41d4-a716-446655440004");
@@ -489,9 +449,11 @@ public class AuthFunctionsTests
         // Act
         var response = await functions.GetMe(request, context);
 
-        // Assert
+        // Assert — role is no longer in UserProfileResponse (available via /api/auth/roles),
+        // verify profile response contains userId and display name
         var body = await ReadResponseBody(response);
-        body.Should().Contain("\"role\":\"Administrator\"");
+        body.Should().Contain(multiRoleUserId.ToString());
+        body.Should().Contain("Test User");
     }
 
     // =========================================================================
@@ -674,9 +636,14 @@ public class AuthFunctionsTests
     {
         // Arrange
         var functions = CreateFunctions();
-        var context = new TestFunctionContext();
-        context.Items["IsAuthenticated"] = true;
-        context.Items["UserId"] = "not-a-guid";
+        var context = new TestFunctionContext
+        {
+            Items =
+            {
+                [FunctionContextKeys.IsAuthenticated] = true,
+                [FunctionContextKeys.UserId] = "not-a-guid"
+            }
+        };
         // No UserIdGuid, no UserRoles
 
         var mockRequest = new Mock<HttpRequestData>(context);

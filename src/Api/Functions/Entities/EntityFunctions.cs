@@ -1,0 +1,349 @@
+using System.Diagnostics;
+using System.Net;
+using Microsoft.Azure.Functions.Worker;
+using Microsoft.Azure.Functions.Worker.Http;
+using Microsoft.Extensions.Logging;
+using RajFinancial.Api.Middleware;
+using RajFinancial.Api.Middleware.Authorization;
+using RajFinancial.Api.Middleware.Content;
+using RajFinancial.Api.Middleware.Exception;
+using RajFinancial.Api.Observability;
+using RajFinancial.Api.Services.EntityService;
+using RajFinancial.Shared.Contracts.Entities;
+using RajFinancial.Shared.Entities;
+
+namespace RajFinancial.Api.Functions.Entities;
+
+/// <summary>
+///     Azure Function endpoints for entity (Personal/Business/Trust) CRUD operations
+///     and role assignments.
+/// </summary>
+/// <remarks>
+///     <para><b>Routes:</b></para>
+///     <list type="bullet">
+///         <item><c>GET    /api/entities</c>               — List entities (owner default or via ownerUserId)</item>
+///         <item><c>GET    /api/entities/{id}</c>           — Get entity detail</item>
+///         <item><c>POST   /api/entities</c>               — Create Business/Trust entity</item>
+///         <item><c>PUT    /api/entities/{id}</c>           — Update entity</item>
+///         <item><c>DELETE /api/entities/{id}</c>           — Delete entity (non-Personal)</item>
+///         <item><c>GET    /api/entities/{id}/roles</c>     — List roles on entity</item>
+///         <item><c>POST   /api/entities/{id}/roles</c>     — Assign role</item>
+///         <item><c>DELETE /api/entities/{id}/roles/{roleId}</c> — Remove role</item>
+///     </list>
+/// </remarks>
+public partial class EntityFunctions(
+    IEntityService entityService,
+    ISerializationFactory serializationFactory,
+    ILogger<EntityFunctions> logger)
+{
+    // Route values are URL-decoded and can carry CR/LF; they are never echoed in a message.
+    private const string INVALID_ENTITY_ID_MESSAGE = "Invalid entity ID format.";
+    private const string INVALID_ROLE_ID_MESSAGE = "Invalid role ID format.";
+
+    // =========================================================================
+    // GET /api/entities
+    // =========================================================================
+
+    [RequireAuthentication]
+    [Function("GetEntities")]
+    public async Task<HttpResponseData> GetEntities(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "get", Route = "entities")]
+        HttpRequestData req,
+        FunctionContext context)
+    {
+        using var activity = EntityTelemetry.StartActivity(EntityTelemetry.ActivityGetEntities);
+
+        var userId = context.GetUserIdAsGuid()
+                     ?? throw new UnauthorizedException("User ID not found");
+
+        var ownerUserId = ParseGuid(req, "ownerUserId") ?? userId;
+        var filterType = ParseEntityType(req);
+
+        if (filterType.HasValue)
+            activity?.SetTag(EntityTelemetry.EntityTypeTag, filterType.Value.ToString());
+
+        LogFetchingEntities(ownerUserId, userId, filterType);
+
+        var entities = await entityService.GetEntitiesAsync(userId, ownerUserId, filterType);
+
+        // Tag owner.id only after the service call succeeds so denied requests
+        // don't leak the requested owner id (user-supplied) into telemetry.
+        activity?.SetTag(EntityTelemetry.EntityOwnerIdTag, ownerUserId.ToString());
+
+        return await context.CreateSerializedResponseAsync(
+            req, HttpStatusCode.OK, entities, serializationFactory);
+    }
+
+    // =========================================================================
+    // GET /api/entities/{id}
+    // =========================================================================
+
+    [RequireAuthentication]
+    [Function("GetEntityById")]
+    public async Task<HttpResponseData> GetEntityById(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "get", Route = "entities/{id}")]
+        HttpRequestData req,
+        FunctionContext context,
+        string id)
+    {
+        using var activity = EntityTelemetry.StartActivity(EntityTelemetry.ActivityGetEntityById);
+
+        var userId = context.GetUserIdAsGuid()
+                     ?? throw new UnauthorizedException("User ID not found");
+
+        if (!Guid.TryParse(id, out var entityId))
+            throw new ValidationException(INVALID_ENTITY_ID_MESSAGE);
+
+        activity?.SetTag(EntityTelemetry.EntityIdTag, entityId.ToString());
+
+        LogFetchingEntityById(entityId, userId);
+
+        var entity = await entityService.GetEntityByIdAsync(userId, entityId);
+
+        activity?.SetTag(EntityTelemetry.EntityTypeTag, entity.Type.ToString());
+        activity?.SetTag(EntityTelemetry.EntitySlugTag, entity.Slug);
+
+        return await context.CreateSerializedResponseAsync(
+            req, HttpStatusCode.OK, entity, serializationFactory);
+    }
+
+    // =========================================================================
+    // POST /api/entities
+    // =========================================================================
+
+    [RequireAuthentication]
+    [Function("CreateEntity")]
+    public async Task<HttpResponseData> CreateEntity(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = "entities")]
+        HttpRequestData req,
+        FunctionContext context)
+    {
+        using var activity = EntityTelemetry.StartActivity(EntityTelemetry.ActivityCreateEntity);
+
+        var userId = context.GetUserIdAsGuid()
+                     ?? throw new UnauthorizedException("User ID not found");
+
+        var request = await context.GetValidatedBodyAsync<CreateEntityRequest>();
+
+        if (request.Type.HasValue)
+            activity?.SetTag(EntityTelemetry.EntityTypeTag, request.Type.Value.ToString());
+
+        LogCreatingEntity(request.Type, request.Name, userId);
+
+        var entity = await entityService.CreateEntityAsync(userId, request);
+
+        activity?.SetTag(EntityTelemetry.EntityIdTag, entity.Id.ToString());
+        activity?.SetTag(EntityTelemetry.EntitySlugTag, entity.Slug);
+
+        return await context.CreateSerializedResponseAsync(
+            req, HttpStatusCode.Created, entity, serializationFactory);
+    }
+
+    // =========================================================================
+    // PUT /api/entities/{id}
+    // =========================================================================
+
+    [RequireAuthentication]
+    [Function("UpdateEntity")]
+    public async Task<HttpResponseData> UpdateEntity(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "put", Route = "entities/{id}")]
+        HttpRequestData req,
+        FunctionContext context,
+        string id)
+    {
+        using var activity = EntityTelemetry.StartActivity(EntityTelemetry.ActivityUpdateEntity);
+
+        var userId = context.GetUserIdAsGuid()
+                     ?? throw new UnauthorizedException("User ID not found");
+
+        if (!Guid.TryParse(id, out var entityId))
+            throw new ValidationException(INVALID_ENTITY_ID_MESSAGE);
+
+        var request = await context.GetValidatedBodyAsync<UpdateEntityRequest>();
+
+        activity?.SetTag(EntityTelemetry.EntityIdTag, entityId.ToString());
+
+        LogUpdatingEntity(entityId, userId);
+
+        var entity = await entityService.UpdateEntityAsync(userId, entityId, request);
+
+        activity?.SetTag(EntityTelemetry.EntityTypeTag, entity.Type.ToString());
+        activity?.SetTag(EntityTelemetry.EntitySlugTag, entity.Slug);
+
+        return await context.CreateSerializedResponseAsync(
+            req, HttpStatusCode.OK, entity, serializationFactory);
+    }
+
+    // =========================================================================
+    // DELETE /api/entities/{id}
+    // =========================================================================
+
+    [RequireAuthentication]
+    [Function("DeleteEntity")]
+    public async Task<HttpResponseData> DeleteEntity(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "delete", Route = "entities/{id}")]
+        HttpRequestData req,
+        FunctionContext context,
+        string id)
+    {
+        using var activity = EntityTelemetry.StartActivity(EntityTelemetry.ActivityDeleteEntity);
+
+        var userId = context.GetUserIdAsGuid()
+                     ?? throw new UnauthorizedException("User ID not found");
+
+        if (!Guid.TryParse(id, out var entityId))
+            throw new ValidationException(INVALID_ENTITY_ID_MESSAGE);
+
+        activity?.SetTag(EntityTelemetry.EntityIdTag, entityId.ToString());
+
+        LogDeletingEntity(entityId, userId);
+
+        await entityService.DeleteEntityAsync(userId, entityId);
+
+        return req.CreateResponse(HttpStatusCode.NoContent);
+    }
+
+    // =========================================================================
+    // GET /api/entities/{id}/roles
+    // =========================================================================
+
+    [RequireAuthentication]
+    [Function("GetEntityRoles")]
+    public async Task<HttpResponseData> GetEntityRoles(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "get", Route = "entities/{id}/roles")]
+        HttpRequestData req,
+        FunctionContext context,
+        string id)
+    {
+        using var activity = EntityTelemetry.StartActivity(EntityTelemetry.ActivityGetEntityRoles);
+
+        var userId = context.GetUserIdAsGuid()
+                     ?? throw new UnauthorizedException("User ID not found");
+
+        if (!Guid.TryParse(id, out var entityId))
+            throw new ValidationException(INVALID_ENTITY_ID_MESSAGE);
+
+        activity?.SetTag(EntityTelemetry.EntityIdTag, entityId.ToString());
+
+        var roles = await entityService.GetRolesAsync(userId, entityId);
+
+        return await context.CreateSerializedResponseAsync(
+            req, HttpStatusCode.OK, roles, serializationFactory);
+    }
+
+    // =========================================================================
+    // POST /api/entities/{id}/roles
+    // =========================================================================
+
+    [RequireAuthentication]
+    [Function("AssignEntityRole")]
+    public async Task<HttpResponseData> AssignEntityRole(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = "entities/{id}/roles")]
+        HttpRequestData req,
+        FunctionContext context,
+        string id)
+    {
+        using var activity = EntityTelemetry.StartActivity(EntityTelemetry.ActivityAssignEntityRole);
+
+        var userId = context.GetUserIdAsGuid()
+                     ?? throw new UnauthorizedException("User ID not found");
+
+        if (!Guid.TryParse(id, out var entityId))
+            throw new ValidationException(INVALID_ENTITY_ID_MESSAGE);
+
+        var request = await context.GetValidatedBodyAsync<CreateEntityRoleRequest>();
+
+        activity?.SetTag(EntityTelemetry.EntityIdTag, entityId.ToString());
+        if (request.RoleType.HasValue)
+            activity?.SetTag(EntityTelemetry.EntityRoleTypeTag, request.RoleType.Value.ToString());
+
+        LogAssigningRole(request.RoleType, entityId, userId);
+
+        var role = await entityService.AssignRoleAsync(userId, entityId, request);
+
+        activity?.SetTag(EntityTelemetry.EntityRoleIdTag, role.Id.ToString());
+
+        return await context.CreateSerializedResponseAsync(
+            req, HttpStatusCode.Created, role, serializationFactory);
+    }
+
+    // =========================================================================
+    // DELETE /api/entities/{id}/roles/{roleId}
+    // =========================================================================
+
+    [RequireAuthentication]
+    [Function("RemoveEntityRole")]
+    public async Task<HttpResponseData> RemoveEntityRole(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "delete", Route = "entities/{id}/roles/{roleId}")]
+        HttpRequestData req,
+        FunctionContext context,
+        string id,
+        string roleId)
+    {
+        using var activity = EntityTelemetry.StartActivity(EntityTelemetry.ActivityRemoveEntityRole);
+
+        var userId = context.GetUserIdAsGuid()
+                     ?? throw new UnauthorizedException("User ID not found");
+
+        if (!Guid.TryParse(id, out var entityId))
+            throw new ValidationException(INVALID_ENTITY_ID_MESSAGE);
+
+        if (!Guid.TryParse(roleId, out var roleGuid))
+            throw new ValidationException(INVALID_ROLE_ID_MESSAGE);
+
+        activity?.SetTag(EntityTelemetry.EntityIdTag, entityId.ToString());
+        activity?.SetTag(EntityTelemetry.EntityRoleIdTag, roleGuid.ToString());
+
+        LogRemovingRole(roleGuid, entityId, userId);
+
+        await entityService.RemoveRoleAsync(userId, entityId, roleGuid);
+
+        return req.CreateResponse(HttpStatusCode.NoContent);
+    }
+
+    // =========================================================================
+    // Helpers
+    // =========================================================================
+
+    private static Guid? ParseGuid(HttpRequestData req, string name)
+    {
+        var value = req.Query[name];
+        return Guid.TryParse(value, out var parsed) ? parsed : null;
+    }
+
+    private static EntityType? ParseEntityType(HttpRequestData req)
+    {
+        var value = req.Query["type"];
+        if (value is null) return null;
+
+        if (int.TryParse(value, out var intValue) && Enum.IsDefined(typeof(EntityType), intValue))
+            return (EntityType)intValue;
+
+        if (Enum.TryParse<EntityType>(value, ignoreCase: true, out var parsed) && Enum.IsDefined(parsed))
+            return parsed;
+
+        return null;
+    }
+
+    [LoggerMessage(EventId = 3101, Level = LogLevel.Information,
+        Message = "Fetching entities for owner {OwnerUserId} (requested by {UserId}, type={FilterType})")]
+    private partial void LogFetchingEntities(Guid ownerUserId, Guid userId, EntityType? filterType);
+
+    [LoggerMessage(EventId = 3102, Level = LogLevel.Information, Message = "Fetching entity {EntityId} for user {UserId}")]
+    private partial void LogFetchingEntityById(Guid entityId, Guid userId);
+
+    [LoggerMessage(EventId = 3103, Level = LogLevel.Information, Message = "Creating {Type} entity '{Name}' for user {UserId}")]
+    private partial void LogCreatingEntity(EntityType? type, string name, Guid userId);
+
+    [LoggerMessage(EventId = 3104, Level = LogLevel.Information, Message = "Updating entity {EntityId} for user {UserId}")]
+    private partial void LogUpdatingEntity(Guid entityId, Guid userId);
+
+    [LoggerMessage(EventId = 3105, Level = LogLevel.Information, Message = "Deleting entity {EntityId} for user {UserId}")]
+    private partial void LogDeletingEntity(Guid entityId, Guid userId);
+
+    [LoggerMessage(EventId = 3106, Level = LogLevel.Information, Message = "Assigning role {RoleType} on entity {EntityId} by user {UserId}")]
+    private partial void LogAssigningRole(EntityRoleType? roleType, Guid entityId, Guid userId);
+
+    [LoggerMessage(EventId = 3107, Level = LogLevel.Information, Message = "Removing role {RoleId} from entity {EntityId} by user {UserId}")]
+    private partial void LogRemovingRole(Guid roleId, Guid entityId, Guid userId);
+}

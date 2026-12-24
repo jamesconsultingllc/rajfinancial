@@ -5,7 +5,6 @@
   "tabs": {
     "profile": "Profile",
     "subscription": "Subscription",
-    "ai-keys": "AI Keys",
     "sharing": "Sharing",
     "notifications": "Notifications",
     "appearance": "Appearance",
@@ -51,20 +50,6 @@
     "usage.accounts": "Accounts",
     "usage.storage": "Storage",
     "usage.aiCalls": "AI Calls"
-  },
-
-  "aiKeys": {
-    "title": "Anthropic API Key",
-    "status": "Status",
-    "configured": "Configured",
-    "notConfigured": "Not configured",
-    "updateKey": "Update Key",
-    "setKey": "Set Key",
-    "saveKey": "Save Key",
-    "removeKey": "Remove Key",
-    "saved": "API key saved securely",
-    "removed": "API key removed",
-    "info": "Use your own Anthropic API key for AI-powered insights. Your key is stored securely in Azure Key Vault and is never exposed."
   },
 
   "sharing": {
@@ -137,7 +122,7 @@
       "contacts": "Contacts and beneficiaries",
       "accounts": "Linked accounts and transactions",
       "documents": "Uploaded documents",
-      "keys": "AI keys and sharing grants"
+      "keys": "Sharing grants"
     },
     "deleteButton": "Delete My Account",
     "confirmTitle": "Are you sure? This cannot be undone.",

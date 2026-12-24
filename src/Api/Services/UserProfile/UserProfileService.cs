@@ -1,9 +1,13 @@
+using System.Diagnostics;
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using RajFinancial.Api.Data;
-using RajFinancial.Shared.Entities;
+using RajFinancial.Api.Observability;
+using RajFinancial.Shared.Contracts.Auth;
+using RajFinancial.Shared.Entities.Users;
 
-namespace RajFinancial.Api.Services.UserProfiles;
+namespace RajFinancial.Api.Services.UserProfile;
 
 /// <summary>
 /// Manages local <see cref="UserProfile"/> shadow records that mirror
@@ -21,12 +25,12 @@ namespace RajFinancial.Api.Services.UserProfiles;
 /// role wins: Administrator (0) &gt; Advisor (1) &gt; Client (2).
 /// </para>
 /// </remarks>
-public class UserProfileService(
+public partial class UserProfileService(
     ApplicationDbContext dbContext,
     ILogger<UserProfileService> logger) : IUserProfileService
 {
     /// <inheritdoc/>
-    public async Task<UserProfile> EnsureProfileExistsAsync(
+    public async Task<Shared.Entities.Users.UserProfile> EnsureProfileExistsAsync(
         Guid userId,
         string email,
         string? displayName,
@@ -34,61 +38,99 @@ public class UserProfileService(
         Guid? tenantId = null,
         CancellationToken cancellationToken = default)
     {
-        var profile = await dbContext.UserProfiles.FindAsync([userId], cancellationToken);
-        var mappedRole = MapHighestPriorityRole(roles);
-        var now = DateTimeOffset.UtcNow;
+        using var activity = UserProfileTelemetry.ActivitySource.StartActivity(UserProfileTelemetry.ActivityEnsureProfileExistsService);
 
-        if (profile is null)
+        var stopwatch = Stopwatch.StartNew();
+        try
         {
-            // JIT provisioning — first authenticated request
-            profile = new UserProfile
+            var profile = await dbContext.UserProfiles.FindAsync([userId], cancellationToken);
+            var mappedRole = roles.MapHighestPriority();
+            var now = DateTimeOffset.UtcNow;
+
+            var created = false;
+            if (profile is null)
             {
-                Id = userId,
-                Email = email,
-                DisplayName = displayName ?? string.Empty,
-                Role = mappedRole,
-                TenantId = tenantId ?? Guid.Empty,
-                IsActive = true,
-                CreatedAt = now,
-                LastLoginAt = now
-            };
-
-            try
-            {
-                dbContext.UserProfiles.Add(profile);
-                await dbContext.SaveChangesAsync(cancellationToken);
-
-                logger.LogInformation(
-                    "JIT provisioned UserProfile for {UserId} with role {Role}",
-                    userId, mappedRole);
-
-                return profile;
+                (profile, created) = await JitProvisionAsync(userId, email, displayName, mappedRole, tenantId, now, cancellationToken);
             }
-            catch (DbUpdateException)
+
+            if (!created)
             {
-                // Concurrent request already created this profile — detach and reload
-                logger.LogInformation(
-                    "Concurrent JIT provisioning detected for {UserId}; reloading existing profile",
-                    userId);
-
-                dbContext.Entry(profile).State = EntityState.Detached;
-                profile = await dbContext.UserProfiles.FindAsync([userId], cancellationToken);
-
-                if (profile is null)
-                {
-                    throw; // Re-throw if reload also fails — something is truly wrong
-                }
+                await SyncClaimsAsync(profile, userId, email, displayName, mappedRole, now, cancellationToken);
             }
+
+            return profile;
         }
+        catch (Exception ex)
+        {
+            activity?.RecordExceptionOutcome(ex);
+            throw;
+        }
+        finally
+        {
+            stopwatch.Stop();
+            UserProfileTelemetry.EnsureDuration.Record(stopwatch.Elapsed.TotalMilliseconds);
+        }
+    }
 
-        // Returning user — sync mutable claim data
+    private async Task<(Shared.Entities.Users.UserProfile Profile, bool Created)> JitProvisionAsync(
+        Guid userId,
+        string email,
+        string? displayName,
+        UserRole mappedRole,
+        Guid? tenantId,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        var profile = new Shared.Entities.Users.UserProfile
+        {
+            Id = userId,
+            Email = email,
+            DisplayName = displayName ?? string.Empty,
+            Role = mappedRole,
+            TenantId = tenantId ?? Guid.Empty,
+            CreatedAt = now,
+            LastLoginAt = now
+        };
+
+        try
+        {
+            dbContext.UserProfiles.Add(profile);
+            await dbContext.SaveChangesAsync(cancellationToken);
+
+            LogJitProvisioned(userId, mappedRole);
+
+            return (profile, true);
+        }
+        catch (DbUpdateException)
+        {
+            LogConcurrentJitDetected(userId);
+
+            dbContext.Entry(profile).State = EntityState.Detached;
+            var reloaded = await dbContext.UserProfiles.FindAsync([userId], cancellationToken);
+
+            if (reloaded is null)
+            {
+                throw;
+            }
+
+            return (reloaded, false);
+        }
+    }
+
+    private async Task SyncClaimsAsync(
+        Shared.Entities.Users.UserProfile profile,
+        Guid userId,
+        string email,
+        string? displayName,
+        UserRole mappedRole,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
         var changed = false;
 
         if (!string.Equals(profile.Email, email, StringComparison.Ordinal))
         {
-            logger.LogInformation(
-                "Syncing email for {UserId}",
-                userId);
+            LogSyncingEmail(userId);
             profile.Email = email;
             changed = true;
         }
@@ -96,23 +138,18 @@ public class UserProfileService(
         var resolvedDisplayName = displayName ?? string.Empty;
         if (!string.Equals(profile.DisplayName, resolvedDisplayName, StringComparison.Ordinal))
         {
-            logger.LogInformation(
-                "Syncing display name for {UserId}: {OldName} → {NewName}",
-                userId, profile.DisplayName, resolvedDisplayName);
+            LogSyncingDisplayName(userId, profile.DisplayName, resolvedDisplayName);
             profile.DisplayName = resolvedDisplayName;
             changed = true;
         }
 
         if (profile.Role != mappedRole)
         {
-            logger.LogInformation(
-                "Syncing role for {UserId}: {OldRole} → {NewRole}",
-                userId, profile.Role, mappedRole);
+            LogSyncingRole(userId, profile.Role, mappedRole);
             profile.Role = mappedRole;
             changed = true;
         }
 
-        // Always stamp LastLoginAt on every authenticated request
         profile.LastLoginAt = now;
 
         if (changed)
@@ -121,31 +158,109 @@ public class UserProfileService(
         }
 
         await dbContext.SaveChangesAsync(cancellationToken);
-
-        return profile;
     }
 
     /// <inheritdoc/>
-    public async Task<UserProfile?> GetByIdAsync(
+    public async Task<Shared.Entities.Users.UserProfile?> GetByIdAsync(
         Guid userId,
         CancellationToken cancellationToken = default)
     {
-        return await dbContext.UserProfiles.FindAsync([userId], cancellationToken);
+        using var activity = UserProfileTelemetry.ActivitySource.StartActivity(UserProfileTelemetry.ActivityGetById);
+
+        try
+        {
+            return await dbContext.UserProfiles.FindAsync([userId], cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            activity?.RecordExceptionOutcome(ex);
+            throw;
+        }
     }
 
-    /// <summary>
-    /// Maps a list of role claim strings to the single highest-priority
-    /// <see cref="UserRole"/>. Priority: Administrator (0) &gt; Advisor (1) &gt; Client (2).
-    /// Defaults to <see cref="UserRole.Client"/> when no recognized roles are present.
-    /// </summary>
-    private static UserRole MapHighestPriorityRole(IReadOnlyList<string> roles)
+    /// <inheritdoc/>
+    public async Task<Shared.Entities.Users.UserProfile?> UpdateProfileAsync(
+        Guid userId,
+        UpdateProfileRequest request,
+        CancellationToken cancellationToken = default)
     {
-        // Lower enum value = higher priority
-        return roles
-            .Select(r => Enum.TryParse<UserRole>(r, ignoreCase: true, out var parsed) ? parsed : (UserRole?)null)
-            .Where(r => r.HasValue)
-            .Select(r => r!.Value)
-            .DefaultIfEmpty(UserRole.Client)
-            .Min();
+        using var activity = UserProfileTelemetry.ActivitySource.StartActivity(UserProfileTelemetry.ActivityUpdateProfile);
+
+        try
+        {
+            var profile = await dbContext.UserProfiles.FindAsync([userId], cancellationToken);
+
+            if (profile is null)
+            {
+                LogProfileNotFoundForUpdate(userId);
+                return null;
+            }
+
+            profile.DisplayName = request.DisplayName;
+            profile.PreferencesJson = JsonSerializer.Serialize(new
+            {
+                locale = request.Locale,
+                timezone = request.Timezone,
+                currency = request.Currency
+            });
+            profile.UpdatedAt = DateTimeOffset.UtcNow;
+
+            await dbContext.SaveChangesAsync(cancellationToken);
+
+            LogProfileUpdated(userId, request.DisplayName, request.Locale, request.Timezone, request.Currency);
+
+            return profile;
+        }
+        catch (Exception ex)
+        {
+            activity?.RecordExceptionOutcome(ex);
+            throw;
+        }
     }
+
+    // =========================================================================
+    // Source-generated logging (EventId 4000-4999)
+    // =========================================================================
+
+    [LoggerMessage(
+        EventId = 4001,
+        Level = LogLevel.Information,
+        Message = "JIT provisioned UserProfile for {UserId} with role {Role}")]
+    private partial void LogJitProvisioned(Guid userId, UserRole role);
+
+    [LoggerMessage(
+        EventId = 4002,
+        Level = LogLevel.Information,
+        Message = "Concurrent JIT provisioning detected for {UserId}; reloading existing profile")]
+    private partial void LogConcurrentJitDetected(Guid userId);
+
+    [LoggerMessage(
+        EventId = 4003,
+        Level = LogLevel.Information,
+        Message = "Syncing email for {UserId}")]
+    private partial void LogSyncingEmail(Guid userId);
+
+    [LoggerMessage(
+        EventId = 4004,
+        Level = LogLevel.Information,
+        Message = "Syncing display name for {UserId}: {OldName} -> {NewName}")]
+    private partial void LogSyncingDisplayName(Guid userId, string oldName, string newName);
+
+    [LoggerMessage(
+        EventId = 4005,
+        Level = LogLevel.Information,
+        Message = "Syncing role for {UserId}: {OldRole} -> {NewRole}")]
+    private partial void LogSyncingRole(Guid userId, UserRole oldRole, UserRole newRole);
+
+    [LoggerMessage(
+        EventId = 4010,
+        Level = LogLevel.Warning,
+        Message = "UpdateProfile: profile not found for user {UserId}")]
+    private partial void LogProfileNotFoundForUpdate(Guid userId);
+
+    [LoggerMessage(
+        EventId = 4011,
+        Level = LogLevel.Information,
+        Message = "Updated profile for user {UserId} (displayName={DisplayName}, locale={Locale}, timezone={Timezone}, currency={Currency})")]
+    private partial void LogProfileUpdated(Guid userId, string displayName, string? locale, string? timezone, string? currency);
 }

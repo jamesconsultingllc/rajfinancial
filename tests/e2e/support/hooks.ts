@@ -21,6 +21,13 @@ import {
   handleEntraLogin,
   waitForEntraLoginPage,
 } from "./helpers/entra-auth";
+import { openApp } from "./helpers/app-navigation";
+import {
+  E2E_ROOT,
+  describeFailure,
+  describeOrigin,
+  withSafeFailure,
+} from "./helpers/safe-diagnostics";
 import * as fs from "fs";
 import * as path from "path";
 
@@ -33,6 +40,27 @@ let browser: Browser;
 
 /** Cached storage state paths keyed by role, generated in BeforeAll. */
 const storageStates: Record<string, string> = {};
+
+/** Launches the browser configured via BROWSER env var. */
+async function launchConfiguredBrowser(
+  options: LaunchOptions
+): Promise<Browser> {
+  switch (config.browser) {
+    case "firefox":
+      return firefox.launch(options);
+    case "webkit":
+      return webkit.launch(options);
+    default:
+      return chromium.launch(options);
+  }
+}
+
+/** The browser launchConfiguredBrowser starts, from a closed list rather than the raw BROWSER value. */
+function describeConfiguredBrowser(): "chromium" | "firefox" | "webkit" {
+  return config.browser === "firefox" || config.browser === "webkit"
+    ? config.browser
+    : "chromium";
+}
 
 export function getBrowser(): Browser {
   return browser;
@@ -47,27 +75,22 @@ BeforeAll({ timeout: 120_000 }, async function () {
     headless: !config.headed,
   };
 
-  switch (config.browser) {
-    case "firefox":
-      browser = await firefox.launch(launchOptions);
-      break;
-    case "webkit":
-      browser = await webkit.launch(launchOptions);
-      break;
-    default:
-      browser = await chromium.launch(launchOptions);
-      break;
-  }
+  // Launch failures can name the local browser install path.
+  browser = await withSafeFailure("Launching the browser", () =>
+    launchConfiguredBrowser(launchOptions)
+  );
 
   console.log(
-    `🚀 Browser: ${config.browser}, Headless: ${!config.headed}, Base URL: ${config.baseUrl}`
+    `🚀 Browser: ${describeConfiguredBrowser()}, Headless: ${!config.headed}, Base URL origin: ${describeOrigin(config.baseUrl)}`
   );
 
   // Pre-authenticate each configured role and save storage state.
   // Mirrors C# PlaywrightHooks.BeforeTestRun — avoids hitting Entra
   // on every scenario.
   const stateDir = path.resolve(__dirname, "../.auth");
-  fs.mkdirSync(stateDir, { recursive: true });
+  await withSafeFailure("Creating the saved browser state folder", async () => {
+    fs.mkdirSync(stateDir, { recursive: true });
+  });
 
   for (const [role, userConfig] of Object.entries(config.testUsers)) {
     if (!userConfig.password) continue;
@@ -76,26 +99,28 @@ BeforeAll({ timeout: 120_000 }, async function () {
 
     try {
       console.log(`🔐 Pre-authenticating ${role}...`);
-      const context = await browser.newContext({
-        viewport: { width: 1280, height: 720 },
-        ignoreHTTPSErrors: true,
-      });
-      const page = await context.newPage();
+      const context = await withSafeFailure("Opening a browser context", () =>
+        browser.newContext({
+          viewport: { width: 1280, height: 720 },
+          ignoreHTTPSErrors: true,
+        })
+      );
+      const page = await withSafeFailure("Opening a browser page", () => context.newPage());
 
-      await page.goto(config.baseUrl);
+      await openApp(page);
       await page.waitForTimeout(1000);
 
       // Click Sign In
       const btn = page.locator("button:has-text('Sign In')").first();
       if (await btn.isVisible()) {
-        await btn.click();
+        await withSafeFailure("Clicking Sign In", () => btn.click());
       }
 
       await waitForEntraLoginPage(page);
       await handleEntraLogin(page, userConfig.email, userConfig.password);
 
       // Wait for authenticated state
-      await page.waitForLoadState("networkidle");
+      await page.waitForLoadState("domcontentloaded").catch(() => {});
       const maxAttempts = 30;
       for (let i = 0; i < maxAttempts; i++) {
         await page.waitForTimeout(500);
@@ -109,18 +134,31 @@ BeforeAll({ timeout: 120_000 }, async function () {
         if (logoutVisible) break;
       }
 
-      // Save storage state (MSAL tokens are in localStorage)
-      await context.storageState({ path: storagePath });
+      // Save storage state: cookies (including the provider session) and
+      // localStorage, which holds MSAL tokens only when the app caches there.
+      await withSafeFailure("Saving the browser state", () =>
+        context.storageState({ path: storagePath })
+      );
       storageStates[role] = storagePath;
-      console.log(`✅ ${role} storage state saved → ${storagePath}`);
+      console.log(`✅ ${role} storage state saved`);
 
       await context.close();
     } catch (err) {
-      console.warn(
-        `⚠️ Pre-auth failed for ${role}: ${err instanceof Error ? err.message : err}`
-      );
+      console.warn(`⚠️ Pre-auth failed for ${role}: ${describeFailure(err)}`);
       // Tests will fall back to interactive login
     }
+  }
+});
+
+// Skip @signup scenarios on WebKit — Entra CIAM's JS AJAX calls fail due to
+// SSL incompatibilities in WebKit's headless engine, causing the signup flow
+// to error after email verification (AADSTS50021).
+Before({ tags: "@signup" }, async function (this: CustomWorld, scenario) {
+  if (config.browser === "webkit") {
+    console.log(
+      `⏭️  Skipping "${scenario.pickle.name}" — Entra CIAM signup flow is incompatible with WebKit`
+    );
+    return "skipped";
   }
 });
 
@@ -135,12 +173,16 @@ Before({ timeout: 30_000 }, async function (this: CustomWorld) {
     // Browser may have crashed — relaunch
     console.warn("⚠️ Browser crashed — re-launching...");
     const launchOptions: LaunchOptions = { headless: !config.headed };
-    browser = await chromium.launch(launchOptions);
-    this.context = await browser.newContext({
-      viewport: { width: 1280, height: 720 },
-      ignoreHTTPSErrors: true,
-    });
-    this.page = await this.context.newPage();
+    browser = await withSafeFailure("Relaunching the browser", () =>
+      launchConfiguredBrowser(launchOptions)
+    );
+    this.context = await withSafeFailure("Opening a browser context", () =>
+      browser.newContext({
+        viewport: { width: 1280, height: 720 },
+        ignoreHTTPSErrors: true,
+      })
+    );
+    this.page = await withSafeFailure("Opening a browser page", () => this.context.newPage());
     console.log("✅ Browser re-launched successfully.");
   }
 });
@@ -159,7 +201,10 @@ After(async function (this: CustomWorld, { result, pickle }) {
       );
 
       await this.page.screenshot({ path: filePath, fullPage: true });
-      console.log(`📸 Failure screenshot: ${filePath}`);
+      // Relative to tests/e2e, so the log does not show local profile or runner paths.
+      console.log(
+        `📸 Failure screenshot: ${path.relative(E2E_ROOT, filePath).split(path.sep).join("/")}`
+      );
     } catch {
       console.warn("⚠️ Could not capture failure screenshot.");
     }

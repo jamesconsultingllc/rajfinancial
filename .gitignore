@@ -8,8 +8,17 @@ obj/
 *.pdb
 *.exe
 
+# Local dev logs (NReco.Logging.File output, Dev environment only)
+logs/
+
 # Auto-generated (Reqnroll/SpecFlow)
 *.feature.cs
+
+# Auto-generated MemoryPack TypeScript DTOs (regenerated at build time from C# models)
+# Produced by the MemoryPack source generator in src/Shared/RajFinancial.Shared.csproj
+# README.md in this folder is intentionally tracked.
+src/Client/src/generated/memorypack/*.ts
+!src/Client/src/generated/memorypack/README.md
 
 # IDE
 .idea/
@@ -19,6 +28,10 @@ obj/
 # Test results
 TestResults/
 *.trx
+
+# Phase 1c local trace capture (attached to AB#633; do not commit)
+phase1c-spans.log
+tests/e2e/*.log
 
 # OS
 .DS_Store
@@ -38,7 +51,14 @@ testsettings.local.json
 .env.test
 tests/e2e/.env
 appsettings.local.json
-/.claude/
+
+# Claude Code: track curated config (settings, hooks, skills, agents);
+# ignore any other state Claude Code may write under .claude/.
+/.claude/*
+!/.claude/settings.json
+!/.claude/hooks/
+!/.claude/skills/
+!/.claude/agents/
 
 /src/nul
 /tests/AcceptanceTests/appsettings.local.json
@@ -66,6 +86,34 @@ session.md
 docs/session.md
 
 # Insomnia exports may contain tokens after use
+/docs/Insomnia_*.yaml
+/docs/Insomnia_*.yml
+/docs/Insomnia_*.json
 # tools/insomnia/
 /src/Client/coverage
 *.vite
+
+# AI tool scratch
+.ai/
+
+# Code inspection artifacts
+rider-analysis.xml
+hook-test.xml
+inspectcode.sarif
+build.log
+src-build.log
+tests-build.log
+
+inspect-results.xml
+
+
+threads.json
+tags.json
+
+
+# Rider HTTP client personal dev config (per-developer URLs/tenant IDs)
+src/Api/api.http
+src/Api/http-client.env.json
+
+# Local AI review reports (copilot-review, PR review exports) - never commit
+.github/reviews/

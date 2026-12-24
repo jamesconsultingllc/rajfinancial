@@ -1,26 +1,71 @@
 # 09 — AI Insights & Document Processing
 
-> Claude AI integration architecture, BYOK key model, financial statement parsing, AI-powered spending analysis, document upload & processing, and rate limiting per subscription tier.
+> [!WARNING]
+> **HISTORICAL DOCUMENT — sections below "Overview" are pre-AB#682 / pre-AB#687
+> design and are retained for reference only.** The platform has moved to
+> single-tier, platform-managed AI; BYOK was deprecated in May 2026.
+>
+> **Current configuration (authoritative):**
+> - **Staging/Prod default:** Azure AI Foundry — `gpt-5-mini` chat / `gpt-5`
+>   vision (snapshot `2025-08-07`, post-AB#687), wired via
+>   `Ai:DefaultProvider=Foundry` in `appsettings.json` plus the
+>   `Ai__Providers__Foundry__BaseUrl` / `Ai__Providers__Foundry__Model`
+>   Function App settings emitted by `infra/modules/functions.bicep`.
+> - **Local dev default:** Ollama (`llama3.1:8b`).
+> - **Anthropic:** remains available as a configured provider (fallback only);
+>   `AiProviderOptions.ApiKeyEnvVar` is nullable and only consulted for
+>   providers in `AiOptionsValidator.ProvidersRequiringApiKey` (currently just
+>   `Anthropic`). It is **not** the default in any environment.
+>
+> **Treat as historical / superseded** anywhere they appear below: the
+> "Supported Providers" table presenting Anthropic as default, the "Model
+> Configuration" / "BYOK Key Management" / "Key Management Flow" sections,
+> the per-tier "use platform key vs your own key" split, the `AIKeysTab` UI,
+> `hasByokKey` flag, `sk-ant-...` placeholders, "BYOK envelope encryption"
+> guidance, and any code/config example referencing `gpt-4o`,
+> `claude-sonnet-4-5-20250929`, or `Ai:DefaultProvider: "Anthropic"`. The
+> current source of truth for runtime configuration is
+> `src/Api/appsettings.json`; for infra it is `infra/modules/foundry.bicep`
+> + `infra/modules/functions.bicep` (fed by `infra/main.bicep` outputs).
+> A full rewrite is tracked under AB#683 (Foundry provider) and AB#684
+> (Anthropic removal).
 
-**ADO Tracking:** [Epic #393 — 09 - AI Insights & Document Processing](https://dev.azure.com/jamesconsulting/c21b4869-5c21-461b-9a0b-ab984e08a088/_workitems/edit/393)
+> Provider-agnostic AI integration architecture (via `Microsoft.Extensions.AI`), financial statement parsing, AI-powered spending analysis, document upload & processing, and rate limiting per subscription tier.
+
+**ADO Tracking:** [Epic #393, 09 - AI Platform (Providers, Tools, MCP)](https://dev.azure.com/jamesconsulting/c21b4869-5c21-461b-9a0b-ab984e08a088/_workitems/edit/393)
 
 | # | Feature | State |
 |---|---------|-------|
 | [394](https://dev.azure.com/jamesconsulting/c21b4869-5c21-461b-9a0b-ab984e08a088/_workitems/edit/394) | AI Insights UI | New |
 | [395](https://dev.azure.com/jamesconsulting/c21b4869-5c21-461b-9a0b-ab984e08a088/_workitems/edit/395) | Strategy Sources & RAG | New |
-| [396](https://dev.azure.com/jamesconsulting/c21b4869-5c21-461b-9a0b-ab984e08a088/_workitems/edit/396) | Claude AI Integration | New |
-| [528](https://dev.azure.com/jamesconsulting/c21b4869-5c21-461b-9a0b-ab984e08a088/_workitems/edit/528) | Document Processing & Statement Parsing | New |
+| [396](https://dev.azure.com/jamesconsulting/c21b4869-5c21-461b-9a0b-ab984e08a088/_workitems/edit/396) | AI Provider Integration (Microsoft.Extensions.AI) | New |
+| [528](https://dev.azure.com/jamesconsulting/c21b4869-5c21-461b-9a0b-ab984e08a088/_workitems/edit/528) | Document Processing & Statement Parsing (under Epic #309) | New |
+| [1124](https://dev.azure.com/jamesconsulting/c21b4869-5c21-461b-9a0b-ab984e08a088/_workitems/edit/1124) | Server-side statement redaction with the Anonymize engine (under Epic #309) | New |
+| [1125](https://dev.azure.com/jamesconsulting/c21b4869-5c21-461b-9a0b-ab984e08a088/_workitems/edit/1125) | Server-side PII redaction for AI prompts and attachments | New |
 
 ---
 
 ## Overview
 
-RAJ Financial integrates **Claude AI** (Anthropic) to provide:
+RAJ Financial integrates AI capabilities via **`Microsoft.Extensions.AI`** — a provider-agnostic abstraction layer that supports multiple LLM providers through a unified `IChatClient` interface:
 
 1. **Financial statement parsing** — Upload bank/brokerage statements and extract transactions automatically
 2. **Spending insights** — AI-generated analysis of spending patterns, anomalies, and recommendations
 3. **Asset recommendations** — Suggestions for portfolio diversification and estate planning improvements
 4. **Document understanding** — Extract structured data from scanned financial documents
+
+### Supported Providers
+
+| Provider | NuGet Package | Vision/PDF | Notes |
+|----------|--------------|------------|-------|
+| **Anthropic Claude** (default) | `Microsoft.Extensions.AI.Anthropic` | ✅ | Default provider; best reasoning for ambiguous formats |
+| **Azure OpenAI** | `Microsoft.Extensions.AI.OpenAI` + `Azure.AI.OpenAI` | ✅ | Managed identity auth; Azure-native billing |
+| **OpenAI** | `Microsoft.Extensions.AI.OpenAI` | ✅ | Direct OpenAI API access |
+| **Google Gemini** | OpenAI-compatible endpoint | ✅ | Via OpenAI-compatible adapter |
+| **DeepSeek** | OpenAI-compatible endpoint | ❌ | Text-only; not suitable for document parsing |
+| **Meta Llama** (via Ollama) | `Microsoft.Extensions.AI.Ollama` | ❌ | Local/self-hosted; text-only |
+
+> **Provider selection is per-user via BYOK configuration.** Free users supply their own API key for any supported provider. Premium users use the platform-managed provider (Claude by default).
 
 The AI architecture follows a **BYOK (Bring Your Own Key)** model on the free tier and a **platform-managed key** on Premium, ensuring the platform can offer AI capabilities without bearing API costs for free users.
 
@@ -30,10 +75,10 @@ The AI architecture follows a **BYOK (Bring Your Own Key)** model on the free ti
 
 | Goal | Description |
 |------|-------------|
-| **BYOK-first** | Free users supply their own Anthropic API key — zero AI cost to the platform |
+| **BYOK-first** | Free users supply their own API key (any supported provider) — zero AI cost to the platform |
 | **Premium escalation** | Premium users get a platform-managed key with higher limits |
 | **Fail-safe** | AI features degrade gracefully — the platform works fully without AI |
-| **Privacy-conscious** | Minimize PII sent to Claude; never send SSN/EIN/account numbers |
+| **Privacy-conscious** | Minimize PII sent to AI providers. Goal: never send SSN/EIN/account numbers. Redaction is best-effort and covers only what the redaction policy detects (see Privacy Safeguards in Prompts) |
 | **Observable** | Every AI call is logged with token usage, latency, and outcome |
 
 ---
@@ -43,42 +88,96 @@ The AI architecture follows a **BYOK (Bring Your Own Key)** model on the free ti
 ### Key Management Flow
 
 ```
-┌─────────────┐     ┌──────────────────┐     ┌───────────────┐
-│  Free User  │────▶│  User provides   │────▶│  Stored in    │
-│  (BYOK)     │     │  own Anthropic   │     │  Azure Key    │
-│             │     │  API key         │     │  Vault (per   │
-│             │     │                  │     │  user secret) │
-└─────────────┘     └──────────────────┘     └───────┬───────┘
-                                                      │
-                                                      ▼
-┌─────────────┐     ┌──────────────────┐     ┌───────────────┐
-│  Premium    │────▶│  Platform key    │────▶│  Key Vault    │
-│  User       │     │  used by default │     │  (shared      │
-│             │     │                  │     │  platform key)│
-└─────────────┘     └──────────────────┘     └───────┬───────┘
-                                                      │
-                              ┌────────────────────────┘
-                              ▼
-                    ┌──────────────────┐     ┌───────────────┐
-                    │  IAiKeyResolver  │────▶│  Anthropic    │
-                    │  selects key per │     │  Claude API   │
-                    │  user/tier       │     │  (claude-     │
-                    │                  │     │  sonnet-4-5-  │
-                    │                  │     │  20250929)    │
-                    └──────────────────┘     └───────────────┘
+Free User (BYOK)                Premium User
+  |  provides own API key         |  platform key (Claude by default)
+  |  for any supported provider   |
+  v                               v
+Azure Key Vault                 Azure Key Vault
+  ai-byok-{provider}-{userId}    Ai--{Provider}--ApiKey
+  |                               |
+  +-------------------------------+
+                |
+                v
+      IChatClientFactory
+        resolves provider + key per user/tier
+                |
+        +-------+--------+
+        v       v        v
+    Anthropic  Azure   OpenAI    (+ Gemini, DeepSeek via OpenAI-compat)
+    Claude API OpenAI  GPT-4o
 ```
 
 ### Model Configuration
 
 | Setting | Value | Source |
 |---------|-------|--------|
-| Model | `claude-sonnet-4-5-20250929` | `local.settings.json` → `Claude:Model` |
-| Platform API Key | Azure Key Vault | Secret: `Claude--ApiKey` |
-| User BYOK Key | Azure Key Vault | Secret: `claude-byok-{userId}` |
+| Default Provider | `Anthropic` | `local.settings.json` → `Ai:DefaultProvider` |
+| Default Model | `claude-sonnet-4-5-20250929` | `local.settings.json` → `Ai:DefaultModel` |
+| Platform API Key | Azure Key Vault | Secret: `Ai--Anthropic--ApiKey` |
+| User BYOK Key | Azure Key Vault | Secret: `ai-byok-{provider}-{userId}` |
 | Max Tokens (parse) | 4096 | Configurable |
 | Max Tokens (insight) | 2048 | Configurable |
 | Temperature (parse) | 0.1 | Low for accurate extraction |
 | Temperature (insight) | 0.7 | Higher for creative analysis |
+
+#### Provider-Specific Configuration
+
+```json
+{
+  "Ai": {
+    "DefaultProvider": "Anthropic",
+    "DefaultModel": "claude-sonnet-4-5-20250929",
+    "Providers": {
+      "Anthropic": {
+        "ApiKey": "@Microsoft.KeyVault(SecretUri=...)",
+        "DefaultModel": "claude-sonnet-4-5-20250929"
+      },
+      "AzureOpenAI": {
+        "Endpoint": "https://rajfinancial.openai.azure.com/",
+        "DefaultModel": "gpt-4o"
+      },
+      "OpenAI": {
+        "DefaultModel": "gpt-4o"
+      }
+    }
+  }
+}
+```
+
+| Setting | Value | Source |
+|---------|-------|--------|
+| Default Provider | `Anthropic` | `local.settings.json` → `Ai:DefaultProvider` |
+| Default Model | `claude-sonnet-4-5-20250929` | `local.settings.json` → `Ai:DefaultModel` |
+| Platform API Key | Azure Key Vault | Secret: `Ai--Anthropic--ApiKey` |
+| User BYOK Key | Azure Key Vault | Secret: `ai-byok-{provider}-{userId}` |
+| Max Tokens (parse) | 4096 | Configurable |
+| Max Tokens (insight) | 2048 | Configurable |
+| Temperature (parse) | 0.1 | Low for accurate extraction |
+| Temperature (insight) | 0.7 | Higher for creative analysis |
+
+#### Provider-Specific Settings
+
+```json
+{
+  "Ai": {
+    "DefaultProvider": "Anthropic",
+    "DefaultModel": "claude-sonnet-4-5-20250929",
+    "Providers": {
+      "Anthropic": {
+        "ApiKey": "@Microsoft.KeyVault(SecretUri=...)",
+        "DefaultModel": "claude-sonnet-4-5-20250929"
+      },
+      "AzureOpenAI": {
+        "Endpoint": "https://rajfinancial.openai.azure.com/",
+        "DefaultModel": "gpt-4o"
+      },
+      "OpenAI": {
+        "DefaultModel": "gpt-4o"
+      }
+    }
+  }
+}
+```
 
 ---
 
@@ -101,7 +200,10 @@ public class AiUsageRecord
     /// <summary>Parse, Insight, Chat — categorizes the AI operation.</summary>
     public AiOperationType OperationType { get; set; }
 
-    /// <summary>claude-sonnet-4-5-20250929 etc.</summary>
+    /// <summary>The AI provider used (e.g., Anthropic, AzureOpenAI, OpenAI).</summary>
+    public AiProvider Provider { get; set; }
+
+    /// <summary>The model used (e.g., claude-sonnet-4-5-20250929, gpt-4o).</summary>
     public string ModelId { get; set; } = string.Empty;
 
     /// <summary>Whether the user's BYOK key was used (true) or platform key (false).</summary>
@@ -231,25 +333,101 @@ public enum DocumentType
 
 ## Service Interfaces
 
-### IAiKeyResolver
+
+### IChatClientFactory
 
 ```csharp
 /// <summary>
-/// Resolves the appropriate Anthropic API key for a given user based on their
-/// subscription tier and BYOK configuration.
+/// Resolves a configured IChatClient for a given user based on their
+/// subscription tier, BYOK provider/key, and platform defaults.
+/// Uses Microsoft.Extensions.AI abstractions for provider-agnostic AI access.
 /// </summary>
-public interface IAiKeyResolver
+public interface IChatClientFactory
 {
     /// <summary>
-    /// Get the API key to use for the given user.
-    /// Returns the platform key for Premium users, or the user's BYOK key for Free users.
+    /// Creates an IChatClient for the given user.
+    /// - Premium users: returns a client using the platform's default provider + key.
+    /// - Free (BYOK) users: returns a client using the user's stored provider + key.
+    /// The returned client includes the standard middleware pipeline
+    /// (rate limiting, telemetry, caching).
     /// </summary>
     /// <param name="userId">The authenticated user's ID.</param>
-    /// <returns>The resolved API key and whether it's a BYOK key.</returns>
-    /// <exception cref="NotFoundException">User has no BYOK key configured and is on Free tier.</exception>
-    Task<(string ApiKey, bool IsByok)> ResolveKeyAsync(string userId);
+    /// <returns>A configured IChatClient and metadata about the resolution.</returns>
+    /// <exception cref="NotFoundException">
+    /// User has no BYOK key configured and is on Free tier.
+    /// </exception>
+    Task<AiClientResolution> CreateClientAsync(string userId);
+}
+
+/// <summary>
+/// Result of resolving an AI client for a user.
+/// </summary>
+public sealed record AiClientResolution
+{
+    /// <summary>The resolved, ready-to-use chat client.</summary>
+    public required IChatClient Client { get; init; }
+
+    /// <summary>The provider that was resolved (e.g., "Anthropic", "AzureOpenAI").</summary>
+    public required string Provider { get; init; }
+
+    /// <summary>The model ID to use (e.g., "claude-sonnet-4-5-20250929", "gpt-4o").</summary>
+    public required string ModelId { get; init; }
+
+    /// <summary>Whether the user's BYOK key was used (true) or platform key (false).</summary>
+    public required bool IsByok { get; init; }
+
+    /// <summary>Whether this provider supports vision/document input.</summary>
+    public required bool SupportsVision { get; init; }
+}
+
+/// <summary>
+/// Supported AI providers. Determines which IChatClient implementation to create.
+/// </summary>
+public enum AiProvider
+{
+    Anthropic,      // Claude models via Anthropic API
+    AzureOpenAI,    // GPT models via Azure OpenAI Service
+    OpenAI,         // GPT models via OpenAI API directly
+    Gemini,         // Google Gemini via OpenAI-compatible endpoint
+    DeepSeek,       // DeepSeek via OpenAI-compatible endpoint
+    Ollama          // Local models via Ollama (Llama, Mistral, Phi, etc.)
 }
 ```
+
+#### DI Registration Example
+
+```csharp
+// In Program.cs — register the platform's default IChatClient pipeline
+builder.Services.AddSingleton<IChatClientFactory, ChatClientFactory>();
+
+// For operations that don't need per-user resolution (e.g., admin/system tasks),
+// register a default IChatClient using the platform key:
+builder.Services.AddChatClient(services =>
+{
+    var config = services.GetRequiredService<IConfiguration>();
+    var provider = config["Ai:DefaultProvider"];
+    var model = config["Ai:DefaultModel"];
+
+    IChatClient inner = provider switch
+    {
+        "Anthropic" => new AnthropicClient(config["Ai:Providers:Anthropic:ApiKey"])
+            .GetChatClient(model).AsIChatClient(),
+        "AzureOpenAI" => new AzureOpenAIClient(
+            new Uri(config["Ai:Providers:AzureOpenAI:Endpoint"]!),
+            new DefaultAzureCredential())
+            .GetChatClient(model).AsIChatClient(),
+        "OpenAI" => new OpenAIClient(config["Ai:Providers:OpenAI:ApiKey"])
+            .GetChatClient(model).AsIChatClient(),
+        _ => throw new ConfigurationException($"Unsupported AI provider: {provider}")
+    };
+
+    return inner
+        .AsBuilder()
+        .UseOpenTelemetry()
+        .Build(services);
+});
+```
+
 
 ### IAiRateLimiter
 
@@ -715,12 +893,25 @@ public static class AiPrompts
 
 ### Privacy Safeguards in Prompts
 
-Before sending data to Claude, the service **sanitizes** all PII:
+> **Current as of 2026-12-18.** The paragraphs and list in this subsection, down to the code sample, are current and are not covered by the historical banner at the top of this document. The code sample below them is historical.
+
+PII redaction with the Anonymize engine is the planned direction. It is not implemented yet: no client uploads statements or calls AI Ask today, and the API sends AI Ask questions to the provider unchanged. The plan is to redact on the server ([ADR 0004](../adr/0004-stay-on-react-archive-avalonia.md) made the React SPA the only client, and the engine cannot run in a browser or on a phone). Redaction covers only what the redaction profile detects. Anything it does not cover passes through unchanged, so this reduces exposure and is not a guarantee that no PII reaches storage or the model provider.
+
+- **Statement uploads (planned, AB#1124):** the server attests redaction and saves only the redacted copy. It processes the original temporarily in memory and in the engine's spool, normally deleted when the request ends. After a crash, files can remain until the startup sweep or replica replacement removes them. Failed cleanup triggers an alert and replica replacement. A file with zero redactions is refused rather than stored unchanged.
+- **AI Ask prompts (planned, AB#1125, AB#1138):** a tokenizing chat client next to the provider replaces profile-covered PII with session-scoped tokens in the question, resolved Ask context and tool results, and restores allow-listed tokens in the reply. A listed city, for example, may not be replaced without a residence phrase. From the first call, refuse the request if any protected profile, context or tool value or previously replaced value remains outside issued tokens. Typed amounts, dates and server-defined categories pass unchanged unless they collide with protected values, in which case the call is refused. User-defined labels are tokenized like other text. Undetected PII can reach the provider; provider retention and processing locations require separate review.
+- **AI Ask attachments (AB#1125, AB#1137):** `Ai:Safety:Multimodal:AllowAttachments` defaults to off. `POST /api/ai/ask/multimodal` refuses valid attachment-bearing requests from Advisors and Administrators with HTTP 422 `AI_ASK_ATTACHMENTS_DISABLED` before any provider call. Text-only questions still work. Explicit `true` would forward supported images and PDFs unredacted. Leave the setting unset until the handling AB#1128 chooses is implemented and verified with a direct request from an authorized caller. The engine cannot redact a standalone image.
+
+Design, engine constraints and hosting options are in [Anonymize engine integration](../plans/2026-12-17-anonymize-engine-integration.md).
+
+The field-level filter below is a documentation sample. `AiDataSanitizer` was never implemented in this repository. It would drop identifier fields, but it cannot scrub names or account numbers inside free text or documents, so it is not sufficient on its own. References to Claude are superseded by the banner at the top of this document.
+
+Field-level filtering before data is sent to the provider:
 
 ```csharp
 /// <summary>
 /// Sanitizes transaction data before sending to Claude API.
-/// Removes all PII and sensitive identifiers.
+/// Drops the identifier fields it knows about. It does not remove every
+/// possible piece of PII (for example names inside free text).
 /// </summary>
 public static class AiDataSanitizer
 {
@@ -936,45 +1127,84 @@ private static void ValidateUpload(IFormFile file)
 
 ```
 User Settings Page
-  └──▶ "Enter your Anthropic API key"
-       └──▶ POST /api/settings/ai-key
-            └──▶ Validate key against Anthropic API
-                 └──▶ Store in Key Vault as "claude-byok-{userId}"
-                      └──▶ Return success (key is masked in all UIs)
+  └──▶ "Configure AI Provider"
+       └──▶ Select provider (Anthropic, OpenAI, Azure OpenAI, Gemini, DeepSeek)
+            └──▶ Enter API key (+ endpoint for Azure OpenAI)
+                 └──▶ POST /api/settings/ai-key
+                      └──▶ Validate key against selected provider's API
+                           └──▶ Store in Key Vault as "ai-byok-{provider}-{userId}"
+                                └──▶ Return success (key is masked in all UIs)
 ```
 
 ### API Endpoints for Key Management
 
 | Method | Route | Description |
 |--------|-------|-------------|
-| `POST` | `/api/settings/ai-key` | Set or update BYOK API key |
+| `POST` | `/api/settings/ai-key` | Set or update BYOK API key + provider |
 | `DELETE` | `/api/settings/ai-key` | Remove BYOK API key |
-| `GET` | `/api/settings/ai-key/status` | Check if BYOK key is configured (never returns the key) |
+| `GET` | `/api/settings/ai-key/status` | Check if BYOK key is configured and which provider (never returns the key) |
 
 ### Key Validation
 
 ```csharp
 /// <summary>
-/// Validates an Anthropic API key by making a minimal API call.
+/// Validates an AI provider API key by making a minimal IChatClient call.
+/// Provider-agnostic — uses Microsoft.Extensions.AI to create a temporary client.
 /// </summary>
-public async Task<bool> ValidateApiKeyAsync(string apiKey)
+public async Task<bool> ValidateApiKeyAsync(AiProvider provider, string apiKey, string? endpoint = null)
 {
     try
     {
-        using var client = new AnthropicClient(apiKey);
-        // Minimal call to validate the key
-        var response = await client.Messages.CreateAsync(new MessageRequest
+        IChatClient client = provider switch
         {
-            Model = "claude-sonnet-4-5-20250929",
-            MaxTokens = 5,
-            Messages = [new("user", "hi")]
-        });
+            AiProvider.Anthropic => new AnthropicClient(apiKey)
+                .GetChatClient("claude-sonnet-4-5-20250929").AsIChatClient(),
+            AiProvider.OpenAI => new OpenAIClient(apiKey)
+                .GetChatClient("gpt-4o").AsIChatClient(),
+            AiProvider.AzureOpenAI => new AzureOpenAIClient(
+                new Uri(endpoint ?? throw new ArgumentNullException(nameof(endpoint))),
+                new AzureKeyCredential(apiKey))
+                .GetChatClient("gpt-4o").AsIChatClient(),
+            AiProvider.DeepSeek => new OpenAIClient(
+                new OpenAIClientOptions { Endpoint = new Uri("https://api.deepseek.com") },
+                new ApiKeyCredential(apiKey))
+                .GetChatClient("deepseek-chat").AsIChatClient(),
+            _ => throw new ArgumentOutOfRangeException(nameof(provider))
+        };
+
+        // Minimal call to validate the key
+        var response = await client.GetResponseAsync("hi",
+            new() { MaxOutputTokens = 5 });
         return true;
     }
-    catch (AnthropicApiException ex) when (ex.StatusCode == 401)
+    catch (Exception ex) when (ex is HttpRequestException or ClientResultException)
     {
         return false;
     }
+}
+```
+
+### SetAiKeyRequest
+
+```csharp
+/// <summary>
+/// Request to configure a BYOK AI provider key.
+/// </summary>
+public sealed record SetAiKeyRequest
+{
+    /// <summary>The AI provider to configure.</summary>
+    public required AiProvider Provider { get; init; }
+
+    /// <summary>The API key for the selected provider.</summary>
+    public required string ApiKey { get; init; }
+
+    /// <summary>Optional endpoint URL (required for AzureOpenAI, optional for others).</summary>
+    public string? Endpoint { get; init; }
+
+    /// <summary>Optional model override. If not provided, uses the provider's default.</summary>
+    public string? ModelId { get; init; }
+}
+```
 }
 ```
 
@@ -1006,6 +1236,15 @@ public async Task<bool> ValidateApiKeyAsync(string apiKey)
 ## TypeScript Types
 
 ```typescript
+/** Supported AI providers. */
+type AiProvider =
+  | 'Anthropic'
+  | 'AzureOpenAI'
+  | 'OpenAI'
+  | 'Gemini'
+  | 'DeepSeek'
+  | 'Ollama';
+
 /** AI operation types for client-side rate limit display. */
 type AiOperationType =
   | 'StatementParse'
@@ -1013,6 +1252,22 @@ type AiOperationType =
   | 'AssetRecommendation'
   | 'DocumentExtraction'
   | 'Chat';
+
+/** BYOK key configuration status. */
+interface AiKeyStatus {
+  configured: boolean;
+  provider?: AiProvider;
+  supportsVision: boolean;
+  modelId?: string;
+}
+
+/** Request to set a BYOK API key. */
+interface SetAiKeyRequest {
+  provider: AiProvider;
+  apiKey: string;
+  endpoint?: string;  // Required for AzureOpenAI
+  modelId?: string;   // Optional model override
+}
 
 /** Document processing status. */
 type DocumentStatus =
@@ -1499,7 +1754,7 @@ ai:byok-status:{userId}       → Boolean (has key configured)
 
 ### Data Privacy
 
-- **Never send PII to Claude** — SSN, EIN, full account numbers are stripped
+- **Goal: keep identifiers out of provider requests.** Server-side redaction is planned, not guaranteed. See [Privacy Safeguards in Prompts](#privacy-safeguards-in-prompts).
 - **BYOK keys are write-only** — once stored in Key Vault, the key value cannot be retrieved (only tested)
 - **API keys are never logged** — even in structured logs, the key is excluded
 - **Document content stays in Azure** — Blob Storage is in the same region; no external storage
@@ -1577,4 +1832,4 @@ _logger.LogWarning(
 
 ---
 
-*Last Updated: February 2026*
+*Last Updated: March 2026 — Refactored to provider-agnostic architecture via Microsoft.Extensions.AI*

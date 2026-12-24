@@ -16,10 +16,12 @@ using Microsoft.Azure.Functions.Worker;
 using Microsoft.Azure.Functions.Worker.Http;
 using Microsoft.Extensions.Logging;
 using RajFinancial.Api.Middleware;
+using RajFinancial.Api.Middleware.Exception;
 using RajFinancial.Api.Middleware.Authorization;
+using RajFinancial.Api.Observability;
 using RajFinancial.Api.Services.ClientManagement;
 using RajFinancial.Shared.Contracts.Auth;
-using RajFinancial.Shared.Entities;
+using RajFinancial.Shared.Entities.Access;
 
 namespace RajFinancial.Api.Functions;
 
@@ -46,8 +48,8 @@ namespace RajFinancial.Api.Functions;
 ///         <c>Administrator</c> role via <see cref="RequireRoleAttribute"/>.
 ///     </para>
 /// </remarks>
-[RequireRole("Advisor", "Administrator")]
-public class ClientManagementFunctions(
+[RequireRole(ClientManagementTelemetry.RoleAdvisor, ClientManagementTelemetry.RoleAdministrator)]
+public partial class ClientManagementFunctions(
     ILogger<ClientManagementFunctions> logger,
     IClientManagementService clientManagementService)
 {
@@ -77,26 +79,27 @@ public class ClientManagementFunctions(
         HttpRequestData req,
         FunctionContext context)
     {
+        using var activity = ClientManagementTelemetry.StartActivity(ClientManagementTelemetry.ActivityAssignClient);
+
         var userIdGuid = context.GetUserIdAsGuid();
 
         if (!userIdGuid.HasValue)
         {
-            logger.LogWarning("AssignClient called without UserIdGuid in context");
+            LogAssignClientMissingContext();
             return await FunctionHelpers.WriteErrorResponse(req, HttpStatusCode.Unauthorized,
-                "AUTH_REQUIRED", "Authentication is required");
+                MiddlewareErrorCodes.AuthRequired, "Authentication is required");
         }
+
 
         // Defense-in-depth: [RequireRole] on the class is enforced by
         // AuthorizationMiddleware in production, but middleware is bypassed
         // in unit tests. This inline check provides a safety net and
         // keeps the 403 response testable in isolation.
-        if (!context.HasRole("Advisor") && !context.HasRole("Administrator"))
+        if (!context.HasRole(ClientManagementTelemetry.RoleAdvisor) && !context.HasRole(ClientManagementTelemetry.RoleAdministrator))
         {
-            logger.LogWarning(
-                "AssignClient forbidden for user {UserId} — missing Advisor/Administrator role",
-                userIdGuid.Value);
+            LogAssignClientForbidden(userIdGuid.Value);
             return await FunctionHelpers.WriteErrorResponse(req, HttpStatusCode.Forbidden,
-                "AUTH_FORBIDDEN", "Insufficient permissions");
+                MiddlewareErrorCodes.AuthForbidden, "Insufficient permissions");
         }
 
         var assignRequest = await context.GetValidatedBodyAsync<AssignClientRequest>();
@@ -106,26 +109,26 @@ public class ClientManagementFunctions(
         if (string.Equals(userEmail, assignRequest.ClientEmail,
                 StringComparison.OrdinalIgnoreCase))
         {
-            logger.LogWarning(
-                "AssignClient self-assignment rejected for user {UserId}",
-                userIdGuid.Value);
+            ClientManagementTelemetry.RecordSelfAssignmentBlocked();
+            LogSelfAssignmentRejected(userIdGuid.Value);
             return await FunctionHelpers.WriteErrorResponse(req, HttpStatusCode.BadRequest,
-                "SELF_ASSIGNMENT_NOT_ALLOWED",
+                ClientManagementTelemetry.SelfAssignmentNotAllowedCode,
                 "Cannot assign yourself as a client");
         }
 
         var grant = await clientManagementService.AssignClientAsync(
-            userIdGuid.Value, assignRequest, default);
+            userIdGuid.Value, assignRequest);
 
         var responseDto = MapToResponse(grant);
 
-        logger.LogInformation(
-            "Client assigned: Grant {GrantId} from {UserId}",
-            grant.Id, userIdGuid.Value);
+        activity?.SetTag(ClientManagementTelemetry.GrantIdTag, grant.Id.ToString());
+        activity?.SetTag(ClientManagementTelemetry.GrantTypeTag, grant.AccessType.ToString());
+
+        LogClientAssigned(grant.Id, userIdGuid.Value);
 
         var response = req.CreateResponse(HttpStatusCode.Created);
-        response.Headers.Add("Content-Type", "application/json; charset=utf-8");
-        // TODO: Align with ContentNegotiationMiddleware for MemoryPack support
+        response.Headers.Add(HttpHeaderNames.ContentType, FunctionHelpers.JsonContentType);
+        // NOTE: Align with ContentNegotiationMiddleware for MemoryPack support (tracked separately).
         await response.WriteStringAsync(
             JsonSerializer.Serialize(responseDto, FunctionHelpers.JsonOptions));
 
@@ -154,42 +157,43 @@ public class ClientManagementFunctions(
         HttpRequestData req,
         FunctionContext context)
     {
+        using var activity = ClientManagementTelemetry.StartActivity(ClientManagementTelemetry.ActivityGetClients);
+
         var userIdGuid = context.GetUserIdAsGuid();
 
         if (!userIdGuid.HasValue)
         {
-            logger.LogWarning("GetClients called without UserIdGuid in context");
+            LogGetClientsMissingContext();
             return await FunctionHelpers.WriteErrorResponse(req, HttpStatusCode.Unauthorized,
-                "AUTH_REQUIRED", "Authentication is required");
+                MiddlewareErrorCodes.AuthRequired, "Authentication is required");
         }
+
 
         // Defense-in-depth: [RequireRole] on the class is enforced by
         // AuthorizationMiddleware in production, but middleware is bypassed
         // in unit tests. This inline check provides a safety net and
         // keeps the 403 response testable in isolation.
-        if (!context.HasRole("Advisor") && !context.HasRole("Administrator"))
+        if (!context.HasRole(ClientManagementTelemetry.RoleAdvisor) && !context.HasRole(ClientManagementTelemetry.RoleAdministrator))
         {
-            logger.LogWarning(
-                "GetClients forbidden for user {UserId} — missing Advisor/Administrator role",
-                userIdGuid.Value);
+            LogGetClientsForbidden(userIdGuid.Value);
             return await FunctionHelpers.WriteErrorResponse(req, HttpStatusCode.Forbidden,
-                "AUTH_FORBIDDEN", "Insufficient permissions");
+                MiddlewareErrorCodes.AuthForbidden, "Insufficient permissions");
         }
 
         var isAdmin = context.IsAdministrator();
+        activity?.SetTag(ClientManagementTelemetry.UserIsAdminTag, isAdmin);
 
         var grants = await clientManagementService.GetClientAssignmentsAsync(
-            userIdGuid.Value, isAdmin, default);
+            userIdGuid.Value, isAdmin);
 
         var responseDtos = grants.Select(MapToResponse).ToArray();
 
-        logger.LogInformation(
-            "GetClients returning {Count} assignment(s) for user {UserId} (admin={IsAdmin})",
-            responseDtos.Length, userIdGuid.Value, isAdmin);
+        activity?.SetTag(ClientManagementTelemetry.GrantsCountTag, responseDtos.Length);
+        LogGetClientsReturning(responseDtos.Length, userIdGuid.Value, isAdmin);
 
         var response = req.CreateResponse(HttpStatusCode.OK);
-        response.Headers.Add("Content-Type", "application/json; charset=utf-8");
-        // TODO: Align with ContentNegotiationMiddleware for MemoryPack support
+        response.Headers.Add(HttpHeaderNames.ContentType, FunctionHelpers.JsonContentType);
+        // NOTE: Align with ContentNegotiationMiddleware for MemoryPack support (tracked separately).
         await response.WriteStringAsync(
             JsonSerializer.Serialize(responseDtos, FunctionHelpers.JsonOptions));
 
@@ -228,59 +232,64 @@ public class ClientManagementFunctions(
         string id,
         FunctionContext context)
     {
+        using var activity = ClientManagementTelemetry.StartActivity(ClientManagementTelemetry.ActivityRemoveClient);
+
         var userIdGuid = context.GetUserIdAsGuid();
 
         if (!userIdGuid.HasValue)
         {
-            logger.LogWarning("RemoveClient called without UserIdGuid in context");
+            LogRemoveClientMissingContext();
             return await FunctionHelpers.WriteErrorResponse(req, HttpStatusCode.Unauthorized,
-                "AUTH_REQUIRED", "Authentication is required");
+                MiddlewareErrorCodes.AuthRequired, "Authentication is required");
         }
+
 
         // Defense-in-depth: [RequireRole] on the class is enforced by
         // AuthorizationMiddleware in production, but middleware is bypassed
         // in unit tests. This inline check provides a safety net and
         // keeps the 403 response testable in isolation.
-        if (!context.HasRole("Advisor") && !context.HasRole("Administrator"))
+        if (!context.HasRole(ClientManagementTelemetry.RoleAdvisor) && !context.HasRole(ClientManagementTelemetry.RoleAdministrator))
         {
-            logger.LogWarning(
-                "RemoveClient forbidden for user {UserId} — missing Advisor/Administrator role",
-                userIdGuid.Value);
+            LogRemoveClientForbidden(userIdGuid.Value);
             return await FunctionHelpers.WriteErrorResponse(req, HttpStatusCode.Forbidden,
-                "AUTH_FORBIDDEN", "Insufficient permissions");
+                MiddlewareErrorCodes.AuthForbidden, "Insufficient permissions");
         }
 
         if (!Guid.TryParse(id, out var grantId))
         {
-            logger.LogWarning("RemoveClient received invalid GUID: {Id}", id);
+            LogRemoveClientInvalidGuid(id);
             return await FunctionHelpers.WriteErrorResponse(req, HttpStatusCode.BadRequest,
-                "VALIDATION_FAILED", "Invalid grant ID format");
+                MiddlewareErrorCodes.ValidationFailed, "Invalid grant ID format");
         }
 
-        var grant = await clientManagementService.GetGrantByIdAsync(grantId, default);
+        activity?.SetTag(ClientManagementTelemetry.GrantIdTag, grantId.ToString());
+
+        var grant = await clientManagementService.GetGrantByIdAsync(grantId);
 
         if (grant is null)
         {
             return await FunctionHelpers.WriteErrorResponse(req, HttpStatusCode.NotFound,
-                "RESOURCE_NOT_FOUND", "Client assignment not found");
+                ClientManagementTelemetry.ResourceNotFoundCode, "Client assignment not found");
+        }
+
+        activity?.SetTag(ClientManagementTelemetry.GrantTypeTag, grant.AccessType.ToString());
+        if (grant.GranteeUserId.HasValue)
+        {
+            activity?.SetTag(ClientManagementTelemetry.ClientUserIdTag, grant.GranteeUserId.Value.ToString());
         }
 
         // Ownership check: only the grantor or an administrator may remove
         if (grant.GrantorUserId != userIdGuid.Value && !context.IsAdministrator())
         {
-            logger.LogWarning(
-                "RemoveClient ownership denied: user {UserId} attempted to remove grant {GrantId} owned by {GrantorId}",
-                userIdGuid.Value, grantId, grant.GrantorUserId);
+            LogRemoveClientOwnershipDenied(userIdGuid.Value, grantId, grant.GrantorUserId);
             return await FunctionHelpers.WriteErrorResponse(req, HttpStatusCode.Forbidden,
-                "AUTH_FORBIDDEN",
+                MiddlewareErrorCodes.AuthForbidden,
                 "You do not have permission to remove this assignment");
         }
 
-        await clientManagementService.RemoveClientAccessAsync(grantId, default);
+        await clientManagementService.RemoveClientAccessAsync(grantId);
 
-        logger.LogInformation(
-            "Client assignment removed: Grant {GrantId} by user {UserId}",
-            grantId, userIdGuid.Value);
+        LogClientRemoved(grantId, userIdGuid.Value);
 
         return req.CreateResponse(HttpStatusCode.NoContent);
     }
@@ -294,9 +303,46 @@ public class ClientManagementFunctions(
         GrantId = grant.Id,
         ClientEmail = grant.GranteeEmail,
         AccessType = grant.AccessType.ToString(),
-        Categories = grant.Categories,
+        Categories = grant.Categories.ToArray(),
         RelationshipLabel = grant.RelationshipLabel,
         Status = grant.Status.ToString(),
-        CreatedAt = grant.CreatedAt
+        CreatedAt = grant.CreatedAt.UtcDateTime
     };
+
+    [LoggerMessage(EventId = 6100, Level = LogLevel.Warning, Message = "AssignClient called without UserIdGuid in context")]
+    private partial void LogAssignClientMissingContext();
+
+    [LoggerMessage(EventId = 6101, Level = LogLevel.Warning, Message = "AssignClient forbidden for user {UserId} — missing Advisor/Administrator role")]
+    private partial void LogAssignClientForbidden(Guid userId);
+
+    [LoggerMessage(EventId = 6102, Level = LogLevel.Warning, Message = "AssignClient self-assignment rejected for user {UserId}")]
+    private partial void LogSelfAssignmentRejected(Guid userId);
+
+    [LoggerMessage(EventId = 6103, Level = LogLevel.Information, Message = "Client assigned: Grant {GrantId} from {UserId}")]
+    private partial void LogClientAssigned(Guid grantId, Guid userId);
+
+    [LoggerMessage(EventId = 6104, Level = LogLevel.Warning, Message = "GetClients called without UserIdGuid in context")]
+    private partial void LogGetClientsMissingContext();
+
+    [LoggerMessage(EventId = 6105, Level = LogLevel.Warning, Message = "GetClients forbidden for user {UserId} — missing Advisor/Administrator role")]
+    private partial void LogGetClientsForbidden(Guid userId);
+
+    [LoggerMessage(EventId = 6106, Level = LogLevel.Information, Message = "GetClients returning {Count} assignment(s) for user {UserId} (admin={IsAdmin})")]
+    private partial void LogGetClientsReturning(int count, Guid userId, bool isAdmin);
+
+    [LoggerMessage(EventId = 6107, Level = LogLevel.Warning, Message = "RemoveClient called without UserIdGuid in context")]
+    private partial void LogRemoveClientMissingContext();
+
+    [LoggerMessage(EventId = 6108, Level = LogLevel.Warning, Message = "RemoveClient forbidden for user {UserId} — missing Advisor/Administrator role")]
+    private partial void LogRemoveClientForbidden(Guid userId);
+
+    [LoggerMessage(EventId = 6109, Level = LogLevel.Warning, Message = "RemoveClient received invalid GUID: {Id}")]
+    private partial void LogRemoveClientInvalidGuid(string id);
+
+    [LoggerMessage(EventId = 6110, Level = LogLevel.Warning,
+        Message = "RemoveClient ownership denied: user {UserId} attempted to remove grant {GrantId} owned by {GrantorId}")]
+    private partial void LogRemoveClientOwnershipDenied(Guid userId, Guid grantId, Guid grantorId);
+
+    [LoggerMessage(EventId = 6111, Level = LogLevel.Information, Message = "Client assignment removed: Grant {GrantId} by user {UserId}")]
+    private partial void LogClientRemoved(Guid grantId, Guid userId);
 }

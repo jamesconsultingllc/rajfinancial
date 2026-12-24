@@ -205,21 +205,21 @@ Feature: Asset CRUD Operations
     # IDOR Prevention — Cross-User Access
     # =========================================================================
 
-    @security @A01 @idor
+    @security @A01 @idor @localJwtOnly
     Scenario: User cannot list another user's assets without a grant
         Given I am authenticated as user "other@rajfinancial.com" with role "Client"
         And user "owner@rajfinancial.com" has assets
         When I send a GET request to "/api/assets?ownerUserId={ownerUserId}"
-        Then access should be denied or filtered by the service tier
+        Then access should be denied by the service tier
 
-    @security @A01 @idor
+    @security @A01 @idor @localJwtOnly
     Scenario: User cannot access another user's asset by ID without a grant
         Given I am authenticated as user "other@rajfinancial.com" with role "Client"
         And user "owner@rajfinancial.com" has an asset with a known ID
         When I request that asset by ID
         Then access should be denied by the service tier
 
-    @security @A01
+    @security @A01 @localJwtOnly
     Scenario: Administrator can access any user's assets
         Given I am authenticated as user "admin@rajfinancial.com" with role "Administrator"
         And user "owner@rajfinancial.com" has assets

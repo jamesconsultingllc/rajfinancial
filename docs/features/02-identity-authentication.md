@@ -11,6 +11,7 @@
 | [266](https://dev.azure.com/jamesconsulting/c21b4869-5c21-461b-9a0b-ab984e08a088/_workitems/edit/266) | Test Users & Security Policies | New |
 | [267](https://dev.azure.com/jamesconsulting/c21b4869-5c21-461b-9a0b-ab984e08a088/_workitems/edit/267) | Entra User Flows Configuration | New |
 | [502](https://dev.azure.com/jamesconsulting/c21b4869-5c21-461b-9a0b-ab984e08a088/_workitems/edit/502) | ROPC-Based Auth for Integration & E2E Tests | In Progress |
+| [552](https://dev.azure.com/jamesconsulting/c21b4869-5c21-461b-9a0b-ab984e08a088/_workitems/edit/552) | React SPA ↔ Auth API Integration | New |
 
 ---
 
@@ -33,9 +34,11 @@ RAJ Financial maintains **separate Entra tenants** per environment:
 
 ### App Registrations
 
+The table lists each app registration, its purpose and its redirect URIs.
+
 | Registration | Purpose | Redirect URIs |
 |-------------|---------|---------------|
-| **SPA App** | React client authentication | `http://localhost:3000`, `https://stapp-rajfinancial-dev.azurestaticapps.net`, preview URLs |
+| **SPA App** | React client authentication | `http://localhost:3000`, `https://gray-cliff-072f3b510-develop.centralus.azurestaticapps.net/` (the `develop` preview), and each preview URL, which the Static Web Apps workflow adds on deploy and removes on cleanup |
 | **API App** | Azure Functions token validation | — (API, no redirect) |
 
 > The SPA app registration exposes no API permissions of its own. The API app registration defines **App Roles** (see [03-authorization-data-access.md](03-authorization-data-access.md)).
