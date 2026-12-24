@@ -43,5 +43,7 @@ public class CreateEntityRequestValidator : AbstractValidator<CreateEntityReques
         RuleFor(x => x.Trust!)
             .SetValidator(TrustMetadataValidator.Instance)
             .When(x => x.Type == EntityType.Trust);
+
+        this.AddEntitySensitiveRules(x => x.Business, x => x.Trust, x => x.Sensitive, isCreate: true);
     }
 }

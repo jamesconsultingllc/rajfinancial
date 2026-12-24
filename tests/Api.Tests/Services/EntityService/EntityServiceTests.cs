@@ -50,7 +50,7 @@ public sealed class EntityServiceTests : IDisposable
             .Setup(c => c.EnsureOwnedByAsync(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
             .Returns(Task.CompletedTask);
 
-        service = new Api.Services.EntityService.EntityService(dbContext, authMock.Object, contactMock.Object, logger.Object);
+        service = new Api.Services.EntityService.EntityService(dbContext, authMock.Object, contactMock.Object, new Api.Services.EntityService.EntitySensitiveValues(new Api.Services.AssetService.Sensitive.UnencryptedSensitiveValueProtector()), logger.Object);
     }
 
     public void Dispose()
@@ -72,7 +72,7 @@ public sealed class EntityServiceTests : IDisposable
             Business = new BusinessEntityMetadata
             {
                 EntityFormationType = BusinessFormationType.SingleMemberLlc,
-                Ein = "12-3456789"
+                Industry = "Technology"
             }
         };
 
@@ -83,7 +83,7 @@ public sealed class EntityServiceTests : IDisposable
         result.Type.Should().Be(EntityType.Business);
         result.Name.Should().Be("Acme LLC");
         result.Business.Should().NotBeNull();
-        result.Business!.Ein.Should().Be("12-3456789");
+        result.Business!.Industry.Should().Be("Technology");
         result.IsActive.Should().BeTrue();
         result.CreatedAt.Should().BeCloseTo(DateTime.UtcNow, TimeSpan.FromSeconds(5));
     }
@@ -249,14 +249,14 @@ public sealed class EntityServiceTests : IDisposable
             Business = new BusinessEntityMetadata
             {
                 EntityFormationType = BusinessFormationType.SingleMemberLlc,
-                Ein = "99-8877665"
+                Industry = "Holdings"
             }
         };
 
         var result = await service.UpdateEntityAsync(OwnerId, entity.Id, request);
 
         result.Name.Should().Be("Acme Holdings LLC");
-        result.Business!.Ein.Should().Be("99-8877665");
+        result.Business!.Industry.Should().Be("Holdings");
         result.UpdatedAt.Should().NotBeNull();
     }
 

@@ -59,10 +59,72 @@ Feature: Entity CRUD Operations
     Scenario: Create a Business entity with metadata
         Given I am authenticated as user "owner@rajfinancial.com" with role "Client"
         When I create a business entity "Acme LLC" with:
-            | EntityFormationType | Ein        | Industry   | StateOfFormation |
-            | MultiMemberLLC      | 12-3456789 | Technology | Delaware         |
+            | EntityFormationType | Industry   | StateOfFormation |
+            | MultiMemberLLC      | Technology | Delaware         |
         Then the response status should be 201
-        And the response should contain EIN "12-3456789"
+        And the response EIN should be empty
+
+    # =========================================================================
+    # Employer Identification Number
+    # =========================================================================
+
+    Scenario Outline: An EIN is returned masked
+        Given I am authenticated as user "owner@rajfinancial.com" with role "Client"
+        When I create a "<Type>" entity with EIN "12-3456789"
+        Then the response status should be 201
+        And the response EIN should be masked as "••••6789"
+        And the response should not contain the EIN "12-3456789"
+        When I request the entity by its ID
+        Then the response EIN should be masked as "••••6789"
+        And the response should not contain the EIN "12-3456789"
+        When I send a GET request to "/api/entities"
+        Then the response should not contain the EIN "12-3456789"
+
+        Examples:
+            | Type     |
+            | Business |
+            | Trust    |
+
+    Scenario: Sending back a received entity keeps the EIN
+        Given I am authenticated as user "owner@rajfinancial.com" with role "Client"
+        When I create a "Business" entity with EIN "12-3456789"
+        And I request the entity by its ID
+        And I send the received entity back as an update
+        Then the response status should be 200
+        And the response EIN should be masked as "••••6789"
+
+    Scenario: An EIN can be replaced and cleared
+        Given I am authenticated as user "owner@rajfinancial.com" with role "Client"
+        When I create a "Business" entity with EIN "12-3456789"
+        And I update the EIN with:
+            """
+            {"op":"replace","value":"987654321"}
+            """
+        Then the response EIN should be masked as "••••4321"
+        When I update the EIN with:
+            """
+            {"op":"clear"}
+            """
+        Then the response EIN should be empty
+
+    Scenario Outline: A refused EIN request does not repeat the number
+        Given I am authenticated as user "owner@rajfinancial.com" with role "Client"
+        When I create a "Business" entity with EIN "12-3456789"
+        And I update the entity with the body:
+            """
+            {"name":"Sample",<Member>}
+            """
+        Then the response status should be 400
+        And the error code should be "VALIDATION_FAILED"
+        And the response should not contain the EIN "12-3456789"
+        When I request the entity by its ID
+        Then the response EIN should be masked as "••••6789"
+
+        Examples:
+            | Member                                               |
+            | "business":{"ein":"12-3456789"}                      |
+            | "sensitive":{"ein":{"op":"replace","value":"••••6789"}} |
+            | "sensitive":{"ein":{"value":"12-3456789"}}           |
 
     # =========================================================================
     # POST /api/entities — Create Trust Entity

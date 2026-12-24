@@ -77,7 +77,6 @@ public enum EntityType
 public sealed record BusinessEntityMetadata
 {
     public BusinessFormationType EntityFormationType { get; init; }
-    public string? Ein { get; init; }
     public string? DunsNumber { get; init; }
     public string? NaicsCode { get; init; }
     public string? Industry { get; init; }
@@ -133,7 +132,6 @@ public sealed record TrustEntityMetadata
     public TrustCategory Category { get; init; }
     public TrustPurpose Purpose { get; init; }
     public string? SpecificType { get; init; }    // e.g., "GRAT", "QPRT", "ILIT"
-    public string? Ein { get; init; }
     public DateTimeOffset? TrustDate { get; init; }
     public string? Jurisdiction { get; init; }
     public bool IsGrantorTrust { get; init; }
@@ -841,3 +839,22 @@ public enum AssetContactRole
 ```
 
 This allows tracking tenants on rental property assets without a separate property management feature.
+
+## Employer Identification Number
+
+The EIN of a business or trust is a protected value. It is not part of the `business` or `trust` metadata.
+
+- Responses (create, update, list and detail, in JSON and in MemoryPack) carry
+  `sensitive.ein` as `{ "hasValue": true, "masked": "••••6789" }`, or `{ "hasValue": false }`. The owner, a
+  grantee and an administrator get the same masked form. The full number is not returned.
+- Requests change it with `sensitive.ein`: `{ "op": "keep" }`, `{ "op": "replace", "value": "12-3456789" }` or
+  `{ "op": "clear" }`. A missing field means keep. An entity is created with `replace` only.
+- A replacement has the form `XX-XXXXXXX`, with or without the hyphen. A masked value is refused.
+- A request that still sends `business.ein` or `trust.ein` gets `400`. No error repeats what was sent.
+
+Storage: `Entities.ProtectedValues` holds the value and `Entities.ProtectedValueSuffixes` its last four
+characters. The application does not encrypt these columns.
+
+Migration `ProtectEntityEin` moves each stored EIN from the metadata JSON into these columns, and stops without
+changes if a copy would differ. Its way down writes each EIN back into the metadata. It stops, rather than drop a
+value, while an entity without business or trust metadata holds an EIN.

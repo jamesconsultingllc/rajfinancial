@@ -13,7 +13,8 @@ internal sealed class SensitiveFieldChangeValidator : AbstractValidator<Sensitiv
     /// <param name="formatErrorCode">The error code for a value that fails the check.</param>
     /// <param name="formatMessage">The message for a value that fails the check.</param>
     public SensitiveFieldChangeValidator(
-        bool isCreate, Func<string?, bool> hasValidFormat, string formatErrorCode, string formatMessage)
+        bool isCreate, Func<string?, bool> hasValidFormat, string formatErrorCode, string formatMessage,
+        string createdKind = "an asset")
     {
         RuleFor(x => x.Op)
             .Cascade(CascadeMode.Stop)
@@ -22,7 +23,7 @@ internal sealed class SensitiveFieldChangeValidator : AbstractValidator<Sensitiv
             .WithMessage("Operation must be keep, replace or clear")
             .Must(op => !isCreate || op == SensitiveFieldOperation.Replace)
             .WithErrorCode(AssetErrorCodes.SensitiveOperationInvalid)
-            .WithMessage("Operation must be replace when an asset is created");
+            .WithMessage($"Operation must be replace when {createdKind} is created");
 
         RuleFor(x => x.Value)
             .Must(string.IsNullOrEmpty)

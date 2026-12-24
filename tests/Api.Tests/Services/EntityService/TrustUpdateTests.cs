@@ -46,7 +46,7 @@ public sealed class TrustUpdateTests
             .ReturnsAsync(authorized
                 ? AccessDecision.Grant(AccessDecisionReason.ResourceOwner, AccessType.Owner)
                 : AccessDecision.Deny());
-        var service = new Service(db, auth.Object, Mock.Of<IContactResolver>(), NullLogger<Service>.Instance);
+        var service = new Service(db, auth.Object, Mock.Of<IContactResolver>(), new Api.Services.EntityService.EntitySensitiveValues(new Api.Services.AssetService.Sensitive.UnencryptedSensitiveValueProtector()), NullLogger<Service>.Instance);
         var request = new UpdateEntityRequest
         {
             Name = "Changed", IsActive = false, StorageConnectionId = Guid.NewGuid(), Trust = Invalid

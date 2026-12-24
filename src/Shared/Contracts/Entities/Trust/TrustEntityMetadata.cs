@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using MemoryPack;
 
 namespace RajFinancial.Shared.Contracts.Entities.Trust;
@@ -68,8 +69,13 @@ public sealed partial record TrustEntityMetadata
     /// <summary>Owner's motivating goals for establishing the trust (informational).</summary>
     public TrustGoal Goal { get; init; } = TrustGoal.None;
 
-    /// <summary>Trust's EIN (if applicable — non-grantor trusts generally require one).</summary>
-    public string? Ein { get; init; }
+    /// <summary>
+    ///     Retired. Read from requests only so that they can be refused; it is never stored or returned.
+    ///     The Employer Identification Number is sent as <c>sensitive.ein</c>.
+    /// </summary>
+    [JsonPropertyName("ein")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? RetiredEin { get; init; }
 
     /// <summary>Date the trust was established.</summary>
     public DateTimeOffset? TrustDate { get; init; }
@@ -114,4 +120,7 @@ public sealed partial record TrustEntityMetadata
 
         return null;
     }
+
+    /// <summary>Names the type only, so no value reaches a log through formatting.</summary>
+    public override string ToString() => nameof(TrustEntityMetadata);
 }

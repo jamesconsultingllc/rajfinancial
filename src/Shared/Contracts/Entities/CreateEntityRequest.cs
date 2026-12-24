@@ -46,4 +46,8 @@ public sealed partial record CreateEntityRequest
     /// <summary>Trust-specific metadata. Optional at creation (may be populated via update).</summary>
     [MemoryPackOrder(6)]
     public TrustEntityMetadata? Trust { get; init; }
+
+    /// <summary>Changes to the protected values. Left out, every value is kept.</summary>
+    [MemoryPackOrder(7)]
+    public EntitySensitiveChanges? Sensitive { get; init; }
 }

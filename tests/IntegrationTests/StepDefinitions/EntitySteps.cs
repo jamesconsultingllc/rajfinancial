@@ -315,11 +315,61 @@ public class EntitySteps
         doc.RootElement.GetProperty("slug").GetString().Should().NotBeNullOrEmpty();
     }
 
-    [Then(@"the response should contain EIN ""(.*)""")]
-    public void ThenTheResponseShouldContainEin(string expectedEin)
+    [When(@"I create a ""(.*)"" entity with EIN ""(.*)""")]
+    public async Task WhenICreateAnEntityWithEin(string type, string ein)
+    {
+        var body = new Dictionary<string, object>
+        {
+            ["name"] = $"Sample {Guid.NewGuid():N}",
+            ["type"] = type,
+            ["sensitive"] = new { ein = new { op = "replace", value = ein } }
+        };
+        if (type == "Trust")
+            body["trust"] = new { category = "Revocable" };
+
+        await SendAsync(HttpMethod.Post, "/api/entities", JsonSerializer.Serialize(body, JsonOptions));
+        if (response!.IsSuccessStatusCode)
+            lastCreatedEntityId = JsonDocument.Parse(responseBody!).RootElement.GetProperty("id").GetString();
+    }
+
+    [When("I send the received entity back as an update")]
+    public Task WhenISendTheReceivedEntityBack() => SendUpdateAsync(responseBody!);
+
+    [When("I update the EIN with:")]
+    public Task WhenIUpdateTheEinWith(string change) =>
+        SendUpdateAsync("{\"name\":\"Sample\",\"sensitive\":{\"ein\":" + change + "}}");
+
+    [When("I update the entity with the body:")]
+    public Task WhenIUpdateTheEntityWithTheBody(string body) => SendUpdateAsync(body);
+
+    [Then(@"the response EIN should be masked as ""(.*)""")]
+    public void ThenTheResponseEinShouldBeMaskedAs(string masked) =>
+        ResponseEin().GetProperty("masked").GetString().Should().Be(masked);
+
+    [Then("the response EIN should be empty")]
+    public void ThenTheResponseEinShouldBeEmpty() =>
+        ResponseEin().GetProperty("hasValue").GetBoolean().Should().BeFalse();
+
+    [Then(@"the response should not contain the EIN ""(.*)""")]
+    public void ThenTheResponseShouldNotContainTheEin(string ein) =>
+        responseBody.Should().NotContain(ein).And.NotContain(ein.Replace("-", string.Empty));
+
+    private JsonElement ResponseEin()
     {
         responseBody.Should().NotBeNullOrEmpty();
-        responseBody.Should().Contain(expectedEin);
+        return JsonDocument.Parse(responseBody!).RootElement.GetProperty("sensitive").GetProperty("ein").Clone();
+    }
+
+    private Task SendUpdateAsync(string body) =>
+        SendAsync(HttpMethod.Put, $"/api/entities/{lastCreatedEntityId}", body);
+
+    private async Task SendAsync(HttpMethod method, string path, string body)
+    {
+        using var request = new HttpRequestMessage(method, path);
+        request.Content = new StringContent(body, Encoding.UTF8, "application/json");
+        SetAuthHeader(request);
+        response = await client.SendAsync(request);
+        responseBody = await response.Content.ReadAsStringAsync();
     }
 
     [Then(@"the response should contain jurisdiction ""(.*)""")]

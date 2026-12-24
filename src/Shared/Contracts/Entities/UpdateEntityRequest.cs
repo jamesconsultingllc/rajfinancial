@@ -37,4 +37,8 @@ public sealed partial record UpdateEntityRequest
     /// <summary>Trust-specific metadata. Applied only when the entity is of type Trust.</summary>
     [MemoryPackOrder(4)]
     public TrustEntityMetadata? Trust { get; init; }
+
+    /// <summary>Changes to the protected values. Left out, every value is kept.</summary>
+    [MemoryPackOrder(5)]
+    public EntitySensitiveChanges? Sensitive { get; init; }
 }

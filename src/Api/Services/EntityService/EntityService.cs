@@ -20,6 +20,7 @@ public partial class EntityService(
     ApplicationDbContext db,
     IAuthorizationService authorizationService,
     IContactResolver contactResolver,
+    EntitySensitiveValues sensitiveValues,
     ILogger<EntityService> logger) : IEntityService
 {
     // Personal-entity domain defaults. The name/slug for a user's built-in
@@ -160,6 +161,7 @@ public partial class EntityService(
                 Trust = requestedType == EntityType.Trust ? request.Trust : null
             };
 
+            sensitiveValues.Apply(entity, request.Sensitive);
             db.Entities.Add(entity);
 
             try
@@ -294,6 +296,8 @@ public partial class EntityService(
                     entity.Trust = request.Trust;
                     break;
             }
+
+            sensitiveValues.Apply(entity, request.Sensitive);
 
             await db.SaveChangesAsync();
 

@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using MemoryPack;
 
 namespace RajFinancial.Shared.Contracts.Entities.Business;
@@ -11,8 +12,13 @@ public sealed partial record BusinessEntityMetadata
     /// <summary>Legal formation type (LLC, S-Corp, etc.).</summary>
     public BusinessFormationType EntityFormationType { get; init; }
 
-    /// <summary>Employer Identification Number.</summary>
-    public string? Ein { get; init; }
+    /// <summary>
+    ///     Retired. Read from requests only so that they can be refused; it is never stored or returned.
+    ///     The Employer Identification Number is sent as <c>sensitive.ein</c>.
+    /// </summary>
+    [JsonPropertyName("ein")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? RetiredEin { get; init; }
 
     /// <summary>Dun &amp; Bradstreet DUNS number.</summary>
     public string? DunsNumber { get; init; }
@@ -46,4 +52,7 @@ public sealed partial record BusinessEntityMetadata
 
     /// <summary>State registrations (SOS filings, annual reports).</summary>
     public List<StateRegistration>? Registrations { get; init; }
+
+    /// <summary>Names the type only, so no value reaches a log through formatting.</summary>
+    public override string ToString() => nameof(BusinessEntityMetadata);
 }

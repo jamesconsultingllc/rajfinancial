@@ -31,9 +31,14 @@ public class EntityConfiguration : IEntityTypeConfiguration<Entity>
         builder.OwnsOne(e => e.Business, b =>
         {
             b.ToJson();
+            b.Ignore(x => x.RetiredEin);
             b.OwnsMany(x => x.Registrations);
         });
-        builder.OwnsOne(e => e.Trust, t => t.ToJson());
+        builder.OwnsOne(e => e.Trust, t =>
+        {
+            t.ToJson();
+            t.Ignore(x => x.RetiredEin);
+        });
 
         // Self-referencing parent-child
         builder.HasOne(e => e.ParentEntity)
