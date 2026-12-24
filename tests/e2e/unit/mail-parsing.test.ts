@@ -38,3 +38,36 @@ it("runs htmlparser2's domutils functions", () => {
   const feed = parseFeed("<rss><channel><title>Synthetic</title></channel></rss>");
   assert.equal(feed?.title, "Synthetic");
 });
+
+// GHSA-pggg-4f59-cwj6: @zone-eu/mailsplit up to 5.4.31 honoured a boundary
+// parameter on a part that is not multipart, and cut the part at that line.
+it("keeps a whole part that carries a boundary parameter but is not multipart", async () => {
+  const message = [
+    "To: recipient@example.test",
+    "MIME-Version: 1.0",
+    "Content-Type: multipart/mixed; boundary=OUTER",
+    "",
+    "--OUTER",
+    "Content-Type: text/html; boundary=X",
+    "",
+    "<p>before the marker</p>",
+    "--X",
+    "<p>Your code is: 123456</p>",
+    "--OUTER",
+    'Content-Type: application/octet-stream; name="a.bin"; boundary=Y',
+    'Content-Disposition: attachment; filename="a.bin"',
+    "",
+    "first half",
+    "--Y",
+    "second half",
+    "--OUTER--",
+    "",
+  ].join("\r\n");
+
+  const parsed = await simpleParser(Buffer.from(message));
+
+  // The mailbox helper falls back to the HTML when there is no text.
+  assert.match(parsed.html || "", /before the marker[\s\S]*Your code is: 123456/);
+  assert.equal(parsed.attachments.length, 1);
+  assert.equal(parsed.attachments[0]?.content.toString(), "first half\r\n--Y\r\nsecond half");
+});

@@ -24,8 +24,8 @@
     "typescript": "^5.9.3"
   },
   "dependencies": {
-    "imapflow": "^2.15.0",
-    "mailparser": "^3.15.5"
+    "imapflow": "^2.15.1",
+    "mailparser": "^3.15.6"
   },
   "overrides": {
     "@cucumber/cucumber": {
