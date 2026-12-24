@@ -41,6 +41,7 @@ internal static class McpServiceCollectionExtensions
             provider.GetRequiredService<McpRefusalLog>()));
         services.AddSingleton<McpRefusalLog>();
         services.AddSingleton<McpAdmission>();
+        services.AddSingleton<McpProtocolPipeline>();
         services.AddSingleton<McpTransport>();
         services.AddSingleton<McpEndpoint>();
         services.AddScoped<McpCallContext>();
@@ -51,17 +52,9 @@ internal static class McpServiceCollectionExtensions
         services.AddOptions<McpServerOptions>().Configure<IAiToolRegistry, ILoggerFactory, McpRefusalLog>(
             (server, registry, loggers, refusals) =>
             {
-                // The SDK answers a call of a tool that does not exist itself; it is only recorded here.
-                server.Filters.Request.CallToolFilters.Add(next => (request, cancellationToken) =>
-                {
-                    if (request.MatchedPrimitive is null)
-                    {
-                        var call = request.Services?.GetService<McpCallContext>();
-                        refusals.RecordUnknownTool(call?.SubjectHash, call?.ClientId);
-                    }
+                RecordUnknownTools(server, refusals);
+                RecordProtocolErrors(server, refusals);
 
-                    return next(request, cancellationToken);
-                });
                 server.ServerInfo = new Implementation { Name = "rajfinancial", Version = "1.0.0" };
                 // Tools run in the invocation's own scope.
                 server.ScopeRequests = false;
@@ -75,4 +68,42 @@ internal static class McpServiceCollectionExtensions
 
         return services;
     }
+
+    // The SDK answers a call of a tool that does not exist itself; it is only recorded here.
+    private static void RecordUnknownTools(McpServerOptions server, McpRefusalLog refusals) =>
+        server.Filters.Request.CallToolFilters.Add(next => (request, cancellationToken) =>
+        {
+            if (request.MatchedPrimitive is null)
+            {
+                var call = request.Services?.GetService<McpCallContext>();
+                refusals.RecordUnknownTool(call?.SubjectHash, call?.ClientId);
+                if (call is not null)
+                {
+                    call.Recorded = true;
+                }
+            }
+
+            return next(request, cancellationToken);
+        });
+
+    // The SDK turns a failure to handle a message into an error answer and keeps no record we read.
+    private static void RecordProtocolErrors(McpServerOptions server, McpRefusalLog refusals) =>
+        server.Filters.Message.IncomingFilters.Add(next => async (message, cancellationToken) =>
+        {
+            try
+            {
+                await next(message, cancellationToken);
+            }
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+            {
+                var call = message.Services?.GetService<McpCallContext>();
+                if (call?.Recorded != true)
+                {
+                    refusals.Record(
+                        McpRefusalReason.ProtocolError, call?.SubjectHash, call?.ClientId, ex.GetType().Name);
+                }
+
+                throw;
+            }
+        });
 }

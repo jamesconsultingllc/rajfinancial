@@ -15,6 +15,11 @@ internal sealed partial class McpToolAudit(AIFunction inner, ILogger<McpToolAudi
     protected override async ValueTask<object?> InvokeCoreAsync(
         AIFunctionArguments arguments, CancellationToken cancellationToken)
     {
+        if (arguments.Services?.GetService<McpCallContext>() is { } call)
+        {
+            call.ToolStarted = true;
+        }
+
         var clock = Stopwatch.StartNew();
         try
         {

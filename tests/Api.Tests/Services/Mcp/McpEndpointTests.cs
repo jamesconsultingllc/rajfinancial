@@ -10,6 +10,7 @@ using FluentAssertions;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.IdentityModel.Protocols;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using Microsoft.IdentityModel.Tokens;
@@ -607,6 +608,154 @@ public class McpEndpointTests
     }
 
     // ------------------------------------------------------------------
+    // Messages the SDK cannot read, or refuses
+    // ------------------------------------------------------------------
+
+    [Theory]
+    [InlineData("unknown charset")]
+    [InlineData("tool name is a number")]
+    [InlineData("tool name is an object")]
+    [InlineData("tool name is not UTF-8")]
+    [InlineData("tool name twice")]
+    [InlineData("another member twice")]
+    [InlineData("protocol version is a number")]
+    public async Task A_message_that_cannot_be_read_is_an_empty_400(string fault)
+    {
+        await using var host = await McpTestHost.StartAsync();
+
+        var response = await host.PostAsync(McpTestHost.Token(), change: request => Spoil(request, fault));
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await response.Content.ReadAsStringAsync()).Should().BeEmpty();
+        Refusals(host).Should().ContainSingle().Which.Should()
+            .Contain(" Reason=unreadable_message ").And.Contain("ClientId=mcp-test-client ")
+            .And.MatchRegex("ErrorType=[A-Za-z]+Exception ");
+        // The web server's own request line names the content type; it is not the endpoint's record.
+        var written = string.Join('\n', host.Logs.Entries
+            .Where(e => e.Category != "Microsoft.AspNetCore.Hosting.Diagnostics").Select(e => e.Text));
+        written.Should().NotContain("marker", "only the exception type is written down, not its message")
+            .And.NotContain("   at ");
+        host.Logs.Entries.Should().NotContain(e => e.Level >= LogLevel.Error);
+    }
+
+    [Fact]
+    public async Task A_message_nested_deeper_than_64_levels_is_400()
+    {
+        await using var host = await McpTestHost.StartAsync();
+        var nested = new string('[', 70) + new string(']', 70);
+
+        var response = await host.PostAsync(
+            McpTestHost.Token(),
+            """{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"a":""" + nested + "}}");
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        Refusals(host).Should().ContainSingle().Which.Should().Contain(" Reason=protocol_refused ");
+    }
+
+    [Theory]
+    [InlineData("""{"jsonrpc":"2.0","id":1,"method":"marker/method"}""", -32601)]
+    [InlineData("""{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":5}}""", -32603)]
+    public async Task An_error_the_protocol_answers_is_recorded_without_the_message(string body, int code)
+    {
+        await using var host = await McpTestHost.StartAsync();
+
+        var response = await host.PostAsync(McpTestHost.Token(), body);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await response.Content.ReadAsStringAsync()).Should().Contain($"\"code\":{code}");
+        Refusals(host).Should().ContainSingle().Which.Should()
+            .Contain(" Reason=protocol_error ").And.NotContain("marker");
+    }
+
+    [Fact]
+    public async Task A_notification_is_accepted()
+    {
+        await using var host = await McpTestHost.StartAsync();
+
+        var response = await host.PostAsync(
+            McpTestHost.Token(), """{"jsonrpc":"2.0","method":"notifications/initialized"}""");
+
+        response.StatusCode.Should().Be(HttpStatusCode.Accepted);
+        Refusals(host).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task A_session_id_is_400_because_there_are_no_sessions()
+    {
+        await using var host = await McpTestHost.StartAsync();
+
+        var response = await host.PostAsync(
+            McpTestHost.Token(), change: request => request.Headers.Add("Mcp-Session-Id", "marker-session"));
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        Refusals(host).Should().ContainSingle().Which.Should()
+            .Contain(" Reason=protocol_refused ").And.NotContain("marker");
+    }
+
+    [Fact]
+    public async Task A_failure_inside_a_tool_is_answered_as_the_tools_own_error()
+    {
+        await using var host = await McpTestHost.StartAsync(
+            replace: services => services.AddSingleton<IAssetValueReader>(new FailingValueReader()));
+
+        var response = await host.PostAsync(
+            McpTestHost.Token(),
+            """{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"assets_list"}}""");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await response.Content.ReadAsStringAsync()).Should().Contain("\"isError\":true");
+        host.Logs.Entries.Should().Contain(e => e.Text.Contains("outcome=error", StringComparison.Ordinal));
+        Refusals(host).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task A_server_that_cannot_be_set_up_is_not_blamed_on_the_message()
+    {
+        var registry = new Mock<IAiToolRegistry>(MockBehavior.Strict);
+        await using var host = await McpTestHost.StartAsync(
+            replace: services => services.AddSingleton(registry.Object));
+
+        var response = await host.PostAsync(McpTestHost.Token());
+
+        response.StatusCode.Should().Be(HttpStatusCode.InternalServerError);
+        Refusals(host).Should().BeEmpty();
+    }
+
+    // Each fault carries "marker" where the reader's own error message would repeat it.
+    private static void Spoil(HttpRequestMessage request, string fault)
+    {
+        // The newest protocol revision reads members of the message before it reaches the server.
+        const string meta = """
+            "_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28",
+            "io.modelcontextprotocol/clientCapabilities":{},
+            "io.modelcontextprotocol/clientInfo":{"name":"test","version":"1"}}
+            """;
+        var (method, members, type) = fault switch
+        {
+            "unknown charset" => ("tools/list", "", "application/json; charset=marker-charset"),
+            "tool name is a number" => ("tools/call", meta + ",\"name\":5", "application/json"),
+            "tool name is an object" => ("tools/call", meta + ",\"name\":{}", "application/json"),
+            "tool name is not UTF-8" => ("tools/call", meta + ",\"name\":\"marker\u00ff\"", "application/json"),
+            "tool name twice" => ("tools/call", meta + ",\"name\":\"marker\",\"name\":\"marker\"", "application/json"),
+            "another member twice" =>
+                ("tools/call", meta + ",\"name\":\"assets_list\",\"marker\":1,\"marker\":2", "application/json"),
+            _ => ("initialize", "\"protocolVersion\":5", "application/json"),
+        };
+        if (members.StartsWith(meta, StringComparison.Ordinal))
+        {
+            request.Headers.Remove("MCP-Protocol-Version");
+            request.Headers.Add("MCP-Protocol-Version", "2026-07-28");
+            request.Headers.Add("Mcp-Method", method);
+            request.Headers.Add("Mcp-Name", "assets_list");
+        }
+
+        var body = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"" + method + "\",\"params\":{" + members + "}}";
+        // Latin-1 keeps the one byte that is not UTF-8 as it is; the rest is ASCII.
+        request.Content = new ByteArrayContent(Encoding.Latin1.GetBytes(body));
+        request.Content.Headers.TryAddWithoutValidation("Content-Type", type);
+    }
+
+    // ------------------------------------------------------------------
     // What is written down about a refusal
     // ------------------------------------------------------------------
 
@@ -838,6 +987,13 @@ public class McpEndpointTests
                 : new OpenIdConnectConfiguration { Issuer = McpTestHost.Issuer });
 
         public void RequestRefresh() => Refreshed = true;
+    }
+
+    private sealed class FailingValueReader : IAssetValueReader
+    {
+        public Task<AssetValuePage> GetOwnPageAsync(
+            Guid userId, AssetType? type, int skip, int take, CancellationToken cancellationToken) =>
+            throw new InvalidOperationException("The database could not be reached.");
     }
 
     private sealed class SlowValueReader : IAssetValueReader

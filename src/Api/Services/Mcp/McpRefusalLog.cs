@@ -24,6 +24,8 @@ internal static class McpRefusalReason
     public const string BodyTooLarge = "body_too_large";
     public const string NotOneMessage = "not_one_message";
     public const string ProtocolRefused = "protocol_refused";
+    public const string ProtocolError = "protocol_error";
+    public const string UnreadableMessage = "unreadable_message";
     public const string UnknownTool = "unknown_tool";
     public const string TimedOut = "timed_out";
 }

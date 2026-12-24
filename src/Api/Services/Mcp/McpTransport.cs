@@ -1,11 +1,9 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Security.Claims;
-using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Net.Http.Headers;
-using ModelContextProtocol.AspNetCore;
 using RajFinancial.Api.Middleware;
 using RajFinancial.Api.Services.Ai;
 using RajFinancial.Api.Services.Ai.Safety;
@@ -14,16 +12,12 @@ using RajFinancial.Api.Services.Auth;
 namespace RajFinancial.Api.Services.Mcp;
 
 /// <summary>
-///     Hands an admitted JSON-RPC message to the official SDK's Streamable HTTP transport. The
-///     Functions host has no endpoint routing for application code, so <c>MapMcp</c> runs in a small
-///     private pipeline over the invocation's <see cref="HttpContext"/>.
+///     Hands an admitted JSON-RPC message to the official SDK's Streamable HTTP transport
+///     (<see cref="McpProtocolPipeline"/>) as the caller, and sends its answer.
 /// </summary>
-internal sealed class McpTransport(IServiceProvider rootServices, McpRefusalLog refusals)
+internal sealed class McpTransport(McpProtocolPipeline protocol, McpRefusalLog refusals)
 {
-    private const string INTERNAL_PATH = "/mcp-internal";
     private const string PROTOCOL_VERSION_HEADER = "MCP-Protocol-Version";
-
-    private readonly Lazy<RequestDelegate> pipeline = new(() => BuildPipeline(rootServices));
 
     public async Task InvokeAsync(
         HttpContext context, byte[] body, McpCaller caller, IServiceProvider invocationServices)
@@ -46,6 +40,7 @@ internal sealed class McpTransport(IServiceProvider rootServices, McpRefusalLog 
         var (services, endpoint, responseBody) = (context.RequestServices, context.GetEndpoint(), response.Body);
         var accessor = invocationServices.GetRequiredService<IAiRequestContextAccessor>();
         var previous = accessor.Current;
+        string? unreadable;
         using var buffered = new MemoryStream();
         using var requestStream = new MemoryStream(body, writable: false);
         try
@@ -53,7 +48,7 @@ internal sealed class McpTransport(IServiceProvider rootServices, McpRefusalLog 
             // The token has done its work: nothing past this point can read or forward it.
             request.Headers.Remove(HeaderNames.Authorization);
             request.PathBase = PathString.Empty;
-            request.Path = INTERNAL_PATH;
+            request.Path = McpProtocolPipeline.Path;
             request.Body = requestStream;
             request.ContentLength = body.Length;
             // Held back until the call ends, so a call that runs out of time sends nothing partial.
@@ -62,7 +57,7 @@ internal sealed class McpTransport(IServiceProvider rootServices, McpRefusalLog 
             context.SetEndpoint(null);
             accessor.Current = new AiRequestContext(principal, subjectHash, Activity.Current, invocationServices);
 
-            await pipeline.Value(context);
+            unreadable = await protocol.RunAsync(context, call);
         }
         finally
         {
@@ -74,6 +69,14 @@ internal sealed class McpTransport(IServiceProvider rootServices, McpRefusalLog 
         }
 
         context.RequestAborted.ThrowIfCancellationRequested();
+        if (unreadable is not null)
+        {
+            refusals.Record(McpRefusalReason.UnreadableMessage, subjectHash, caller.ClientId, unreadable);
+            response.Clear();
+            response.StatusCode = StatusCodes.Status400BadRequest;
+            return;
+        }
+
         if (response.StatusCode >= StatusCodes.Status400BadRequest)
         {
             refusals.Record(McpRefusalReason.ProtocolRefused, subjectHash, caller.ClientId);
@@ -81,13 +84,5 @@ internal sealed class McpTransport(IServiceProvider rootServices, McpRefusalLog 
 
         buffered.Position = 0;
         await buffered.CopyToAsync(response.Body, context.RequestAborted);
-    }
-
-    private static RequestDelegate BuildPipeline(IServiceProvider services)
-    {
-        var app = new ApplicationBuilder(services);
-        app.UseRouting();
-        app.UseEndpoints(endpoints => endpoints.MapMcp(INTERNAL_PATH));
-        return app.Build();
     }
 }
