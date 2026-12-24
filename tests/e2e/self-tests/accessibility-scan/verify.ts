@@ -5545,7 +5545,8 @@ test("rendered synthetic pages produce the expected step outcomes", () => {
     );
     scenarios.forEach(assertScenario);
     // The message stream keeps each failed step's error in a structured form
-    // too: exactly the approved messages, with no stack frames. It was
+    // too: exactly the approved messages, with no stack frames (Cucumber 13
+    // repeats the message as the stack trace of a stack without frames). It was
     // screened above, so a mismatch prints only screened text.
     assert.deepEqual(
       run.messages.failedSteps.map((step) => step.message).sort(),
@@ -5556,7 +5557,7 @@ test("rendered synthetic pages produce the expected step outcomes", () => {
       "the message stream records exactly the approved error messages"
     );
     assert.ok(
-      run.messages.failedSteps.every((step) => (step.stackTrace ?? "") === ""),
+      run.messages.failedSteps.every((step) => ["", step.message].includes(step.stackTrace ?? "")),
       "the message stream records no stack frames for a failed step"
     );
 
