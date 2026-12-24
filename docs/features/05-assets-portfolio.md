@@ -517,6 +517,52 @@ Defined in [04-contacts-beneficiaries.md](04-contacts-beneficiaries.md) — incl
 |--------|-------|-------------|
 | `GET` | `/api/assets/{id}/depreciation` | Get computed depreciation schedule |
 
+Read access is the same as for the asset detail: without it the answer is the same `404` as for a missing asset.
+
+#### Response
+
+| Member | Meaning |
+|--------|---------|
+| `assetId`, `method`, `usefulLifeMonths` | As stored |
+| `costBasis` | The purchase price |
+| `salvageValue` | The salvage value, or 0 |
+| `inServiceDate` | The in-service date, or the purchase date when there is none |
+| `disposalDate` | Set for a disposed asset |
+| `accumulatedDepreciation`, `bookValue` | As of now, equal to the asset detail |
+| `years` | One entry per calendar year (UTC): `year`, `months`, `openingBookValue`, `depreciation`, `accumulatedDepreciation`, `closingBookValue` |
+
+#### Calculation
+
+The asset detail and the schedule use the same calculation.
+
+- Depreciation is booked per calendar month, starting with the month the asset is placed in service. A month
+  counts once the next one has begun. The day of the month does not matter.
+- `StraightLine`: each month books (purchase price - salvage value) / useful life.
+- `DecliningBalance`: each month books book value x 2 / useful life. Once the depreciable amount left,
+  spread over the months left, is more than that, it is booked instead. The book value never goes below
+  the salvage value, and the last month ends at it.
+- Money is rounded to cents, halves away from zero. The running total is rounded, not each year, so the
+  years add up to exactly the total depreciation.
+- A disposed asset books nothing from the month of disposal on. Its schedule ends there, above the salvage
+  value when it was disposed early, and has no years when it was disposed before it was in service.
+- A date in the future gives the planned schedule, with nothing booked yet.
+- The useful life is at most 1200 months, so there are at most 101 years.
+
+The detail's `accumulatedDepreciation`, `bookValue`, `monthlyDepreciation` and `depreciationPercentComplete`
+are `null` when no schedule can be calculated.
+
+#### Errors
+
+`404` `ASSET_NOT_FOUND` as above, `400` `VALIDATION_FAILED` for an ID that is not a GUID, and `422`:
+
+| Code | When |
+|------|------|
+| `ASSET_NOT_DEPRECIABLE` | The asset has no depreciation method |
+| `ASSET_DEPRECIATION_METHOD_UNSUPPORTED` | The method is `Macrs`. It needs tax tables and conventions that are not specified here |
+| `ASSET_DEPRECIATION_DATA_MISSING` | No purchase price above 0, no useful life, or neither an in-service nor a purchase date; the message says which |
+| `ASSET_DEPRECIATION_LIFE_TOO_LONG` | The useful life is over 1200 months |
+| `ASSET_DEPRECIATION_SALVAGE_NOT_BELOW_COST` | The salvage value is not below the purchase price |
+
 ---
 
 ## Service Interface

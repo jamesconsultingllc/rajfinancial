@@ -31,6 +31,7 @@ namespace RajFinancial.Api.Functions.Assets;
 ///             <item><c>GET    /api/assets</c>      — List assets, one page at a time</item>
 ///             <item><c>GET    /api/assets/summary</c> — Counts and totals</item>
 ///             <item><c>GET    /api/assets/{id}</c>  — Get asset detail by ID</item>
+///             <item><c>GET    /api/assets/{id}/depreciation</c> — Yearly depreciation schedule</item>
 ///             <item><c>POST   /api/assets</c>      — Create a new asset</item>
 ///             <item><c>PUT    /api/assets/{id}</c>  — Update an existing asset</item>
 ///             <item><c>DELETE /api/assets/{id}</c>  — Delete an asset</item>
@@ -203,6 +204,56 @@ public partial class AssetFunctions(
 
             return await context.CreateSerializedResponseAsync(
                 req, HttpStatusCode.OK, asset, serializationFactory, AssetVersion.ToEntityTag(asset.Version));
+        }
+        catch (Exception ex)
+        {
+            activity?.RecordExceptionOutcome(ex);
+            throw;
+        }
+    }
+
+    // =========================================================================
+    // GET /api/assets/{id}/depreciation
+    // =========================================================================
+
+    /// <summary>
+    ///     The depreciation of an asset year by year, with the access rules of the asset detail.
+    /// </summary>
+    /// <remarks>
+    ///     <para>
+    ///         <b>Response:</b> <c>200 OK</c> with <see cref="DepreciationScheduleDto"/>
+    ///     </para>
+    ///     <para>
+    ///         <b>Errors:</b> <c>404</c> as for the asset detail, and <c>422</c> when no schedule can be
+    ///         calculated for the asset.
+    ///     </para>
+    /// </remarks>
+    [RequireAuthentication]
+    [Function("GetAssetDepreciation")]
+    public async Task<HttpResponseData> GetAssetDepreciation(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "get", Route = "assets/{id}/depreciation")]
+        HttpRequestData req,
+        FunctionContext context,
+        string id)
+    {
+        var userId = context.GetUserIdAsGuid()
+                     ?? throw new UnauthorizedException("User ID not found");
+
+        if (!Guid.TryParse(id, out var assetId))
+            throw new ValidationException(INVALID_ASSET_ID_MESSAGE);
+
+        using var activity = AssetsTelemetry.ActivitySource.StartActivity(AssetsTelemetry.ActivityGetDepreciation);
+        activity?.SetTag(AssetsTelemetry.TagAssetId, assetId);
+
+        try
+        {
+            var schedule = await assetService.GetDepreciationScheduleAsync(userId, assetId)
+                           ?? throw NotFoundException.Asset(assetId);
+
+            LogDepreciationReturned(assetId, userId);
+
+            return await context.CreateSerializedResponseAsync(
+                req, HttpStatusCode.OK, schedule, serializationFactory);
         }
         catch (Exception ex)
         {
@@ -415,4 +466,7 @@ public partial class AssetFunctions(
 
     [LoggerMessage(EventId = 2012, Level = LogLevel.Information, Message = "Returned the asset summary of owner {OwnerUserId} to {UserId}")]
     private partial void LogAssetSummaryReturned(Guid ownerUserId, Guid userId);
+
+    [LoggerMessage(EventId = 2017, Level = LogLevel.Information, Message = "Returned the depreciation of asset {AssetId} to {UserId}")]
+    private partial void LogDepreciationReturned(Guid assetId, Guid userId);
 }

@@ -14,181 +14,161 @@ namespace RajFinancial.Api.Services.AssetService;
 ///     Computes depreciation values for depreciable assets.
 /// </summary>
 /// <remarks>
-///     All methods are static and pure — no database access, no side effects.
-///     Depreciation is computed at read time rather than stored, keeping the
-///     entity as the single source of truth for raw financial data.
+///     <para>
+///         All methods are static and pure — no database access, no side effects. The values on the
+///         asset detail and the yearly schedule come from the same month-by-month figures.
+///     </para>
+///     <para>
+///         Depreciation is booked per calendar month (UTC), starting with the month the asset is
+///         placed in service. A month counts once the next one has begun, so nothing is booked for
+///         the month of disposal.
+///     </para>
 /// </remarks>
 public static class DepreciationCalculator
 {
+    /// <summary>The longest useful life that is calculated, which bounds the schedule to 101 years.</summary>
+    public const int MaxUsefulLifeMonths = 1200;
+
+    private const int MonthsPerYear = 12;
+
+    /// <summary>Why nothing can be calculated for the asset, or <c>null</c> when it can.</summary>
+    public static DepreciationUnavailable? Check(DepreciableAsset asset) => asset switch
+    {
+        { DepreciationMethod: DepreciationMethod.None } => DepreciationUnavailable.NotDepreciable,
+        // MACRS needs the tax tables, which the specification does not give.
+        { DepreciationMethod: not (DepreciationMethod.StraightLine or DepreciationMethod.DecliningBalance) } =>
+            DepreciationUnavailable.MethodUnsupported,
+        { PurchasePrice: null or <= 0 } => DepreciationUnavailable.PurchasePriceMissing,
+        { UsefulLifeMonths: null or <= 0 } => DepreciationUnavailable.UsefulLifeMissing,
+        { UsefulLifeMonths: > MaxUsefulLifeMonths } => DepreciationUnavailable.UsefulLifeTooLong,
+        { InServiceDate: null, PurchaseDate: null } => DepreciationUnavailable.InServiceDateMissing,
+        _ when (asset.SalvageValue ?? 0m) >= asset.PurchasePrice => DepreciationUnavailable.SalvageNotBelowCost,
+        _ => null
+    };
+
     /// <summary>
-    ///     Computes depreciation details for a depreciable asset.
+    ///     The depreciation of the asset as of a date, or <c>null</c> when <see cref="Check"/> says why not.
     /// </summary>
     /// <param name="asset">The depreciable asset entity.</param>
     /// <param name="asOf">The date to compute depreciation as of. Defaults to <see cref="DateTimeOffset.UtcNow"/>.</param>
-    /// <returns>
-    ///     A <see cref="DepreciationResult"/> with computed values, or a zero result
-    ///     if the asset lacks required fields for depreciation.
-    /// </returns>
-    public static DepreciationResult Calculate(DepreciableAsset asset, DateTimeOffset? asOf = null)
+    public static DepreciationResult? Calculate(DepreciableAsset asset, DateTimeOffset? asOf = null)
     {
+        if (Check(asset) is not null)
+            return null;
+
         var now = asOf ?? DateTimeOffset.UtcNow;
+        var disposed = asset is { IsDisposed: true, DisposalDate: not null } && asset.DisposalDate <= now;
+        var life = asset.UsefulLifeMonths!.Value;
+        var booked = BookedMonths(asset, disposed ? asset.DisposalDate!.Value : now);
 
-        if (asset.DepreciationMethod == DepreciationMethod.None)
-            return DepreciationResult.Zero;
-
-        var purchasePrice = asset.PurchasePrice;
-        if (purchasePrice is null or <= 0)
-            return DepreciationResult.Zero;
-
-        var usefulLifeMonths = asset.UsefulLifeMonths;
-        if (usefulLifeMonths is null or <= 0)
-            return DepreciationResult.Zero;
-
-        var salvageValue = asset.SalvageValue ?? 0m;
-        var inServiceDate = asset.InServiceDate ?? asset.PurchaseDate;
-        if (inServiceDate is null)
-            return DepreciationResult.Zero;
-
-        var depreciableBasis = purchasePrice.Value - salvageValue;
-        if (depreciableBasis <= 0)
-            return DepreciationResult.Zero;
-
-        var monthsElapsed = GetMonthsElapsed(inServiceDate.Value, now);
-        if (monthsElapsed <= 0)
-            return new DepreciationResult
-            {
-                AccumulatedDepreciation = 0m,
-                BookValue = purchasePrice.Value,
-                MonthlyDepreciation = CalculateMonthlyRate(asset.DepreciationMethod, depreciableBasis, usefulLifeMonths.Value),
-                DepreciationPercentComplete = 0m
-            };
-
-        return asset.DepreciationMethod switch
+        decimal accumulated = 0m, previous = 0m;
+        foreach (var total in AccumulatedByMonth(asset).Take(booked))
         {
-            DepreciationMethod.StraightLine => CalculateStraightLine(
-                purchasePrice.Value, depreciableBasis, salvageValue, usefulLifeMonths.Value, monthsElapsed),
-            DepreciationMethod.DecliningBalance => CalculateDecliningBalance(
-                purchasePrice.Value, salvageValue, usefulLifeMonths.Value, monthsElapsed),
-            DepreciationMethod.Macrs => CalculateMacrs(
-                purchasePrice.Value, usefulLifeMonths.Value, monthsElapsed),
-            _ => DepreciationResult.Zero
-        };
-    }
-
-    private static DepreciationResult CalculateStraightLine(
-        decimal purchasePrice, decimal depreciableBasis, decimal salvageValue,
-        int usefulLifeMonths, int monthsElapsed)
-    {
-        var monthlyDepreciation = depreciableBasis / usefulLifeMonths;
-        var cappedMonths = Math.Min(monthsElapsed, usefulLifeMonths);
-        var accumulated = monthlyDepreciation * cappedMonths;
-        var bookValue = purchasePrice - accumulated;
-
-        return new DepreciationResult
-        {
-            AccumulatedDepreciation = Math.Round(accumulated, 2),
-            BookValue = Math.Max(Math.Round(bookValue, 2), salvageValue),
-            MonthlyDepreciation = Math.Round(monthlyDepreciation, 2),
-            DepreciationPercentComplete = Math.Min((decimal)cappedMonths / usefulLifeMonths, 1.0m)
-        };
-    }
-
-    private static DepreciationResult CalculateDecliningBalance(
-        decimal purchasePrice, decimal salvageValue,
-        int usefulLifeMonths, int monthsElapsed)
-    {
-        // double-declining balance: monthly rate = 2 / useful life in months
-        var monthlyRate = 2.0m / usefulLifeMonths;
-        var bookValue = purchasePrice;
-        var cappedMonths = Math.Min(monthsElapsed, usefulLifeMonths);
-        decimal currentMonthlyDepreciation = 0;
-
-        for (var i = 0; i < cappedMonths; i++)
-        {
-            currentMonthlyDepreciation = bookValue * monthlyRate;
-
-            // Don't depreciate below salvage value
-            if (bookValue - currentMonthlyDepreciation < salvageValue)
-            {
-                currentMonthlyDepreciation = bookValue - salvageValue;
-                bookValue = salvageValue;
-                break;
-            }
-
-            bookValue -= currentMonthlyDepreciation;
+            previous = accumulated;
+            accumulated = total;
         }
 
-        var accumulated = purchasePrice - bookValue;
+        // Straight-line has one rate; a declining balance has the amount of the last month booked.
+        var monthly = asset.DepreciationMethod == DepreciationMethod.StraightLine
+            ? (asset.PurchasePrice!.Value - (asset.SalvageValue ?? 0m)) / life
+            : accumulated - previous;
 
         return new DepreciationResult
         {
-            AccumulatedDepreciation = Math.Round(accumulated, 2),
-            BookValue = Math.Round(bookValue, 2),
-            MonthlyDepreciation = Math.Round(currentMonthlyDepreciation, 2),
-            DepreciationPercentComplete = Math.Min((decimal)cappedMonths / usefulLifeMonths, 1.0m)
+            AccumulatedDepreciation = Cents(accumulated),
+            BookValue = asset.PurchasePrice!.Value - Cents(accumulated),
+            MonthlyDepreciation = disposed ? 0m : Cents(monthly),
+            DepreciationPercentComplete = (decimal)booked / life
         };
     }
 
-    private static DepreciationResult CalculateMacrs(
-        decimal purchasePrice, int usefulLifeMonths, int monthsElapsed)
+    /// <summary>
+    ///     One row for each calendar year in which months are booked, up to the end of the useful
+    ///     life or the disposal. Call it only when <see cref="Check"/> returns <c>null</c>.
+    /// </summary>
+    public static IReadOnlyList<DepreciationYear> Schedule(DepreciableAsset asset)
     {
-        // Simplified MACRS using half-year convention with 200% declining balance
-        // switching to straight-line when it yields a larger deduction.
-        // MACRS depreciates to zero (no salvage value).
-        var usefulLifeYears = usefulLifeMonths / 12.0m;
-        var annualRate = usefulLifeYears > 0 ? 2.0m / usefulLifeYears : 0;
-        var bookValue = purchasePrice;
-        var cappedMonths = Math.Min(monthsElapsed, usefulLifeMonths);
-        decimal currentMonthlyDepreciation = 0;
+        if (Check(asset) is { } why)
+            throw new InvalidOperationException($"No schedule can be calculated: {why}.");
 
-        for (var i = 0; i < cappedMonths; i++)
+        var cost = asset.PurchasePrice!.Value;
+        var first = MonthIndex(InService(asset));
+        var booked = asset is { IsDisposed: true, DisposalDate: { } disposal }
+            ? BookedMonths(asset, disposal)
+            : asset.UsefulLifeMonths!.Value;
+
+        var rows = new List<DepreciationYear>();
+        var before = 0m;
+        foreach (var year in AccumulatedByMonth(asset)
+                     .Take(booked)
+                     .Select((total, month) => (Year: (first + month) / MonthsPerYear, Total: total))
+                     .GroupBy(m => m.Year))
         {
-            // Half-year convention: first and last year get half depreciation
-            var isFirstMonth = i == 0;
-            var factor = isFirstMonth ? 0.5m : 1.0m;
-
-            var decliningAmount = bookValue * (annualRate / 12.0m) * factor;
-            var remainingMonths = usefulLifeMonths - i;
-            var straightLineAmount = remainingMonths > 0 ? bookValue / remainingMonths * factor : 0;
-
-            // Switch to straight-line when it yields more
-            currentMonthlyDepreciation = Math.Max(decliningAmount, straightLineAmount);
-
-            if (bookValue - currentMonthlyDepreciation < 0)
-            {
-                currentMonthlyDepreciation = bookValue;
-                bookValue = 0;
-                break;
-            }
-
-            bookValue -= currentMonthlyDepreciation;
+            // Rounding the running total, not each year, makes the years add up to the total.
+            var after = Cents(year.Last().Total);
+            rows.Add(new DepreciationYear(year.Key, year.Count(), cost - before, after - before, after, cost - after));
+            before = after;
         }
 
-        var accumulated = purchasePrice - bookValue;
-
-        return new DepreciationResult
-        {
-            AccumulatedDepreciation = Math.Round(accumulated, 2),
-            BookValue = Math.Round(bookValue, 2),
-            MonthlyDepreciation = Math.Round(currentMonthlyDepreciation, 2),
-            DepreciationPercentComplete = Math.Min((decimal)cappedMonths / usefulLifeMonths, 1.0m)
-        };
+        return rows;
     }
 
-    private static decimal CalculateMonthlyRate(
-        DepreciationMethod method, decimal depreciableBasis, int usefulLifeMonths) =>
-        method switch
-        {
-            DepreciationMethod.StraightLine => Math.Round(depreciableBasis / usefulLifeMonths, 2),
-            _ => 0m // DecliningBalance and MACRS rates vary by period
-        };
-
-    private static int GetMonthsElapsed(DateTimeOffset start, DateTimeOffset end)
+    /// <summary>The depreciation accumulated after each month of the useful life, not rounded.</summary>
+    private static IEnumerable<decimal> AccumulatedByMonth(DepreciableAsset asset)
     {
-        if (end <= start) return 0;
-        return ((end.Year - start.Year) * 12) + end.Month - start.Month;
+        var cost = asset.PurchasePrice!.Value;
+        var salvage = asset.SalvageValue ?? 0m;
+        var life = asset.UsefulLifeMonths!.Value;
+        var book = cost;
+
+        for (var month = 1; month <= life; month++)
+        {
+            if (asset.DepreciationMethod == DepreciationMethod.StraightLine)
+            {
+                yield return (cost - salvage) * month / life;
+                continue;
+            }
+
+            // Double declining balance, changing to straight-line over the months left once that
+            // is more, so the last month ends at the salvage value.
+            var amount = Math.Max(book * 2 / life, (book - salvage) / (life - month + 1));
+            book -= Math.Min(amount, book - salvage);
+            yield return cost - book;
+        }
     }
+
+    private static int BookedMonths(DepreciableAsset asset, DateTimeOffset until) =>
+        Math.Clamp(MonthIndex(until) - MonthIndex(InService(asset)), 0, asset.UsefulLifeMonths!.Value);
+
+    private static DateTimeOffset InService(DepreciableAsset asset) =>
+        (asset.InServiceDate ?? asset.PurchaseDate)!.Value;
+
+    private static int MonthIndex(DateTimeOffset date) =>
+        date.UtcDateTime.Year * MonthsPerYear + date.UtcDateTime.Month - 1;
+
+    private static decimal Cents(decimal amount) => Math.Round(amount, 2, MidpointRounding.AwayFromZero);
 }
+
+/// <summary>Why the depreciation of an asset cannot be calculated.</summary>
+public enum DepreciationUnavailable
+{
+    NotDepreciable,
+    MethodUnsupported,
+    PurchasePriceMissing,
+    UsefulLifeMissing,
+    UsefulLifeTooLong,
+    InServiceDateMissing,
+    SalvageNotBelowCost
+}
+
+/// <summary>One calendar year of a depreciation schedule, in cents.</summary>
+public sealed record DepreciationYear(
+    int Year,
+    int Months,
+    decimal OpeningBookValue,
+    decimal Depreciation,
+    decimal AccumulatedDepreciation,
+    decimal ClosingBookValue);
 
 /// <summary>
 ///     Result of a depreciation calculation for a single asset.
@@ -206,13 +186,4 @@ public sealed record DepreciationResult
 
     /// <summary>Percentage of useful life elapsed (0.0 to 1.0).</summary>
     public required decimal DepreciationPercentComplete { get; init; }
-
-    /// <summary>A zero-value result for assets that cannot be depreciated.</summary>
-    public static DepreciationResult Zero { get; } = new()
-    {
-        AccumulatedDepreciation = 0m,
-        BookValue = 0m,
-        MonthlyDepreciation = 0m,
-        DepreciationPercentComplete = 0m
-    };
 }

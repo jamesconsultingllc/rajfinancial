@@ -54,6 +54,15 @@ public interface IAssetService
     Task<AssetDetailDto?> GetAssetByIdAsync(Guid requestingUserId, Guid assetId);
 
     /// <summary>
+    ///     The depreciation of an asset year by year, with the same access rules as
+    ///     <see cref="GetAssetByIdAsync"/>. <c>null</c> when the asset does not exist.
+    /// </summary>
+    /// <exception cref="Middleware.Exception.BusinessRuleException">
+    ///     No schedule can be calculated for the asset.
+    /// </exception>
+    Task<DepreciationScheduleDto?> GetDepreciationScheduleAsync(Guid requestingUserId, Guid assetId);
+
+    /// <summary>
     ///     Creates a new asset for the authenticated user.
     /// </summary>
     /// <remarks>

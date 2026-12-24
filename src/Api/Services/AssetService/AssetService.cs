@@ -110,6 +110,35 @@ public partial class AssetService(
         }
     }
 
+    public async Task<DepreciationScheduleDto?> GetDepreciationScheduleAsync(Guid requestingUserId, Guid assetId)
+    {
+        using var activity = AssetsTelemetry.ActivitySource.StartActivity(AssetsTelemetry.ActivityGetDepreciationService);
+        activity?.SetTag(AssetsTelemetry.TagAssetId, assetId);
+
+        try
+        {
+            var asset = await db.Assets
+                .AsNoTracking()
+                .FirstOrDefaultAsync(a => a.Id == assetId);
+
+            if (asset is null)
+                return null;
+
+            // Before anything is said about the asset, also that it does not depreciate.
+            await AuthorizeReadAsync(requestingUserId, asset.UserId, asset.Id);
+
+            activity?.SetTag(AssetsTelemetry.TagAssetType, asset.Type.ToString());
+            activity?.SetTag(AssetsTelemetry.TagOwnerUserId, asset.UserId);
+
+            return asset.ToDepreciationScheduleDto();
+        }
+        catch (Exception ex)
+        {
+            activity?.RecordExceptionOutcome(ex);
+            throw;
+        }
+    }
+
     public async Task<AssetDto> CreateAssetAsync(Guid userId, CreateAssetRequest request)
     {
         using var activity = AssetsTelemetry.ActivitySource.StartActivity(AssetsTelemetry.ActivityCreateService);
