@@ -146,7 +146,7 @@ public partial class AssetFunctions(
                         ?? throw NotFoundException.Asset(assetId);
 
             activity?.SetTag(AssetsTelemetry.TagAssetType, asset.Type.ToString());
-            LogAssetByIdReturned(asset.Id, asset.Name, userId);
+            LogAssetByIdReturned(asset.Id, userId);
 
             return await context.CreateSerializedResponseAsync(
                 req, HttpStatusCode.OK, asset, serializationFactory);
@@ -192,7 +192,7 @@ public partial class AssetFunctions(
 
         try
         {
-            LogCreatingAsset(userId, request.Name, request.Type);
+            LogCreatingAsset(userId, request.Type);
 
             var asset = await assetService.CreateAssetAsync(userId, request);
 
@@ -250,7 +250,7 @@ public partial class AssetFunctions(
 
         try
         {
-            LogUpdatingAsset(assetId, userId, request.Name, request.Type);
+            LogUpdatingAsset(assetId, userId, request.Type);
 
             var asset = await assetService.UpdateAssetAsync(userId, assetId, request);
 
@@ -366,17 +366,17 @@ public partial class AssetFunctions(
     [LoggerMessage(EventId = 2003, Level = LogLevel.Information, Message = "Fetching asset {AssetId} for user {UserId}")]
     private partial void LogFetchingAssetById(Guid assetId, Guid userId);
 
-    [LoggerMessage(EventId = 2004, Level = LogLevel.Information, Message = "Returned asset {AssetId} ({AssetName}) for user {UserId}")]
-    private partial void LogAssetByIdReturned(Guid assetId, string assetName, Guid userId);
+    [LoggerMessage(EventId = 2004, Level = LogLevel.Information, Message = "Returned asset {AssetId} for user {UserId}")]
+    private partial void LogAssetByIdReturned(Guid assetId, Guid userId);
 
-    [LoggerMessage(EventId = 2005, Level = LogLevel.Information, Message = "Creating asset for user {UserId}: {AssetName} ({AssetType})")]
-    private partial void LogCreatingAsset(Guid userId, string assetName, AssetType assetType);
+    [LoggerMessage(EventId = 2005, Level = LogLevel.Information, Message = "Creating asset for user {UserId}: {AssetType}")]
+    private partial void LogCreatingAsset(Guid userId, AssetType assetType);
 
     [LoggerMessage(EventId = 2006, Level = LogLevel.Information, Message = "Asset {AssetId} created for user {UserId}")]
     private partial void LogAssetCreated(Guid assetId, Guid userId);
 
-    [LoggerMessage(EventId = 2007, Level = LogLevel.Information, Message = "Updating asset {AssetId} for user {UserId}: {AssetName} ({AssetType})")]
-    private partial void LogUpdatingAsset(Guid assetId, Guid userId, string assetName, AssetType assetType);
+    [LoggerMessage(EventId = 2007, Level = LogLevel.Information, Message = "Updating asset {AssetId} for user {UserId}: {AssetType}")]
+    private partial void LogUpdatingAsset(Guid assetId, Guid userId, AssetType assetType);
 
     [LoggerMessage(EventId = 2008, Level = LogLevel.Information, Message = "Asset {AssetId} updated by user {UserId}")]
     private partial void LogAssetUpdated(Guid assetId, Guid userId);

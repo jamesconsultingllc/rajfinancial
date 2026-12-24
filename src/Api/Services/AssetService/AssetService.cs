@@ -12,6 +12,7 @@ using Microsoft.Extensions.Logging;
 using RajFinancial.Api.Data;
 using RajFinancial.Api.Middleware.Exception;
 using RajFinancial.Api.Observability;
+using RajFinancial.Api.Services.AssetService.Sensitive;
 using RajFinancial.Api.Services.Authorization;
 using RajFinancial.Shared.Contracts.Assets;
 using RajFinancial.Shared.Entities.Access;
@@ -25,6 +26,7 @@ namespace RajFinancial.Api.Services.AssetService;
 public partial class AssetService(
     ApplicationDbContext db,
     IAuthorizationService authorizationService,
+    AssetSensitiveValues sensitiveValues,
     ILogger<AssetService> logger) : IAssetService
 {
     public async Task<IReadOnlyList<AssetDto>> GetAssetsAsync(
@@ -58,6 +60,7 @@ public partial class AssetService(
 
             var assets = await query
                 .OrderBy(a => a.Name)
+                .Select(AssetMapper.SummaryProjection)
                 .ToListAsync();
 
             activity?.SetTag(AssetsTelemetry.TagAssetsCount, assets.Count);
@@ -122,7 +125,6 @@ public partial class AssetService(
                     PurchaseDate = request.PurchaseDate,
                     Description = request.Description,
                     Location = request.Location,
-                    AccountNumber = request.AccountNumber,
                     InstitutionName = request.InstitutionName,
                     MarketValue = request.MarketValue.ToMoney(),
                     LastValuationDate = request.LastValuationDate,
@@ -143,12 +145,14 @@ public partial class AssetService(
                     PurchaseDate = request.PurchaseDate,
                     Description = request.Description,
                     Location = request.Location,
-                    AccountNumber = request.AccountNumber,
                     InstitutionName = request.InstitutionName,
                     MarketValue = request.MarketValue.ToMoney(),
                     LastValuationDate = request.LastValuationDate,
                     CreatedAt = DateTimeOffset.UtcNow
                 };
+
+            asset.MetadataJson = AssetMetadataJson.Serialize(request.Metadata);
+            sensitiveValues.Apply(asset, request.Sensitive);
 
             db.Assets.Add(asset);
             await db.SaveChangesAsync();
@@ -192,6 +196,7 @@ public partial class AssetService(
             if (nowIsDepreciable != wasDepreciable)
             {
                 var newAsset = asset.Recreate(request, nowIsDepreciable);
+                sensitiveValues.Apply(newAsset, request.Sensitive);
 
                 try
                 {
@@ -225,11 +230,12 @@ public partial class AssetService(
             asset.PurchaseDate = request.PurchaseDate;
             asset.Description = request.Description;
             asset.Location = request.Location;
-            asset.AccountNumber = request.AccountNumber;
             asset.InstitutionName = request.InstitutionName;
             asset.MarketValue = request.MarketValue.ToMoney();
             asset.LastValuationDate = request.LastValuationDate;
             asset.UpdatedAt = DateTimeOffset.UtcNow;
+            asset.MetadataJson = AssetMetadataJson.Serialize(request.Metadata);
+            sensitiveValues.Apply(asset, request.Sensitive);
 
             // Update depreciation fields if applicable
             if (asset is DepreciableAsset depreciable && nowIsDepreciable)

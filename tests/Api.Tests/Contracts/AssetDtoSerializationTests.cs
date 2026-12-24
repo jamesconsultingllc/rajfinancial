@@ -56,7 +56,7 @@ public class AssetDtoSerializationTests
             PurchaseDate = new DateTime(2023, 6, 15, 0, 0, 0, DateTimeKind.Utc),
             Description = "Rental property in Austin, TX",
             Location = "123 Main St, Austin TX 78701",
-            AccountNumber = "PROP-001",
+            Sensitive = new AssetSensitiveDto { AccountNumber = new SensitiveValueDto { HasValue = true, Masked = "••••-001" } },
             InstitutionName = "First National Bank",
             IsDepreciable = true,
             IsDisposed = false,
@@ -162,7 +162,7 @@ public class AssetDtoSerializationTests
             PurchaseDate = new DateTime(2020, 3, 1, 0, 0, 0, DateTimeKind.Utc),
             Description = "Two-unit duplex in downtown area",
             Location = "456 Oak Ave, Portland OR",
-            AccountNumber = "RE-2020-001",
+            Sensitive = new AssetSensitiveDto { AccountNumber = new SensitiveValueDto { HasValue = true, Masked = "••••-001" } },
             InstitutionName = "Pacific Mortgage",
             IsDepreciable = true,
             DepreciationMethod = DepreciationMethod.StraightLine,
@@ -334,7 +334,7 @@ public class AssetDtoSerializationTests
             PurchaseDate = new DateTime(2021, 9, 15, 0, 0, 0, DateTimeKind.Utc),
             Description = "Three-story commercial building",
             Location = "789 Commerce Blvd, Seattle WA",
-            AccountNumber = "COMM-2021-003",
+            Sensitive = new AssetSensitiveChanges { AccountNumber = new SensitiveFieldChange { Op = SensitiveFieldOperation.Replace, Value = "COMM-2021-003" } },
             InstitutionName = "US Bank",
             DepreciationMethod = DepreciationMethod.Macrs,
             SalvageValue = 100_000d,
@@ -380,7 +380,7 @@ public class AssetDtoSerializationTests
             PurchaseDate = new DateTime(2019, 1, 15, 0, 0, 0, DateTimeKind.Utc),
             Description = "Updated description",
             Location = "Updated location",
-            AccountNumber = "UPD-001",
+            Sensitive = new AssetSensitiveChanges { AccountNumber = new SensitiveFieldChange { Op = SensitiveFieldOperation.Replace, Value = "UPD-001" } },
             InstitutionName = "Updated Bank",
             DepreciationMethod = DepreciationMethod.StraightLine,
             SalvageValue = 50_000d,
@@ -412,7 +412,6 @@ public class AssetDtoSerializationTests
             PurchaseDate = null,
             Description = null,
             Location = null,
-            AccountNumber = null,
             InstitutionName = null,
             IsDepreciable = false,
             IsDisposed = false,
@@ -427,7 +426,7 @@ public class AssetDtoSerializationTests
         result.PurchaseDate.Should().BeNull();
         result.Description.Should().BeNull();
         result.Location.Should().BeNull();
-        result.AccountNumber.Should().BeNull();
+        result.Sensitive.Should().Be(new AssetSensitiveDto());
         result.InstitutionName.Should().BeNull();
         result.UpdatedAt.Should().BeNull();
     }

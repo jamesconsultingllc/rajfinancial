@@ -52,9 +52,11 @@ public sealed partial record AssetDetailDto
     [MemoryPackOrder(7)]
     public string? Location { get; init; }
 
-    /// <summary>Account or policy number.</summary>
+    /// <summary>
+    ///     Protected values in masked form. Never the full values; they are not part of any response.
+    /// </summary>
     [MemoryPackOrder(8)]
-    public string? AccountNumber { get; init; }
+    public AssetSensitiveDto Sensitive { get; init; } = new();
 
     /// <summary>Financial institution holding the asset.</summary>
     [MemoryPackOrder(9)]

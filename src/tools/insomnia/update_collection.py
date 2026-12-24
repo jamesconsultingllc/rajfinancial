@@ -125,7 +125,7 @@ new_resources = [
         "_id": "req_assets_create",
         "_type": "request",
         "name": "POST /assets (Create Real Estate)",
-        "description": "Creates a new real estate asset. Required: name, type, currentValue. Optional: purchasePrice, purchaseDate, description, location, accountNumber, institutionName, depreciationMethod, salvageValue, usefulLifeMonths, inServiceDate, marketValue, lastValuationDate. Returns 201 Created.",
+        "description": "Creates a new real estate asset. Required: name, type, currentValue. Optional: purchasePrice, purchaseDate, description, location, sensitive, institutionName, metadata, depreciationMethod, salvageValue, usefulLifeMonths, inServiceDate, marketValue, lastValuationDate. Returns 201 Created.",
         "method": "POST",
         "url": "{{ _.endpoint }}/assets",
         "headers": [
@@ -200,7 +200,7 @@ new_resources = [
                 "name": "Fidelity Brokerage",
                 "type": 2,
                 "currentValue": 125000.00,
-                "accountNumber": "X12-345678",
+                "sensitive": {"accountNumber": {"op": "replace", "value": "TEST-0000-1234"}},
                 "institutionName": "Fidelity Investments",
                 "description": "Individual taxable brokerage account",
                 "marketValue": 125000.00,

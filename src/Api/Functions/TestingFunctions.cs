@@ -20,8 +20,8 @@ namespace RajFinancial.Api.Functions;
 ///             valid Entra token containing the <c>Administrator</c> app-role
 ///             (401 if unauthenticated, 403 if authenticated without role).</item>
 ///         <item><see cref="ContactResolverRegistration.ShouldUseSeedableResolver"/>
-///             throws at startup when the host runs in Production, so the seedable
-///             resolver is never even constructed there.</item>
+///             throws at startup unless the host runs in Development or Dev, so the seedable
+///             resolver is never even constructed elsewhere.</item>
 ///     </list>
 ///     Together these mean a public dev Function App with the flag set still
 ///     refuses anonymous callers — only callers holding an Administrator token

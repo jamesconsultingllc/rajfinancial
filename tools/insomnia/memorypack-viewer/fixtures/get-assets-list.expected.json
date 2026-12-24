@@ -9,7 +9,29 @@
     "purchaseDate": "2026-05-04T10:30:00.000Z",
     "description": null,
     "location": "Synthetic City",
-    "accountNumber": null,
+    "sensitive": {
+      "$type": "AssetSensitiveDto",
+      "accountNumber": {
+        "$type": "SensitiveValueDto",
+        "hasValue": true,
+        "masked": "\u2022\u2022\u2022\u20221234"
+      },
+      "routingNumber": {
+        "$type": "SensitiveValueDto",
+        "hasValue": false,
+        "masked": null
+      },
+      "ein": {
+        "$type": "SensitiveValueDto",
+        "hasValue": false,
+        "masked": null
+      },
+      "vin": {
+        "$type": "SensitiveValueDto",
+        "hasValue": true,
+        "masked": "\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022123456"
+      }
+    },
     "institutionName": "Synthetic Bank",
     "isDepreciable": true,
     "isDisposed": false,
@@ -18,7 +40,6 @@
     "updatedAt": null,
     "metadata": {
       "$type": "VehicleMetadata",
-      "vin": "SYNTHETIC-VIN",
       "make": "Synthetic",
       "model": "Fixture",
       "year": 2026,

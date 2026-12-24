@@ -1,4 +1,5 @@
 using FluentValidation;
+using RajFinancial.Api.Validators.Assets;
 using RajFinancial.Shared.Contracts.Assets;
 using RajFinancial.Shared.Entities.Assets;
 
@@ -47,12 +48,6 @@ public class CreateAssetRequestValidator : AbstractValidator<CreateAssetRequest>
             .WithErrorCode(AssetErrorCodes.LocationMaxLength)
             .WithMessage("Location must not exceed 500 characters");
 
-        RuleFor(x => x.AccountNumber)
-            .MaximumLength(100)
-            .When(x => x.AccountNumber is not null)
-            .WithErrorCode(AssetErrorCodes.AccountNumberMaxLength)
-            .WithMessage("Account number must not exceed 100 characters");
-
         RuleFor(x => x.InstitutionName)
             .MaximumLength(200)
             .When(x => x.InstitutionName is not null)
@@ -90,5 +85,8 @@ public class CreateAssetRequestValidator : AbstractValidator<CreateAssetRequest>
             .When(x => x.DepreciationMethod.HasValue && x.DepreciationMethod != DepreciationMethod.None)
             .WithErrorCode(AssetErrorCodes.UsefulLifeRequired)
             .WithMessage("Useful life is required when a depreciation method is specified");
+
+        this.AddMetadataRules(x => x.Metadata, x => x.Type);
+        this.AddSensitiveRules(x => x.Sensitive, x => x.Type, isCreate: true);
     }
 }

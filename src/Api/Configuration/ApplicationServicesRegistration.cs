@@ -6,6 +6,7 @@ using RajFinancial.Api.Services.Ai.Abstractions;
 using RajFinancial.Api.Services.Ai.Ask;
 using RajFinancial.Api.Services.Ai.Providers;
 using RajFinancial.Api.Services.AssetService;
+using RajFinancial.Api.Services.AssetService.Sensitive;
 using RajFinancial.Api.Services.Authorization;
 using RajFinancial.Api.Services.ClientManagement;
 using RajFinancial.Api.Services.EntityService;
@@ -27,6 +28,8 @@ internal static class ApplicationServicesRegistration
         services.AddScoped<IUserProfileService, UserProfileService>();
         services.AddScoped<IAuthorizationService, AuthorizationService>();
         services.AddScoped<IClientManagementService, ClientManagementService>();
+        services.AddSingleton<ISensitiveValueProtector, UnencryptedSensitiveValueProtector>();
+        services.AddSingleton<AssetSensitiveValues>();
         services.AddScoped<IAssetService, AssetService>();
         services.AddScoped<
             IEntityService,

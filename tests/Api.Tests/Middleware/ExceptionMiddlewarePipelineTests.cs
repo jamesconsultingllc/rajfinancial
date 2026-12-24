@@ -8,6 +8,7 @@ using Microsoft.Azure.Functions.Worker.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Net.Http.Headers;
@@ -154,6 +155,7 @@ public class ExceptionMiddlewarePipelineTests
     {
         using var services = new ServiceCollection()
             .AddSingleton<IConfiguration>(new ConfigurationBuilder().Build())
+            .AddSingleton(TestHost.Named(Environments.Production))
             .AddSingleton<ILogger<SerializationFactory>>(NullLogger<SerializationFactory>.Instance)
             .AddSingleton<ISerializationFactory, SerializationFactory>()
             .AddSingleton<ILogger<ExceptionMiddleware>>(NullLogger<ExceptionMiddleware>.Instance)
