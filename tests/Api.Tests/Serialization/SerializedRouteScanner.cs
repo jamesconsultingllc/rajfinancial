@@ -1,11 +1,12 @@
 using System.Globalization;
+using System.Text.RegularExpressions;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 namespace RajFinancial.Api.Tests.Serialization;
 
-internal static class SerializedRouteScanner
+internal static partial class SerializedRouteScanner
 {
     public static IReadOnlyList<(string Method, string Route)> FindSerializedRoutesInFiles(
         IEnumerable<string> paths,
@@ -116,11 +117,16 @@ internal static class SerializedRouteScanner
                 throw new InvalidOperationException(
                     $"{sourceName}:{line}: HttpTrigger for method '{method!.Identifier.ValueText}' has no literal HTTP verbs.");
 
-            routes.AddRange(verbs.Select(verb => (verb, routeLiteral.Token.ValueText)));
+            var template = RouteConstraint().Replace(routeLiteral.Token.ValueText, "{$1}");
+            routes.AddRange(verbs.Select(verb => (verb, template)));
         }
 
         return routes;
     }
+
+    /// <summary>A parameter with constraints, which are not part of the template in the route map.</summary>
+    [GeneratedRegex(@"\{(\w+):[^{}]*\}")]
+    private static partial Regex RouteConstraint();
 
     private static string? GetInvokedName(ExpressionSyntax expression) =>
         expression switch

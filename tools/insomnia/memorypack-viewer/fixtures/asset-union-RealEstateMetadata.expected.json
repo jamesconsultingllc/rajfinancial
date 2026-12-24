@@ -74,5 +74,6 @@
     "lotSizeAcres": 0.1,
     "bedrooms": 2,
     "bathrooms": 1.5
-  }
+  },
+  "version": "00000000000007d1"
 }

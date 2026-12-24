@@ -77,6 +77,7 @@ public sealed class AssetMemoryPackValidationPipelineTests : IDisposable
     private const string SYNTHETIC_VEHICLE_MAKE = "Synthetic Motors";
     private const string SYNTHETIC_VEHICLE_MODEL = "Test Model";
     private const string SYNTHETIC_VEHICLE_COLOR = "Grey";
+    private const string VERSION = "00000000000007d1";
     private const string MISSING_ASSET_NAME = "";
     private const double NEGATIVE_CURRENT_VALUE = -1d;
     private const double VALID_CURRENT_VALUE = 1_000d;
@@ -275,8 +276,8 @@ public sealed class AssetMemoryPackValidationPipelineTests : IDisposable
         var original = FullyPopulatedUpdateRequest();
         UpdateAssetRequest? received = null;
         assetService
-            .Setup(s => s.UpdateAssetAsync(TestUserId, TestAssetId, It.IsAny<UpdateAssetRequest>()))
-            .Callback<Guid, Guid, UpdateAssetRequest>((_, _, request) => received = request)
+            .Setup(s => s.UpdateAssetAsync(TestUserId, TestAssetId, It.IsAny<UpdateAssetRequest>(), VERSION))
+            .Callback<Guid, Guid, UpdateAssetRequest, string>((_, _, request, _) => received = request)
             .ReturnsAsync(SyntheticAssetDto(original.Name));
         var (context, request) = CreatePipelineContext(
             MemoryPackSerializer.Serialize(original), SerializationFactory.MemoryPackContentType);
@@ -285,7 +286,7 @@ public sealed class AssetMemoryPackValidationPipelineTests : IDisposable
 
         var validated = AssertRegisteredValidatorAccepted(original);
         received.Should().BeSameAs(validated, "the service must get the instance the validator approved");
-        assetService.Verify(s => s.UpdateAssetAsync(TestUserId, TestAssetId, It.IsAny<UpdateAssetRequest>()), Times.Once);
+        assetService.Verify(s => s.UpdateAssetAsync(TestUserId, TestAssetId, It.IsAny<UpdateAssetRequest>(), VERSION), Times.Once);
         assetService.VerifyNoOtherCalls();
         received!.Metadata.Should().BeOfType<VehicleMetadata>().Which.Should().Be(original.Metadata);
         AssertUtcDates(received.PurchaseDate, received.InServiceDate, received.LastValuationDate);
@@ -422,7 +423,7 @@ public sealed class AssetMemoryPackValidationPipelineTests : IDisposable
     [Fact]
     public async Task Response_can_be_sent_back_as_an_update()
     {
-        assetService.Setup(s => s.UpdateAssetAsync(TestUserId, TestAssetId, It.IsAny<UpdateAssetRequest>())).ReturnsAsync(SyntheticAssetDto("Synthetic"));
+        assetService.Setup(s => s.UpdateAssetAsync(TestUserId, TestAssetId, It.IsAny<UpdateAssetRequest>(), VERSION)).ReturnsAsync(SyntheticAssetDto("Synthetic"));
         var response = SyntheticAssetDto("Synthetic") with
         {
             Sensitive = new AssetSensitiveDto { AccountNumber = new SensitiveValueDto { HasValue = true, Masked = "••••4830" } }
@@ -433,7 +434,7 @@ public sealed class AssetMemoryPackValidationPipelineTests : IDisposable
         await RunPipelineAsync(context, (sut, ctx) => sut.UpdateAsset(request, ctx, TestAssetId.ToString()));
 
         assetService.Verify(s => s.UpdateAssetAsync(TestUserId, TestAssetId, It.Is<UpdateAssetRequest>(
-            r => r.Sensitive!.AccountNumber!.Op == SensitiveFieldOperation.Keep)), Times.Once);
+            r => r.Sensitive!.AccountNumber!.Op == SensitiveFieldOperation.Keep), VERSION), Times.Once);
     }
 
     [Fact]
@@ -513,7 +514,11 @@ public sealed class AssetMemoryPackValidationPipelineTests : IDisposable
             .WithServices(invocationScope.ServiceProvider);
 
         var request = context.CreateMockHttpRequest();
-        request.SetupGet(r => r.Headers).Returns(new HttpHeadersCollection { { HttpHeaderNames.ContentType, contentType } });
+        request.SetupGet(r => r.Headers).Returns(new HttpHeadersCollection
+        {
+            { HttpHeaderNames.ContentType, contentType },
+            { HttpHeaderNames.IfMatch, $"\"{VERSION}\"" }
+        });
         requestBody = new MemoryStream(body);
         request.SetupGet(r => r.Body).Returns(requestBody);
 
@@ -638,6 +643,7 @@ public sealed class AssetMemoryPackValidationPipelineTests : IDisposable
         IsDepreciable = true,
         IsDisposed = false,
         HasBeneficiaries = false,
+        Version = VERSION,
         CreatedAt = SyntheticCreatedAt
     };
 

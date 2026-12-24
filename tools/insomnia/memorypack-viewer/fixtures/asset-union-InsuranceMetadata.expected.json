@@ -80,5 +80,6 @@
     ],
     "dividendOption": 1,
     "annualDividend": 100
-  }
+  },
+  "version": "00000000000007d1"
 }

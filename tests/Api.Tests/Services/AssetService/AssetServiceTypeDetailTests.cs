@@ -6,9 +6,11 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Moq;
 using RajFinancial.Api.Data;
+using RajFinancial.Api.Services.AssetService;
 using RajFinancial.Api.Services.AssetService.Sensitive;
 using RajFinancial.Api.Services.Authorization;
 using RajFinancial.Api.Tests.Contracts;
+using RajFinancial.Api.Tests.Data;
 using RajFinancial.Shared.Contracts.Assets;
 using RajFinancial.Shared.Entities.Access;
 using RajFinancial.Shared.Entities.Assets;
@@ -66,7 +68,7 @@ public sealed class AssetServiceTypeDetailTests : IDisposable
 
         var created = await RunAsync(s => s.CreateAssetAsync(OwnerId, NewRequest(type) with { Metadata = metadata }));
 
-        var listed = (await RunAsync(s => s.GetAssetsAsync(OwnerId, OwnerId))).Should().ContainSingle().Subject;
+        var listed = (await RunAsync(s => s.GetAssetsAsync(OwnerId, OwnerId, new AssetListQuery()))).Items.Should().ContainSingle().Subject;
         var detail = await RunAsync(s => s.GetAssetByIdAsync(OwnerId, created.Id));
         foreach (var returned in new[] { created.Metadata, listed.Metadata, detail!.Metadata })
         {
@@ -112,7 +114,7 @@ public sealed class AssetServiceTypeDetailTests : IDisposable
             await db.SaveChangesAsync();
         }
 
-        var listed = await RunAsync(s => s.GetAssetsAsync(OwnerId, OwnerId));
+        var listed = (await RunAsync(s => s.GetAssetsAsync(OwnerId, OwnerId, new AssetListQuery()))).Items;
         var detail = await RunAsync(s => s.GetAssetByIdAsync(OwnerId, broken.Id));
         await UpdateAsync(broken.Id, AssetType.BankAccount);
 
@@ -120,6 +122,31 @@ public sealed class AssetServiceTypeDetailTests : IDisposable
         detail!.Metadata.Should().BeNull();
         logs.Should().HaveCount(3).And.OnlyContain(text => text.Contains(broken.Id.ToString()) && !text.Contains(stored));
         (await FindAsync(broken.Id)).MetadataJson.Should().Be(stored, "an update without metadata leaves it alone");
+    }
+
+    [Fact]
+    public async Task Depreciable_switch_keeps_unreadable_stored_metadata_in_both_directions()
+    {
+        const string stored = """{"type":"Spaceship"}""";
+        var created = await RunAsync(s => s.CreateAssetAsync(OwnerId, NewRequest(AssetType.Vehicle)));
+        await using (var db = NewContext())
+        {
+            (await db.Assets.SingleAsync(a => a.Id == created.Id)).MetadataJson = stored;
+            await db.SaveChangesAsync();
+        }
+
+        foreach (var method in new[] { DepreciationMethod.StraightLine, DepreciationMethod.None })
+        {
+            var version = AssetVersion.Format((await FindAsync(created.Id)).RowVersion);
+            await RunAsync(s => s.UpdateAssetAsync(OwnerId, created.Id, new UpdateAssetRequest
+            {
+                Name = "Sample", Type = AssetType.Vehicle, CurrentValue = 1, DepreciationMethod = method
+            }, version));
+
+            var row = await FindAsync(created.Id);
+            (row is DepreciableAsset).Should().Be(method != DepreciationMethod.None);
+            row.MetadataJson.Should().Be(stored);
+        }
     }
 
     [Fact]
@@ -136,7 +163,7 @@ public sealed class AssetServiceTypeDetailTests : IDisposable
             Name = "Sample", Type = AssetType.Vehicle, CurrentValue = 1,
             DepreciationMethod = DepreciationMethod.StraightLine, UsefulLifeMonths = 60,
             Sensitive = new AssetSensitiveChanges { AccountNumber = Clear() }
-        }));
+        }, created.Version));
 
         updated.IsDepreciable.Should().BeTrue();
         updated.Metadata.Should().Be(AssetTypeSamples.All[AssetType.Vehicle]);
@@ -159,7 +186,7 @@ public sealed class AssetServiceTypeDetailTests : IDisposable
         AssetType type, string field, string value, string masked)
     {
         var created = await RunAsync(s => s.CreateAssetAsync(OwnerId, NewRequest(type) with { Sensitive = Change(field, Replace(value)) }));
-        var listed = (await RunAsync(s => s.GetAssetsAsync(OwnerId, OwnerId))).Single();
+        var listed = (await RunAsync(s => s.GetAssetsAsync(OwnerId, OwnerId, new AssetListQuery()))).Items.Single();
         var detail = (await RunAsync(s => s.GetAssetByIdAsync(OwnerId, created.Id)))!;
 
         foreach (var sensitive in new[] { created.Sensitive, listed.Sensitive, detail.Sensitive })
@@ -225,7 +252,7 @@ public sealed class AssetServiceTypeDetailTests : IDisposable
         await RunAsync(s => s.CreateAssetAsync(OwnerId, NewRequest(AssetType.BankAccount)));
         sql.Clear();
 
-        await RunAsync(s => s.GetAssetsAsync(OwnerId, OwnerId));
+        await RunAsync(s => s.GetAssetsAsync(OwnerId, OwnerId, new AssetListQuery()));
 
         var query = sql.Should().ContainSingle(text => text.Contains(SELECT_KEYWORD)).Subject;
         query.Should().Contain($"\"{nameof(Asset.ProtectedValueSuffixes)}\"");
@@ -249,11 +276,11 @@ public sealed class AssetServiceTypeDetailTests : IDisposable
 
     private async Task<AssetDto> UpdateAsync(
         Guid id, AssetType type, AssetSensitiveChanges? sensitive = null, AssetType? metadataOf = null) =>
-        await RunAsync(s => s.UpdateAssetAsync(OwnerId, id, new UpdateAssetRequest
+        await RunAsync(async s => await s.UpdateAssetAsync(OwnerId, id, new UpdateAssetRequest
         {
             Name = "Sample", Type = type, CurrentValue = 1, Sensitive = sensitive,
             Metadata = metadataOf is { } key ? AssetTypeSamples.All[key] : null
-        }));
+        }, AssetVersion.Format((await FindAsync(id)).RowVersion)));
 
     private async Task<T> RunAsync<T>(Func<AssetServiceImpl, Task<T>> action, ISensitiveValueProtector? protector = null)
     {
@@ -297,16 +324,4 @@ public sealed class AssetServiceTypeDetailTests : IDisposable
         nameof(AssetSensitiveChanges.Ein) => values.Ein,
         _ => values.Vin
     };
-
-    /// <summary>The application model with column types SQLite can create.</summary>
-    private sealed class SqliteApplicationDbContext(DbContextOptions<ApplicationDbContext> options)
-        : ApplicationDbContext(options)
-    {
-        protected override void OnModelCreating(ModelBuilder modelBuilder)
-        {
-            base.OnModelCreating(modelBuilder);
-            foreach (var property in modelBuilder.Model.GetEntityTypes().SelectMany(entity => entity.GetDeclaredProperties()))
-                property.SetColumnType(null);
-        }
-    }
 }

@@ -22,6 +22,8 @@ public class AssetSensitiveDataInvariantsTests
     [Theory]
     [InlineData(typeof(AssetDto))]
     [InlineData(typeof(AssetDetailDto))]
+    [InlineData(typeof(AssetPageDto))]
+    [InlineData(typeof(PortfolioSummaryDto))]
     public void Responses_ShouldCarryProtectedValuesOnlyInMaskedForm(Type response)
     {
         var offenders = Graph(response)
@@ -35,8 +37,18 @@ public class AssetSensitiveDataInvariantsTests
     [Theory]
     [InlineData(typeof(AssetDto))]
     [InlineData(typeof(AssetDetailDto))]
+    [InlineData(typeof(AssetPageDto))]
+    [InlineData(typeof(PortfolioSummaryDto))]
     public void Responses_ShouldNotReferToTheChangeTypes(Type response) =>
         Graph(response).Should().NotContain([typeof(SensitiveFieldChange), typeof(AssetSensitiveChanges)]);
+
+    [Theory]
+    [InlineData(typeof(DisposeAssetRequest))]
+    [InlineData(typeof(PortfolioSummaryDto))]
+    public void ContractsWithoutProtectedValues_ShouldDeclareNone(Type contract) =>
+        Graph(contract).SelectMany(Properties).Select(property => property.Name)
+            .Where(name => IsProtected(name) || name.EndsWith("Sensitive", StringComparison.Ordinal))
+            .Should().BeEmpty();
 
     [Fact]
     public void MaskedValue_ShouldHaveOnlyTheFlagAndTheMask() =>

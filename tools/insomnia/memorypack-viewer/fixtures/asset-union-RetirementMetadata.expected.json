@@ -74,5 +74,6 @@
     "vestingScheduleMonths": 48,
     "projectedAnnualContribution": 6000,
     "salary": 80000
-  }
+  },
+  "version": "00000000000007d1"
 }

@@ -35,6 +35,7 @@ public class AssetDtoSerializationTests
             IsDepreciable = false,
             IsDisposed = false,
             HasBeneficiaries = false,
+            Version = "00000000000007d1",
             CreatedAt = DateTime.UtcNow
         };
 
@@ -61,6 +62,7 @@ public class AssetDtoSerializationTests
             IsDepreciable = true,
             IsDisposed = false,
             HasBeneficiaries = true,
+            Version = "00000000000007d1",
             CreatedAt = new DateTime(2023, 1, 1, 0, 0, 0, DateTimeKind.Utc),
             UpdatedAt = DateTime.UtcNow
         };
@@ -94,6 +96,7 @@ public class AssetDtoSerializationTests
             IsDepreciable = false,
             IsDisposed = false,
             HasBeneficiaries = false,
+            Version = "00000000000007d1",
             CreatedAt = DateTime.UtcNow
         };
 
@@ -115,6 +118,7 @@ public class AssetDtoSerializationTests
             IsDepreciable = false,
             IsDisposed = false,
             HasBeneficiaries = false,
+            Version = "00000000000007d1",
             CreatedAt = DateTime.UtcNow
         };
 
@@ -140,6 +144,7 @@ public class AssetDtoSerializationTests
             IsDepreciable = false,
             IsDisposed = false,
             HasBeneficiaries = false,
+            Version = "00000000000007d1",
             CreatedAt = DateTime.UtcNow
         };
 
@@ -180,6 +185,7 @@ public class AssetDtoSerializationTests
             MarketValue = 375_000d,
             LastValuationDate = now,
             HasBeneficiaries = true,
+            Version = "00000000000007d1",
             Beneficiaries =
             [
                 new BeneficiaryAssignmentDto
@@ -224,6 +230,7 @@ public class AssetDtoSerializationTests
             DisposalPrice = 12_500d,
             DisposalNotes = "Traded in at dealer",
             HasBeneficiaries = false,
+            Version = "00000000000007d1",
             CreatedAt = new DateTime(2022, 1, 1, 0, 0, 0, DateTimeKind.Utc),
             UpdatedAt = new DateTime(2025, 6, 1, 0, 0, 0, DateTimeKind.Utc)
         };
@@ -253,6 +260,7 @@ public class AssetDtoSerializationTests
             DepreciationMethod = method,
             IsDisposed = false,
             HasBeneficiaries = false,
+            Version = "00000000000007d1",
             CreatedAt = DateTime.UtcNow
         };
 
@@ -416,6 +424,7 @@ public class AssetDtoSerializationTests
             IsDepreciable = false,
             IsDisposed = false,
             HasBeneficiaries = false,
+            Version = "00000000000007d1",
             CreatedAt = DateTime.UtcNow,
             UpdatedAt = null
         };
@@ -443,6 +452,7 @@ public class AssetDtoSerializationTests
             IsDepreciable = false,
             IsDisposed = false,
             HasBeneficiaries = false,
+            Version = "00000000000007d1",
             Beneficiaries = [],
             CreatedAt = DateTime.UtcNow
         };
@@ -475,6 +485,7 @@ public class AssetDtoSerializationTests
             IsDepreciable = false,
             IsDisposed = false,
             HasBeneficiaries = true,
+            Version = "00000000000007d1",
             Beneficiaries = beneficiaries,
             CreatedAt = DateTime.UtcNow
         };

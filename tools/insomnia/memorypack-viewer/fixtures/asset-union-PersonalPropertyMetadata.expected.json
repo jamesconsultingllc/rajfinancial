@@ -71,5 +71,6 @@
     "appraiserName": "Synthetic Appraiser",
     "lastAppraisalDate": "2026-05-04T10:30:00.000Z",
     "insuredValue": 1500
-  }
+  },
+  "version": "00000000000007d1"
 }

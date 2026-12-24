@@ -12,8 +12,8 @@ using RajFinancial.Api.Data;
 namespace RajFinancial.Api.Data.Migrations
 {
     [DbContext(typeof(ApplicationDbContext))]
-    [Migration("20261224071219_ProtectEntityEin")]
-    partial class ProtectEntityEin
+    [Migration("20261224074829_AddAssetNameIndex")]
+    partial class AddAssetNameIndex
     {
         /// <inheritdoc />
         protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -180,6 +180,12 @@ namespace RajFinancial.Api.Data.Migrations
                         .HasPrecision(18, 2)
                         .HasColumnType("decimal(18,2)");
 
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
                     b.Property<string>("Type")
                         .IsRequired()
                         .HasMaxLength(50)
@@ -198,6 +204,8 @@ namespace RajFinancial.Api.Data.Migrations
                     b.HasIndex("UserId", "IsDisposed");
 
                     b.HasIndex("UserId", "Type");
+
+                    b.HasIndex("UserId", "Name", "Id");
 
                     b.ToTable("Assets");
 
@@ -225,12 +233,6 @@ namespace RajFinancial.Api.Data.Migrations
 
                     b.Property<Guid?>("ParentEntityId")
                         .HasColumnType("uniqueidentifier");
-
-                    b.Property<string>("ProtectedValueSuffixes")
-                        .HasColumnType("nvarchar(max)");
-
-                    b.Property<string>("ProtectedValues")
-                        .HasColumnType("nvarchar(max)");
 
                     b.Property<string>("Slug")
                         .IsRequired()
@@ -458,6 +460,8 @@ namespace RajFinancial.Api.Data.Migrations
 
                             b1.Property<string>("DunsNumber");
 
+                            b1.Property<string>("Ein");
+
                             b1.Property<int>("EntityFormationType");
 
                             b1.Property<int?>("FiscalYearEnd");
@@ -527,6 +531,8 @@ namespace RajFinancial.Api.Data.Migrations
                             b1.Property<int>("CreationMethod");
 
                             b1.Property<int>("DistributionRule");
+
+                            b1.Property<string>("Ein");
 
                             b1.Property<int>("Features");
 

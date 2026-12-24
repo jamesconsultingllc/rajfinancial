@@ -14,8 +14,10 @@ namespace RajFinancial.Api.Data.Migrations
     ///         rolls back when a copied value differs from its source.
     ///     </para>
     ///     <para>
-    ///         Down writes the current account numbers back to AccountNumber. Metadata, routing numbers,
-    ///         EINs and VINs have no earlier column and are removed by Down.
+    ///         Down writes an account number back only where AccountNumber is empty, so a number that an
+    ///         earlier API version saved after Up stays. A number that such a version cleared after Up
+    ///         comes back, because it looks like one that the new version stored. Metadata, routing
+    ///         numbers, EINs and VINs have no earlier column and are removed by Down.
     ///     </para>
     /// </remarks>
     public partial class AddAssetTypeDetailsAndProtectedValues : Migration
@@ -45,7 +47,8 @@ namespace RajFinancial.Api.Data.Migrations
         private const string RESTORE_ACCOUNT_NUMBERS = """
             UPDATE [Assets]
             SET [AccountNumber] = JSON_VALUE([ProtectedValues], '$.accountNumber')
-            WHERE JSON_VALUE([ProtectedValues], '$.accountNumber') IS NOT NULL;
+            WHERE JSON_VALUE([ProtectedValues], '$.accountNumber') IS NOT NULL
+              AND LEN(LTRIM(ISNULL([AccountNumber], N''))) = 0;
             """;
 
         /// <inheritdoc />

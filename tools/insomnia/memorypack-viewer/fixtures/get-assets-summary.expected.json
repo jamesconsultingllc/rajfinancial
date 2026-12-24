@@ -1,0 +1,14 @@
+{
+  "$type": "PortfolioSummaryDto",
+  "totalValue": 1000.55,
+  "totalAssets": 3,
+  "disposedAssets": 2,
+  "byType": [
+    {
+      "$type": "AssetTypeSummaryDto",
+      "type": 1,
+      "count": 3,
+      "totalValue": 1000.55
+    }
+  ]
+}

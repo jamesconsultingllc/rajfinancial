@@ -131,7 +131,7 @@ public enum DepreciationMethod
 
 | Field | C# Type | Notes |
 |-------|---------|-------|
-| `disposalDate` | `DateTimeOffset?` | |
+| `disposalDate` | `DateTimeOffset?` | Not before `purchaseDate` |
 | `disposalPrice` | `decimal?` | |
 | `disposalNotes` | `string?` | |
 
@@ -314,6 +314,7 @@ Requests change a value with an explicit operation:
 - The earlier `Assets.AccountNumber` column keeps the values it had when `ProtectedValues` was added. The API does not read it, and replacing or clearing an account number empties it. It must be dropped before encryption is considered complete.
 - An account number written by an earlier API version after the migration is only in the earlier column. `scripts/sql/copy-late-asset-account-numbers.sql` copies it to the new columns. Run it in each environment after the new version is live and no instance of the earlier version is running, and before the values are encrypted. It can be repeated and prints `RowsFound`.
 - **The earlier column may be dropped only when a run of that script finds 0 rows.** An account number that was removed with the earlier version after the migration can't be recognized this way; it stays in `ProtectedValues` until it is cleared.
+- Reverting the `AddAssetTypeDetailsAndProtectedValues` migration writes an account number back only where `Assets.AccountNumber` is empty, so a number saved by an earlier API version after the migration stays. A number cleared with such a version after the migration comes back and must be cleared again.
 - Planned: application-level or column-level encryption with keys in Azure Key Vault.
 
 ### UI Pattern (planned with the reveal endpoint)
@@ -381,11 +382,131 @@ public enum AssetDocumentType
 
 | Method | Route | Description |
 |--------|-------|-------------|
-| `GET` | `/api/assets` | List all assets (optional `?type=Vehicle&disposed=false`) |
+| `GET` | `/api/assets` | One page of assets, see [Lists and Pages](#lists-and-pages) |
+| `GET` | `/api/assets/summary` | Counts and totals, see [Summary](#summary) |
 | `GET` | `/api/assets/{id}` | Get asset detail with metadata |
 | `POST` | `/api/assets` | Create asset (includes metadata by type) |
 | `PUT` | `/api/assets/{id}` | Update asset + metadata |
 | `DELETE` | `/api/assets/{id}` | Delete asset (cascades to AssetContactLink + Documents) |
+| `POST` | `/api/assets/{id}/dispose` | Mark an asset as disposed, see [Disposal](#disposal) |
+| `POST` | `/api/assets/{id}/restore` | Make a disposed asset active again, see [Disposal](#disposal) |
+
+#### Lists and Pages
+
+`GET /api/assets` returns `{ "items": [...], "nextCursor": "..." }`. `nextCursor` is missing on the last page.
+All query parameters are optional:
+
+| Parameter | Values | Default |
+|-----------|--------|---------|
+| `ownerUserId` | A user ID | The caller |
+| `type` | Name or number of an `AssetType` | All types |
+| `disposed` | `false` (active assets), `true` (disposed assets) or `all` | `false` |
+| `sort` | `name` or `-name`; assets with the same name are ordered by ID | `name` |
+| `limit` | 1 to 200 | 50 |
+| `cursor` | `nextCursor` of the previous page, with the same filters and sort | The first page |
+
+A parameter that is unknown, repeated or empty, or has another value, is refused with `400` and never
+ignored. Assets that are added, changed or removed between two pages do not make a page repeat or skip any
+other asset. If the last asset of a page has itself changed or been deleted, its cursor is refused with
+`ASSET_CURSOR_INVALID`: start again from the first page.
+
+The cursor is opaque. It holds the ID and the version of the last asset, never its name, because URLs are
+logged.
+
+#### Summary
+
+`GET /api/assets/summary` takes only `ownerUserId` and has the same access rules as the list. It returns
+[PortfolioSummaryDto](#portfoliosummarydto), added up in the database. As in the
+[dashboard](07-dashboard-reporting.md), money totals cover active assets only: `totalValue`, `totalAssets` and
+`byType` leave disposed assets out, and `disposedAssets` counts them.
+
+#### Breaking Changes
+
+A client written for the earlier API must change these requests:
+
+| Request | Before | Now |
+|---------|--------|-----|
+| `GET /api/assets` | An array of all assets | One page, `{ "items": [...], "nextCursor": "..." }`, of 50 assets by default; see [Lists and Pages](#lists-and-pages) |
+| `GET /api/assets?includeDisposed=true` | Adds disposed assets | Refused with `400`, like every unknown parameter; use `disposed=all` |
+| `GET /api/assets` with an invalid `type` or `ownerUserId` | The value is ignored | Refused with `400` |
+| `PUT` and `DELETE /api/assets/{id}` | No version | `If-Match` is required, otherwise `428`; see [Versions](#versions) |
+| `POST /api/assets`, `PUT /api/assets/{id}` | `accountNumber` at the top level | Refused with `400`; send it in `sensitive`, see [Sensitive Field Handling](#sensitive-field-handling) |
+| `PUT /api/assets/{id}` without an account number | Removes the number | Keeps it; to remove it, send `"op": "clear"` in `sensitive.accountNumber` |
+| Dates and amounts outside the documented limits | Not checked | Refused with `400` |
+| Every asset response | `accountNumber` in full | `sensitive.accountNumber`, masked |
+| MemoryPack bodies | | The members changed, so use the regenerated types |
+
+#### Versions
+
+Every asset in a response has an opaque `version`. Responses for one asset also carry it as `ETag`,
+in quotes. A change must send the version it is based on: `If-Match: "<version>"`.
+
+| Status | Code | When |
+|--------|------|------|
+| `428` | `ASSET_VERSION_REQUIRED` | `If-Match` is missing: send the change again with the version |
+| `400` | `ASSET_VERSION_INVALID` | `If-Match` is not one quoted version as the API returned it (`*`, weak tags and lists are refused) |
+| `400` | `ASSET_DISPOSAL_BEFORE_PURCHASE` | See [Disposal](#disposal); the key in `details` is the date that was sent, `DisposalDate` or `PurchaseDate` |
+| `409` | `ASSET_ALREADY_DISPOSED` | The asset to dispose of is already disposed |
+| `409` | `ASSET_NOT_DISPOSED` | The asset to restore is not disposed |
+| `412` | `ASSET_VERSION_STALE` | The asset has changed since that version: reload it before trying again |
+
+`404` comes before `412`: a caller who may not change the asset cannot tell a stale version from a
+missing asset. The version is the SQL `rowversion` of the row. It is checked again in the statement that
+saves the change, so of several changes sent at once with the same version only one succeeds.
+
+A change between depreciable and other assets updates the row in place. The ID, the creation time, the
+disposal details and the protected values stay; the depreciation details are filled in or emptied.
+
+A `412` does not prove that an own change failed. When a change was saved but its answer was lost, sending
+it again also gives `412`. Reload the asset and compare it instead of assuming that nothing was saved.
+
+#### Disposal
+
+`POST /api/assets/{id}/dispose` takes `disposalDate` (required), `disposalPrice` and `disposalNotes`.
+`POST /api/assets/{id}/restore` has no body; it makes the asset active and removes all three values. Both need
+`If-Match` and write access like an update, and return the asset detail with its new version.
+
+- Disposing of a disposed asset, or restoring an active one, is refused with `409`.
+- The disposal date may be the purchase date, but not before it. Only the calendar dates in UTC are compared.
+  An update of a disposed asset cannot move the purchase date past the disposal date either.
+- The disposal date may not be in the future. One extra day is allowed for time zones ahead of UTC.
+- An update leaves the disposal as it is. To correct its details, restore the asset and dispose of it again.
+
+#### Errors and Limits
+
+An error body has `code`, `message` and, for a rejected body, `details`: the messages by field, for example
+`"details": { "PurchaseDate": ["..."] }`. Field names are paths such as `Name`, `Metadata.MaturityDate` or
+`Sensitive.AccountNumber`. The body never repeats a protected value.
+
+| Status | Code | When |
+|--------|------|------|
+| `400` | `VALIDATION_FAILED` | The asset ID is not a GUID, or the body is missing, cannot be read or breaks a rule below; see `details` |
+| `400` | `ASSET_QUERY_PARAMETER_UNKNOWN` | The query has a parameter that is not supported; the message lists the supported ones |
+| `400` | `ASSET_QUERY_VALUE_INVALID` | A query parameter has an unsupported value; its name is the key in `details` |
+| `400` | `ASSET_CURSOR_INVALID` | See [Lists and Pages](#lists-and-pages) |
+| `400` | `ASSET_VERSION_INVALID` | See [Versions](#versions) |
+| `401` | `AUTH_REQUIRED` | Not signed in |
+| `404` | `ASSET_NOT_FOUND` | The asset does not exist, or the caller may not see or change it |
+| `404` | `USER_NOT_FOUND` | The caller may not see the assets of `ownerUserId` in the list or the summary |
+| `412` | `ASSET_VERSION_STALE` | See [Versions](#versions) |
+| `428` | `ASSET_VERSION_REQUIRED` | See [Versions](#versions) |
+
+The rules of a body, all answered with `VALIDATION_FAILED`:
+
+| Members | Rule | Key in `details` |
+|---------|------|------------------|
+| `currentValue`, `purchasePrice`, `salvageValue`, `marketValue` | 0 to 1,000,000,000,000,000 | The member, such as `CurrentValue` |
+| `purchaseDate`, `inServiceDate`, `lastValuationDate` | 1000-01-01 to 9998-12-31 | The member, such as `PurchaseDate` |
+| `disposalDate` | Required, from 1000-01-01, not in the future | `DisposalDate` |
+| `disposalPrice` | 0 to 1,000,000,000,000,000 | `DisposalPrice` |
+| `disposalNotes` | At most 2000 characters | `DisposalNotes` |
+| Dates in `metadata` | 1000-01-01 to 9998-12-31 | The path, such as `Metadata.MaturityDate` |
+| `accountNumber`, `policyNumber`, `routingNumber`, `ein`, `vin` at the top level | Not accepted; the message names the `sensitive` field to use | The member, such as `AccountNumber` |
+| Unknown members of `sensitive` | Not accepted | `Sensitive`, or the field, such as `Sensitive.AccountNumber` |
+
+Each rule also has its own code in `AssetErrorCodes`, such as `ASSET_DATE_OUT_OF_RANGE`. These codes are for
+the server and its tests; a response does not contain them. See [Validation Rules](#validation-rules) and
+[Sensitive Field Handling](#sensitive-field-handling) for the full list of rules.
 
 ### Sensitive Fields
 
@@ -416,11 +537,11 @@ Defined in [04-contacts-beneficiaries.md](04-contacts-beneficiaries.md) — incl
 public interface IAssetService
 {
     // CRUD
-    Task<IEnumerable<AssetSummaryDto>> GetAssetsAsync(string userId, AssetType? filterType = null, bool? isDisposed = null);
+    Task<AssetPageDto> GetAssetsAsync(Guid requestingUserId, Guid ownerUserId, AssetListQuery query);
     Task<AssetDto> GetAssetByIdAsync(string userId, Guid assetId);
     Task<AssetDto> CreateAssetAsync(string userId, CreateAssetRequest request);
-    Task<AssetDto> UpdateAssetAsync(string userId, Guid assetId, UpdateAssetRequest request);
-    Task DeleteAssetAsync(string userId, Guid assetId);
+    Task<AssetDto> UpdateAssetAsync(string userId, Guid assetId, UpdateAssetRequest request, string expectedVersion);
+    Task DeleteAssetAsync(string userId, Guid assetId, string expectedVersion);
 
     // Documents
     Task<IEnumerable<AssetDocumentDto>> GetDocumentsAsync(string userId, Guid assetId);
@@ -435,7 +556,13 @@ public interface IAssetService
     Task<DepreciationScheduleDto> GetDepreciationScheduleAsync(string userId, Guid assetId);
 
     // Portfolio summary
-    Task<PortfolioSummaryDto> GetPortfolioSummaryAsync(string userId);
+    Task<PortfolioSummaryDto> GetSummaryAsync(Guid requestingUserId, Guid ownerUserId);
+}
+
+public interface IAssetDisposalService
+{
+    Task<AssetDetailDto> DisposeAsync(Guid requestingUserId, Guid assetId, DisposeAssetRequest request, string expectedVersion);
+    Task<AssetDetailDto> RestoreAsync(Guid requestingUserId, Guid assetId, string expectedVersion);
 }
 ```
 
@@ -474,6 +601,17 @@ public sealed record CreateAssetRequest
 }
 ```
 
+### DisposeAssetRequest
+
+```csharp
+public sealed record DisposeAssetRequest
+{
+    public DateTime? DisposalDate { get; init; }  // required
+    public double? DisposalPrice { get; init; }
+    public string? DisposalNotes { get; init; }
+}
+```
+
 ### AssetSummaryDto (List View)
 
 ```csharp
@@ -496,16 +634,17 @@ public sealed record AssetSummaryDto
 ```csharp
 public sealed record PortfolioSummaryDto
 {
-    public decimal TotalValue { get; init; }
-    public int TotalAssets { get; init; }
-    public int DisposedAssets { get; init; }
-    public Dictionary<AssetType, AssetTypeSummary> ByType { get; init; } = new();
+    public required double TotalValue { get; init; }
+    public required int TotalAssets { get; init; }
+    public required int DisposedAssets { get; init; }
+    public required AssetTypeSummaryDto[] ByType { get; init; }  // types without active assets are left out
 }
 
-public sealed record AssetTypeSummary
+public sealed record AssetTypeSummaryDto
 {
-    public int Count { get; init; }
-    public decimal TotalValue { get; init; }
+    public required AssetType Type { get; init; }
+    public required int Count { get; init; }
+    public required double TotalValue { get; init; }
 }
 ```
 
