@@ -23,9 +23,10 @@ internal static class AssetAiToolsRegistration
 
         Add(services, "assets_list", AssetReadTools.ListAsync,
             "Lists the signed-in user's own assets, largest value first, 25 per page: reference, type, value and dates. "
-            + "Optionally filtered by assetType.");
+            + "Optionally filtered by assetType. For totals use assets_summary; never add up pages.");
         Add(services, "assets_summary", AssetReadTools.SummaryAsync,
-            "Totals of the signed-in user's own assets: count and value, overall and by type.");
+            "Totals of the signed-in user's own assets: count and value, overall and by type. "
+            + "Use this for totals; never add up the pages of assets_list.");
         return services;
     }
 

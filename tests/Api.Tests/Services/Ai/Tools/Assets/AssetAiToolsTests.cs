@@ -52,7 +52,7 @@ public sealed class AssetAiToolsTests : IDisposable
     private static readonly string[] COLUMNS_NO_TOOL_READS =
     [
         "Name", "Description", "Location", "InstitutionName", "MetadataJson", "ProtectedValueSuffixes",
-        "AccountNumber", "DisposalNotes",
+        "AccountNumber", "DisposalNotes", "ProtectedValues",
     ];
 
     private static readonly Guid Owner = Guid.Parse("aaaa0000-0000-0000-0000-000000000021");
@@ -385,6 +385,18 @@ public sealed class AssetAiToolsTests : IDisposable
 
         parameters[LIST].Should().Equal("assetType", "page");
         parameters[SUMMARY].Should().BeEmpty();
+    }
+
+    [Fact]
+    public void The_descriptions_send_the_model_to_the_summary_for_totals()
+    {
+        using var services = BuildServices("true");
+
+        var descriptions = services.GetRequiredService<IAiToolRegistry>().GetByScope(AiToolScopes.Assets)
+            .ToDictionary(tool => tool.Name, tool => tool.Description);
+
+        descriptions[LIST].Should().Contain($"For totals use {SUMMARY}; never add up pages.");
+        descriptions[SUMMARY].Should().Contain("Use this for totals; never add up the pages of assets_list.");
     }
 
     [Fact]
