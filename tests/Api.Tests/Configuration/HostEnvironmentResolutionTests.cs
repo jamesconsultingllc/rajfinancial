@@ -52,6 +52,27 @@ public sealed class HostEnvironmentResolutionTests : IDisposable
         environment.EnvironmentName.Should().Be(value);
         environment.IsDevelopment().Should().Be(isDevelopment);
     }
+
+    // DOTNET_ENVIRONMENT wins over the Functions variable, which is why startup refuses
+    // Development on App Service whatever named it.
+    [Theory]
+    [InlineData("Production", "Development", "Development")]
+    [InlineData("Development", "Production", "Production")]
+    public void DOTNET_ENVIRONMENT_overrides_the_Functions_variable(string functions, string dotnet, string expected)
+    {
+        Environment.SetEnvironmentVariable("AZURE_FUNCTIONS_ENVIRONMENT", functions);
+        Environment.SetEnvironmentVariable("DOTNET_ENVIRONMENT", dotnet);
+
+        FunctionsApplication.CreateBuilder([]).Environment.EnvironmentName.Should().Be(expected);
+    }
+
+    [Fact]
+    public void ASPNETCORE_ENVIRONMENT_does_not_name_the_environment()
+    {
+        Environment.SetEnvironmentVariable("ASPNETCORE_ENVIRONMENT", "Development");
+
+        FunctionsApplication.CreateBuilder([]).Environment.EnvironmentName.Should().Be(Environments.Production);
+    }
 }
 
 /// <summary>Serializes the tests that change the host's environment variables.</summary>

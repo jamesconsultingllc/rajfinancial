@@ -255,6 +255,10 @@ unset or unrecognised `AZURE_FUNCTIONS_ENVIRONMENT` behaves as
 only. `Dev` is the deployed development app: it behaves like Production,
 except that contact test seeding is allowed there.
 
+`DOTNET_ENVIRONMENT` overrides `AZURE_FUNCTIONS_ENVIRONMENT`, so don't set
+it on a deployed app. The API refuses to start if the environment is
+`Development` on Azure App Service (`WEBSITE_SITE_NAME` set).
+
 Error responses are always JSON, with their `code` and `message`,
 whatever the switch and the `Accept` header say.
 
