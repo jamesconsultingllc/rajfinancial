@@ -15,6 +15,7 @@ using RajFinancial.Api.Observability;
 using RajFinancial.Api.Services.AssetService.Sensitive;
 using RajFinancial.Api.Services.Authorization;
 using RajFinancial.Shared.Contracts.Assets;
+using RajFinancial.Shared.Contracts.Assets.Metadata;
 using RajFinancial.Shared.Entities.Access;
 using RajFinancial.Shared.Entities.Assets;
 
@@ -64,7 +65,7 @@ public partial class AssetService(
                 .ToListAsync();
 
             activity?.SetTag(AssetsTelemetry.TagAssetsCount, assets.Count);
-            return assets.Select(a => a.ToDto()).ToList();
+            return assets.Select(a => LogIfUnreadable(a.ToDto(), a.MetadataJson)).ToList();
         }
         catch (Exception ex)
         {
@@ -93,7 +94,9 @@ public partial class AssetService(
 
             activity?.SetTag(AssetsTelemetry.TagOwnerUserId, asset.UserId);
 
-            return asset.ToDetailDto();
+            var detail = asset.ToDetailDto();
+            LogIfUnreadable(asset.Id, asset.MetadataJson, detail.Metadata);
+            return detail;
         }
         catch (Exception ex)
         {
@@ -184,6 +187,11 @@ public partial class AssetService(
 
             activity?.SetTag(AssetsTelemetry.TagOwnerUserId, asset.UserId);
 
+            // Metadata that is left out stays as it is, unless it belongs to an earlier asset type.
+            var keepsMetadata = request.Metadata is null && request.Type == asset.Type;
+            if (keepsMetadata)
+                request = request with { Metadata = AssetMetadataJson.Deserialize(asset.MetadataJson) };
+
             var nowIsDepreciable = request.DepreciationMethod.HasValue
                                    && request.DepreciationMethod != DepreciationMethod.None;
             var wasDepreciable = asset is DepreciableAsset;
@@ -234,7 +242,8 @@ public partial class AssetService(
             asset.MarketValue = request.MarketValue.ToMoney();
             asset.LastValuationDate = request.LastValuationDate;
             asset.UpdatedAt = DateTimeOffset.UtcNow;
-            asset.MetadataJson = AssetMetadataJson.Serialize(request.Metadata);
+            if (!keepsMetadata)
+                asset.MetadataJson = AssetMetadataJson.Serialize(request.Metadata);
             sensitiveValues.Apply(asset, request.Sensitive);
 
             // Update depreciation fields if applicable
@@ -250,7 +259,7 @@ public partial class AssetService(
 
             LogAssetUpdated(assetId, requestingUserId);
 
-            return asset.ToDto();
+            return LogIfUnreadable(asset.ToDto(), asset.MetadataJson);
         }
         catch (Exception ex)
         {
@@ -285,6 +294,19 @@ public partial class AssetService(
             activity?.RecordExceptionOutcome(ex);
             throw;
         }
+    }
+
+    private AssetDto LogIfUnreadable(AssetDto asset, string? metadataJson)
+    {
+        LogIfUnreadable(asset.Id, metadataJson, asset.Metadata);
+        return asset;
+    }
+
+    /// <summary>Logs the ID of an asset whose stored metadata could not be read, and nothing of the metadata.</summary>
+    private void LogIfUnreadable(Guid assetId, string? metadataJson, IAssetMetadata? metadata)
+    {
+        if (metadataJson is not null && metadata is null)
+            LogAssetMetadataUnreadable(assetId);
     }
 
     // =========================================================================
@@ -354,6 +376,12 @@ public partial class AssetService(
         Level = LogLevel.Information,
         Message = "Asset {AssetId} type changed (depreciable={IsDepreciable}) for user {UserId}")]
     private partial void LogAssetTypeChanged(Guid assetId, bool isDepreciable, Guid userId);
+
+    [LoggerMessage(
+        EventId = 2011,
+        Level = LogLevel.Warning,
+        Message = "The stored metadata of asset {AssetId} could not be read. The asset is returned without it.")]
+    private partial void LogAssetMetadataUnreadable(Guid assetId);
 
     [LoggerMessage(
         EventId = 2010,

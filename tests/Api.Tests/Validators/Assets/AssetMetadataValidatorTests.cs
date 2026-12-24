@@ -36,6 +36,49 @@ public sealed class AssetMetadataValidatorTests
     [MemberData(nameof(Types))]
     public void Metadata_may_be_left_out(AssetType type) => Validate(type, null).Should().BeEmpty();
 
+    [Fact]
+    public void Every_metadata_date_is_checked()
+    {
+        var checkedDates = new List<string>();
+        foreach (var (type, sample) in AssetTypeSamples.All)
+        {
+            foreach (var (path, owner, property) in Dates(sample, "Metadata"))
+            {
+                foreach (var date in new[] { UnstorableDates.AfterMaxValue, DateTime.MaxValue, DateTime.MinValue })
+                {
+                    var original = property.GetValue(owner);
+                    property.SetValue(owner, date);
+                    var failures = Validate(type, sample);
+                    property.SetValue(owner, original);
+
+                    failures.Should().ContainSingle(path).Which.PropertyName.Should().Be(path);
+                    failures[0].ErrorCode.Should().Be(AssetErrorCodes.MetadataFieldOutOfRange);
+                }
+
+                checkedDates.Add(path);
+            }
+        }
+
+        checkedDates.Should().Contain(["Metadata.VestingSchedule[0].Date", "Metadata.Registrations[0].FilingDate"])
+            .And.HaveCountGreaterThanOrEqualTo(12);
+    }
+
+    /// <summary>All date properties of a sample, in nested records too. Every sample fills every list.</summary>
+    private static IEnumerable<(string Path, object Owner, System.Reflection.PropertyInfo Property)> Dates(object owner, string path)
+    {
+        foreach (var property in owner.GetType().GetProperties())
+        {
+            if ((Nullable.GetUnderlyingType(property.PropertyType) ?? property.PropertyType) == typeof(DateTime))
+                yield return ($"{path}.{property.Name}", owner, property);
+
+            if (property.GetValue(owner) is not Array { Length: > 0 } items || !items.GetValue(0)!.GetType().IsClass)
+                continue;
+
+            foreach (var nested in Dates(items.GetValue(0)!, $"{path}.{property.Name}[0]"))
+                yield return nested;
+        }
+    }
+
     public static TheoryData<string, string> InvalidCases
     {
         get
