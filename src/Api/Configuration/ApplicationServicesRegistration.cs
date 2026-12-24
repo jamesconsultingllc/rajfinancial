@@ -7,7 +7,6 @@ using RajFinancial.Api.Services.Ai.Ask;
 using RajFinancial.Api.Services.Ai.Providers;
 using RajFinancial.Api.Services.Authorization;
 using RajFinancial.Api.Services.ClientManagement;
-using RajFinancial.Api.Services.EntityService;
 using RajFinancial.Api.Services.RateLimit;
 using RajFinancial.Api.Services.UserProfile;
 using UserProfileService = RajFinancial.Api.Services.UserProfile.UserProfileService;
@@ -27,9 +26,7 @@ internal static class ApplicationServicesRegistration
         services.AddScoped<IAuthorizationService, AuthorizationService>();
         services.AddScoped<IClientManagementService, ClientManagementService>();
         services.AddAssetServices();
-        services.AddScoped<
-            IEntityService,
-            EntityService>();
+        services.AddEntityServices();
 
         // AI platform foundation (Tasks #397/#398/#545) + Ollama dev provider (#681) + Foundry (#683).
         services.AddRajFinancialAi(configuration);

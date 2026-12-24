@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using MemoryPack;
 using RajFinancial.Shared.Contracts.Entities.Business;
 using RajFinancial.Shared.Contracts.Entities.Trust;
@@ -70,6 +71,18 @@ public partial class Entity
     /// <summary>Trust-specific metadata. Null for non-Trust entities.</summary>
     [MemoryPackOrder(11)]
     public TrustEntityMetadata? Trust { get; set; }
+
+    /// <summary>
+    ///     Protected values as <c>ISensitiveValueProtector</c> returns them. Never part of a response.
+    /// </summary>
+    [MemoryPackIgnore]
+    [JsonIgnore]
+    public string? ProtectedValues { get; set; }
+
+    /// <summary>The visible end of each protected value, from which responses build the mask.</summary>
+    [MemoryPackIgnore]
+    [JsonIgnore]
+    public string? ProtectedValueSuffixes { get; set; }
 
     // ── Navigation properties (ignored by MemoryPack) ──
 

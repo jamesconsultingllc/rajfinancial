@@ -1,4 +1,6 @@
 using RajFinancial.Shared.Contracts.Entities;
+using RajFinancial.Shared.Contracts.Entities.Business;
+using RajFinancial.Shared.Contracts.Entities.Trust;
 using RajFinancial.Shared.Entities;
 
 namespace RajFinancial.Api.Services.EntityService;
@@ -19,8 +21,9 @@ internal static class EntityMapper
         IsActive = entity.IsActive,
         CreatedAt = entity.CreatedAt.UtcDateTime,
         UpdatedAt = entity.UpdatedAt?.UtcDateTime,
-        Business = entity.Type == EntityType.Business ? entity.Business : null,
-        Trust = entity.Type == EntityType.Trust ? entity.Trust : null
+        Business = entity.Type == EntityType.Business ? Returnable(entity.Business) : null,
+        Trust = entity.Type == EntityType.Trust ? Returnable(entity.Trust) : null,
+        Sensitive = EntitySensitiveValues.ToDto(entity.ProtectedValueSuffixes)
     };
 
     public static EntityDetailDto ToDetailDto(this Entity entity) => new()
@@ -34,11 +37,25 @@ internal static class EntityMapper
         IsActive = entity.IsActive,
         CreatedAt = entity.CreatedAt.UtcDateTime,
         UpdatedAt = entity.UpdatedAt?.UtcDateTime,
-        Business = entity.Type == EntityType.Business ? entity.Business : null,
-        Trust = entity.Type == EntityType.Trust ? entity.Trust : null,
+        Business = entity.Type == EntityType.Business ? Returnable(entity.Business) : null,
+        Trust = entity.Type == EntityType.Trust ? Returnable(entity.Trust) : null,
         Roles = entity.Roles.Select(r => r.ToRoleDto()).ToArray(),
-        ChildEntityCount = entity.ChildEntities.Count
+        ChildEntityCount = entity.ChildEntities.Count,
+        Sensitive = EntitySensitiveValues.ToDto(entity.ProtectedValueSuffixes)
     };
+
+    // The metadata of an entity just saved is the object the request carried, so the retired
+    // request-only member is cleared here as well as refused by the validators. No serializer writes
+    // LegacyEin; it is cleared so that a response object never holds it.
+    private static BusinessEntityMetadata? Returnable(BusinessEntityMetadata? metadata) =>
+        metadata is null or { RetiredEin: null, UnrecognizedMembers: null, LegacyEin: null }
+            ? metadata
+            : metadata with { RetiredEin = null, UnrecognizedMembers = null, LegacyEin = null };
+
+    private static TrustEntityMetadata? Returnable(TrustEntityMetadata? metadata) =>
+        metadata is null or { RetiredEin: null, UnrecognizedMembers: null, LegacyEin: null }
+            ? metadata
+            : metadata with { RetiredEin = null, UnrecognizedMembers = null, LegacyEin = null };
 
     public static EntityRoleDto ToRoleDto(this EntityRole role) => new()
     {

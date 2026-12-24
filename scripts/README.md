@@ -11,6 +11,7 @@ scripts/
 |   +-- register-entra-apps.ps1         # Register SPA & API apps in Entra External ID
 +-- sql/                                # Database scripts run by hand
 |   +-- copy-late-asset-account-numbers.sql # After the protected-values release; see docs/features/05-assets-portfolio.md
+|   +-- copy-late-entity-eins.sql       # After the entity EIN release; see docs/features/12-entity-structure.md
 +-- setup-entra-oidc.ps1                # Create GitHub Actions OIDC service principal
 +-- add-entra-federated-credentials.ps1 # Add OIDC credentials to existing app
 +-- configure-entra-app-roles.ps1       # Configure app roles (Admin, Advisor, Client)

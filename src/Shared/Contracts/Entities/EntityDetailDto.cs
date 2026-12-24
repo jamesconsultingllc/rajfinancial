@@ -68,4 +68,8 @@ public sealed partial record EntityDetailDto
     /// <summary>Number of child (nested) entities.</summary>
     [MemoryPackOrder(12)]
     public required int ChildEntityCount { get; init; }
+
+    /// <summary>The protected values, masked.</summary>
+    [MemoryPackOrder(13)]
+    public EntitySensitiveDto Sensitive { get; init; } = new();
 }

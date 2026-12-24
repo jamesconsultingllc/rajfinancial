@@ -20,11 +20,20 @@ public sealed class SqlServerFactAttribute : FactAttribute
 {
     public const string SERVER_VARIABLE = "RAJFIN_TEST_SQL_SERVER";
 
-    public SqlServerFactAttribute()
-    {
-        if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(SERVER_VARIABLE)))
-            Skip = $"Set {SERVER_VARIABLE} to a local SQL Server to run this test.";
-    }
+    public SqlServerFactAttribute() => Skip = SkipReason;
+
+    /// <summary>Why a test that needs SQL Server is skipped, or <c>null</c> when it can run.</summary>
+    internal static string? SkipReason =>
+        string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(SERVER_VARIABLE))
+            ? $"Set {SERVER_VARIABLE} to a local SQL Server to run this test."
+            : null;
+}
+
+/// <summary>A theory that runs under the same condition as <see cref="SqlServerFactAttribute"/>.</summary>
+[AttributeUsage(AttributeTargets.Method)]
+public sealed class SqlServerTheoryAttribute : TheoryAttribute
+{
+    public SqlServerTheoryAttribute() => Skip = SqlServerFactAttribute.SkipReason;
 }
 
 /// <summary>

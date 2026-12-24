@@ -10,6 +10,7 @@ using RajFinancial.Api.Functions.Entities;
 using RajFinancial.Api.Observability;
 using RajFinancial.Api.Services.Authorization;
 using RajFinancial.Api.Services.Contacts;
+using RajFinancial.Api.Services.AssetService.Sensitive;
 using RajFinancial.Api.Services.EntityService;
 using RajFinancial.Api.Tests.Middleware;
 using RajFinancial.Shared.Contracts.Entities;
@@ -63,7 +64,8 @@ public sealed class EntitySpanTagTests : IDisposable
             .Setup(a => a.CheckAccessAsync(userId, userId, DataCategories.Entities, It.IsAny<AccessType>()))
             .ReturnsAsync(AccessDecision.Grant(AccessDecisionReason.ResourceOwner, AccessType.Owner));
         var service = new Api.Services.EntityService.EntityService(database, authorization.Object,
-            Mock.Of<IContactResolver>(), Mock.Of<ILogger<Api.Services.EntityService.EntityService>>());
+            Mock.Of<IContactResolver>(), new EntitySensitiveValues(new UnencryptedSensitiveValueProtector()),
+            Mock.Of<ILogger<Api.Services.EntityService.EntityService>>());
 
         var personal = await service.EnsurePersonalEntityAsync(userId);
         await service.EnsurePersonalEntityAsync(userId);

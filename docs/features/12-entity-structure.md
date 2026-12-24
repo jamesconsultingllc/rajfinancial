@@ -77,7 +77,6 @@ public enum EntityType
 public sealed record BusinessEntityMetadata
 {
     public BusinessFormationType EntityFormationType { get; init; }
-    public string? Ein { get; init; }
     public string? DunsNumber { get; init; }
     public string? NaicsCode { get; init; }
     public string? Industry { get; init; }
@@ -133,7 +132,6 @@ public sealed record TrustEntityMetadata
     public TrustCategory Category { get; init; }
     public TrustPurpose Purpose { get; init; }
     public string? SpecificType { get; init; }    // e.g., "GRAT", "QPRT", "ILIT"
-    public string? Ein { get; init; }
     public DateTimeOffset? TrustDate { get; init; }
     public string? Jurisdiction { get; init; }
     public bool IsGrantorTrust { get; init; }
@@ -841,3 +839,139 @@ public enum AssetContactRole
 ```
 
 This allows tracking tenants on rental property assets without a separate property management feature.
+
+## Employer Identification Number
+
+The EIN of a business or trust is a protected value. It is not part of the `business` or `trust` metadata.
+
+- Responses (create, update, list and detail, in JSON and in MemoryPack) carry
+  `sensitive.ein` as `{ "hasValue": true, "masked": "••••6789" }`, or `{ "hasValue": false }`. The owner, a
+  grantee and an administrator get the same masked form. The full number is not returned.
+- Requests change it with `sensitive.ein`: `{ "op": "keep" }`, `{ "op": "replace", "value": "12-3456789" }` or
+  `{ "op": "clear" }`. A missing field means keep. An entity is created with `replace` only.
+- A replacement has the form `XX-XXXXXXX`, with or without the hyphen. A value that looks masked is refused.
+- A member named after an EIN at the top level of a request or inside `business` or `trust`, and a `sensitive`
+  block inside the metadata, get `400` with a pointer to `sensitive.ein`. Any other unknown member of
+  `sensitive` is refused. `hasValue` and `masked` are ignored. No error repeats what was sent.
+- Nothing of a stored value shorter than 8 characters is shown (`••••`).
+
+Storage: `Entities.ProtectedValues` holds the value and `Entities.ProtectedValueSuffixes` its last four
+characters. The application does not encrypt these columns.
+
+Migration `ProtectEntityEin` moves each stored EIN from the metadata JSON into these columns. It stops without
+changes if a copy would differ, or if an EIN is still in the metadata afterwards.
+
+### While an earlier API version is still running
+
+The earlier version writes an EIN to `Ein` in the metadata JSON. This version doesn't return that value, but it
+does look after it:
+
+- Saving the metadata of the entity moves the EIN to `ProtectedValues`. If a different EIN is already protected,
+  both are kept, and the script below lists the entity.
+- Replacing or clearing the EIN also removes the one in the metadata.
+
+Run `scripts/sql/copy-late-entity-eins.sql` in each environment after the new version is live and no instance of
+the earlier version is running, and before the values are encrypted. It moves the EINs that are still in the
+metadata, and it can be repeated. It prints `RowsFound` and `RowsToReview`, and lists the entities whose two
+values differ. An EIN that the earlier version writes after it was cleared with this version counts as a new
+one. An EIN that was removed with the earlier version stays in `ProtectedValues` until it is cleared.
+
+### Release steps for `ProtectEntityEin`
+
+Stop the earlier version **before the migration starts**. If it is still running, an EIN saved with it at the same
+moment as a save with this version can be lost, or can replace a newer one, and the script can't report it.
+
+1. Before you merge or start the release, stop the Function App and check that no instance is running.
+2. Let the migration and the deployment run.
+3. Start the app when the deploy step has finished. The health check after it fails while the app is stopped, so
+   run that check again.
+4. Run `scripts/sql/copy-late-entity-eins.sql` straight away and expect `RowsFound` to be 0. Any other number means
+   that an earlier version wrote after the migration: check those entities with their owners.
+
+Try these steps in the development environment first. Deploying to a stopped app has not been tested yet.
+
+### Entities that the script lists
+
+A listed entity has one EIN in `ProtectedValues` and a different one in its metadata, or different ones in its
+business and trust metadata. The script leaves it as it is. Ask the owner which number is right, and don't copy
+either number into a ticket, a log or a chat.
+
+The simplest way is to save the right number again: `PUT /api/entities/{id}` with
+`"sensitive": { "ein": { "op": "replace", "value": "..." } }` stores it and removes the others. If that isn't
+possible, change the row directly. List the entities:
+
+```sql
+-- Entities with two different EINs
+SELECT DISTINCT [e].[Id]
+FROM [Entities] AS [e]
+CROSS APPLY OPENJSON([e].[ProtectedValues]) AS [p]
+CROSS APPLY (SELECT [key], [value] FROM OPENJSON([e].[Business])
+             UNION ALL SELECT [key], [value] FROM OPENJSON([e].[Trust])) AS [j]
+WHERE [p].[key] = N'ein' AND [j].[key] = N'Ein' AND LEN([j].[value]) > 0
+  AND CONVERT(varbinary(max), [j].[value]) <> CONVERT(varbinary(max), [p].[value]);
+```
+
+If the protected number is right, remove the other one:
+
+```sql
+-- One entity: keep the protected EIN
+UPDATE [Entities]
+SET [Business] = JSON_MODIFY([Business], '$.Ein', NULL), [Trust] = JSON_MODIFY([Trust], '$.Ein', NULL)
+WHERE [Id] = @id;
+```
+
+If the number in the metadata is right, remove the protected one and run the script again, which then moves the
+number and stores its visible part:
+
+```sql
+-- One entity: keep the late EIN
+UPDATE [Entities]
+SET [ProtectedValues] = JSON_MODIFY([ProtectedValues], '$.ein', NULL),
+    [ProtectedValueSuffixes] = JSON_MODIFY([ProtectedValueSuffixes], '$.ein', NULL)
+WHERE [Id] = @id;
+```
+
+Run the script once more at the end. `RowsToReview` must be 0.
+
+The migration and the script stop when a metadata text holds the key `Ein` twice. No API version writes such a
+text, so it comes from a change made by hand. This query lists the entities:
+
+```sql
+-- Entities whose metadata has the key stored twice
+SELECT [e].[Id]
+FROM [Entities] AS [e]
+WHERE (SELECT COUNT(*) FROM OPENJSON([e].[Business]) WHERE [key] = N'Ein') > 1
+   OR (SELECT COUNT(*) FROM OPENJSON([e].[Trust]) WHERE [key] = N'Ein') > 1;
+```
+
+`JSON_MODIFY([Business], '$.Ein', NULL)` removes the first of the two, and the same for `[Trust]`. Leave the right
+number, then run the migration or the script again.
+
+### Reverting ProtectEntityEin
+
+Going back to an earlier API version doesn't need this: the columns can stay. Reverting the migration writes each
+EIN back into the metadata and then drops the columns. It locks the `Entities` table until it is done, so writes
+wait. An EIN that is only in the metadata stays there. When run as a generated script, use `Invoke-Sqlcmd` with
+`-AbortOnError -ErrorAction Stop`, so that nothing runs after an error.
+
+It stops before it changes anything in two cases, because the value it doesn't write back is lost with the column:
+
+- **The metadata holds a different EIN.** That one is usually newer, but not if both versions saved at the same
+  moment, so the migration doesn't choose. Resolve the entities as described in
+  [Entities that the script lists](#entities-that-the-script-lists).
+- **The entity has no metadata to write the EIN into.** An EIN can be saved for a business or trust before its
+  metadata is. The migration doesn't add metadata itself, because it would have to make up a formation type or a
+  trust category. This query lists the entities:
+
+```sql
+-- Entities with an EIN and no metadata
+SELECT [e].[Id], [e].[Type]
+FROM [Entities] AS [e]
+CROSS APPLY OPENJSON([e].[ProtectedValues]) AS [j]
+WHERE [j].[key] = N'ein' AND [j].[value] IS NOT NULL
+  AND NOT (([e].[Type] = N'Business' AND [e].[Business] IS NOT NULL)
+        OR ([e].[Type] = N'Trust' AND [e].[Trust] IS NOT NULL));
+```
+
+Ask the owner for the formation type or the trust category and save it with `PUT /api/entities/{id}`, in
+`business` or `trust`. If the EIN isn't needed any more, clear it instead. Then revert again.
