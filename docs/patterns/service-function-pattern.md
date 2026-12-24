@@ -121,10 +121,10 @@ Up to four different layers may record the same exception on four different `Act
 
 `AssetFunctions` is the reference for the function layer. The Entity, ClientManagement and Auth functions open a function-layer span but do not record the exception on it yet, so for those endpoints look at the service span (where there is one) or the Invoke span. New functions follow the §6.1 template.
 
-`RecordExceptionOutcome` has two optional arguments. Always pass them by name:
+`RecordExceptionOutcome` has one optional argument. Pass it by name:
 
 - `callerToken`: the token whose cancellation means the caller gave up. With it, a timeout is recorded as an error and only a real cancellation is left off the span. Without it, every `OperationCanceledException` is left off, including a timeout that the client receives as a 500. Today only `ExceptionMiddleware` and the multimodal Ask service pass it.
-- `redactDetails: true`: record only the exception type, not its message or stack trace. Use it when the exception can carry request content, as provider exceptions in the multimodal Ask service can.
+- There is no option about details: every span and log gets an exception's type, error code and stack frames, never its message.
 
 See the [ADR 0003](../adr/0003-layered-exception-recording.md) amendment.
 

@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
+using Microsoft.Extensions.Logging;
 using RajFinancial.Api.Services.Ai.Telemetry;
 
 namespace RajFinancial.Api.Services.Ai.Safety;
@@ -9,7 +10,7 @@ namespace RajFinancial.Api.Services.Ai.Safety;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Reuses the <see cref="AiToolTelemetry.Meter"/> instance — per AGENTS.md
+/// Reuses the <see cref="AiTelemetrySources.Meter"/> instance — per AGENTS.md
 /// "Centralized Interceptor Only" the <c>RajFinancial.Api.Ai</c> meter MUST NOT
 /// be re-declared. Re-declaring the same meter name causes counters to
 /// double-emit.
@@ -208,59 +209,83 @@ internal static class AiSafetyTelemetry
     /// </summary>
     internal const string TagConfirmInnerInvoked = "confirm.inner_invoked";
 
-    internal static readonly ActivitySource ActivitySource = AiToolTelemetry.ActivitySource;
+    internal static ActivitySource? ActivitySource => AiTelemetrySources.ActivitySource;
 
     /// <summary>The AI-domain meter. Re-exposed (NOT re-declared) so callers don't import telemetry namespace directly.</summary>
-    internal static readonly Meter Meter = AiToolTelemetry.Meter;
+    internal static readonly Meter Meter = AiTelemetrySources.Meter;
 
-    internal static readonly Counter<long> CitationValidationFailed =
+    internal static Counter<long>? CitationValidationFailed => CitationValidationFailedDeferred.Value;
+
+    private static readonly Deferred<Counter<long>> CitationValidationFailedDeferred = new("ai.safety.citation_validation_failed.count", () =>
         Meter.CreateCounter<long>("ai.safety.citation_validation_failed.count",
-            description: "Free-text numeric content rejected by citation validation (AC1).");
+            description: "Free-text numeric content rejected by citation validation (AC1)."));
 
-    internal static readonly Counter<long> ProviderCapabilityRejected =
+    internal static Counter<long>? ProviderCapabilityRejected => ProviderCapabilityRejectedDeferred.Value;
+
+    private static readonly Deferred<Counter<long>> ProviderCapabilityRejectedDeferred = new("ai.safety.provider_capability_rejected.count", () =>
         Meter.CreateCounter<long>("ai.safety.provider_capability_rejected.count",
-            description: "Requests rejected because the (provider, model) lacks structured-output capability (AC2).");
+            description: "Requests rejected because the (provider, model) lacks structured-output capability (AC2)."));
 
-    internal static readonly Counter<long> EntityScopeBlocked =
+    internal static Counter<long>? EntityScopeBlocked => EntityScopeBlockedDeferred.Value;
+
+    private static readonly Deferred<Counter<long>> EntityScopeBlockedDeferred = new("ai.safety.entity_scope_blocked.count", () =>
         Meter.CreateCounter<long>("ai.safety.entity_scope_blocked.count",
-            description: "Tool invocations blocked by entity-scope enforcement (AC3).");
+            description: "Tool invocations blocked by entity-scope enforcement (AC3)."));
 
-    internal static readonly Counter<long> PreviewRequired =
+    internal static Counter<long>? PreviewRequired => PreviewRequiredDeferred.Value;
+
+    private static readonly Deferred<Counter<long>> PreviewRequiredDeferred = new("ai.safety.preview_required.count", () =>
         Meter.CreateCounter<long>("ai.safety.preview_required.count",
-            description: "Write-tool invocations rejected because no prior preview/confirmation token was supplied (AC4).");
+            description: "Write-tool invocations rejected because no prior preview/confirmation token was supplied (AC4)."));
 
-    internal static readonly Counter<long> TokenIdempotentHit =
+    internal static Counter<long>? TokenIdempotentHit => TokenIdempotentHitDeferred.Value;
+
+    private static readonly Deferred<Counter<long>> TokenIdempotentHitDeferred = new("ai.safety.token_idempotent_hit.count", () =>
         Meter.CreateCounter<long>("ai.safety.token_idempotent_hit.count",
-            description: "Confirmation-token reuses within TTL that returned the cached result (AC5).");
+            description: "Confirmation-token reuses within TTL that returned the cached result (AC5)."));
 
-    internal static readonly Counter<long> TokenExpired =
+    internal static Counter<long>? TokenExpired => TokenExpiredDeferred.Value;
+
+    private static readonly Deferred<Counter<long>> TokenExpiredDeferred = new("ai.safety.token_expired.count", () =>
         Meter.CreateCounter<long>("ai.safety.token_expired.count",
-            description: "Confirmation-token consumption attempts after TTL expiry (AC5).");
+            description: "Confirmation-token consumption attempts after TTL expiry (AC5)."));
 
-    internal static readonly Counter<long> BypassAttempt =
+    internal static Counter<long>? BypassAttempt => BypassAttemptDeferred.Value;
+
+    private static readonly Deferred<Counter<long>> BypassAttemptDeferred = new("ai.safety.bypass_attempt.count", () =>
         Meter.CreateCounter<long>("ai.safety.bypass_attempt.count",
-            description: "Catch-all counter for any host-level safety invariant violation (AC8).");
+            description: "Catch-all counter for any host-level safety invariant violation (AC8)."));
 
-    internal static readonly Counter<long> CitationRetry =
+    internal static Counter<long>? CitationRetry => CitationRetryDeferred.Value;
+
+    private static readonly Deferred<Counter<long>> CitationRetryDeferred = new("ai.safety.citation_retry.count", () =>
         Meter.CreateCounter<long>("ai.safety.citation_retry.count",
-            description: "Strict re-prompts issued during a single AI request when the first response failed citation validation.");
+            description: "Strict re-prompts issued during a single AI request when the first response failed citation validation."));
 
-    internal static readonly Counter<long> StreamingRejected =
+    internal static Counter<long>? StreamingRejected => StreamingRejectedDeferred.Value;
+
+    private static readonly Deferred<Counter<long>> StreamingRejectedDeferred = new("ai.safety.streaming_rejected.count", () =>
         Meter.CreateCounter<long>("ai.safety.streaming_rejected.count",
-            description: "Streaming AI requests rejected by the citation-validation gate (AC1) — streaming cannot be post-hoc validated.");
+            description: "Streaming AI requests rejected by the citation-validation gate (AC1) — streaming cannot be post-hoc validated."));
 
-    internal static readonly Histogram<double> ConfirmCleanupDuration =
+    internal static Histogram<double>? ConfirmCleanupDuration => ConfirmCleanupDurationDeferred.Value;
+
+    private static readonly Deferred<Histogram<double>> ConfirmCleanupDurationDeferred = new("ai.safety.confirm_cleanup.duration.ms", () =>
         Meter.CreateHistogram<double>("ai.safety.confirm_cleanup.duration.ms",
             unit: "ms",
-            description: "Duration of the weekly confirmation-token cleanup sweep (PR-C).");
+            description: "Duration of the weekly confirmation-token cleanup sweep (PR-C)."));
 
-    internal static readonly Counter<long> ConfirmCleanupRowsDeleted =
+    internal static Counter<long>? ConfirmCleanupRowsDeleted => ConfirmCleanupRowsDeletedDeferred.Value;
+
+    private static readonly Deferred<Counter<long>> ConfirmCleanupRowsDeletedDeferred = new("ai.safety.confirm_cleanup.rows_deleted.count", () =>
         Meter.CreateCounter<long>("ai.safety.confirm_cleanup.rows_deleted.count",
-            description: "Number of expired confirmation-token rows deleted by the cleanup sweep (PR-C).");
+            description: "Number of expired confirmation-token rows deleted by the cleanup sweep (PR-C)."));
 
-    internal static readonly Counter<long> ConfirmCleanupBatchFailed =
+    internal static Counter<long>? ConfirmCleanupBatchFailed => ConfirmCleanupBatchFailedDeferred.Value;
+
+    private static readonly Deferred<Counter<long>> ConfirmCleanupBatchFailedDeferred = new("ai.safety.confirm_cleanup.batch_failed.count", () =>
         Meter.CreateCounter<long>("ai.safety.confirm_cleanup.batch_failed.count",
-            description: "Best-effort cleanup batches that failed and were skipped so the remaining batches/pages could continue (PR-C).");
+            description: "Best-effort cleanup batches that failed and were skipped so the remaining batches/pages could continue (PR-C)."));
 
     /// <summary>
     /// PR-F (AB#661 cat 5): per-violation counter emitted by
@@ -272,18 +297,26 @@ internal static class AiSafetyTelemetry
     /// detection / ops dashboards can trend misconfiguration without parsing
     /// unhandled-exception text from the host log.
     /// </summary>
-    internal static readonly Counter<long> RegistrationViolation =
+    internal static Counter<long>? RegistrationViolation => RegistrationViolationDeferred.Value;
+
+    private static readonly Deferred<Counter<long>> RegistrationViolationDeferred = new("ai.safety.registration_violation.count", () =>
         Meter.CreateCounter<long>("ai.safety.registration_violation.count",
-            description: "AI tool registry invariant violations detected at startup (AC8 cat 5).");
+            description: "AI tool registry invariant violations detected at startup (AC8 cat 5)."));
 
-    internal static void RecordConfirmCleanupDuration(double elapsedMs) =>
-        ConfirmCleanupDuration.Record(elapsedMs);
+    internal static IDisposable StartSpan(ILogger logger, string name, out Activity? activity) =>
+        AiTelemetrySources.StartSpan(logger, name, out activity);
 
-    internal static void RecordConfirmCleanupRowsDeleted(long rows) =>
-        ConfirmCleanupRowsDeleted.Add(rows);
+    internal static void Count(ILogger logger, Counter<long>? counter, TagList tags) =>
+        AiTelemetrySources.Emit(logger, () => counter?.Add(1, tags));
 
-    internal static void RecordConfirmCleanupBatchFailed() =>
-        ConfirmCleanupBatchFailed.Add(1);
+    internal static void RecordConfirmCleanupDuration(ILogger logger, double elapsedMs) =>
+        AiTelemetrySources.Emit(logger, () => ConfirmCleanupDuration?.Record(elapsedMs));
+
+    internal static void RecordConfirmCleanupRowsDeleted(ILogger logger, long rows) =>
+        AiTelemetrySources.Emit(logger, () => ConfirmCleanupRowsDeleted?.Add(rows));
+
+    internal static void RecordConfirmCleanupBatchFailed(ILogger logger) =>
+        Count(logger, ConfirmCleanupBatchFailed, default);
 
     /// <summary>
     /// PR-C-runtime: starts the activity that wraps a single
@@ -291,6 +324,6 @@ internal static class AiSafetyTelemetry
     /// listener is subscribed to <see cref="ActivitySource"/>. Mirrors
     /// <c>RateLimitTelemetry.StartActivity(...)</c>.
     /// </summary>
-    internal static Activity? StartConfirmTokenCleanup() =>
-        ActivitySource.StartActivity(SpanConfirmTokenCleanup);
+    internal static IDisposable StartConfirmTokenCleanup(ILogger logger, out Activity? activity) =>
+        StartSpan(logger, SpanConfirmTokenCleanup, out activity);
 }

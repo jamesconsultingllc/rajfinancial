@@ -12,6 +12,7 @@ using RajFinancial.Api.Services.Ai.Safety.ConfirmTokens;
 using RajFinancial.Api.Services.Ai.Telemetry;
 using RajFinancial.Api.Services.Ai.Tools;
 using Xunit;
+using RajFinancial.Api.Tests.Observability;
 
 namespace RajFinancial.Api.Tests.Services.Ai.Tools;
 
@@ -447,6 +448,7 @@ public class AiToolRegistryRegistrationLoggingTests
     private sealed class CapturingMeterListener : IDisposable
     {
         private readonly MeterListener _listener;
+        private readonly TelemetryTestScope _scope = new();
         public List<(string Name, long Value, IReadOnlyList<KeyValuePair<string, object?>> Tags)> Counters { get; } = [];
 
         public CapturingMeterListener()
@@ -462,7 +464,10 @@ public class AiToolRegistryRegistrationLoggingTests
                 },
             };
             _listener.SetMeasurementEventCallback<long>((inst, val, tags, _) =>
-                Counters.Add((inst.Name, val, tags.ToArray())));
+            {
+                if (_scope.IsCurrent)
+                    Counters.Add((inst.Name, val, tags.ToArray()));
+            });
             _listener.Start();
         }
 

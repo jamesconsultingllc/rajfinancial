@@ -2,7 +2,10 @@ using Azure.Monitor.OpenTelemetry.Exporter;
 using Microsoft.Azure.Functions.Worker.OpenTelemetry;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using NReco.Logging.File;
 using OpenTelemetry.Metrics;
 using OpenTelemetry.Trace;
@@ -54,9 +57,26 @@ internal static class ObservabilityRegistration
         // ActivitySource-emitted activity starts. Idempotent.
         CrossCuttingActivityEnricher.Register();
 
+        // The OpenAI SDK's own tracing records exception messages. The switch wins over the
+        // OPENAI_EXPERIMENTAL_ENABLE_OPEN_TELEMETRY environment variable.
+        AppContext.SetSwitch("OpenAI.Experimental.EnableOpenTelemetry", false);
+
         ConfigureFileLogging(services, env);
         ConfigureOpenTelemetry(services, env, configuration);
+        RedactLoggedExceptions(services);
         return services;
+    }
+
+    // Replaces the factory every ILogger comes from, so no log call has to remember to redact.
+    private static void RedactLoggedExceptions(IServiceCollection services)
+    {
+        services.AddLogging();
+        services.Replace(ServiceDescriptor.Singleton<ILoggerFactory>(provider => new RedactingLoggerFactory(
+            new LoggerFactory(
+                provider.GetServices<ILoggerProvider>(),
+                provider.GetRequiredService<IOptionsMonitor<LoggerFilterOptions>>(),
+                provider.GetService<IOptions<LoggerFactoryOptions>>(),
+                provider.GetService<IExternalScopeProvider>()))));
     }
 
     private static void ConfigureFileLogging(IServiceCollection services, IHostEnvironment env)
@@ -89,6 +109,8 @@ internal static class ObservabilityRegistration
         otelBuilder.WithTracing(tracing =>
         {
             tracing
+                // First, so every exporter sees the span after it.
+                .AddProcessor(new SpanTextRedactionProcessor())
                 .AddHttpClientInstrumentation()
                 .AddEntityFrameworkCoreInstrumentation()
                 .AddSource(DomainSources);

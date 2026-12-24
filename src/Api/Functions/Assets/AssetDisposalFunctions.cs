@@ -118,7 +118,7 @@ public partial class AssetDisposalFunctions(
 
         // The ID comes from the URL and can carry CR/LF; it is never echoed in the message.
         if (!Guid.TryParse(id, out var assetId))
-            throw new ValidationException(INVALID_ASSET_ID_MESSAGE);
+            throw new ValidationException(INVALID_ASSET_ID_MESSAGE) { LogCode = "INVALID_ASSET_ID" };
 
         return (userId, assetId, AssetPreconditions.RequireVersion(req));
     }

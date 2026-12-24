@@ -8,6 +8,7 @@ using Moq;
 using RajFinancial.Api.Middleware;
 using RajFinancial.Api.Middleware.Content;
 using RajFinancial.Api.Middleware.Exception;
+using RajFinancial.Api.Tests.Observability;
 using static RajFinancial.Api.Tests.Middleware.ExceptionMiddlewareTestHost;
 
 namespace RajFinancial.Api.Tests.Middleware;
@@ -31,34 +32,27 @@ public class ExceptionMiddlewareTelemetryTests
 
     private static readonly ActivitySource InvocationSource = new(INVOCATION_SOURCE);
 
-    /// <summary>
-    /// Marks the async flow of the running test, so measurements from other tests running in
-    /// parallel are ignored.
-    /// </summary>
-    private static readonly AsyncLocal<object?> CurrentTest = new();
-
     /// <summary>The spans and measurements one middleware invocation produced.</summary>
     private sealed class Capture : IDisposable
     {
-        private readonly object marker = new();
+        private readonly TelemetryTestScope scope = new();
         private readonly ActivityListener activityListener;
         private readonly MeterListener meterListener;
 
         public Capture()
         {
-            CurrentTest.Value = marker;
             activityListener = new ActivityListener
             {
                 ShouldListenTo = source => source.Name is INVOCATION_SOURCE or MiddlewareTelemetry.SourceName,
                 // Sample only this test's own activities: creating spans for tests running in
                 // parallel would change their behaviour (activity?.SetTag(...) arguments would
                 // start being evaluated).
-                Sample = (ref ActivityCreationOptions<ActivityContext> _) => ReferenceEquals(CurrentTest.Value, marker)
+                Sample = (ref ActivityCreationOptions<ActivityContext> _) => scope.IsCurrent
                     ? ActivitySamplingResult.AllDataAndRecorded
                     : ActivitySamplingResult.None,
                 ActivityStopped = activity =>
                 {
-                    if (ReferenceEquals(CurrentTest.Value, marker))
+                    if (scope.IsCurrent)
                         MiddlewareSpans.Add(activity);
                 },
             };
@@ -85,7 +79,7 @@ public class ExceptionMiddlewareTelemetryTests
 
         private void Record(Instrument instrument, ReadOnlySpan<KeyValuePair<string, object?>> tags)
         {
-            if (!ReferenceEquals(CurrentTest.Value, marker))
+            if (!scope.IsCurrent)
                 return;
 
             var tagMap = new Dictionary<string, object?>();
@@ -107,7 +101,6 @@ public class ExceptionMiddlewareTelemetryTests
         {
             activityListener.Dispose();
             meterListener.Dispose();
-            CurrentTest.Value = null;
         }
     }
 
@@ -225,9 +218,13 @@ public class ExceptionMiddlewareTelemetryTests
     {
         invocation.Status.Should().Be(ActivityStatusCode.Error, "the client did not get the response chosen for it");
         invocation.Events.Should().HaveCount(2, "the original exception and the write failure are both recorded");
-        var tag = invocation.Events.Last().Tags.Should().ContainSingle("message and stack trace are left out").Subject;
-        tag.Key.Should().Be(MiddlewareTelemetry.ExceptionTypeTag);
-        tag.Value.Should().Be(writeFailure.FullName);
+        var tags = invocation.Events.Last().Tags.ToDictionary();
+        tags.Keys.Should().BeEquivalentTo(MiddlewareTelemetry.ExceptionTypeTag, "exception.message", "exception.stacktrace");
+        var summary = writeFailure == typeof(ValidationException)
+            ? $"{writeFailure.FullName} (VALIDATION_FAILED)"
+            : writeFailure.FullName;
+        tags["exception.message"].Should().Be(summary, "the message is redacted to the type and error code");
+        tags[MiddlewareTelemetry.ExceptionTypeTag].Should().Be(writeFailure.FullName);
         var text = invocation.Events.SelectMany(e => e.Tags).Concat(invocation.TagObjects)
             .Select(t => t.Value?.ToString()).Append(invocation.StatusDescription);
         text.Should().NotContain(t => t != null && t.Contains(WRITE_FAILURE_SECRET));
