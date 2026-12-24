@@ -71,7 +71,7 @@ public class AiAskMultimodalFunctionTests
             const BindingFlags flags = BindingFlags.Static | BindingFlags.NonPublic;
             // Unloading alone does not unregister the isolated copy's process-wide instruments.
             using var meter = (Meter)domain.GetField(nameof(AiToolTelemetry.Meter), flags)!.GetValue(null)!;
-            using var source = (ActivitySource)domain.GetField(nameof(AiToolTelemetry.ActivitySource), flags)!.GetValue(null)!;
+            using var source = (ActivitySource)domain.GetProperty(nameof(AiToolTelemetry.ActivitySource), flags)!.GetValue(null)!;
             using var listener = new MeterListener();
             listener.InstrumentPublished = (instrument, _) =>
             {

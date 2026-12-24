@@ -129,7 +129,7 @@ public sealed class TableStorageConfirmationTokenStoreTests
         };
         ActivitySource.AddActivityListener(listener);
 
-        using (AiSafetyTelemetry.ActivitySource.StartActivity("Ai.Safety.IssueToken.Test"))
+        using (AiSafetyTelemetry.ActivitySource!.StartActivity("Ai.Safety.IssueToken.Test"))
         {
             await action();
         }
