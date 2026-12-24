@@ -6,6 +6,7 @@ using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using FluentAssertions;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Configuration;
@@ -1052,6 +1053,33 @@ public class McpEndpointTests
 
         host.Address.Host.Should().Be("127.0.0.1");
         host.Address.Port.Should().NotBe(5000);
+    }
+
+    [Theory]
+    [InlineData("kid", "[1]")]
+    [InlineData("x5t", "[1]")]
+    [InlineData("cty", "[1]")]
+    [InlineData("kid", "[null]")]
+    [InlineData("x5t", "[null]")]
+    [InlineData("cty", "[null]")]
+    public async Task A_token_header_member_of_the_wrong_type_is_an_invalid_token(string member, string value)
+    {
+        await using var host = await McpTestHost.StartAsync();
+
+        var response = await host.PostAsync(WithHeaderMember(McpTestHost.Token(), member, JsonNode.Parse(value)!));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        response.Headers.WwwAuthenticate.ToString().Should().Contain("error=\"invalid_token\"");
+        Refusals(host).Should().ContainSingle().Which.Should().Contain(" Reason=invalid_token ");
+        host.Logs.Entries.Should().NotContain(e => e.Level >= LogLevel.Error);
+    }
+
+    private static string WithHeaderMember(string token, string member, JsonNode value)
+    {
+        var parts = token.Split('.');
+        var header = JsonNode.Parse(Base64UrlEncoder.Decode(parts[0]))!.AsObject();
+        header[member] = value;
+        return $"{Base64UrlEncoder.Encode(header.ToJsonString())}.{parts[1]}.{parts[2]}";
     }
 
     private static List<string> Refusals(McpTestHost host) => host.Logs.Entries

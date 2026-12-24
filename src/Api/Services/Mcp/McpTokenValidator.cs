@@ -147,21 +147,31 @@ internal sealed class McpTokenValidator(
         return false;
     }
 
-    private ClaimsPrincipal Validate(string token, OpenIdConnectConfiguration configuration) =>
-        handler.ValidateToken(
-            token,
-            new TokenValidationParameters
-            {
-                ValidIssuer = options.Issuer,
-                ValidAudience = options.Audience,
-                IssuerSigningKeys = configuration.SigningKeys,
-                ValidAlgorithms = [SecurityAlgorithms.RsaSha256],
-                RequireSignedTokens = true,
-                RequireExpirationTime = true,
-                ValidateIssuerSigningKey = true,
-                ClockSkew = ClockSkew,
-            },
-            out _);
+    private ClaimsPrincipal Validate(string token, OpenIdConnectConfiguration configuration)
+    {
+        var parameters = new TokenValidationParameters
+        {
+            ValidIssuer = options.Issuer,
+            ValidAudience = options.Audience,
+            IssuerSigningKeys = configuration.SigningKeys,
+            ValidAlgorithms = [SecurityAlgorithms.RsaSha256],
+            RequireSignedTokens = true,
+            RequireExpirationTime = true,
+            ValidateIssuerSigningKey = true,
+            ClockSkew = ClockSkew,
+        };
+        try
+        {
+            return handler.ValidateToken(token, parameters, out _);
+        }
+        // For a header member of the wrong JSON type the library throws exceptions of other kinds, a
+        // JsonException or a NullReferenceException among them. The keys are loaded by now, so
+        // whatever fails here is the token's fault.
+        catch (Exception ex) when (ex is not (SecurityTokenException or ArgumentException))
+        {
+            throw new SecurityTokenMalformedException("The token could not be read.");
+        }
+    }
 
     private static string? Single(ClaimsPrincipal principal, string type)
     {
