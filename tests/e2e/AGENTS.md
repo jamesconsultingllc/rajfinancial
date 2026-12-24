@@ -1000,6 +1000,14 @@ does not include `self-tests/`).
 
 ---
 
+### Known findings waiting on a decision (AB#441)
+
+A scenario tagged `@ab441-open-colors` runs the same scan step, except that it skips the
+`color-contrast` rule on the elements listed in `KNOWN_ELEMENTS` in
+`support/helpers/accessibility-scan.ts`, in the light theme only. The report says how
+many it skipped. It exists because the gold and light theme colors are an open owner decision.
+Do not add rules or elements to it for new findings: fix those. Delete it with the color change.
+
 ## What does NOT belong here
 
 | Concern | Goes here |

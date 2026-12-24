@@ -5,7 +5,7 @@ The tests in this folder use Node's built-in test runner and run offline: they d
 Run them from `tests/e2e`:
 
 ```bash
-node --require ts-node/register --test unit/app-origin.test.ts unit/feature-selection.test.ts unit/config-env.test.ts unit/mail-parsing.test.ts
+node --require ts-node/register --test unit/app-origin.test.ts unit/feature-selection.test.ts unit/config-env.test.ts unit/mail-parsing.test.ts unit/known-accessibility-findings.test.ts
 ```
 
 `config-env.test.ts` loads `support/config.ts` with its read of `.env` replaced by synthetic text in memory, to check that `DOTENV_*` variables can't change how the file loads. `mail-parsing.test.ts` parses synthetic messages to check what the mailbox helper relies on.

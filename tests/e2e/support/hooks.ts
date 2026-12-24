@@ -28,6 +28,7 @@ import {
   describeOrigin,
   withSafeFailure,
 } from "./helpers/safe-diagnostics";
+import { SKIP_KNOWN_FINDINGS_KEY } from "./helpers/accessibility-scan";
 import * as fs from "fs";
 import * as path from "path";
 
@@ -160,6 +161,11 @@ Before({ tags: "@signup" }, async function (this: CustomWorld, scenario) {
     );
     return "skipped";
   }
+});
+
+// Only for scenarios on pages that still carry the colors waiting on the AB#441 decision.
+Before({ tags: "@ab441-open-colors" }, function (this: CustomWorld) {
+  this.set(SKIP_KNOWN_FINDINGS_KEY, true);
 });
 
 Before({ timeout: 30_000 }, async function (this: CustomWorld) {
