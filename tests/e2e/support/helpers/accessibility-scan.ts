@@ -178,6 +178,7 @@ interface FrameWatch {
 // color change. (Kept in this file: the self-test's load guard allows no other helper.)
 // ============================================================================
 
+// An exception to a default axe rule: docs/adr/0006-e2e-skip-open-color-contrast-findings.md.
 export const KNOWN_RULE_ID = "color-contrast";
 
 /** World flag set for scenarios tagged `@ab441-open-colors`. */
