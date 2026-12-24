@@ -17,6 +17,7 @@ using Microsoft.Extensions.Logging;
 using Moq;
 using RajFinancial.Api.Configuration;
 using RajFinancial.Api.Data;
+using RajFinancial.Api.Observability;
 using RajFinancial.Api.Services.Ai;
 using RajFinancial.Api.Services.Ai.Abstractions;
 using RajFinancial.Api.Services.Ai.Ask;
@@ -276,7 +277,8 @@ public sealed class AssetAiToolsTests : IDisposable
         var spans = new System.Collections.Concurrent.ConcurrentQueue<Activity>();
         using var listener = new ActivityListener
         {
-            ShouldListenTo = _ => true,
+            // AuthenticationMiddlewareTests run with a bare context that a listener would make fail.
+            ShouldListenTo = source => source.Name != AuthTelemetry.SourceName,
             Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
             ActivityStopped = spans.Enqueue,
         };
