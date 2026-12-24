@@ -4,6 +4,7 @@ using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
 using Moq;
 using RajFinancial.Api.Middleware.Exception;
+using RajFinancial.Api.Observability;
 using RajFinancial.Api.Services.Ai.Safety;
 using RajFinancial.Api.Tests.Services.Ai.Fakes;
 using static RajFinancial.Api.Tests.Middleware.ExceptionMiddlewareTestHost;
@@ -20,7 +21,8 @@ public partial class CallerOwnedScopeTests
         var spans = new System.Collections.Concurrent.ConcurrentQueue<Activity>();
         using var listener = new ActivityListener
         {
-            ShouldListenTo = _ => true,
+            // AuthenticationMiddlewareTests run with a bare context that a listener would make fail.
+            ShouldListenTo = source => source.Name != AuthTelemetry.SourceName,
             Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
             ActivityStopped = spans.Enqueue,
         };
@@ -46,7 +48,13 @@ public partial class CallerOwnedScopeTests
         var (context, _, invocationResult) = CreateContext(factory);
         var middleware = new Api.Middleware.Exception.ExceptionMiddleware(
             Mock.Of<ILogger<Api.Middleware.Exception.ExceptionMiddleware>>(), factory);
-        await middleware.Invoke(context, _ => throw thrown);
+        using (var requests = new ActivitySource("Tests.CallerOwnedRequest"))
+        using (requests.StartActivity("request"))
+        {
+            // The middleware records the exception on the request's span.
+            await middleware.Invoke(context, _ => throw thrown);
+        }
+
         var body = ReadBodyText((HttpResponseData)invocationResult()!);
 
         thrown.ReasonCode.Should().Be(reason);
@@ -56,7 +64,7 @@ public partial class CallerOwnedScopeTests
             .Concat(span.Events.SelectMany(e => e.Tags))
             .Select(tag => $"{tag.Key}={tag.Value}")
             .Append($"{span.DisplayName} {span.StatusDescription}")).ToList();
-        recorded.Should().NotBeEmpty();
+        spans.Should().Contain(span => span.DisplayName == "request" && span.Events.Any());
         recorded.Should().NotContain(text => text.Contains(reason));
     }
 
