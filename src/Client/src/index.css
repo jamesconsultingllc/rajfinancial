@@ -173,6 +173,17 @@
     }
   }
 
+  /* Pop-up layers appear in place: no slide, zoom or fade. */
+  @media (prefers-reduced-motion: reduce) {
+    [role="dialog"],
+    [role="alertdialog"],
+    [role="listbox"],
+    [role="menu"] {
+      animation: none !important;
+      transition: none !important;
+    }
+  }
+
   @media (prefers-reduced-motion: no-preference) {
     html {
       scroll-behavior: smooth;
