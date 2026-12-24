@@ -123,6 +123,43 @@ public class AiSafetyInvariantsTests
     }
 
     [Fact]
+    public void EntityScopeRequirement_values_are_stable_and_internal()
+    {
+        // Values are persisted in descriptors and surface in logs/telemetry as
+        // names; renumbering would silently change meaning. Unknown stays the
+        // zero sentinel that registry validation rejects.
+        var enumType = typeof(EntityScopeRequirement);
+
+        enumType.IsPublic.Should().BeFalse("safety metadata is internal to the API assembly");
+        Enum.GetValues<EntityScopeRequirement>()
+            .ToDictionary(v => v.ToString(), v => (int)v)
+            .Should().BeEquivalentTo(new Dictionary<string, int>
+            {
+                [nameof(EntityScopeRequirement.Unknown)] = 0,
+                [nameof(EntityScopeRequirement.None)] = 1,
+                [nameof(EntityScopeRequirement.RequiresEntityClaim)] = 2,
+                [nameof(EntityScopeRequirement.RequiresHouseholdClaim)] = 3,
+                [nameof(EntityScopeRequirement.CallerOwned)] = 4,
+            });
+    }
+
+    [Fact]
+    public void CallerOwned_helpers_are_static_and_internal()
+    {
+        // The caller-owned checks are pure functions shared by SafetyAIFunction
+        // and AiConfirmFunction; keeping them static means neither decorator
+        // can hold per-request state in them.
+        Type[] helpers = [typeof(CallerObjectIdVerifier), typeof(CallerOwnedArgumentInspector)];
+
+        foreach (var helper in helpers)
+        {
+            helper.Namespace.Should().Be(SafetyNamespace);
+            (helper.IsAbstract && helper.IsSealed).Should().BeTrue($"{helper.Name} must be a static class");
+            helper.IsPublic.Should().BeFalse($"{helper.Name} must be internal");
+        }
+    }
+
+    [Fact]
     public void IConfirmationTokenStore_implementations_must_reside_in_ConfirmTokens_namespace()
     {
         // PR-B invariant: token-store implementations are co-located under

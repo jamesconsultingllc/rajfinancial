@@ -58,4 +58,45 @@ internal static class EntityClaimMatcher
             .FindAll(AiSafetyClaimTypes.HouseholdId)
             .Any(c => !string.IsNullOrWhiteSpace(c.Value));
     }
+
+    /// <summary>
+    /// <see cref="EntityScopeRequirement.CallerOwned"/> invocation check shared
+    /// by <c>SafetyAIFunction</c> and <c>AiConfirmFunction</c>: the caller must
+    /// pass <see cref="CallerObjectIdVerifier.Verify"/> and no argument may name
+    /// another target (<see cref="CallerOwnedArgumentInspector.InspectArguments"/>).
+    /// Returns <c>null</c> when allowed, otherwise a fixed reason code.
+    /// </summary>
+    internal static string? CallerOwnedInvocationViolation(
+        ClaimsPrincipal? principal,
+        string? callerSubjectHash,
+        IEnumerable<KeyValuePair<string, object?>>? arguments) =>
+        CallerObjectIdVerifier.Verify(principal, callerSubjectHash)
+        ?? CallerOwnedArgumentInspector.InspectArguments(arguments);
+
+    /// <summary>
+    /// <see cref="EntityScopeRequirement.CallerOwned"/> confirm-time check: the
+    /// confirming caller must still pass <see cref="CallerObjectIdVerifier.Verify"/>,
+    /// the token must have been issued to the same caller hash, and no entity
+    /// may be bound to it. Returns <c>null</c> when allowed, otherwise a fixed
+    /// reason code.
+    /// </summary>
+    internal static string? CallerOwnedTokenViolation(
+        ClaimsPrincipal? principal,
+        string? callerSubjectHash,
+        string? tokenCallerSubjectHash,
+        string? boundEntityId)
+    {
+        var reason = CallerObjectIdVerifier.Verify(principal, callerSubjectHash);
+        if (reason is not null)
+        {
+            return reason;
+        }
+
+        if (!string.Equals(tokenCallerSubjectHash, callerSubjectHash, StringComparison.Ordinal))
+        {
+            return AiSafetyTelemetry.ErrorTypeCallerSubjectMismatch;
+        }
+
+        return string.IsNullOrEmpty(boundEntityId) ? null : AiSafetyTelemetry.ErrorTypeCallerOwnedEntityBound;
+    }
 }

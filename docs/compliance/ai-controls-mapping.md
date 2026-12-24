@@ -50,6 +50,27 @@
 | **LLM09** | Misinformation | Citation validator + provider capability matrix together force grounded numerics; non-numeric prose is *not* validated (documented limitation) | Same as LLM05 |
 | **LLM10** | Unbounded Consumption | Per-user rate limiter (Azure Table Storage backed) on `/api/ai/ask` and all future AI endpoints; `[RateLimitPolicy(AiToolCalling)]` enforced by architecture test | `src/Api/Middleware/RateLimit/RateLimitMiddleware.cs`; `src/Api/Functions/Ai/AiAskFunction.cs:70`; `tests/Architecture.Tests/AiSafetyArchitectureTests.cs::All_Ai_functions_must_carry_AiToolCalling_RateLimitPolicy` |
 
+### 2.1 Tool entity-scope requirements
+
+Every registered AI tool declares an `EntityScopeRequirement`
+(`src/Api/Services/Ai/Safety/EntityScopeRequirement.cs`). `SafetyAIFunction`
+checks it on every invocation, and `AiConfirmFunction` checks it again when a
+confirmation token is redeemed. `AiToolRegistry` validates the declarations at
+startup: a preview tool and its confirm tool must declare the same value.
+
+| Value | Requirement |
+|-------|-------------|
+| `Unknown` | Default value. The registry rejects it at startup. |
+| `None` | No entity check. Allowed only on `Diagnostic` tools. |
+| `RequiresEntityClaim` | The `entity_id` argument must match an `entity_id` claim on the caller. |
+| `RequiresHouseholdClaim` | The caller must hold a non-empty `household_id` claim. |
+| `CallerOwned` | The tool acts only on the signed-in caller's own records. The caller must be authenticated and have exactly one valid object id (`oid`) that matches the request's caller hash. A call is rejected if any argument, at any nesting level and under any casing or separator, names an entity id, household id, owner or user. Values that cannot be inspected are also rejected. At registration, a tool whose input schema declares such an argument is rejected. At confirm time, a token can be redeemed only by the caller it was issued to, and only if no entity is bound to it. No production tool uses this value; an architecture test checks this. |
+
+Rejections return `AI_ENTITY_SCOPE_VIOLATION`. Logs record only a fixed
+reason code (for example `caller_owned_forbidden_argument`), never argument
+names or values. Evidence: `tests/Api.Tests/Services/Ai/Safety/CallerOwnedScopeTests.cs`;
+`tests/Architecture.Tests/AiSafetyArchitectureTests.cs::Production_code_registers_no_CallerOwned_AI_tool`.
+
 ---
 
 ## 3. NIST AI RMF + GenAI Profile — control matrix

@@ -566,6 +566,81 @@ public class AiSafetyArchitectureTests
             string.Join(", ", violations));
     }
 
+    [Fact]
+    public void Production_code_registers_no_CallerOwned_AI_tool()
+    {
+        // EntityScopeRequirement.CallerOwned is available to tools registered in
+        // tests only. Production code may name the value solely where it is
+        // declared and enforced; any other reference (an AddAiTool call, a
+        // descriptor, a helper that builds one) would register a caller-owned
+        // tool without its own review. Numeric casts to EntityScopeRequirement
+        // are forbidden everywhere so the value cannot be reached by number.
+        var apiSrcRoot = LocateApiSrcRoot();
+        var allowed = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "Services/Ai/Safety/EntityScopeRequirement.cs",
+            "Services/Ai/Safety/SafetyAIFunction.cs",
+            "Services/Ai/Safety/AiConfirmFunction.cs",
+            "Services/Ai/Tools/AiToolRegistry.cs",
+        };
+        var callerOwnedRegex = new Regex(@"\bCallerOwned\b", RegexOptions.CultureInvariant);
+        var numericCastRegex = new Regex(@"\(\s*(?:[\w\.]+\.)?EntityScopeRequirement\s*\)\s*[-\d(]", RegexOptions.CultureInvariant);
+        var violations = new List<string>();
+
+        foreach (var file in Directory.EnumerateFiles(apiSrcRoot, "*.cs", SearchOption.AllDirectories))
+        {
+            var rel = Path.GetRelativePath(apiSrcRoot, file).Replace('\\', '/');
+            if (rel.StartsWith("obj/", StringComparison.Ordinal) || rel.StartsWith("bin/", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var text = StripCommentsForScan(File.ReadAllText(file));
+            if (!allowed.Contains(rel) && callerOwnedRegex.IsMatch(text))
+            {
+                violations.Add($"{rel} (references CallerOwned)");
+            }
+            if (numericCastRegex.IsMatch(text))
+            {
+                violations.Add($"{rel} (numeric cast to EntityScopeRequirement)");
+            }
+        }
+
+        violations.Should().BeEmpty(
+            "production code must not register a CallerOwned AI tool; the value may only be named " +
+            "where it is declared and enforced. Violations: {0}",
+            string.Join(", ", violations));
+    }
+
+    [Fact]
+    public void CallerOwned_allowlisted_files_do_not_register_AI_tools()
+    {
+        // The allow-list above lets the enforcement files name CallerOwned; it
+        // must not become a back door for a registration in those same files.
+        var apiSrcRoot = LocateApiSrcRoot();
+        string[] enforcementFiles =
+        [
+            "Services/Ai/Safety/EntityScopeRequirement.cs",
+            "Services/Ai/Safety/SafetyAIFunction.cs",
+            "Services/Ai/Safety/AiConfirmFunction.cs",
+            "Services/Ai/Tools/AiToolRegistry.cs",
+        ];
+        var registrationRegex = new Regex(@"\bAddAiTool\s*\(|new\s+AiToolDescriptor\s*\(", RegexOptions.CultureInvariant);
+
+        var offenders = enforcementFiles
+            .Where(rel =>
+            {
+                var path = Path.Combine(apiSrcRoot, rel.Replace('/', Path.DirectorySeparatorChar));
+                File.Exists(path).Should().BeTrue("allow-listed file {0} must exist", rel);
+                return registrationRegex.IsMatch(StripCommentsForScan(File.ReadAllText(path)));
+            })
+            .ToList();
+
+        offenders.Should().BeEmpty(
+            "files allowed to name CallerOwned must not register AI tools. Offenders: {0}",
+            string.Join(", ", offenders));
+    }
+
     private static string LocateApiSrcRoot()
     {
         // Walk up from the test assembly location to find the repo root, then
