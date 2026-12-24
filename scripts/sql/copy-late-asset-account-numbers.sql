@@ -3,6 +3,9 @@
 --
 -- When: after the new API version is live and no instance of the earlier version is running. Safe to
 -- repeat. Assets.AccountNumber may be dropped only when a run finds 0 rows.
+-- Stop the earlier version before the migration starts, and run count-late-asset-account-numbers.sql
+-- first: see "Release steps for AddAssetTypeDetailsAndProtectedValues" in
+-- docs/features/05-assets-portfolio.md.
 -- How:  Invoke-Sqlcmd -InputFile scripts/sql/copy-late-asset-account-numbers.sql -AbortOnError -ErrorAction Stop ...
 --
 -- Why a difference means an earlier version wrote the row: this version never writes a value to
