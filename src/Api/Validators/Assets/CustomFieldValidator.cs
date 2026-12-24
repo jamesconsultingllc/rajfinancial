@@ -5,38 +5,26 @@ using RajFinancial.Shared.Contracts.Assets.Metadata;
 namespace RajFinancial.Api.Validators.Assets;
 
 /// <summary>
-///     Validates one custom field. A field named after a protected value is rejected, because custom
-///     fields are stored and returned as plain metadata.
+///     Validates one custom field. A field that looks like a protected value is rejected, because custom
+///     fields are stored and returned as plain metadata. This guards against mistakes and is not a
+///     guarantee; see <see cref="ProtectedValueDetector"/>.
 /// </summary>
 internal sealed class CustomFieldValidator : AbstractValidator<CustomField>
 {
-    private static readonly HashSet<string> ProtectedNames = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "accountNumber",
-        "accountNo",
-        "policyNumber",
-        "policyNo",
-        "routingNumber",
-        "routingNo",
-        "abaNumber",
-        "ein",
-        "employerIdentificationNumber",
-        "vin",
-        "vinNumber",
-        "vehicleIdentificationNumber"
-    };
-
     public CustomFieldValidator()
     {
         RuleFor(x => x.Key)
+            .Cascade(CascadeMode.Stop)
             .RequiredText(MetadataRules.CodeMaxLength)
-            .Must(key => !NamesProtectedValue(key))
+            .Must(key => ProtectedValueDetector.AdviceForName(key) is null)
             .WithErrorCode(AssetErrorCodes.MetadataSensitiveValue)
-            .WithMessage("Account, policy and routing numbers, EINs and VINs must be sent in the sensitive block");
+            .WithMessage(field => ProtectedValueDetector.AdviceForName(field.Key)!);
 
-        RuleFor(x => x.Value).RequiredText(MetadataRules.TextMaxLength);
+        RuleFor(x => x.Value)
+            .Cascade(CascadeMode.Stop)
+            .RequiredText(MetadataRules.TextMaxLength)
+            .Must(value => ProtectedValueDetector.AdviceForValue(value) is null)
+            .WithErrorCode(AssetErrorCodes.MetadataSensitiveValue)
+            .WithMessage(field => ProtectedValueDetector.AdviceForValue(field.Value)!);
     }
-
-    private static bool NamesProtectedValue(string? key) =>
-        key is not null && ProtectedNames.Contains(string.Concat(key.Where(char.IsLetter)));
 }
