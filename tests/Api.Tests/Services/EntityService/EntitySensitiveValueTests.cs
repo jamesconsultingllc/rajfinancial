@@ -1,4 +1,4 @@
-using System.Text.Json;
+﻿using System.Text.Json;
 using System.Text.Json.Serialization;
 using FluentAssertions;
 using MemoryPack;
@@ -172,6 +172,14 @@ public sealed class EntitySensitiveValueTests : IDisposable
         { "retired trust ein", """{"name":"Sample","type":"Trust","trust":{"EIN":"<ein>"}}""" },
         { "masked value", """{"name":"Sample","type":"Business","sensitive":{"ein":{"op":"replace","value":"<masked>"}}}""" },
         { "wrong form", """{"name":"Sample","type":"Business","sensitive":{"ein":{"op":"replace","value":"123456789-0"}}}""" },
+        { "ein at the top level", """{"name":"Sample","type":"Business","ein":"<ein>"}""" },
+        { "tax id at the top level", """{"name":"Sample","type":"Business","taxId":"<ein>"}""" },
+        { "ein under another name", """{"name":"Sample","type":"Business","business":{"einNumber":"<ein>"}}""" },
+        { "sensitive inside metadata", """{"name":"Sample","type":"Trust","trust":{"sensitive":{"ein":{"op":"replace","value":"<ein>"}}}}""" },
+        { "unknown name in sensitive", """{"name":"Sample","type":"Business","sensitive":{"eim":{"op":"replace","value":"<ein>"}}}""" },
+        { "unknown name in a change", """{"name":"Sample","type":"Business","sensitive":{"ein":{"op":"replace","value":"<ein>","vale":"<ein>"}}}""" },
+        { "full-width mask", """{"name":"Sample","type":"Business","sensitive":{"ein":{"op":"replace","value":"＊＊-＊＊＊6789"}}}""" },
+        { "letter mask", """{"name":"Sample","type":"Business","sensitive":{"ein":{"op":"replace","value":"XX-XXX6789"}}}""" },
         { "replace without a value", """{"name":"Sample","type":"Business","sensitive":{"ein":{"op":"replace"}}}""" },
         { "value without replace", """{"name":"Sample","type":"Business","sensitive":{"ein":{"value":"<ein>"}}}""" },
     };
@@ -185,7 +193,9 @@ public sealed class EntitySensitiveValueTests : IDisposable
         var update = () => ReadAsync<UpdateEntityRequest>(body, memoryPack: false, new UpdateEntityRequestValidator());
         var packed = () => ReadAsync<CreateEntityRequest>(body, memoryPack: true, new CreateEntityRequestValidator());
 
-        foreach (var read in new Func<Task>[] { create, update, packed })
+        var binaryCanCarry = !name.Contains("top level") && !name.Contains("another name")
+                             && !name.Contains("inside metadata") && !name.Contains("unknown name");
+        foreach (var read in binaryCanCarry ? new Func<Task>[] { create, update, packed } : [create, update])
         {
             var error = (await read.Should().ThrowAsync<ValidationException>(name)).Which;
             var shown = error.Message + JsonSerializer.Serialize(error.Errors) + error;

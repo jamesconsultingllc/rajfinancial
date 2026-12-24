@@ -1,4 +1,4 @@
-using FluentValidation;
+﻿using FluentValidation;
 using RajFinancial.Shared.Contracts.Entities;
 using RajFinancial.Shared.Entities;
 
@@ -44,6 +44,7 @@ public class CreateEntityRequestValidator : AbstractValidator<CreateEntityReques
             .SetValidator(TrustMetadataValidator.Instance)
             .When(x => x.Type == EntityType.Trust);
 
-        this.AddEntitySensitiveRules(x => x.Business, x => x.Trust, x => x.Sensitive, isCreate: true);
+        this.AddEntitySensitiveRules(x => x.Business, x => x.Trust, x => x.Sensitive,
+            x => x.UnrecognizedMembers, isCreate: true);
     }
 }

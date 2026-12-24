@@ -23,7 +23,7 @@ namespace RajFinancial.Api.Data.Migrations
     public partial class ProtectEntityEin : Migration
     {
         // ProtectedValues must be readable by SensitiveValueSet, and the suffix must follow
-        // SensitiveValueMask: the last 4 characters, or an empty text for a value of 4 or fewer.
+        // SensitiveValueMask: the last 4 characters, or an empty text for a value of fewer than 8.
         // It is taken without surrounding spaces, so padding in an older value is not shown as digits.
         // OPENJSON reads texts of any length; comparing as varbinary also counts trailing spaces.
         private const string MOVE_EINS = """
@@ -58,7 +58,7 @@ namespace RajFinancial.Api.Data.Migrations
             SET [ProtectedValues] = CONCAT(N'{"ein":"', STRING_ESCAPE(COALESCE([s].[BusinessEin], [s].[TrustEin]), 'json'), N'"}'),
                 [ProtectedValueSuffixes] = CONCAT(
                     N'{"ein":"',
-                    CASE WHEN LEN(LTRIM(RTRIM(COALESCE([s].[BusinessEin], [s].[TrustEin])))) > 4
+                    CASE WHEN LEN(LTRIM(RTRIM(COALESCE([s].[BusinessEin], [s].[TrustEin])))) >= 8
                          THEN STRING_ESCAPE(RIGHT(LTRIM(RTRIM(COALESCE([s].[BusinessEin], [s].[TrustEin]))), 4), 'json')
                          ELSE N'' END,
                     N'"}')

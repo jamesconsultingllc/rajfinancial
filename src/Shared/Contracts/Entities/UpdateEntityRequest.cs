@@ -1,3 +1,5 @@
+﻿using System.Text.Json;
+using System.Text.Json.Serialization;
 using MemoryPack;
 using RajFinancial.Shared.Contracts.Entities.Business;
 using RajFinancial.Shared.Contracts.Entities.Trust;
@@ -41,4 +43,9 @@ public sealed partial record UpdateEntityRequest
     /// <summary>Changes to the protected values. Left out, every value is kept.</summary>
     [MemoryPackOrder(5)]
     public EntitySensitiveChanges? Sensitive { get; init; }
+
+    /// <summary>JSON members this request does not define. One named after a protected value is refused.</summary>
+    [MemoryPackIgnore]
+    [JsonExtensionData]
+    public Dictionary<string, JsonElement>? UnrecognizedMembers { get; init; }
 }

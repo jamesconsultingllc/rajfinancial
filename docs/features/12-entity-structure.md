@@ -1,4 +1,4 @@
-# 12 — Entity Structure & Multi-Entity Architecture
+﻿# 12 — Entity Structure & Multi-Entity Architecture
 
 > Core Entity model (Personal, Business, Trust), entity-scoped sub-features, unified role system, navigation restructure, cloud storage integration, alert system, financial statements, inter-entity transfers, and household aggregation.
 
@@ -849,8 +849,11 @@ The EIN of a business or trust is a protected value. It is not part of the `busi
   grantee and an administrator get the same masked form. The full number is not returned.
 - Requests change it with `sensitive.ein`: `{ "op": "keep" }`, `{ "op": "replace", "value": "12-3456789" }` or
   `{ "op": "clear" }`. A missing field means keep. An entity is created with `replace` only.
-- A replacement has the form `XX-XXXXXXX`, with or without the hyphen. A masked value is refused.
-- A request that still sends `business.ein` or `trust.ein` gets `400`. No error repeats what was sent.
+- A replacement has the form `XX-XXXXXXX`, with or without the hyphen. A value that looks masked is refused.
+- A member named after an EIN at the top level of a request or inside `business` or `trust`, and a `sensitive`
+  block inside the metadata, get `400` with a pointer to `sensitive.ein`. Any other unknown member of
+  `sensitive` is refused. `hasValue` and `masked` are ignored. No error repeats what was sent.
+- Nothing of a stored value shorter than 8 characters is shown (`••••`).
 
 Storage: `Entities.ProtectedValues` holds the value and `Entities.ProtectedValueSuffixes` its last four
 characters. The application does not encrypt these columns.
@@ -858,3 +861,11 @@ characters. The application does not encrypt these columns.
 Migration `ProtectEntityEin` moves each stored EIN from the metadata JSON into these columns, and stops without
 changes if a copy would differ. Its way down writes each EIN back into the metadata. It stops, rather than drop a
 value, while an entity without business or trust metadata holds an EIN.
+
+An earlier API version that is still running after the migration writes an EIN back into the metadata, where this
+version does not read it, and saving that entity's metadata can drop it. Stop the earlier version before migrating
+where that is possible. Run `scripts/sql/copy-late-entity-eins.sql` in each environment after the new version is
+live and no instance of the earlier version is running, and before the values are encrypted. It can be repeated.
+It prints `RowsFound` and `RowsToReview`, and lists the entities whose two values differ. An EIN that was cleared
+with this version can come back if an earlier instance wrote it again, and one removed with the earlier version
+can't be recognized.

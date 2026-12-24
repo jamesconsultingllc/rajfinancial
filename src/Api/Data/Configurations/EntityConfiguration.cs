@@ -1,4 +1,4 @@
-using Microsoft.EntityFrameworkCore;
+﻿using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using RajFinancial.Shared.Entities;
 using RajFinancial.Shared.Entities.Users;
@@ -32,12 +32,14 @@ public class EntityConfiguration : IEntityTypeConfiguration<Entity>
         {
             b.ToJson();
             b.Ignore(x => x.RetiredEin);
+            b.Ignore(x => x.UnrecognizedMembers);
             b.OwnsMany(x => x.Registrations);
         });
         builder.OwnsOne(e => e.Trust, t =>
         {
             t.ToJson();
             t.Ignore(x => x.RetiredEin);
+            t.Ignore(x => x.UnrecognizedMembers);
         });
 
         // Self-referencing parent-child

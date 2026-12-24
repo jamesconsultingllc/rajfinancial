@@ -1,4 +1,4 @@
-using FluentValidation;
+﻿using FluentValidation;
 using RajFinancial.Shared.Contracts.Entities;
 
 namespace RajFinancial.Api.Validators.Entities;
@@ -18,6 +18,7 @@ public class UpdateEntityRequestValidator : AbstractValidator<UpdateEntityReques
             .WithErrorCode(EntityErrorCodes.NameMaxLength)
             .WithMessage("Entity name must not exceed 200 characters");
 
-        this.AddEntitySensitiveRules(x => x.Business, x => x.Trust, x => x.Sensitive, isCreate: false);
+        this.AddEntitySensitiveRules(x => x.Business, x => x.Trust, x => x.Sensitive,
+            x => x.UnrecognizedMembers, isCreate: false);
     }
 }

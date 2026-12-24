@@ -1,3 +1,4 @@
+﻿using System.Text.Json;
 using System.Text.Json.Serialization;
 using MemoryPack;
 
@@ -52,6 +53,11 @@ public sealed partial record BusinessEntityMetadata
 
     /// <summary>State registrations (SOS filings, annual reports).</summary>
     public List<StateRegistration>? Registrations { get; init; }
+
+    /// <summary>JSON members the metadata does not define. A protected value among them is refused.</summary>
+    [MemoryPackIgnore]
+    [JsonExtensionData]
+    public Dictionary<string, JsonElement>? UnrecognizedMembers { get; init; }
 
     /// <summary>Names the type only, so no value reaches a log through formatting.</summary>
     public override string ToString() => nameof(BusinessEntityMetadata);
