@@ -10,19 +10,6 @@ internal sealed record AssetAiList(int Total, int Page, int PageCount, IReadOnly
 internal sealed record AssetAiListItem(
     string Reference, string Type, decimal Value, string? PurchaseDate, string? UpdatedDate);
 
-/// <param name="Found">False for a missing asset, another user's, and an unreadable reference alike.</param>
-/// <param name="Asset">The asset, when found.</param>
-internal sealed record AssetAiLookup(bool Found, AssetAiDetail? Asset);
-
-internal sealed record AssetAiDetail(
-    string Reference,
-    string Type,
-    decimal Value,
-    string? PurchaseDate,
-    string? LastValuationDate,
-    string CreatedDate,
-    string? UpdatedDate);
-
 internal sealed record AssetAiSummary(int Count, decimal TotalValue, IReadOnlyList<AssetAiTypeTotal> Types);
 
 internal sealed record AssetAiTypeTotal(string Type, int Count, decimal Value);

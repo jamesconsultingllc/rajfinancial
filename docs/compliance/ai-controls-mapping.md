@@ -100,13 +100,13 @@ and `tests/Architecture.Tests/AssetAiToolsArchitectureTests.cs`.
 
 ### 2.2 Read-only asset tools (off by default)
 
-`assets_list`, `assets_get` and `assets_summary` are registered only when
+`assets_list` and `assets_summary` are registered only when
 `Ai:Tools:Assets:Enabled` is `true`; it is off by default, and no asset tool is
 registered without it. The Ask endpoint does not offer tools to the model.
 
 | Control | Implementation |
 |---------|----------------|
-| Own records only | `CallerOwned`; the owner is the caller's `oid` from the request context. Grants and the administrator role widen nothing. Another user's reference answers like a missing asset. |
+| Own records only | `CallerOwned`; the owner is the caller's `oid` from the request context. Grants and the administrator role widen nothing. No tool takes a record ID. |
 | Data minimization (LLM02) | Allow-listed projection: opaque reference, type, value, dates, counts. No names, descriptions, addresses, notes, institutions, identifiers (masked or not) or custom fields. A unit test pins every returned property. |
 | Bounded results (LLM10) | 25 assets per page; fixed-size items with no free text. |
 | No excessive agency (LLM06) | Read only; no write tool. |

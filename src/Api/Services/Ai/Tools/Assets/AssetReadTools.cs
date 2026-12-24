@@ -38,37 +38,6 @@ internal static class AssetReadTools
         return new AssetAiList(own.Count, number, pageCount, items);
     }
 
-    internal static async Task<AssetAiLookup> GetAsync(
-        VerifiedCaller caller, IServiceProvider services, string reference)
-    {
-        var owner = caller.ObjectId;
-        var missing = new AssetAiLookup(false, null);
-        if (!Guid.TryParse(reference, out var id))
-        {
-            return missing;
-        }
-
-        // Ownership is settled before the asset is read: the detail read alone would also
-        // return an asset that a grant or a role lets the caller see.
-        var service = Service(services);
-        if (!(await service.AllOwnAssetsAsync(owner)).Any(a => a.Id == id))
-        {
-            return missing;
-        }
-
-        var asset = await service.GetAssetByIdAsync(owner, id);
-        return asset is null
-            ? missing
-            : new AssetAiLookup(true, new AssetAiDetail(
-                asset.Id.ToString(),
-                asset.Type.ToString(),
-                Money(asset.CurrentValue),
-                Date(asset.PurchaseDate),
-                Date(asset.LastValuationDate),
-                Date(asset.CreatedAt)!,
-                Date(asset.UpdatedAt)));
-    }
-
     internal static async Task<AssetAiSummary> SummaryAsync(VerifiedCaller caller, IServiceProvider services)
     {
         var totals = await services.GetRequiredService<IAssetTotalsProvider>()

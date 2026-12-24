@@ -41,7 +41,6 @@ public sealed class AssetAiToolsTests : IDisposable
 {
     private const string SETTING = "Ai:Tools:Assets:Enabled";
     private const string LIST = "assets_list";
-    private const string GET = "assets_get";
     private const string SUMMARY = "assets_summary";
 
     private static readonly Guid Owner = Guid.Parse("aaaa0000-0000-0000-0000-000000000021");
@@ -113,15 +112,15 @@ public sealed class AssetAiToolsTests : IDisposable
     [Theory]
     [InlineData("true")]
     [InlineData("True")]
-    public void With_the_setting_exactly_the_three_read_tools_are_registered(string value)
+    public void With_the_setting_exactly_the_two_read_tools_are_registered(string value)
     {
         using var services = BuildServices(value);
 
         services.GetServices<AiToolDescriptor>()
             .Select(d => (d.Name, d.Scope, d.Kind, d.EntityScope))
-            .Should().BeEquivalentTo(new[] { LIST, GET, SUMMARY }.Select(name =>
+            .Should().BeEquivalentTo(new[] { LIST, SUMMARY }.Select(name =>
                 (name, AiToolScopes.Assets, AiToolKind.Read, EntityScopeRequirement.CallerOwned)));
-        services.GetRequiredService<IAiToolRegistry>().Count.Should().Be(3);
+        services.GetRequiredService<IAiToolRegistry>().Count.Should().Be(2);
     }
 
     // ------------------------------------------------------------------
@@ -138,21 +137,11 @@ public sealed class AssetAiToolsTests : IDisposable
 
         var list = await InvokeAsync(services, caller, LIST);
         var summary = await InvokeAsync(services, caller, SUMMARY);
-        var own = await InvokeAsync(services, caller, GET, ("reference", seeded[caller].ToString()));
 
         list.GetProperty("total").GetInt32().Should().Be(1);
         References(list).Should().Equal(seeded[caller].ToString());
         summary.GetProperty("count").GetInt32().Should().Be(1);
         summary.GetProperty("totalValue").GetDecimal().Should().Be(10);
-        own.GetProperty("found").GetBoolean().Should().BeTrue();
-
-        var missing = await InvokeAsync(services, caller, GET, ("reference", Guid.NewGuid().ToString()));
-        missing.GetProperty("found").GetBoolean().Should().BeFalse();
-        foreach (var id in seeded.Where(pair => pair.Key != caller).Select(pair => pair.Value))
-        {
-            var theirs = await InvokeAsync(services, caller, GET, ("reference", id.ToString()));
-            theirs.GetRawText().Should().Be(missing.GetRawText(), "another user's asset looks like a missing one");
-        }
 
         accessChecks.Should().NotBeEmpty().And.OnlyContain(check => check.Requester == caller && check.Owner == caller);
     }
@@ -162,7 +151,7 @@ public sealed class AssetAiToolsTests : IDisposable
         get
         {
             var data = new TheoryData<string, Guid>();
-            foreach (var tool in new[] { LIST, GET, SUMMARY })
+            foreach (var tool in new[] { LIST, SUMMARY })
             {
                 data.Add(tool, Grantee);
                 data.Add(tool, Administrator);
@@ -188,20 +177,15 @@ public sealed class AssetAiToolsTests : IDisposable
         }
 
         accessChecks.Clear();
-        var result = await InvokeAsync(services, caller, tool,
-            tool == GET ? [("reference", theirs.ToString())] : []);
+        var result = await InvokeAsync(services, caller, tool);
 
         if (tool == LIST)
         {
             References(result).Should().Equal(mine.ToString());
         }
-        else if (tool == SUMMARY)
-        {
-            result.GetProperty("totalValue").GetDecimal().Should().Be(10);
-        }
         else
         {
-            result.GetProperty("found").GetBoolean().Should().BeFalse();
+            result.GetProperty("totalValue").GetDecimal().Should().Be(10);
         }
 
         accessChecks.Should().OnlyContain(check => check.Requester == caller && check.Owner == caller);
@@ -223,12 +207,6 @@ public sealed class AssetAiToolsTests : IDisposable
             ["AssetAiList"] = ["Int32 Total", "Int32 Page", "Int32 PageCount", "IReadOnlyList`1 Assets"],
             ["AssetAiListItem"] =
                 ["String Reference", "String Type", "Decimal Value", "String PurchaseDate", "String UpdatedDate"],
-            ["AssetAiLookup"] = ["Boolean Found", "AssetAiDetail Asset"],
-            ["AssetAiDetail"] =
-            [
-                "String Reference", "String Type", "Decimal Value", "String PurchaseDate",
-                "String LastValuationDate", "String CreatedDate", "String UpdatedDate"
-            ],
             ["AssetAiSummary"] = ["Int32 Count", "Decimal TotalValue", "IReadOnlyList`1 Types"],
             ["AssetAiTypeTotal"] = ["String Type", "Int32 Count", "Decimal Value"],
         };
@@ -246,7 +224,7 @@ public sealed class AssetAiToolsTests : IDisposable
     [Fact]
     public async Task Results_carry_no_name_text_or_identifier_and_nothing_reaches_logs_or_spans()
     {
-        var id = Seed(Owner, value: 987654.32m, sensitiveText: "Sentinel");
+        Seed(Owner, value: 987654.32m, sensitiveText: "Sentinel");
         using var services = BuildServices("true");
         var spans = new List<Activity>();
         using var listener = new ActivityListener
@@ -257,20 +235,15 @@ public sealed class AssetAiToolsTests : IDisposable
         };
         ActivitySource.AddActivityListener(listener);
 
-        var detail = await InvokeAsync(services, Owner, GET, ("reference", id.ToString()));
-        var results = new[]
-        {
-            detail,
-            await InvokeAsync(services, Owner, LIST, ("assetType", "Vehicle")),
-            await InvokeAsync(services, Owner, SUMMARY),
-            await InvokeAsync(services, Owner, GET, ("reference", "Sentinel reference")),
-        };
+        var list = await InvokeAsync(services, Owner, LIST, ("assetType", "Vehicle"));
+        var results = new[] { list, await InvokeAsync(services, Owner, SUMMARY) };
 
         results.Should().OnlyContain(r => !r.GetRawText().Contains("Sentinel"));
-        detail.GetProperty("asset").EnumerateObject().Select(p => p.Name).Should().BeEquivalentTo(
-            "reference", "type", "value", "purchaseDate", "lastValuationDate", "createdDate", "updatedDate");
-        detail.GetProperty("asset").GetProperty("value").GetDecimal().Should().Be(987654.32m);
-        detail.GetProperty("asset").GetProperty("purchaseDate").GetString().Should().Be("2024-03-05");
+        var item = list.GetProperty("assets")[0];
+        item.EnumerateObject().Select(p => p.Name).Should().BeEquivalentTo(
+            "reference", "type", "value", "purchaseDate", "updatedDate");
+        item.GetProperty("value").GetDecimal().Should().Be(987654.32m);
+        item.GetProperty("purchaseDate").GetString().Should().Be("2024-03-05");
 
         var emitted = logs.Messages.Concat(spans.SelectMany(span => span.TagObjects
             .Concat(span.Events.SelectMany(e => e.Tags))
@@ -323,13 +296,11 @@ public sealed class AssetAiToolsTests : IDisposable
     [InlineData("householdId")]
     public async Task Naming_an_owner_is_rejected_by_every_tool(string argument)
     {
-        var theirs = Seed(Other, value: 5);
         using var services = BuildServices("true");
 
-        foreach (var tool in new[] { LIST, GET, SUMMARY })
+        foreach (var tool in new[] { LIST, SUMMARY })
         {
-            var call = () => InvokeAsync(services, Owner, tool,
-                (argument, Other.ToString()), ("reference", theirs.ToString()));
+            var call = () => InvokeAsync(services, Owner, tool, (argument, Other.ToString()));
 
             (await call.Should().ThrowAsync<AiSafetyInvariantViolationException>())
                 .Which.ErrorCode.Should().Be(AiSafetyErrorCodes.EntityScopeViolation);
@@ -342,35 +313,20 @@ public sealed class AssetAiToolsTests : IDisposable
     [InlineData("Owner-User-Id")]
     [InlineData("requestingUserId")]
     [InlineData("tenantId")]
+    [InlineData("reference")]
+    [InlineData("assetId")]
     [InlineData("anything")]
     public async Task An_argument_no_tool_declares_is_refused(string argument)
     {
         using var services = BuildServices("true");
 
-        foreach (var tool in new[] { LIST, GET, SUMMARY })
+        foreach (var tool in new[] { LIST, SUMMARY })
         {
             var call = () => InvokeAsync(services, Owner, tool, (argument, Other.ToString()));
 
             (await call.Should().ThrowAsync<AiSafetyInvariantViolationException>(tool))
                 .Which.ErrorCode.Should().Be(AiSafetyErrorCodes.EntityScopeViolation);
         }
-    }
-
-    [Theory]
-    [InlineData("")]
-    [InlineData("   ")]
-    [InlineData("not-a-reference")]
-    [InlineData("' OR 1=1 --")]
-    [InlineData("../../assets")]
-    [InlineData("00000000-0000-0000-0000-000000000000")]
-    public async Task An_unreadable_reference_is_a_missing_asset(string reference)
-    {
-        Seed(Owner, value: 5);
-        using var services = BuildServices("true");
-
-        var result = await InvokeAsync(services, Owner, GET, ("reference", reference));
-
-        result.EnumerateObject().Select(p => $"{p.Name}={p.Value.GetRawText()}").Should().Equal("found=false");
     }
 
     [Theory]
@@ -400,7 +356,7 @@ public sealed class AssetAiToolsTests : IDisposable
     }
 
     [Fact]
-    public void No_tool_takes_an_owner_argument()
+    public void No_tool_takes_an_owner_or_a_record_argument()
     {
         using var services = BuildServices("true");
 
@@ -412,7 +368,6 @@ public sealed class AssetAiToolsTests : IDisposable
                     : []);
 
         parameters[LIST].Should().Equal("assetType", "page");
-        parameters[GET].Should().Equal("reference");
         parameters[SUMMARY].Should().BeEmpty();
     }
 
@@ -450,13 +405,11 @@ public sealed class AssetAiToolsTests : IDisposable
     public async Task Disposed_assets_are_left_out_of_the_list_and_totals()
     {
         Seed(Owner, value: 5);
-        var disposed = Seed(Owner, value: 100, disposed: true);
+        Seed(Owner, value: 100, disposed: true);
         using var services = BuildServices("true");
 
         (await InvokeAsync(services, Owner, LIST)).GetProperty("total").GetInt32().Should().Be(1);
         (await InvokeAsync(services, Owner, SUMMARY)).GetProperty("totalValue").GetDecimal().Should().Be(5);
-        (await InvokeAsync(services, Owner, GET, ("reference", disposed.ToString())))
-            .GetProperty("found").GetBoolean().Should().BeFalse();
     }
 
     // ------------------------------------------------------------------
