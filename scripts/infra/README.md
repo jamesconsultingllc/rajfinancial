@@ -127,6 +127,12 @@ Registers SPA and API applications in Entra External ID and optionally stores ID
 # Basic registration (outputs config, stores in Key Vault)
 .\register-entra-apps.ps1 -Environment dev
 
+# Production: list the planned changes without making them
+.\register-entra-apps.ps1 -Environment prod
+
+# Production: make them
+.\register-entra-apps.ps1 -Environment prod -Apply -AzureSubscriptionId "your-subscription-id"
+
 # Full automation: register apps, store in Key Vault, update Bicep params
 .\register-entra-apps.ps1 -Environment dev `
     -KeyVaultName "kv-rajfinancial-dev" `
@@ -145,6 +151,21 @@ Registers SPA and API applications in Entra External ID and optionally stores ID
 | `-AzureSubscriptionId` | Azure subscription for Key Vault access |
 | `-UpdateBicepParams` | Auto-update `infra/parameters/{env}.bicepparam` |
 | `-SkipKeyVault` | Skip storing secrets in Key Vault |
+| `-Apply` | Make the changes in `prod`. Without it a `prod` run only reads and lists them. `dev` applies without it |
+| `-WhatIf` | Dry run in either environment |
+| `-VerifyDelaySeconds` | Pause between attempts to read a change back (default 5) |
+
+**How it changes an existing registration:**
+- It merges. App roles, scopes, identifier URIs, redirect URIs and requested permissions that are already
+  there are kept, missing ones are added, and only the roles and scopes the script defines are updated.
+- It never removes or disables anything. It lists what is live but not in its config.
+- It stops before changing anything if a role or scope matches by value or by ID but not both, or if the
+  API app of that name doesn't have the client ID in the parameter file. A brand-new API app gets a new
+  client ID: put it in the parameter file (`-UpdateBicepParams` does) before running the script again.
+- Scope IDs are the ones in the script. If a live scope was created with another ID, the script stops:
+  change the script to the live ID, not the registration.
+- Any failed Azure CLI call, or a change that doesn't show when read back, ends the script with an error.
+- Key Vault secrets are written on every applying run, unless `-SkipKeyVault` is given.
 
 **Creates:**
 - SPA app with redirect URIs

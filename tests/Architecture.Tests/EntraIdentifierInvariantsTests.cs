@@ -161,8 +161,8 @@ public partial class EntraIdentifierInvariantsTests
     }
 
     /// <summary>
-    ///     The registration script replaces the SPA's redirect URIs, so its production list must hold
-    ///     the one the web client signs in with: the site origin.
+    ///     The registration script adds the URIs in its list, so the production list must hold the one
+    ///     the web client signs in with: the site origin.
     /// </summary>
     [Fact]
     public void Production_redirect_URIs_include_the_web_client_origin()
