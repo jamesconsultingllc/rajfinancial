@@ -8,6 +8,8 @@ using Microsoft.Extensions.Options;
 using OllamaSharp;
 using RajFinancial.Api.Configuration;
 using RajFinancial.Api.Services.Ai.Abstractions;
+using RajFinancial.Api.Services.Ai.Safety;
+using RajFinancial.Api.Services.Ai.Tools;
 using RajFinancial.Shared.Contracts.Ai;
 
 namespace RajFinancial.Api.Tests.Configuration;
@@ -67,6 +69,27 @@ public class ApplicationServicesRegistrationTests
         ollama.Should().NotBeNull();
         ollama!.SelectedModel.Should().Be(OLLAMA_MODEL);
         (ollama.Uri?.AbsoluteUri).Should().Be(new Uri(OLLAMA_BASE_URL).AbsoluteUri);
+    }
+
+    [Theory]
+    [InlineData(null, new string[0])]
+    [InlineData("true", new[] { "assets_list", "assets_summary" })]
+    public void AddApplicationServices_registers_only_the_reviewed_CallerOwned_AI_tools(string? assetTools, string[] expected)
+    {
+        // Every production tool that uses CallerOwned is named here. The asset
+        // tools are off unless their setting says otherwise.
+        var settings = OllamaSettings(AiProviderId.Ollama);
+        if (assetTools is not null)
+        {
+            settings["Ai:Tools:Assets:Enabled"] = assetTools;
+        }
+
+        using var services = BuildServices(settings);
+
+        services.GetServices<AiToolDescriptor>()
+            .Where(d => d.EntityScope == EntityScopeRequirement.CallerOwned)
+            .Select(d => d.Name)
+            .Should().BeEquivalentTo(expected);
     }
 
     private static Dictionary<string, string?> OllamaSettings(AiProviderId defaultProvider) => new()

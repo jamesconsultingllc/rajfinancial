@@ -83,6 +83,21 @@ internal sealed class AiSafetyInvariantViolationException : BusinessRuleExceptio
         });
 
     /// <summary>
+    /// The entity-scope rejection of a caller-owned tool. <paramref name="detail"/> is the message
+    /// for the code that catches it and may name the tool and a fixed reason code; the client is
+    /// told only the fixed <see cref="AiSafetyClientMessages.EntityScopeViolation"/>.
+    /// </summary>
+    internal static AiSafetyInvariantViolationException ForCallerOwnedRejection(string detail) =>
+        new(AiSafetyErrorCodes.EntityScopeViolation, detail)
+        {
+            fixedClientMessage = AiSafetyClientMessages.EntityScopeViolation,
+        };
+
+    private string? fixedClientMessage;
+
+    public override string ClientMessage => fixedClientMessage ?? Message;
+
+    /// <summary>
     /// Structured citation-validation failure metadata when this exception
     /// was thrown for <see cref="AiSafetyErrorCodes.CitationValidationFailed"/>.
     /// Null for other safety invariant violations (streaming-rejected,

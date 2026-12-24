@@ -36,7 +36,7 @@ namespace RajFinancial.Api.Tests.Services.Ai.Safety;
 public class AiConfirmFunctionTests
 {
     private const string CallerSubjectHash = "test-caller-hash-32-chars-1234567";
-    private const string ToolName = "synthetic.confirm";
+    private const string ToolName = "synthetic_confirm";
     private const string ToolScope = AiToolScopes.Diagnostics;
     private const string Token = "raw-token-abcdef";
     // PayloadHash MUST equal the server-side recomputed hash for the args
@@ -51,7 +51,7 @@ public class AiConfirmFunctionTests
     private const string AlternateValidHash = "deadbeefcafebabedeadbeefcafebabedeadbeefcafebabedeadbeefcafebabe";
     private const string BoundEntityId = "ent-42";
 
-    private const string PartnerPreviewToolName = "preview.test";
+    private const string PartnerPreviewToolName = "preview_test";
 
     private static AIFunctionArguments BuildBaselineArgs()
     {
@@ -423,7 +423,7 @@ public class AiConfirmFunctionTests
         var inner = AIFunctionFactory.Create((string input) => { invoked = true; return "ok"; }, name: ToolName);
         var fn = Build(out var store, EntityScopeRequirement.RequiresEntityClaim, inner);
         // Entry was issued by a DIFFERENT WritePreview tool than this Confirm's partner.
-        var crossEntry = MakeEntry(toolName: "preview.someone_else");
+        var crossEntry = MakeEntry(toolName: "preview_someone_else");
         store.Setup(s => s.ClaimAsync(Token, CallerSubjectHash, PayloadHash, It.IsAny<CancellationToken>()))
              .ReturnsAsync(ConfirmTokenClaimResult.Granted(crossEntry));
         store.Setup(s => s.AbandonAsync(Token, CallerSubjectHash, It.IsAny<CancellationToken>()))
@@ -441,7 +441,7 @@ public class AiConfirmFunctionTests
     public async Task AlreadyCompleted_TokenIssuedForDifferentPartner_AntiEnumRejection_NoAbandon_NoCachedPayload()
     {
         var fn = Build(out var store);
-        var crossEntry = MakeEntry(resultJson: "\"sensitive\"", toolName: "preview.someone_else");
+        var crossEntry = MakeEntry(resultJson: "\"sensitive\"", toolName: "preview_someone_else");
         store.Setup(s => s.ClaimAsync(Token, CallerSubjectHash, PayloadHash, It.IsAny<CancellationToken>()))
              .ReturnsAsync(ConfirmTokenClaimResult.AlreadyCompleted(crossEntry));
 
@@ -528,7 +528,7 @@ public class AiConfirmFunctionTests
         // thrown until the TCS completes.
         var abandonGate = new TaskCompletionSource();
         var fn = Build(out var store, EntityScopeRequirement.RequiresEntityClaim);
-        var crossEntry = MakeEntry(toolName: "preview.someone_else");
+        var crossEntry = MakeEntry(toolName: "preview_someone_else");
         store.Setup(s => s.ClaimAsync(Token, CallerSubjectHash, PayloadHash, It.IsAny<CancellationToken>()))
              .ReturnsAsync(ConfirmTokenClaimResult.Granted(crossEntry));
         store.Setup(s => s.AbandonAsync(Token, CallerSubjectHash, It.IsAny<CancellationToken>()))

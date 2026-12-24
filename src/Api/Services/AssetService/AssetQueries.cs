@@ -55,14 +55,15 @@ internal static class AssetQueries
     /// <summary>
     ///     Counts and adds up the assets in the database, one row per type and disposal state.
     /// </summary>
-    public static async Task<PortfolioSummaryDto> GetSummaryAsync(this ApplicationDbContext db, Guid ownerUserId)
+    public static async Task<PortfolioSummaryDto> GetSummaryAsync(
+        this ApplicationDbContext db, Guid ownerUserId, CancellationToken cancellationToken)
     {
         var groups = await db.Assets
             .AsNoTracking()
             .Where(a => a.UserId == ownerUserId)
             .GroupBy(a => new { a.Type, a.IsDisposed })
             .Select(g => new { g.Key.Type, g.Key.IsDisposed, Count = g.Count(), Total = g.Sum(a => a.CurrentValue) })
-            .ToListAsync();
+            .ToListAsync(cancellationToken);
 
         var active = groups.Where(g => !g.IsDisposed).OrderBy(g => g.Type).ToList();
         return new PortfolioSummaryDto

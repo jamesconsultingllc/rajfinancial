@@ -8,7 +8,7 @@ namespace RajFinancial.Api.Tests.Data;
 ///     The application model on SQLite: column types SQLite can create, and row versions set on save,
 ///     as SQL Server does.
 /// </summary>
-internal sealed class SqliteApplicationDbContext(DbContextOptions<ApplicationDbContext> options)
+internal class SqliteApplicationDbContext(DbContextOptions<ApplicationDbContext> options)
     : ApplicationDbContext(options)
 {
     private const int ROW_VERSION_BYTES = 8;

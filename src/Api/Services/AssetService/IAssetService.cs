@@ -43,7 +43,9 @@ public interface IAssetService
     /// </summary>
     /// <param name="requestingUserId">The Entra Object ID of the user making the request.</param>
     /// <param name="ownerUserId">The Entra Object ID of the asset owner.</param>
-    Task<PortfolioSummaryDto> GetSummaryAsync(Guid requestingUserId, Guid ownerUserId);
+    /// <param name="cancellationToken">Cancels the query.</param>
+    Task<PortfolioSummaryDto> GetSummaryAsync(
+        Guid requestingUserId, Guid ownerUserId, CancellationToken cancellationToken = default);
 
     /// <summary>
     ///     Retrieves a single asset by ID with full details including depreciation and beneficiaries.

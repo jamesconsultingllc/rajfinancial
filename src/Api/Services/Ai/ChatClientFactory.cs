@@ -37,6 +37,18 @@ namespace RajFinancial.Api.Services.Ai;
 /// </remarks>
 internal sealed partial class ChatClientFactory : IChatClientFactory, IDisposable
 {
+    // Each round is one more paid provider call that carries the earlier tool results again, and the
+    // library allows 40. A question needs a total and a few list pages; on the last call the model is
+    // offered no tools, so it has to answer.
+    internal const int MAX_TOOL_ROUNDS_PER_REQUEST = 5;
+
+    // One answer of the model can ask for any number of calls, and each one reads data. A question
+    // needs a total and a list page or two; a call above the limit is answered without running it.
+    internal const int MAX_TOOL_CALLS_PER_ROUND = 3;
+
+    private static readonly string TooManyToolCallsResult =
+        $"Not run: too many tool calls at once. Call at most {MAX_TOOL_CALLS_PER_ROUND} tools at a time.";
+
     private readonly AiOptions _options;
     private readonly IOptionsMonitor<AiOptions> _optionsMonitor;
     private readonly IReadOnlyDictionary<AiProviderId, IChatClientProvider> _providers;
@@ -243,8 +255,17 @@ internal sealed partial class ChatClientFactory : IChatClientFactory, IDisposabl
             var accessor = _requestContextAccessor;
             builder = builder.UseFunctionInvocation(loggerFactory: null, configure: fic =>
             {
+                fic.MaximumIterationsPerRequest = MAX_TOOL_ROUNDS_PER_REQUEST;
                 fic.FunctionInvoker = async (ctx, ct) =>
                 {
+                    // The position of the call in the model's answer, counted from 0, also when the
+                    // calls run concurrently.
+                    if (ctx.FunctionCallIndex >= MAX_TOOL_CALLS_PER_ROUND)
+                    {
+                        LogToolCallRefused();
+                        return TooManyToolCallsResult;
+                    }
+
                     // Round-A3-rev2 (Copilot review): always overwrite
                     // ctx.Arguments.Services — including with null when no
                     // AI request context is active — so tool DI behavior is

@@ -174,6 +174,46 @@ public sealed class AssetListSqlServerTests(SqlServerTestDatabase database) : IC
         }, options => options.WithStrictOrdering());
     }
 
+    [SqlServerFact]
+    public async Task A_value_page_holds_the_owners_active_assets_largest_value_first()
+    {
+        await AddOwnerAsync(ownerId);
+        await AddOwnerAsync(otherId);
+        var valued = new DateTimeOffset(2025, 4, 6, 12, 0, 0, TimeSpan.Zero);
+        var car = NewAsset(ownerId, "A", AssetType.Vehicle, 10m);
+        car.LastValuationDate = valued;
+        car.PurchaseDate = valued.AddYears(-1);
+        var assets = new[]
+        {
+            NewAsset(ownerId, "Z", AssetType.BankAccount, 10m), car, NewAsset(ownerId, "M", AssetType.Vehicle, 3m),
+        };
+        await using (var db = database.NewContext())
+        {
+            db.Assets.AddRange(assets);
+            db.Assets.AddRange(
+                NewAsset(ownerId, "D", AssetType.Vehicle, 99m, isDisposed: true),
+                NewAsset(otherId, "O", AssetType.Vehicle, 50m));
+            await db.SaveChangesAsync();
+        }
+
+        var first = await ReadValuesAsync(null, 0, 2);
+        var second = await ReadValuesAsync(null, 2, 2);
+        var vehicles = await ReadValuesAsync(AssetType.Vehicle, 0, 25);
+        var past = await ReadValuesAsync(null, int.MaxValue, 25);
+
+        first.Total.Should().Be(3);
+        first.Assets.Select(a => a.CurrentValue).Should().Equal(10m, 10m);
+        first.Assets.Concat(second.Assets).Select(a => a.Id).Should().BeEquivalentTo(assets.Select(a => a.Id));
+        vehicles.Total.Should().Be(2);
+        vehicles.Assets.Select(a => a.Id).Should().Equal(car.Id, assets[2].Id);
+        vehicles.Assets[0].Should().BeEquivalentTo(new
+        {
+            car.Id, car.Type, car.CurrentValue, car.PurchaseDate, car.LastValuationDate, car.CreatedAt, car.UpdatedAt,
+        }, options => options.Using<DateTimeOffset>(c => c.Subject.Should().BeCloseTo(c.Expectation, TimeSpan.FromMilliseconds(1)))
+            .WhenTypeIs<DateTimeOffset>());
+        past.Should().BeEquivalentTo(new AssetValuePage(3, []));
+    }
+
     private async Task ShouldRefuseAsync(Guid userId, AssetListQuery query)
     {
         var act = () => RunAsync(userId, s => s.GetAssetsAsync(userId, userId, query));
@@ -225,16 +265,28 @@ public sealed class AssetListSqlServerTests(SqlServerTestDatabase database) : IC
         IsDisposed = isDisposed, CreatedAt = DateTimeOffset.UtcNow
     };
 
-    private async Task<T> RunAsync<T>(Guid userId, Func<AssetServiceImpl, Task<T>> action)
+    private async Task<AssetValuePage> ReadValuesAsync(AssetType? type, int skip, int take)
+    {
+        await using var db = database.NewContext();
+        return await new AssetValueReader(db, OwnerOnly(ownerId))
+            .GetOwnPageAsync(ownerId, type, skip, take, CancellationToken.None);
+    }
+
+    private static IAuthorizationService OwnerOnly(Guid userId)
     {
         var authorization = new Mock<IAuthorizationService>();
         authorization
             .Setup(a => a.CheckAccessAsync(userId, userId, DataCategories.Assets, AccessType.Read))
             .ReturnsAsync(AccessDecision.Grant(AccessDecisionReason.ResourceOwner, AccessType.Owner));
+        return authorization.Object;
+    }
+
+    private async Task<T> RunAsync<T>(Guid userId, Func<AssetServiceImpl, Task<T>> action)
+    {
         await using var db = database.NewContext();
         return await action(new AssetServiceImpl(
             db,
-            authorization.Object,
+            OwnerOnly(userId),
             new AssetSensitiveValues(new UnencryptedSensitiveValueProtector()),
             NullLogger<AssetServiceImpl>.Instance));
     }
