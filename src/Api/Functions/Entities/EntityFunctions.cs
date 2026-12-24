@@ -128,7 +128,7 @@ public partial class EntityFunctions(
         if (request.Type.HasValue)
             activity?.SetTag(EntityTelemetry.EntityTypeTag, request.Type.Value.ToString());
 
-        LogCreatingEntity(request.Type, request.Name, userId);
+        LogCreatingEntity(request.Type, userId);
 
         var entity = await entityService.CreateEntityAsync(userId, request);
 
@@ -332,8 +332,8 @@ public partial class EntityFunctions(
     [LoggerMessage(EventId = 3102, Level = LogLevel.Information, Message = "Fetching entity {EntityId} for user {UserId}")]
     private partial void LogFetchingEntityById(Guid entityId, Guid userId);
 
-    [LoggerMessage(EventId = 3103, Level = LogLevel.Information, Message = "Creating {Type} entity '{Name}' for user {UserId}")]
-    private partial void LogCreatingEntity(EntityType? type, string name, Guid userId);
+    [LoggerMessage(EventId = 3103, Level = LogLevel.Information, Message = "Creating {Type} entity for user {UserId}")]
+    private partial void LogCreatingEntity(EntityType? type, Guid userId);
 
     [LoggerMessage(EventId = 3104, Level = LogLevel.Information, Message = "Updating entity {EntityId} for user {UserId}")]
     private partial void LogUpdatingEntity(Guid entityId, Guid userId);

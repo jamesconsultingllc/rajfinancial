@@ -6,6 +6,8 @@ using RajFinancial.Api.Middleware;
 using RajFinancial.Api.Middleware.Content;
 using RajFinancial.Api.Services.EntityService;
 using RajFinancial.Api.Tests.Middleware;
+using RajFinancial.Shared.Contracts.Entities;
+using RajFinancial.Shared.Entities;
 
 namespace RajFinancial.Api.Tests.Functions.Entities;
 
@@ -25,13 +27,14 @@ public class EntityFunctionsTests
     private static readonly Guid TestEntityId = Guid.Parse("eeee0000-0000-0000-0000-000000000005");
 
     private readonly Mock<IEntityService> entityService = new();
+    private readonly Mock<ILogger<EntityFunctions>> logger = new();
     private readonly EntityFunctions sut;
 
     public EntityFunctionsTests() =>
         sut = new EntityFunctions(
             entityService.Object,
             new Mock<ISerializationFactory>().Object,
-            new Mock<ILogger<EntityFunctions>>().Object);
+            logger.Object);
 
     private static TestFunctionContext CreateAuthenticatedContext() =>
         new TestFunctionContext().WithAuthentication(TestUserId);
@@ -46,6 +49,25 @@ public class EntityFunctionsTests
 
         (await act.Should().ThrowAsync<ValidationException>()).Which.Message.Should().Be(INVALID_ENTITY_ID_MESSAGE);
         entityService.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task CreateEntity_LogsTheTypeAndUserAndNotTheName()
+    {
+        logger.Setup(l => l.IsEnabled(It.IsAny<LogLevel>())).Returns(true);
+        entityService.Setup(s => s.CreateEntityAsync(TestUserId, It.IsAny<CreateEntityRequest>()))
+            .ThrowsAsync(new InvalidOperationException("stop after the request is logged"));
+        var context = CreateAuthenticatedContext()
+            .WithRequestBody(new CreateEntityRequest { Name = "qzmk Holdings", Type = EntityType.Business });
+        var request = context.CreateMockHttpRequest();
+
+        var act = () => sut.CreateEntity(request.Object, context);
+
+        await act.Should().ThrowAsync<InvalidOperationException>();
+        var logged = logger.Invocations.Where(i => i.Method.Name == nameof(ILogger.Log))
+            .Select(i => i.Arguments[2]!.ToString()).ToList();
+        logged.Should().NotContain(line => line!.Contains("qzmk"));
+        logged.Should().Contain($"Creating Business entity for user {TestUserId}");
     }
 
     [Fact]

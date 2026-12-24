@@ -181,7 +181,7 @@ public partial class EntityService(
             activity?.SetTag(EntityTelemetry.EntityIdTag, entity.Id.ToString());
             activity?.SetTag(EntityTelemetry.EntitySlugTag, entity.Slug);
 
-            LogEntityCreated(entity.Id, entity.Type, entity.Name, userId);
+            LogEntityCreated(entity.Id, entity.Type, userId);
 
             return entity.ToDto();
         }

@@ -146,7 +146,7 @@ public partial class AuthenticationMiddleware(
             }
             else
             {
-                LogInvalidTenantClaim(rawTid);
+                LogInvalidTenantClaim(userId);
             }
         }
 
@@ -218,8 +218,8 @@ public partial class AuthenticationMiddleware(
     private partial void LogAuthenticatedUser(string userId, string roles);
 
     [LoggerMessage(EventId = 1107, Level = LogLevel.Warning,
-        Message = "Invalid 'tid' claim value '{Value}' — not a GUID; tenant id not stored on context")]
-    private partial void LogInvalidTenantClaim(string value);
+        Message = "Invalid 'tid' claim for user {UserId} — not a GUID; tenant id not stored on context")]
+    private partial void LogInvalidTenantClaim(string userId);
 
     [LoggerMessage(EventId = 1109, Level = LogLevel.Warning,
         Message = "Authenticated principal was missing a required subject claim (oid/objectidentifier); treating request as unauthenticated.")]

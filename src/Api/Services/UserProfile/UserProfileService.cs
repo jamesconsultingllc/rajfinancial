@@ -138,7 +138,7 @@ public partial class UserProfileService(
         var resolvedDisplayName = displayName ?? string.Empty;
         if (!string.Equals(profile.DisplayName, resolvedDisplayName, StringComparison.Ordinal))
         {
-            LogSyncingDisplayName(userId, profile.DisplayName, resolvedDisplayName);
+            LogSyncingDisplayName(userId);
             profile.DisplayName = resolvedDisplayName;
             changed = true;
         }
@@ -207,7 +207,7 @@ public partial class UserProfileService(
 
             await dbContext.SaveChangesAsync(cancellationToken);
 
-            LogProfileUpdated(userId, request.DisplayName, request.Locale, request.Timezone, request.Currency);
+            LogProfileUpdated(userId);
 
             return profile;
         }
@@ -243,8 +243,8 @@ public partial class UserProfileService(
     [LoggerMessage(
         EventId = 4004,
         Level = LogLevel.Information,
-        Message = "Syncing display name for {UserId}: {OldName} -> {NewName}")]
-    private partial void LogSyncingDisplayName(Guid userId, string oldName, string newName);
+        Message = "Syncing display name for {UserId}")]
+    private partial void LogSyncingDisplayName(Guid userId);
 
     [LoggerMessage(
         EventId = 4005,
@@ -261,6 +261,6 @@ public partial class UserProfileService(
     [LoggerMessage(
         EventId = 4011,
         Level = LogLevel.Information,
-        Message = "Updated profile for user {UserId} (displayName={DisplayName}, locale={Locale}, timezone={Timezone}, currency={Currency})")]
-    private partial void LogProfileUpdated(Guid userId, string displayName, string? locale, string? timezone, string? currency);
+        Message = "Updated profile for user {UserId}")]
+    private partial void LogProfileUpdated(Guid userId);
 }

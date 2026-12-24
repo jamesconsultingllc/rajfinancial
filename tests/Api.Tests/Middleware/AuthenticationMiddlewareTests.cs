@@ -327,6 +327,27 @@ public class AuthenticationMiddlewareTests
     }
 
     [Fact]
+    public async Task Invoke_WithNonGuidTidClaim_LogsTheUserIdAndNotTheClaimValue()
+    {
+        var context = new TestFunctionContext();
+        var userId = Guid.NewGuid().ToString();
+        var claims = new List<Claim>
+        {
+            new("http://schemas.microsoft.com/identity/claims/objectidentifier", userId),
+            new("tid", "qzmk-typed-tenant")
+        };
+        context.Items[FunctionContextKeys.ClaimsPrincipal] =
+            new ClaimsPrincipal(new ClaimsIdentity(claims, "Bearer"));
+
+        await middleware.Invoke(context, _ => Task.CompletedTask);
+
+        var logged = loggerMock.Invocations.Where(i => i.Method.Name == nameof(ILogger.Log))
+            .Select(i => i.Arguments[2]!.ToString()).ToList();
+        logged.Should().NotContain(line => line!.Contains("qzmk"));
+        logged.Should().ContainSingle(line => line!.Contains("'tid'")).Which.Should().Contain(userId);
+    }
+
+    [Fact]
     public async Task Invoke_WithMissingTidClaim_DoesNotSetTenantId()
     {
         var context = new TestFunctionContext();

@@ -23,6 +23,7 @@ public sealed class EntityServiceTests : IDisposable
 {
     private readonly ApplicationDbContext dbContext;
     private readonly Mock<IAuthorizationService> authMock;
+    private readonly Mock<ILogger<Api.Services.EntityService.EntityService>> logger = new();
     private readonly Api.Services.EntityService.EntityService service;
 
     private static readonly Guid OwnerId = Guid.Parse("aaaa0000-0000-0000-0000-000000000001");
@@ -37,7 +38,7 @@ public sealed class EntityServiceTests : IDisposable
 
         dbContext = new ApplicationDbContext(options);
         authMock = new Mock<IAuthorizationService>();
-        var logger = new Mock<ILogger<Api.Services.EntityService.EntityService>>();
+        logger.Setup(l => l.IsEnabled(It.IsAny<LogLevel>())).Returns(true);
 
         authMock.Setup(a => a.CheckAccessAsync(OwnerId, OwnerId, DataCategories.Entities, It.IsAny<AccessType>()))
             .ReturnsAsync(AccessDecision.Grant(AccessDecisionReason.ResourceOwner, AccessType.Owner));
@@ -86,6 +87,22 @@ public sealed class EntityServiceTests : IDisposable
         result.Business!.Ein.Should().Be("12-3456789");
         result.IsActive.Should().BeTrue();
         result.CreatedAt.Should().BeCloseTo(DateTime.UtcNow, TimeSpan.FromSeconds(5));
+    }
+
+    [Fact]
+    public async Task CreateEntity_LogsTheIdAndTypeAndNotTheName()
+    {
+        var result = await service.CreateEntityAsync(OwnerId, new CreateEntityRequest
+        {
+            Name = "qzmk Holdings",
+            Type = EntityType.Business,
+            Business = new BusinessEntityMetadata { EntityFormationType = BusinessFormationType.SingleMemberLlc }
+        });
+
+        var logged = logger.Invocations.Where(i => i.Method.Name == nameof(ILogger.Log))
+            .Select(i => i.Arguments[2]!.ToString()).ToList();
+        logged.Should().NotContain(line => line!.Contains("qzmk", StringComparison.OrdinalIgnoreCase));
+        logged.Should().Contain($"Entity {result.Id} (Business) created for user {OwnerId}");
     }
 
     [Fact]
