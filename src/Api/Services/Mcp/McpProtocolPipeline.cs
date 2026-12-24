@@ -20,8 +20,9 @@ internal sealed class McpProtocolPipeline(IServiceProvider rootServices)
     private readonly Lazy<RequestDelegate> pipeline = new(() => Build(rootServices));
 
     /// <summary>
-    ///     Runs the message. Returns <c>null</c>, or the type of the failure when the SDK could not read
-    ///     the message and no tool had begun. Any other failure is thrown.
+    ///     Runs a message that <see cref="McpMessageCheck"/> has passed. Returns <c>null</c>, or the type
+    ///     of the failure when the SDK could not bind the message and no tool had begun. Any other
+    ///     failure is thrown.
     /// </summary>
     public async Task<string?> RunAsync(HttpContext context, McpCallContext call)
     {
@@ -34,11 +35,9 @@ internal sealed class McpProtocolPipeline(IServiceProvider rootServices)
             await run(context);
             return null;
         }
-        // These types are what the SDK throws for a charset it does not know, or for a member that is not
-        // what it expects.
-        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or JsonException
-                                   && !call.ToolStarted
-                                   && !context.RequestAborted.IsCancellationRequested)
+        // The SDK throws this for an initialize message without the members it requires. A server fault is
+        // any other type, so it is not reported as a bad message.
+        catch (JsonException ex) when (!call.ToolStarted && !context.RequestAborted.IsCancellationRequested)
         {
             // Its message can repeat the request, so only the type leaves here.
             return ex.GetType().Name;

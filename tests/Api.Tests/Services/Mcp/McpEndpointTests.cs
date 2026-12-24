@@ -14,6 +14,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.IdentityModel.Protocols;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using Microsoft.IdentityModel.Tokens;
+using ModelContextProtocol.AspNetCore;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 using Moq;
@@ -619,6 +620,13 @@ public class McpEndpointTests
     [InlineData("tool name twice")]
     [InlineData("another member twice")]
     [InlineData("protocol version is a number")]
+    [InlineData("another charset")]
+    [InlineData("tool name is a number, older revision")]
+    [InlineData("text that cannot be decoded")]
+    [InlineData("params is not an object")]
+    [InlineData("nested deeper than 64 levels")]
+    [InlineData("not JSON")]
+    [InlineData("initialize without its members")]
     public async Task A_message_that_cannot_be_read_is_an_empty_400(string fault)
     {
         await using var host = await McpTestHost.StartAsync();
@@ -628,8 +636,7 @@ public class McpEndpointTests
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         (await response.Content.ReadAsStringAsync()).Should().BeEmpty();
         Refusals(host).Should().ContainSingle().Which.Should()
-            .Contain(" Reason=unreadable_message ").And.Contain("ClientId=mcp-test-client ")
-            .And.MatchRegex("ErrorType=[A-Za-z]+Exception ");
+            .Contain(" Reason=unreadable_message ").And.Contain("ClientId=mcp-test-client ");
         // The web server's own request line names the content type; it is not the endpoint's record.
         var written = string.Join('\n', host.Logs.Entries
             .Where(e => e.Category != "Microsoft.AspNetCore.Hosting.Diagnostics").Select(e => e.Text));
@@ -638,23 +645,9 @@ public class McpEndpointTests
         host.Logs.Entries.Should().NotContain(e => e.Level >= LogLevel.Error);
     }
 
-    [Fact]
-    public async Task A_message_nested_deeper_than_64_levels_is_400()
-    {
-        await using var host = await McpTestHost.StartAsync();
-        var nested = new string('[', 70) + new string(']', 70);
-
-        var response = await host.PostAsync(
-            McpTestHost.Token(),
-            """{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"a":""" + nested + "}}");
-
-        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
-        Refusals(host).Should().ContainSingle().Which.Should().Contain(" Reason=protocol_refused ");
-    }
-
     [Theory]
     [InlineData("""{"jsonrpc":"2.0","id":1,"method":"marker/method"}""", -32601)]
-    [InlineData("""{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":5}}""", -32603)]
+    [InlineData("""{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"assets_list","arguments":5}}""", -32603)]
     public async Task An_error_the_protocol_answers_is_recorded_without_the_message(string body, int code)
     {
         await using var host = await McpTestHost.StartAsync();
@@ -732,6 +725,41 @@ public class McpEndpointTests
         Refusals(host).Should().BeEmpty();
     }
 
+    [Theory]
+    [InlineData(typeof(ObjectDisposedException))]
+    [InlineData(typeof(InvalidOperationException))]
+    [InlineData(typeof(ArgumentException))]
+    public async Task A_server_fault_before_the_message_is_handled_is_not_blamed_on_it(Type fault)
+    {
+        await using var host = await McpTestHost.StartAsync(replace: services =>
+            services.Configure<HttpServerTransportOptions>(transport =>
+                transport.ConfigureSessionOptions = (_, _, _) => throw Fault(fault)));
+
+        var response = await host.PostAsync(McpTestHost.Token());
+
+        response.StatusCode.Should().Be(HttpStatusCode.InternalServerError);
+        Refusals(host).Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(typeof(ObjectDisposedException))]
+    [InlineData(typeof(InvalidOperationException))]
+    public async Task A_server_fault_while_a_message_is_handled_is_recorded_as_one(Type fault)
+    {
+        await using var host = await McpTestHost.StartAsync(replace: services =>
+            services.Configure<McpServerOptions>(server =>
+                server.Filters.Message.IncomingFilters.Add(_ => (_, _) => throw Fault(fault))));
+
+        await host.PostAsync(McpTestHost.Token());
+
+        Refusals(host).Should().ContainSingle().Which.Should()
+            .Contain("MCP server fault").And.Contain($"ErrorType={fault.Name} ");
+        host.Logs.Entries.Single(e => e.Category.EndsWith("McpRefusalLog", StringComparison.Ordinal))
+            .Level.Should().Be(LogLevel.Error);
+    }
+
+    private static Exception Fault(Type type) => (Exception)Activator.CreateInstance(type, "marker")!;
+
     [Fact]
     public async Task A_server_that_cannot_be_set_up_is_not_blamed_on_the_message()
     {
@@ -754,8 +782,17 @@ public class McpEndpointTests
             "io.modelcontextprotocol/clientCapabilities":{},
             "io.modelcontextprotocol/clientInfo":{"name":"test","version":"1"}}
             """;
+        var deep = new string('[', 70) + new string(']', 70);
         var (method, members, type) = fault switch
         {
+            "another charset" => ("tools/list", "", "application/json; charset=utf-16"),
+            "tool name is a number, older revision" => ("tools/call", "\"name\":5", "application/json"),
+            "text that cannot be decoded" =>
+                ("tools/call", "\"name\":\"assets_list\",\"arguments\":{\"marker\":\"\\ud800\"}", "application/json"),
+            "params is not an object" => ("tools/list", "[1]", "application/json"),
+            "nested deeper than 64 levels" => ("tools/list", "\"marker\":" + deep, "application/json"),
+            "not JSON" => ("tools/list", "marker", "application/json"),
+            "initialize without its members" => ("initialize", "", "application/json"),
             "unknown charset" => ("tools/list", "", "application/json; charset=marker-charset"),
             "tool name is a number" => ("tools/call", meta + ",\"name\":5", "application/json"),
             "tool name is an object" => ("tools/call", meta + ",\"name\":{}", "application/json"),
@@ -773,7 +810,8 @@ public class McpEndpointTests
             request.Headers.Add("Mcp-Name", "assets_list");
         }
 
-        var body = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"" + method + "\",\"params\":{" + members + "}}";
+        var parameters = members.StartsWith('[') ? members : "{" + members + "}";
+        var body = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"" + method + "\",\"params\":" + parameters + "}";
         // Latin-1 keeps the one byte that is not UTF-8 as it is; the rest is ASCII.
         request.Content = new ByteArrayContent(Encoding.Latin1.GetBytes(body));
         request.Content.Headers.TryAddWithoutValidation("Content-Type", type);

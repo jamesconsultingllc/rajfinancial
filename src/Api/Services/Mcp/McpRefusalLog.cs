@@ -46,6 +46,13 @@ internal sealed partial class McpRefusalLog(ILogger<McpRefusalLog> logger)
     public void RecordUnknownTool(string? callerHash, string? clientId) =>
         LogUnknownTool(McpRefusalReason.UnknownTool, callerHash, clientId);
 
+    /// <summary>A fault of the server, not of the caller, met while a message was handled.</summary>
+    public void RecordFault(string errorType) => LogFault(errorType);
+
+    [LoggerMessage(EventId = 5604, Level = LogLevel.Error,
+        Message = "MCP server fault while handling a message: errorType={ErrorType}")]
+    private partial void LogFault(string errorType);
+
     [LoggerMessage(EventId = 5601, Level = LogLevel.Warning,
         Message = "MCP request refused: reason={Reason} callerHash={CallerHash} clientId={ClientId} "
                   + "errorType={ErrorType}")]

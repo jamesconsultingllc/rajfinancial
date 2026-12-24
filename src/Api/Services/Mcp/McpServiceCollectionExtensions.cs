@@ -1,9 +1,11 @@
+using System.Text.Json;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using Microsoft.IdentityModel.Protocols;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
+using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 using RajFinancial.Api.Services.Ai.Tools;
@@ -97,7 +99,12 @@ internal static class McpServiceCollectionExtensions
             catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
             {
                 var call = message.Services?.GetService<McpCallContext>();
-                if (call?.Recorded != true)
+                // Only the SDK's own errors and JSON it cannot bind are the caller's doing.
+                if (ex is not (McpException or JsonException))
+                {
+                    refusals.RecordFault(ex.GetType().Name);
+                }
+                else if (call?.Recorded != true)
                 {
                     refusals.Record(
                         McpRefusalReason.ProtocolError, call?.SubjectHash, call?.ClientId, ex.GetType().Name);

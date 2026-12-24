@@ -124,6 +124,13 @@ internal sealed class McpEndpoint(
             return;
         }
 
+        if (!McpMessageCheck.IsReadable(context.Request, body))
+        {
+            refusals.Record(McpRefusalReason.UnreadableMessage, caller);
+            context.Response.StatusCode = StatusCodes.Status400BadRequest;
+            return;
+        }
+
         await transport.InvokeAsync(context, body, caller, invocationServices);
     }
 
