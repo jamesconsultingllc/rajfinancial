@@ -58,7 +58,7 @@ export interface RetirementMetadata {
 
 /** Bank account fields */
 export interface BankAccountMetadata {
-  bankAccountType: "Checking" | "Savings" | "MoneyMarket" | "CD" | "Other";
+  bankAccountType: "Checking" | "Savings" | "MoneyMarket" | "CD" | "HYSA" | "Other";
   routingNumber?: string;
   interestRate?: number;
   maturityDate?: string;
@@ -71,7 +71,7 @@ export interface InsuranceMetadata {
   cashValue?: number;
   deathBenefit?: number;
   premiumAmount?: number;
-  premiumFrequency?: "Monthly" | "Quarterly" | "Annually";
+  premiumFrequency?: "Monthly" | "Quarterly" | "SemiAnnually" | "Annually";
 }
 
 /** Business ownership fields */
