@@ -7,6 +7,8 @@ import { HelmetProvider } from "react-helmet-async";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { useAssets, useDeleteAsset } from "@/services/asset-service";
+import { shouldThrowApiError } from "@/lib/should-throw-api-error";
+import { DeleteAssetDialog } from "@/components/assets/DeleteAssetDialog";
 import AssetEditor from "../AssetEditor";
 
 vi.mock("@/auth/AuthProvider", () => ({
@@ -87,5 +89,38 @@ describe("deleting an asset", () => {
     const detailReads = fetchMock.mock.calls.filter(([url, init]) => url === "/api/assets/a1" && !init?.method);
     expect(detailReads).toHaveLength(1);
     expect(client.getQueryData(["assets", "a1"])).toBeUndefined();
+  });
+});
+
+/** The app sends 401, 403 and network failures to an error boundary by default; a delete must not. */
+describe("a delete that fails", () => {
+  const appClient = () => new QueryClient({
+    defaultOptions: {
+      queries: { retry: false, throwOnError: shouldThrowApiError },
+      mutations: { throwOnError: shouldThrowApiError },
+    },
+  });
+
+  it.each([
+    ["an expired session", () => Promise.resolve(json({ code: "AUTH_REQUIRED", message: "x" }, 401))],
+    ["refused access", () => Promise.resolve(json({ code: "FORBIDDEN", message: "x" }, 403))],
+    ["no network", () => Promise.reject(new TypeError("Failed to fetch"))],
+  ])("because of %s stays in the dialog and can be retried", async (_case, failure) => {
+    fetchMock.mockImplementationOnce(failure);
+    const onClose = vi.fn();
+    render(
+      <QueryClientProvider client={appClient()}>
+        <DeleteAssetDialog asset={{ id: "a1", name: "Old truck" }} onClose={onClose} />
+      </QueryClientProvider>,
+    );
+    const user = userEvent.setup();
+    const dialog = screen.getByRole("alertdialog");
+
+    await user.click(within(dialog).getByRole("button", { name: "Delete" }));
+
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("Old truck");
+    expect(onClose).not.toHaveBeenCalled();
+    await user.click(within(dialog).getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
   });
 });

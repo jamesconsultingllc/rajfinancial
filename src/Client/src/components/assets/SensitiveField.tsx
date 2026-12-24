@@ -2,7 +2,7 @@
  * A protected number. A stored one is shown masked, as text, and stays unless the
  * person chooses to replace or remove it.
  */
-import { useEffect, useRef } from "react";
+import { useContext, useEffect, useRef } from "react";
 import { useFormContext, useWatch } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
@@ -11,8 +11,10 @@ import type { SensitiveName, SensitiveValueDto } from "@/types/assets";
 import { AssetField, type AssetFieldProps } from "./AssetField";
 import { SPAN } from "./asset-form-layout";
 import type { AssetFormValues } from "./asset-form-schema";
-import { fieldId } from "./field-utils";
+import { fieldId, FormLockContext } from "./field-utils";
 import { OUTLINE_BUTTON } from "./styles";
+
+const BUTTON = cn(OUTLINE_BUTTON, "aria-disabled:opacity-50");
 
 interface SensitiveFieldProps extends Pick<AssetFieldProps, "width" | "required" | "helpKey"> {
   field: SensitiveName;
@@ -30,6 +32,8 @@ export function SensitiveField({ field, name, stored, width, required, helpKey }
   const replaceButton = useRef<HTMLButtonElement>(null);
   const keepButton = useRef<HTMLButtonElement>(null);
   const previous = useRef(op);
+  // As for the fields: the buttons keep focus but do nothing while a save is pending.
+  const locked = useContext(FormLockContext);
 
   // The control that was used is gone, so focus moves to what took its place.
   useEffect(() => {
@@ -41,6 +45,7 @@ export function SensitiveField({ field, name, stored, width, required, helpKey }
   }, [op, id]);
 
   function choose(next: "keep" | "replace" | "clear") {
+    if (locked) return;
     clearErrors(`sensitive.${field}.value`);
     setValue(`sensitive.${field}`, { op: next, value: "" }, { shouldDirty: true });
   }
@@ -49,7 +54,7 @@ export function SensitiveField({ field, name, stored, width, required, helpKey }
   if (!stored?.hasValue) return input;
 
   const keep = (
-    <Button ref={keepButton} type="button" variant="outline" size="sm" className={cn(OUTLINE_BUTTON, "mt-2")} onClick={() => choose("keep")}>
+    <Button ref={keepButton} type="button" variant="outline" size="sm" className={cn(BUTTON, "mt-2")} aria-disabled={locked || undefined} onClick={() => choose("keep")}>
       {t("sensitive.keep")}
     </Button>
   );
@@ -81,12 +86,12 @@ export function SensitiveField({ field, name, stored, width, required, helpKey }
           <p className="mr-1 text-sm text-foreground">
             {suffix ? t("sensitive.endingIn", { suffix }) : t("sensitive.saved")}
           </p>
-          <Button ref={replaceButton} type="button" variant="outline" size="sm" className={OUTLINE_BUTTON}
-            aria-describedby={labelId} onClick={() => choose("replace")}>
+          <Button ref={replaceButton} type="button" variant="outline" size="sm" className={BUTTON}
+            aria-describedby={labelId} aria-disabled={locked || undefined} onClick={() => choose("replace")}>
             {t("sensitive.replace")}
           </Button>
-          <Button type="button" variant="outline" size="sm" className={OUTLINE_BUTTON}
-            aria-describedby={labelId} onClick={() => choose("clear")}>
+          <Button type="button" variant="outline" size="sm" className={BUTTON}
+            aria-describedby={labelId} aria-disabled={locked || undefined} onClick={() => choose("clear")}>
             {t("sensitive.remove")}
           </Button>
         </div>

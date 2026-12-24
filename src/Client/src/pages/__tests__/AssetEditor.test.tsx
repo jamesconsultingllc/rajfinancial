@@ -398,6 +398,43 @@ describe("editing", () => {
       expect(sent().sensitive).toEqual({ accountNumber: { op: "clear" } });
     }, 20000);
 
+    it.each(["Replace", "Remove"])("cannot be changed with %s while a save is pending", async (name) => {
+      let fail: (error: unknown) => void = () => {};
+      vi.mocked(updateAsset).mockReturnValue(new Promise((_, reject) => { fail = reject; }));
+      await open();
+      const user = userEvent.setup();
+      await user.click(submit("Save changes"));
+      await screen.findByRole("button", { name: "Saving..." });
+
+      const button = within(account()).getByRole("button", { name });
+      expect(button).toHaveAttribute("aria-disabled", "true");
+      await user.click(button);
+      expect(within(account()).getByRole("button", { name })).toBeInTheDocument();
+      expect(account()).toHaveTextContent("Ending in 0000");
+
+      await act(async () => fail(new Error("boom")));
+      await waitFor(() => expect(button).not.toHaveAttribute("aria-disabled"));
+    });
+
+    it.each(["Replace", "Remove"])("cannot be taken back from %s while a save is pending", async (name) => {
+      let fail: (error: unknown) => void = () => {};
+      vi.mocked(updateAsset).mockReturnValue(new Promise((_, reject) => { fail = reject; }));
+      await open();
+      const user = userEvent.setup();
+      await user.click(within(account()).getByRole("button", { name }));
+      if (name === "Replace") await user.type(input(), "TEST-9999");
+      await user.click(submit("Save changes"));
+      await screen.findByRole("button", { name: "Saving..." });
+
+      const keep = screen.getByRole("button", { name: "Keep saved number" });
+      expect(keep).toHaveAttribute("aria-disabled", "true");
+      await user.click(keep);
+      expect(screen.getByRole("button", { name: "Keep saved number" })).toBeInTheDocument();
+
+      await act(async () => fail(new Error("boom")));
+      await waitFor(() => expect(keep).not.toHaveAttribute("aria-disabled"));
+    });
+
     it("shows the server's objection on the new number and keeps it", async () => {
       vi.mocked(updateAsset).mockRejectedValue(new ApiError(
         "VALIDATION_FAILED", "x", 400, { "Sensitive.AccountNumber.Value": ["Account number is too long"] }));
