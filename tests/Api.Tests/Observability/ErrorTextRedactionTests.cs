@@ -1,5 +1,6 @@
-﻿using System.Collections.Concurrent;
+using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Text.Json;
 using FluentAssertions;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Configuration;
@@ -215,6 +216,20 @@ public sealed class ErrorTextRedactionTests : IDisposable
             "SYNTHETIC_NOT_FOUND", $"Role {role} was not found on entity {entity}. {MARKER}"));
 
         logs.Text.Should().NotContain(MARKER).And.Contain($"resource={role},{entity} ");
+    }
+
+    [Fact]
+    public async Task An_unreadable_body_logs_its_position_as_numbers_and_no_parser_text()
+    {
+        var factory = CreateMemoryPackNegotiatingFactory();
+        var middleware = new ExceptionMiddleware(
+            services.GetRequiredService<ILogger<ExceptionMiddleware>>(), factory);
+        var (context, _, _) = CreateContext(factory);
+
+        await middleware.Invoke(context, _ => throw new ValidationException(
+            MARKER, errors: null, new JsonException(MARKER, path: null, lineNumber: 2, bytePositionInLine: 17)));
+
+        logs.Text.Should().NotContain(MARKER).And.Contain("LineNumber=2").And.Contain("BytePosition=17");
     }
 
     [Fact]

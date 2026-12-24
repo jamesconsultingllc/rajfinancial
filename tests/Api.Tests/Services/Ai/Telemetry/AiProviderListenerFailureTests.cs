@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
 using System.Runtime.CompilerServices;
@@ -90,6 +91,47 @@ public sealed class AiProviderListenerFailureTests
         if (!streaming) return;
         received.Should().Equal(provider.Updates, "what came before the failure is still delivered");
         provider.Disposals.Should().Be(1);
+    }
+
+    [Theory]
+    [MemberData(nameof(Stages))]
+    public async Task Broken_telemetry_does_not_let_a_provider_failures_text_out(Throws where, bool streaming)
+    {
+        const string providerText = "qzmk-synthetic-prompt-text";
+        var failure = new IOException(providerText, new InvalidOperationException(providerText));
+        var provider = new FakeProvider { Failure = failure };
+        var logger = new Mock<ILogger>();
+        logger.Setup(l => l.IsEnabled(It.IsAny<LogLevel>())).Returns(true);
+        var client = Client(provider, logger.Object);
+        var scope = new TelemetryTestScope();
+        var spans = new ConcurrentQueue<Activity>();
+        // Added before the hostile listeners, so it still sees the spans they fail on.
+        using var recorder = new ActivityListener
+        {
+            ShouldListenTo = source => source.Name == ObservabilityDomains.Ai,
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) =>
+                scope.IsCurrent ? ActivitySamplingResult.AllDataAndRecorded : ActivitySamplingResult.None,
+            ActivityStarted = span => { if (scope.IsCurrent) spans.Enqueue(span); },
+        };
+        ActivitySource.AddActivityListener(recorder);
+        using var hostile = new HostileListeners(where);
+
+        var call = async () =>
+        {
+            if (streaming)
+                await ReadAsync(client);
+            else
+                await client.GetResponseAsync("question");
+        };
+
+        (await call.Should().ThrowAsync<IOException>()).Which.Should().BeSameAs(failure);
+        hostile.Calls.Should().BePositive("otherwise nothing was tested");
+        var logged = logger.Invocations.Where(i => i.Method.Name == nameof(ILogger.Log))
+            .SelectMany(i => new[] { i.Arguments[2]?.ToString(), i.Arguments[3]?.ToString() });
+        var traced = spans.SelectMany(span => span.TagObjects.Select(t => t.Value?.ToString())
+            .Concat(span.Events.SelectMany(e => e.Tags).Select(t => t.Value?.ToString()))
+            .Append(span.StatusDescription));
+        logged.Concat(traced).Should().NotContain(text => text != null && text.Contains(providerText));
     }
 
     [Theory]
