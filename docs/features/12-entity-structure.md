@@ -954,6 +954,12 @@ EIN back into the metadata and then drops the columns. It locks the `Entities` t
 wait. An EIN that is only in the metadata stays there. When run as a generated script, use `Invoke-Sqlcmd` with
 `-AbortOnError -ErrorAction Stop`, so that nothing runs after an error.
 
+Resolve the entities described below first, while the app is running. Then stop the Function App, check that no
+instance is running and run the queries again. Take a backup, or note the restore point, just before the revert. If
+the app is started again before the revert is done, stop it and take a new one. This version doesn't work without the
+columns, so deploy the version before it, then start the app. The backup holds full account numbers and EINs that the
+application doesn't encrypt: restrict access to it and delete it when it is no longer needed.
+
 To revert the asset migrations as well, revert this one first and follow
 [Reverting the asset and entity EIN migrations](05-assets-portfolio.md#reverting-the-asset-and-entity-ein-migrations).
 
@@ -977,4 +983,4 @@ WHERE [j].[key] = N'ein' AND [j].[value] IS NOT NULL
 ```
 
 Ask the owner for the formation type or the trust category and save it with `PUT /api/entities/{id}`, in
-`business` or `trust`. If the EIN isn't needed any more, clear it instead. Then revert again.
+`business` or `trust`. If the EIN isn't needed any more, clear it instead.

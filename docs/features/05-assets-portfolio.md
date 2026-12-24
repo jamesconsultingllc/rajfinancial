@@ -339,14 +339,19 @@ EF Core reverts the newest migration first, so the order is fixed. The asset mig
 | 1 | `ProtectEntityEin` | Writes each EIN back into the entity's metadata, then drops the columns. It stops without changes when an EIN can't be written back |
 | 2 | `AddAssetNameIndex` | Drops the index. No data is lost |
 | 3 | `AddAssetRowVersion` | Drops the versions. A version that a client read before is stale afterwards |
-| 4 | `AddAssetTypeDetailsAndProtectedValues` | Writes account numbers back where `Assets.AccountNumber` is empty, then drops the columns. **The type details (`metadata`) and the protected routing numbers, EINs, VINs and other values without an earlier column are lost** |
+| 4 | `AddAssetTypeDetailsAndProtectedValues` | Writes account numbers back where `Assets.AccountNumber` is empty, then drops the columns. Where `Assets.AccountNumber` holds a different number, that one stays and **the protected account number is lost**. **The type details (`metadata`) and the protected routing numbers, EINs, VINs and other values without an earlier column are lost** |
 
-1. Stop the Function App and check that no instance is running. This version doesn't work without the columns.
-2. Take a backup, or note a point in time to restore to. After step 4 of the table it is the only copy of the lost values.
-3. Resolve the entities that would stop the first revert: see [Reverting ProtectEntityEin](12-entity-structure.md#reverting-protectentityein). The app is stopped, so if an entity needs a change through the API, start this version again, make the change, and stop it again.
-4. Revert `ProtectEntityEin` alone, by going back to `AddAssetNameIndex`, and check that it succeeded. If it stopped, resolve what it reports before you go on. You can end here: the version before `ProtectEntityEin` works with the asset columns.
-5. Revert the three asset migrations, by going back to `AddUserProfileSubscriptionTier`.
-6. Deploy the API version that matches the remaining migrations, then start the app.
+1. While the app is still running, resolve what would stop a revert or lose a value:
+   - The entities that would stop the first revert: see [Reverting ProtectEntityEin](12-entity-structure.md#reverting-protectentityein).
+   - If you revert the asset migrations too, run `scripts/sql/count-late-asset-account-numbers.sql`, which changes nothing, and expect `RowsFound` to be 0. Any other number means that `Assets.AccountNumber` holds a number that is missing from the protected value or differs from it. The revert keeps the one in `Assets.AccountNumber` and drops the protected one without a message. Ask the owners of those assets which number is right and send it with `PUT /api/assets/{id}` and `"op": "replace"`, or use `"op": "clear"` if there is none; both empty the earlier column. Then run the script again.
+2. Stop the Function App and check that no instance is running. This version doesn't work without the columns.
+3. Repeat the checks of step 1, because data can have changed until the app stopped. If something has to be changed through the API, start the app, change it, and go on from step 2 again.
+4. Take a backup, or note the restore point, just before the first revert. It is the only copy of the values that the reverts drop. **If the app is started again before the reverts are done, go back to step 2 and take a new one**: data saved in between isn't in the old one.
+5. Revert `ProtectEntityEin` alone, by going back to `AddAssetNameIndex`, and check that it succeeded. If it stopped, it changed nothing: resolve what it reports, and go back to step 2 if you start the app for that. You can end here and go on with step 7: the version before `ProtectEntityEin` works with the asset columns.
+6. Revert the three asset migrations, by going back to `AddUserProfileSubscriptionTier`.
+7. Deploy the API version that matches the remaining migrations, then start the app.
+
+The backup, and any database restored from it, holds full account numbers and EINs that the application doesn't encrypt. Give access only to the people who do the revert, and delete it when it is no longer needed.
 
 When you run a generated script, use `Invoke-Sqlcmd` with `-AbortOnError -ErrorAction Stop`, so that nothing runs after an error. Try the steps on a copy of the database first.
 
