@@ -28,7 +28,7 @@ import {
   type AssetDto, type AssetType, ASSET_TYPE_LABELS, ASSET_TYPE_ICONS, formatCurrency,
 } from "@/types/assets";
 import { DeleteAssetDialog } from "@/components/assets/DeleteAssetDialog";
-import { LINK, OUTLINE_BUTTON, PRIMARY_BUTTON } from "@/components/assets/styles";
+import { LINK, OUTLINE_BUTTON, PRIMARY_BUTTON, RING } from "@/components/assets/styles";
 import { BeneficiaryAssignmentDialog } from "@/components/assets/BeneficiaryAssignmentDialog";
 
 function AssetIcon({ type }: { type: AssetType }) {
@@ -39,6 +39,9 @@ function AssetIcon({ type }: { type: AssetType }) {
     </div>
   );
 }
+
+/** The shared highlight is gold; white text on it is too faint in light mode. */
+const MENU_ITEM = "focus:text-foreground dark:focus:text-accent-foreground";
 
 const editPath = (asset: AssetDto) => `/assets/${asset.id}/edit`;
 
@@ -59,35 +62,36 @@ function AssetLink({ asset, className }: { asset: AssetDto; className?: string }
 
 function ActionsMenu({ asset, onDelete, onManageBeneficiaries }: {
   asset: AssetDto;
-  onDelete: (asset: AssetDto) => void;
+  onDelete: (asset: AssetDto, menuButton: HTMLElement | null) => void;
   onManageBeneficiaries: (asset: AssetDto) => void;
 }) {
   const { t } = useTranslation("assets");
+  const trigger = useRef<HTMLButtonElement>(null);
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="icon" className="h-8 w-8" aria-label={t("actions.moreActions")}>
+        <Button ref={trigger} variant="ghost" size="icon" className="h-8 w-8" aria-label={t("actions.moreActions")}>
           <MoreHorizontal className="w-4 h-4" />
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
-        <DropdownMenuItem asChild>
+        <DropdownMenuItem asChild className={MENU_ITEM}>
           <Link to={editPath(asset)}>
             <Pencil className="w-4 h-4 mr-2" aria-hidden="true" /> {t("actions.edit")}
           </Link>
         </DropdownMenuItem>
-        <DropdownMenuItem asChild>
+        <DropdownMenuItem asChild className={MENU_ITEM}>
           <Link to={editPath(asset)} state={{ focusField: "currentValue" }}>
             <DollarSign className="w-4 h-4 mr-2" aria-hidden="true" /> {t("actions.updateValue")}
           </Link>
         </DropdownMenuItem>
-        <DropdownMenuItem onClick={() => onManageBeneficiaries(asset)}>
+        <DropdownMenuItem className={MENU_ITEM} onClick={() => onManageBeneficiaries(asset)}>
           <Users className="w-4 h-4 mr-2" /> {t("actions.manageBeneficiaries")}
         </DropdownMenuItem>
         <DropdownMenuSeparator />
         <DropdownMenuItem
-          className="text-destructive focus:text-destructive"
-          onClick={() => onDelete(asset)}
+          className={cn("text-destructive dark:text-red-400", MENU_ITEM)}
+          onClick={() => onDelete(asset, trigger.current)}
         >
           <Trash2 className="w-4 h-4 mr-2" /> {t("actions.delete")}
         </DropdownMenuItem>
@@ -110,7 +114,7 @@ function BeneficiaryStatus({ has }: { has: boolean }) {
 
 function AssetTable({ assets, onDelete, onManageBeneficiaries }: {
   assets: AssetDto[];
-  onDelete: (asset: AssetDto) => void;
+  onDelete: (asset: AssetDto, menuButton: HTMLElement | null) => void;
   onManageBeneficiaries: (asset: AssetDto) => void;
 }) {
   const { t } = useTranslation("assets");
@@ -162,7 +166,7 @@ function AssetTable({ assets, onDelete, onManageBeneficiaries }: {
 
 function CardGrid({ assets, onDelete, onManageBeneficiaries }: {
   assets: AssetDto[];
-  onDelete: (asset: AssetDto) => void;
+  onDelete: (asset: AssetDto, menuButton: HTMLElement | null) => void;
   onManageBeneficiaries: (asset: AssetDto) => void;
 }) {
   return (
@@ -245,7 +249,7 @@ function EmptyState() {
         <Package className="w-8 h-8 text-primary" />
       </div>
       <h3 className="text-lg font-semibold text-foreground mb-1">{t("empty.title")}</h3>
-      <p className="text-sm text-muted-foreground mb-6 max-w-sm">
+      <p className="text-sm text-foreground mb-6 max-w-sm">
         {t("empty.description")}
       </p>
       <Button asChild variant="gold" className={PRIMARY_BUTTON}>
@@ -265,6 +269,12 @@ export default function Assets() {
     return stored === "card" || stored === "table" ? stored : "card";
   });
   const [assetToDelete, setAssetToDelete] = useState<AssetDto | null>(null);
+  // The menu item that asked is gone by the time the dialog closes.
+  const afterDelete = useRef<HTMLElement | null>(null);
+  const askToDelete = (asset: AssetDto, menuButton: HTMLElement | null) => {
+    afterDelete.current = menuButton;
+    setAssetToDelete(asset);
+  };
   const [beneficiaryAsset, setBeneficiaryAsset] = useState<AssetDto | null>(null);
 
   useEffect(() => {
@@ -316,7 +326,7 @@ export default function Assets() {
         <SummaryCards allAssets={everything ? assets : undefined} />
 
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-          <h1 ref={heading} tabIndex={-1} className="text-2xl font-bold text-foreground focus:outline-none">{t("page.heading")}</h1>
+          <h1 ref={heading} tabIndex={-1} className={cn("rounded-sm text-2xl font-bold text-foreground", RING)}>{t("page.heading")}</h1>
           <div className="flex flex-wrap items-center gap-3">
             <div className="flex border border-border rounded-lg overflow-hidden" role="group" aria-label={t("page.viewModeLabel")}>
               <button
@@ -364,9 +374,9 @@ export default function Assets() {
           activeFilter === "All" ? <EmptyState /> : <NoMatches onShowAll={() => setActiveFilter("All")} />
         ) : (
           viewMode === "table" ? (
-            <AssetTable assets={filteredAssets} onDelete={setAssetToDelete} onManageBeneficiaries={setBeneficiaryAsset} />
+            <AssetTable assets={filteredAssets} onDelete={askToDelete} onManageBeneficiaries={setBeneficiaryAsset} />
           ) : (
-            <CardGrid assets={filteredAssets} onDelete={setAssetToDelete} onManageBeneficiaries={setBeneficiaryAsset} />
+            <CardGrid assets={filteredAssets} onDelete={askToDelete} onManageBeneficiaries={setBeneficiaryAsset} />
           )
         )}
 
@@ -381,7 +391,12 @@ export default function Assets() {
         </p>
       </div>
 
-      <DeleteAssetDialog asset={assetToDelete} onClose={() => setAssetToDelete(null)} />
+      <DeleteAssetDialog
+        asset={assetToDelete}
+        onClose={() => setAssetToDelete(null)}
+        onDeleted={() => { afterDelete.current = heading.current; }}
+        returnFocusTo={afterDelete}
+      />
 
       {beneficiaryAsset && (
         <BeneficiaryAssignmentDialog

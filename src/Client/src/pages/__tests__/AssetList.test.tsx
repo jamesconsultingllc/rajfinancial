@@ -247,6 +247,36 @@ describe("deleting from the list", () => {
     await user.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Delete" }));
   };
 
+  const askToDelete = async (user: ReturnType<typeof userEvent.setup>) => {
+    screen.getAllByRole("button", { name: "More actions" })[0].focus();
+    await user.keyboard("{Enter}");
+    screen.getByRole("menuitem", { name: "Delete" }).focus();
+    await user.keyboard("{Enter}");
+    await screen.findByRole("alertdialog");
+  };
+
+  it("gives focus back to the asset's menu button on cancel", async () => {
+    open();
+    const user = userEvent.setup();
+    await screen.findByRole("link", { name: "Asset 1" });
+    await askToDelete(user);
+
+    await user.keyboard("{Escape}");
+
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "More actions" })[0]).toHaveFocus());
+  });
+
+  it("moves focus to the heading once the asset is gone", async () => {
+    open();
+    const user = userEvent.setup();
+    await screen.findByRole("link", { name: "Asset 1" });
+    await askToDelete(user);
+
+    await user.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Delete" }));
+
+    await waitFor(() => expect(screen.getByRole("heading", { level: 1, name: "Assets" })).toHaveFocus());
+  });
+
   it("counts an asset that is already gone as deleted", async () => {
     open();
     const user = userEvent.setup();
