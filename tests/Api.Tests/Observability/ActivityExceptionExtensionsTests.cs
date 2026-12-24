@@ -7,52 +7,45 @@ namespace RajFinancial.Api.Tests.Observability;
 
 /// <summary>
 /// Tests for <see cref="ActivityExceptionExtensions.RecordExceptionOutcome"/>: which exceptions reach
-/// a span, and that the caller's token and redaction are independent of each other.
+/// a span, and what of them it gets.
 /// </summary>
 public class ActivityExceptionExtensionsTests
 {
     private const string EXCEPTION_EVENT = "exception";
-    private const string MESSAGE_TAG = "exception.message";
     private const string STACK_TRACE_TAG = "exception.stacktrace";
     private const string FAKE_SECRET = "synthetic-request-content";
 
     private static readonly CancellationToken Live = new(canceled: false);
     private static readonly CancellationToken Cancelled = new(canceled: true);
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void RecordExceptionOutcome_WhenCallerTokenIsNotCancelled_RecordsATimeoutAsError(bool redactDetails)
+    [Fact]
+    public void RecordExceptionOutcome_WhenCallerTokenIsNotCancelled_RecordsATimeoutAsError()
     {
         using var activity = new Activity("test");
 
-        activity.RecordExceptionOutcome(new TaskCanceledException("timed out"), redactDetails, callerToken: Live);
+        activity.RecordExceptionOutcome(new TaskCanceledException("timed out"), callerToken: Live);
 
         activity.Status.Should().Be(ActivityStatusCode.Error, "the caller is still waiting, so this is a server failure");
         activity.Events.Should().ContainSingle(e => e.Name == EXCEPTION_EVENT);
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void RecordExceptionOutcome_WhenCallerTokenIsCancelled_RecordsNothing(bool redactDetails)
+    [Fact]
+    public void RecordExceptionOutcome_WhenCallerTokenIsCancelled_RecordsNothing()
     {
         using var activity = new Activity("test");
 
-        activity.RecordExceptionOutcome(new OperationCanceledException(), redactDetails, callerToken: Cancelled);
+        activity.RecordExceptionOutcome(new OperationCanceledException(), callerToken: Cancelled);
 
         activity.Status.Should().Be(ActivityStatusCode.Unset);
         activity.Events.Should().BeEmpty();
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void RecordExceptionOutcome_WithoutCallerToken_TreatsEveryCancellationAsTheCallers(bool redactDetails)
+    [Fact]
+    public void RecordExceptionOutcome_WithoutCallerToken_TreatsEveryCancellationAsTheCallers()
     {
         using var activity = new Activity("test");
 
-        activity.RecordExceptionOutcome(new TaskCanceledException("timed out"), redactDetails);
+        activity.RecordExceptionOutcome(new TaskCanceledException("timed out"));
 
         activity.Status.Should().Be(ActivityStatusCode.Unset);
         activity.Events.Should().BeEmpty();
@@ -70,35 +63,24 @@ public class ActivityExceptionExtensionsTests
     }
 
     [Fact]
-    public void RecordExceptionOutcome_WithRedaction_RecordsOnlyTheExceptionType()
+    public void RecordExceptionOutcome_RecordsTypeAndStackFramesButNoMessage()
     {
         using var activity = new Activity("test");
         var thrown = Throw(new InvalidOperationException(FAKE_SECRET, new IOException(FAKE_SECRET)));
 
-        activity.RecordExceptionOutcome(thrown, redactDetails: true, callerToken: Live);
+        activity.RecordExceptionOutcome(thrown, callerToken: Live);
 
         activity.Status.Should().Be(ActivityStatusCode.Error);
         activity.StatusDescription.Should().Be(nameof(InvalidOperationException));
         activity.TagObjects.Should().BeEmpty();
-        var tag = activity.Events.Should().ContainSingle().Which.Tags
-            .Should().ContainSingle("the message and the stack trace are left out").Subject;
-        tag.Key.Should().Be(MiddlewareTelemetry.ExceptionTypeTag);
-        tag.Value.Should().Be(typeof(InvalidOperationException).FullName);
-    }
-
-    [Fact]
-    public void RecordExceptionOutcome_WithoutRedaction_RecordsMessageAndStackTrace()
-    {
-        using var activity = new Activity("test");
-
-        activity.RecordExceptionOutcome(Throw(new InvalidOperationException(FAKE_SECRET)), callerToken: Cancelled);
-
         var tags = activity.Events.Should().ContainSingle().Which.Tags.ToDictionary();
-        tags[MESSAGE_TAG].Should().Be(FAKE_SECRET);
-        tags[STACK_TRACE_TAG].Should().BeOfType<string>().Which.Should().Contain(nameof(Throw));
+        tags.Keys.Should().BeEquivalentTo(MiddlewareTelemetry.ExceptionTypeTag, STACK_TRACE_TAG);
+        tags[MiddlewareTelemetry.ExceptionTypeTag].Should().Be(typeof(InvalidOperationException).FullName);
+        tags[STACK_TRACE_TAG].Should().BeOfType<string>().Which.Should()
+            .Contain(nameof(Throw)).And.Contain(typeof(IOException).FullName).And.NotContain(FAKE_SECRET);
     }
 
-    /// <summary>Throws and catches <paramref name="exception"/>, so it has a stack trace to redact.</summary>
+    /// <summary>Throws and catches <paramref name="exception"/>, so it has a stack trace to record.</summary>
     private static InvalidOperationException Throw(InvalidOperationException exception)
     {
         try

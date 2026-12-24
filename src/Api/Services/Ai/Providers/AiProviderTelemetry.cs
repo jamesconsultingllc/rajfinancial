@@ -150,7 +150,7 @@ internal static class AiProviderTelemetry
 
         private static void Close(Activity? span, Exception error, CancellationToken cancellationToken)
         {
-            span?.RecordExceptionOutcome(error, redactDetails: true, callerToken: cancellationToken);
+            span?.RecordExceptionOutcome(error, cancellationToken);
             throw AiProviderCallException.For(error);
         }
     }

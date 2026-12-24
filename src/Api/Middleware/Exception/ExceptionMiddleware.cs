@@ -213,37 +213,38 @@ public partial class ExceptionMiddleware(
     /// <remarks>
     /// The status code comes from <see cref="MapStatusCode"/>, called once by
     /// <see cref="HandleExceptionAsync"/>. This switch owns logging, the error code and the
-    /// client-facing message only. The exception's own message is always
-    /// logged; it reaches the client only where it is client-facing by contract.
+    /// client-facing message only. The log gets codes, never the exception's message: a domain
+    /// message can quote user input (a slug, a name). It reaches the client only where it is
+    /// client-facing by contract.
     /// </remarks>
     private ErrorBody DescribeAndLog(FunctionContext context, System.Exception ex, bool invocationCancelled)
     {
         switch (ex)
         {
             case NotFoundException nfe:
-                LogResourceNotFound(nfe, LogText.Sanitize(nfe.Message));
+                LogResourceNotFound(nfe, nfe.ErrorCode);
                 return new ErrorBody(nfe.ErrorCode, nfe.Message);
             case ValidationException vex:
-                LogValidationFailed(vex, LogText.Sanitize(vex.Message));
+                LogValidationFailed(vex, MiddlewareErrorCodes.ValidationFailed, FieldNames(vex));
                 return new ErrorBody(MiddlewareErrorCodes.ValidationFailed, vex.Message, vex.Errors);
             case UnauthorizedException uex:
                 // 401 and 403 never say why access was refused.
-                LogUnauthorized(uex, LogText.Sanitize(uex.Message));
+                LogUnauthorized(uex, MiddlewareErrorCodes.AuthRequired);
                 return new ErrorBody(MiddlewareErrorCodes.AuthRequired, ClientErrorMessages.AuthRequired);
             case ForbiddenException fex:
-                LogForbidden(fex, LogText.Sanitize(fex.Message));
+                LogForbidden(fex, MiddlewareErrorCodes.AuthForbidden);
                 return new ErrorBody(MiddlewareErrorCodes.AuthForbidden, ClientErrorMessages.AuthForbidden);
             case ConflictException cex:
-                LogConflict(cex, cex.ErrorCode, LogText.Sanitize(cex.Message));
+                LogConflict(cex, cex.ErrorCode);
                 return new ErrorBody(cex.ErrorCode, cex.Message);
             case DbUpdateConcurrencyException dbex:
                 // EF-level optimistic concurrency failure. Translate centrally
                 // so every service that writes via DbContext benefits without
                 // per-service boilerplate. Clients should reload and retry.
-                LogDbConcurrency(dbex, LogText.Sanitize(dbex.Message));
+                LogDbConcurrency(dbex, MiddlewareErrorCodes.DbConcurrencyConflict);
                 return new ErrorBody(MiddlewareErrorCodes.DbConcurrencyConflict, ClientErrorMessages.DbConcurrencyConflict);
             case BusinessRuleException brex:
-                LogBusinessRuleViolation(brex, brex.ErrorCode, LogText.Sanitize(brex.Message));
+                LogBusinessRuleViolation(brex, brex.ErrorCode);
                 return new ErrorBody(brex.ErrorCode, brex.Message);
             case RateLimitedException rlex:
                 LogRateLimited(rlex, rlex.Window.ToString(), rlex.StoreUnavailable, RateLimitResponseHelper.RetryAfterSeconds(rlex));
@@ -252,7 +253,7 @@ public partial class ExceptionMiddleware(
                     rlex.Message,
                     Headers: RateLimitResponseHelper.BuildHeaders(rlex));
             case ConfigurationException confex:
-                LogConfigurationError(confex, LogText.Sanitize(confex.Message));
+                LogConfigurationError(confex, MiddlewareErrorCodes.ConfigurationError);
                 return new ErrorBody(MiddlewareErrorCodes.ConfigurationError, ClientErrorMessages.ConfigurationError);
             default:
                 LogUnhandled(context, ex, invocationCancelled);
@@ -260,48 +261,58 @@ public partial class ExceptionMiddleware(
         }
     }
 
+    // Which fields failed, without their values. An indexer can be a key the caller chose.
+    private static string FieldNames(ValidationException error) => error.Errors is null
+        ? string.Empty
+        : LogText.Sanitize(string.Join(",", error.Errors.Keys.Select(key =>
+            key.IndexOf('[', StringComparison.Ordinal) is var at and >= 0 ? key[..at] + "[]" : key)));
+
     /// <summary>
     /// Logs an unhandled exception: as an error, or as a warning when the invocation was cancelled
     /// and the exception is most likely a consequence of that (for example a closed connection).
     /// </summary>
     private void LogUnhandled(FunctionContext context, System.Exception ex, bool invocationCancelled)
     {
+        var errorType = ex.GetType().FullName;
         if (invocationCancelled)
         {
-            LogUnhandledExceptionAfterCancellation(ex, context.FunctionDefinition.Name, LogText.Sanitize(ex.Message));
+            LogUnhandledExceptionAfterCancellation(
+                ex, context.FunctionDefinition.Name, errorType, context.InvocationId);
         }
         else
         {
-            LogUnhandledException(ex, context.FunctionDefinition.Name, LogText.Sanitize(ex.Message));
+            LogUnhandledException(ex, context.FunctionDefinition.Name, errorType, context.InvocationId);
         }
     }
 
-    [LoggerMessage(EventId = 5001, Level = LogLevel.Warning, Message = "Resource not found: {Message}")]
-    private partial void LogResourceNotFound(System.Exception ex, string message);
+    [LoggerMessage(EventId = 5001, Level = LogLevel.Warning, Message = "Resource not found: {Code}")]
+    private partial void LogResourceNotFound(System.Exception ex, string code);
 
-    [LoggerMessage(EventId = 5002, Level = LogLevel.Warning, Message = "Validation failed: {Message}")]
-    private partial void LogValidationFailed(System.Exception ex, string message);
+    [LoggerMessage(EventId = 5002, Level = LogLevel.Warning, Message = "Validation failed: {Code} fields={Fields}")]
+    private partial void LogValidationFailed(System.Exception ex, string code, string fields);
 
-    [LoggerMessage(EventId = 5003, Level = LogLevel.Warning, Message = "Unauthorized: {Message}")]
-    private partial void LogUnauthorized(System.Exception ex, string message);
+    [LoggerMessage(EventId = 5003, Level = LogLevel.Warning, Message = "Unauthorized: {Code}")]
+    private partial void LogUnauthorized(System.Exception ex, string code);
 
-    [LoggerMessage(EventId = 5004, Level = LogLevel.Warning, Message = "Forbidden: {Message}")]
-    private partial void LogForbidden(System.Exception ex, string message);
+    [LoggerMessage(EventId = 5004, Level = LogLevel.Warning, Message = "Forbidden: {Code}")]
+    private partial void LogForbidden(System.Exception ex, string code);
 
-    [LoggerMessage(EventId = 5005, Level = LogLevel.Warning, Message = "Conflict: {Code} - {Message}")]
-    private partial void LogConflict(System.Exception ex, string code, string message);
+    [LoggerMessage(EventId = 5005, Level = LogLevel.Warning, Message = "Conflict: {Code}")]
+    private partial void LogConflict(System.Exception ex, string code);
 
-    [LoggerMessage(EventId = 5090, Level = LogLevel.Warning, Message = "Concurrent update conflict: {Message}")]
-    private partial void LogDbConcurrency(System.Exception ex, string message);
+    [LoggerMessage(EventId = 5090, Level = LogLevel.Warning, Message = "Concurrent update conflict: {Code}")]
+    private partial void LogDbConcurrency(System.Exception ex, string code);
 
-    [LoggerMessage(EventId = 5006, Level = LogLevel.Warning, Message = "Business rule violation: {Code} - {Message}")]
-    private partial void LogBusinessRuleViolation(System.Exception ex, string code, string message);
+    [LoggerMessage(EventId = 5006, Level = LogLevel.Warning, Message = "Business rule violation: {Code}")]
+    private partial void LogBusinessRuleViolation(System.Exception ex, string code);
 
-    [LoggerMessage(EventId = 5007, Level = LogLevel.Error, Message = "Configuration error: {Message}")]
-    private partial void LogConfigurationError(System.Exception ex, string message);
+    [LoggerMessage(EventId = 5007, Level = LogLevel.Error, Message = "Configuration error: {Code}")]
+    private partial void LogConfigurationError(System.Exception ex, string code);
 
-    [LoggerMessage(EventId = 5008, Level = LogLevel.Error, Message = "Unhandled exception in {FunctionName}: {Message}")]
-    private partial void LogUnhandledException(System.Exception ex, string functionName, string message);
+    [LoggerMessage(EventId = 5008, Level = LogLevel.Error,
+        Message = "Unhandled exception in {FunctionName}: {ErrorType} (invocation {InvocationId})")]
+    private partial void LogUnhandledException(
+        System.Exception ex, string functionName, string? errorType, string invocationId);
 
     [LoggerMessage(EventId = 5009, Level = LogLevel.Warning,
         Message = "Rate limit triggered: window={Window} storeUnavailable={StoreUnavailable} retryAfterSeconds={RetryAfterSeconds}")]
@@ -315,6 +326,7 @@ public partial class ExceptionMiddleware(
     private partial void LogInvocationCancelled(string functionName);
 
     [LoggerMessage(EventId = 5016, Level = LogLevel.Warning,
-        Message = "Unhandled exception in {FunctionName} after the invocation was cancelled: {Message}")]
-    private partial void LogUnhandledExceptionAfterCancellation(System.Exception ex, string functionName, string message);
+        Message = "Unhandled exception in {FunctionName} after the invocation was cancelled: {ErrorType} (invocation {InvocationId})")]
+    private partial void LogUnhandledExceptionAfterCancellation(
+        System.Exception ex, string functionName, string? errorType, string invocationId);
 }

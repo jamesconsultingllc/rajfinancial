@@ -58,8 +58,8 @@ public sealed class AiProviderSpanTests
         span.StatusDescription.Should().Be("The AI provider call failed.");
         AllText(span).Should().NotContain(Marker);
         span.GetTagItem("error.type").Should().Be("RajFinancial.Api.Services.Ai.Providers.AiProviderCallException");
-        span.Events.Should().ContainSingle(e => e.Name == "exception").Which.Tags.Should().ContainSingle()
-            .Which.Value.Should().Be(typeof(InvalidOperationException).FullName);
+        span.Events.Should().ContainSingle(e => e.Name == "exception").Which.Tags.Should()
+            .ContainSingle(tag => tag.Key == "exception.type").Which.Value.Should().Be(typeof(InvalidOperationException).FullName);
     }
 
     public static TheoryData<Exception, string> Kinds() => new()
@@ -212,8 +212,8 @@ public sealed class AiProviderSpanTests
         var span = spans.Should().ContainSingle().Which;
         span.Status.Should().Be(ActivityStatusCode.Error);
         AllText(span).Should().NotContain(Marker);
-        span.Events.Should().ContainSingle(e => e.Name == "exception").Which.Tags.Should().ContainSingle()
-            .Which.Value.Should().Be(expected.GetType().FullName);
+        span.Events.Should().ContainSingle(e => e.Name == "exception").Which.Tags.Should()
+            .ContainSingle(tag => tag.Key == "exception.type").Which.Value.Should().Be(expected.GetType().FullName);
     }
 
     [Fact]

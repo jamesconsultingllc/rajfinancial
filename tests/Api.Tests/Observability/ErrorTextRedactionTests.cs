@@ -1,0 +1,243 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using FluentAssertions;
+using Microsoft.Extensions.AI;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Moq;
+using OpenTelemetry;
+using OpenTelemetry.Trace;
+using RajFinancial.Api.Configuration;
+using RajFinancial.Api.Middleware;
+using RajFinancial.Api.Middleware.Exception;
+using RajFinancial.Api.Services.Ai.Providers;
+using RajFinancial.Api.Tests.Middleware;
+using RajFinancial.Shared.Contracts.Ai;
+using static RajFinancial.Api.Tests.Middleware.ExceptionMiddlewareTestHost;
+
+namespace RajFinancial.Api.Tests.Observability;
+
+// Each test builds a tracer provider, which listens to every registered source in the process.
+[CollectionDefinition(nameof(ErrorTextRedactionCollection), DisableParallelization = true)]
+public sealed class ErrorTextRedactionCollection;
+
+/// <summary>
+/// AB#1320: spans and logs carry codes, types, stack frames and IDs, never the text of an
+/// exception. These run through the application's own telemetry registration.
+/// </summary>
+[Collection(nameof(ErrorTextRedactionCollection))]
+public sealed class ErrorTextRedactionTests : IDisposable
+{
+    private const string MARKER = "synthetic-user-and-provider-text";
+
+    private readonly CapturingProcessor spans = new();
+    private readonly CapturingLoggerProvider logs = new();
+    private readonly ServiceProvider services;
+    private readonly string checkout = Directory.CreateTempSubdirectory("redaction-").FullName;
+
+    public ErrorTextRedactionTests()
+    {
+        var collection = new ServiceCollection();
+        collection.AddLogging(logging => logging.AddProvider(logs));
+        // Development file logging wants a checkout, so it gets a throwaway one.
+        Directory.CreateDirectory(Path.Combine(checkout, "src"));
+        File.WriteAllText(Path.Combine(checkout, "src", "RajFinancial.sln"), string.Empty);
+        var environment = Mock.Of<IHostEnvironment>(e =>
+            e.EnvironmentName == Environments.Development && e.ContentRootPath == checkout);
+        collection.AddApplicationObservability(environment, new ConfigurationBuilder().Build());
+        collection.ConfigureOpenTelemetryTracerProvider(tracing => tracing.AddProcessor(spans));
+        services = collection.BuildServiceProvider();
+        services.GetRequiredService<TracerProvider>();
+    }
+
+    public void Dispose()
+    {
+        services.Dispose();
+        Directory.Delete(checkout, recursive: true);
+    }
+
+    private static Dictionary<string, Func<System.Exception>> Failures => new()
+    {
+        ["unexpected"] = () => new InvalidOperationException(MARKER, new IOException(MARKER)),
+        ["aggregate"] = () => new AggregateException(MARKER,
+            new InvalidOperationException(MARKER, new IOException(MARKER)), new FormatException(MARKER)),
+        ["validation"] = () => new ValidationException(MARKER,
+            new Dictionary<string, object> { ["Name"] = MARKER }, new FormatException(MARKER)),
+        ["not found"] = () => new NotFoundException("SYNTHETIC_NOT_FOUND", MARKER),
+        ["conflict"] = () => new ConflictException("SYNTHETIC_CONFLICT", MARKER),
+        ["business rule"] = () => new BusinessRuleException("SYNTHETIC_RULE", MARKER),
+        ["forbidden"] = () => new ForbiddenException(MARKER),
+    };
+
+    public static TheoryData<string> FailureNames() => new(Failures.Keys);
+
+    [Theory]
+    [MemberData(nameof(FailureNames))]
+    public async Task A_failing_request_leaves_no_exception_text_in_spans_or_logs(string name)
+    {
+        var thrown = Thrown(Failures[name]());
+        var factory = CreateMemoryPackNegotiatingFactory();
+        var middleware = new ExceptionMiddleware(
+            services.GetRequiredService<ILogger<ExceptionMiddleware>>(), factory);
+        var (context, _, _) = CreateContext(factory);
+        using var source = new ActivitySource(ObservabilityDomains.Ai);
+
+        using (source.StartActivity("invocation"))
+        {
+            await middleware.Invoke(context, _ => throw thrown);
+        }
+
+        spans.Text.Should().NotContain(MARKER).And.Contain(thrown.GetType().FullName);
+        logs.Text.Should().NotContain(MARKER).And.Contain(thrown.GetType().FullName)
+            .And.Contain("ExceptionMiddleware.Invoke", "the stack frames stay");
+    }
+
+    [Fact]
+    public async Task Domain_codes_and_field_names_stay_in_the_log()
+    {
+        var factory = CreateMemoryPackNegotiatingFactory();
+        var middleware = new ExceptionMiddleware(
+            services.GetRequiredService<ILogger<ExceptionMiddleware>>(), factory);
+
+        foreach (var name in new[] { "validation", "not found", "business rule" })
+        {
+            var (context, _, _) = CreateContext(factory);
+            await middleware.Invoke(context, _ => throw Failures[name]());
+        }
+
+        logs.Text.Should().Contain("Name").And.Contain("SYNTHETIC_NOT_FOUND").And.Contain("SYNTHETIC_RULE")
+            .And.Contain(MiddlewareErrorCodes.ValidationFailed);
+    }
+
+    [Fact]
+    public void Exception_text_is_removed_from_any_log_that_carries_the_exception()
+    {
+        var logger = services.GetRequiredService<ILoggerFactory>().CreateLogger("Synthetic.Library");
+        var thrown = Thrown(new InvalidOperationException(MARKER, new IOException(MARKER + " inner")));
+
+#pragma warning disable CA2254, CA1848
+        logger.LogError(thrown, "Failed: {Message} | {Detail} | {Error}", thrown.Message, thrown.ToString(), thrown);
+        logger.LogError("Failed without the exception argument: {Error}", thrown);
+#pragma warning restore CA2254, CA1848
+
+        logs.Text.Should().NotContain(MARKER).And.Contain(typeof(IOException).FullName)
+            .And.Contain("Failed without the exception argument");
+    }
+
+    [Fact]
+    public async Task A_failing_tool_leaves_no_exception_text_on_the_tool_span()
+    {
+        var tool = AIFunctionFactory.Create(
+            string () => throw new InvalidOperationException(MARKER, new IOException(MARKER)), "synthetic_tool");
+        var pipeline = AnthropicChatClientProvider.BuildPipeline(
+            new OneToolCallClient(), new AiProviderOptions { Model = "synthetic-model" });
+        var client = new ChatClientBuilder(pipeline).UseFunctionInvocation().Build();
+
+        var response = await client.GetResponseAsync("question", new ChatOptions { Tools = [tool] });
+
+        response.Text.Should().Contain("done");
+        spans.Operations.Should().Contain("execute_tool");
+        spans.Text.Should().NotContain(MARKER).And.Contain(typeof(InvalidOperationException).FullName);
+    }
+
+    [Theory]
+    [InlineData("OpenTelemetry.Instrumentation.EntityFrameworkCore")]
+    [InlineData("System.Net.Http")]
+    public void Library_spans_lose_exception_text(string sourceName)
+    {
+        using var source = new ActivitySource(sourceName);
+
+        using (var activity = source.StartActivity("synthetic"))
+        {
+            activity?.SetStatus(ActivityStatusCode.Error, MARKER);
+            activity?.SetTag("exception.message", MARKER);
+            activity?.SetTag("error.type", "synthetic_error");
+        }
+
+        spans.Text.Should().NotContain(MARKER).And.Contain("synthetic_error");
+    }
+
+    [Fact]
+    public void Native_OpenAI_tracing_is_switched_off()
+    {
+        AppContext.TryGetSwitch("OpenAI.Experimental.EnableOpenTelemetry", out var enabled).Should().BeTrue();
+        enabled.Should().BeFalse();
+    }
+
+    private static System.Exception Thrown(System.Exception error)
+    {
+        try
+        {
+            throw error;
+        }
+        catch (System.Exception caught)
+        {
+            return caught;
+        }
+    }
+
+    private sealed class CapturingProcessor : BaseProcessor<Activity>
+    {
+        private readonly ConcurrentQueue<Activity> ended = new();
+
+        public IEnumerable<object?> Operations => ended.Select(a => a.GetTagItem("gen_ai.operation.name"));
+
+        public string Text => string.Join('\n', ended.SelectMany(span =>
+            new[] { span.DisplayName, span.StatusDescription }
+                .Concat(span.TagObjects.Select(tag => $"{tag.Key}={tag.Value}"))
+                .Concat(span.Events.SelectMany(e => e.Tags.Select(tag => $"{e.Name}:{tag.Key}={tag.Value}")))));
+
+        public override void OnEnd(Activity data) => ended.Enqueue(data);
+    }
+
+    // Keeps everything a sink could read: the message, the exception and the structured values.
+    private sealed class CapturingLoggerProvider : ILoggerProvider, ILogger
+    {
+        private readonly ConcurrentQueue<string> entries = new();
+
+        public string Text => string.Join('\n', entries);
+
+        public ILogger CreateLogger(string categoryName) => this;
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, System.Exception? exception,
+            Func<TState, System.Exception?, string> formatter)
+        {
+            entries.Enqueue(formatter(state, exception));
+            if (exception is not null)
+                entries.Enqueue($"{exception}\n{exception.Message}\n{exception.InnerException?.Message}");
+            if (state is IReadOnlyList<KeyValuePair<string, object?>> values)
+                entries.Enqueue(string.Join('\n', values.Select(v => $"{v.Key}={v.Value}")));
+        }
+
+        public void Dispose()
+        {
+        }
+    }
+
+    private sealed class OneToolCallClient : IChatClient
+    {
+        private int calls;
+
+        public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, ++calls == 1
+                ? [new FunctionCallContent("call-1", "synthetic_tool")]
+                : [new TextContent("done")])));
+
+        public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages,
+            ChatOptions? options = null, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public object? GetService(Type serviceType, object? serviceKey = null) => null;
+
+        public void Dispose()
+        {
+        }
+    }
+}

@@ -284,7 +284,8 @@ public class AiAskMultimodalFunctionTests
         span.GetTagItem(AiAskMultimodalTelemetry.TagFailureStage).Should().Be(AiAskMultimodalTelemetry.AnswerResponse);
         var recorded = span.Events.Should().ContainSingle().Which;
         recorded.Name.Should().Be(ExceptionEventName);
-        recorded.Tags.Should().ContainSingle().Which.Should().BeEquivalentTo(
+        recorded.Tags.Where(tag => tag.Key != "exception.stacktrace")
+            .Should().ContainSingle().Which.Should().BeEquivalentTo(
             new KeyValuePair<string, object?>(MiddlewareTelemetry.ExceptionTypeTag, failure.GetType().FullName));
         serviceLogger.VerifyNoOtherCalls();
         error.ToString().Should().NotContain(Marker);
@@ -466,7 +467,7 @@ public class AiAskMultimodalFunctionTests
                 faults++;
                 throw new IOException(Marker);
             },
-            ExceptionRecorder = (Activity activity, Exception _, ref TagList _) =>
+            ActivityStopped = activity =>
             {
                 if (!telemetry.IsCurrent) return;
                 if (failStart || activity.OperationName != AiAskMultimodalTelemetry.SpanName) return;
