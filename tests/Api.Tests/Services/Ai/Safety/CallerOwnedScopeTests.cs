@@ -44,7 +44,7 @@ public partial class CallerOwnedScopeTests
 
     private static AIFunction MakeEcho(CallCounter counter, string name = ToolName) =>
         CallerOwnedTool.Create(
-            (string input) =>
+            (VerifiedCaller caller, string input) =>
             {
                 counter.Calls++;
                 return $"echo:{input}";
@@ -206,6 +206,8 @@ public partial class CallerOwnedScopeTests
         "(8a7f1d0e-2c3b-4f5a-9e8d-1b2c3d4e5f60)",
         "{0x8a7f1d0e,0x2c3b,0x4f5a,{0x9e,0x8d,0x1b,0x2c,0x3d,0x4e,0x5f,0x60}}",
         " 8a7f1d0e-2c3b-4f5a-9e8d-1b2c3d4e5f60 ",
+        "8A7F1D0E-2C3B-4F5A-9E8D-1B2C3D4E5F60",
+        "8a7f1d0e-2c3b-4f5a-9e8d-1b2c3d4e5F60",
     };
 
     [Theory]
@@ -460,7 +462,25 @@ public partial class CallerOwnedScopeTests
     [InlineData("clientId", true)]
     [InlineData("clientid", true)]
     [InlineData("ｏｗｎｅｒUserId", true)]
+    [InlineData("filterOWNERid", true)]
+    [InlineData("accountUSERid", true)]
+    [InlineData("my_USERid", true)]
+    [InlineData("callerOIDvalue", true)]
+    [InlineData("holder", true)]
+    [InlineData("accountHolder", true)]
+    [InlineData("members", true)]
+    [InlineData("memberId", true)]
+    [InlineData("granteeId", true)]
+    [InlineData("customer_ids", true)]
+    [InlineData("tenant", true)]
+    [InlineData("tenantId", true)]
+    [InlineData("principal", true)]
+    [InlineData("PRINCIPALid", true)]
     [InlineData("asset_ref", false)]
+    [InlineData("assetRef", false)]
+    [InlineData("includeDisposed", false)]
+    [InlineData("assetType", false)]
+    [InlineData("page_size", false)]
     [InlineData("reference", false)]
     [InlineData("status_error", false)]
     [InlineData("down_error", false)]
@@ -686,7 +706,7 @@ public partial class CallerOwnedScopeTests
     [Fact]
     public void Registry_accepts_caller_owned_tool_with_clean_schema()
     {
-        var fn = CallerOwnedTool.Create((BenignFilter filter, string input) => "ok", ToolName);
+        var fn = CallerOwnedTool.Create((VerifiedCaller caller, BenignFilter filter, string input) => "ok", ToolName);
 
         var registry = BuildRegistry(CallerOwnedRead(fn));
 
@@ -719,7 +739,7 @@ public partial class CallerOwnedScopeTests
     [Fact]
     public void Registry_rejects_caller_owned_tool_whose_nested_schema_declares_owner_argument()
     {
-        var fn = CallerOwnedTool.Create((OwnerFilter filter) => "ok", ToolName);
+        var fn = CallerOwnedTool.Create((VerifiedCaller caller, OwnerFilter filter) => "ok", ToolName);
 
         FluentActions.Invoking(() => BuildRegistry(CallerOwnedRead(fn)))
             .Should().Throw<InvalidOperationException>()
@@ -752,8 +772,8 @@ public partial class CallerOwnedScopeTests
     [Fact]
     public void Registry_accepts_caller_owned_preview_confirm_pair()
     {
-        var preview = CallerOwnedTool.Create((string input) => "preview", PreviewName);
-        var confirm = CallerOwnedTool.Create((string input) => "done", ConfirmName);
+        var preview = CallerOwnedTool.Create((VerifiedCaller caller, string input) => "preview", PreviewName);
+        var confirm = CallerOwnedTool.Create((VerifiedCaller caller, string input) => "done", ConfirmName);
 
         var registry = BuildRegistry(
             new AiToolDescriptor(Scope, PreviewName, _ => preview, AiToolKind.WritePreview, EntityScopeRequirement.CallerOwned,

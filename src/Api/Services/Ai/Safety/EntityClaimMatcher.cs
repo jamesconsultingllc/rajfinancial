@@ -64,7 +64,7 @@ internal static class EntityClaimMatcher
     /// <summary>
     /// <see cref="EntityScopeRequirement.CallerOwned"/> invocation check shared
     /// by <c>SafetyAIFunction</c> and <c>AiConfirmFunction</c>: the caller must
-    /// pass <see cref="CallerObjectIdVerifier.Verify"/>, no argument may name
+    /// pass <see cref="VerifiedCaller.Verify"/>, no argument may name
     /// another target (<see cref="CallerOwnedArgumentInspector.InspectArguments"/>),
     /// and the arguments must match the tool's schema
     /// (<see cref="CallerOwnedArgumentMatcher.Match"/>). When allowed, publishes the
@@ -77,7 +77,7 @@ internal static class EntityClaimMatcher
         AIFunctionArguments arguments,
         JsonElement schema)
     {
-        var reason = CallerObjectIdVerifier.Verify(principal, callerSubjectHash, out var caller)
+        var reason = VerifiedCaller.Verify(principal, callerSubjectHash, out var caller)
             ?? CallerOwnedArgumentInspector.InspectArguments(arguments)
             ?? CallerOwnedArgumentMatcher.Match(arguments, schema);
         if (reason is null)
@@ -90,7 +90,7 @@ internal static class EntityClaimMatcher
 
     /// <summary>
     /// <see cref="EntityScopeRequirement.CallerOwned"/> confirm-time check: the
-    /// confirming caller must still pass <see cref="CallerObjectIdVerifier.Verify"/>,
+    /// confirming caller must still pass <see cref="VerifiedCaller.Verify"/>,
     /// the token must have been issued to the same caller hash, and no entity
     /// may be bound to it. Returns <c>null</c> when allowed, otherwise a fixed
     /// reason code.
@@ -101,7 +101,7 @@ internal static class EntityClaimMatcher
         string? tokenCallerSubjectHash,
         string? boundEntityId)
     {
-        var reason = CallerObjectIdVerifier.Verify(principal, callerSubjectHash, out _);
+        var reason = VerifiedCaller.Verify(principal, callerSubjectHash, out _);
         if (reason is not null)
         {
             return reason;

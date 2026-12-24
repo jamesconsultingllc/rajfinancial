@@ -29,8 +29,8 @@ internal static class CallerOwnedTool
 
     /// <summary>Builds a caller-owned tool from <paramref name="method"/>.</summary>
     /// <param name="method">
-    /// The tool body. Declare a <see cref="VerifiedCaller"/> parameter to receive the
-    /// caller, and an <see cref="IServiceProvider"/> parameter for request-scoped services.
+    /// The tool body. It must declare a <see cref="VerifiedCaller"/> parameter, or the
+    /// registry refuses the tool. Declare an <see cref="IServiceProvider"/> parameter for request-scoped services.
     /// </param>
     /// <param name="name">Tool name; must equal the registered descriptor name.</param>
     /// <param name="description">Description shown to the model.</param>

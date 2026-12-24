@@ -151,7 +151,6 @@ public class AiSafetyInvariantsTests
         // can hold per-request state in them.
         Type[] helpers =
         [
-            typeof(CallerObjectIdVerifier),
             typeof(CallerOwnedArgumentInspector),
             typeof(CallerOwnedArgumentMatcher),
             typeof(CallerOwnedSchemaInspector),

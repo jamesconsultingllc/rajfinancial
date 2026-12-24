@@ -102,12 +102,6 @@ public partial class CallerOwnedScopeTests
     }
 
     [Fact]
-    public void Verified_caller_rejects_an_empty_object_id()
-    {
-        FluentActions.Invoking(() => new VerifiedCaller(Guid.Empty)).Should().Throw<ArgumentException>();
-    }
-
-    [Fact]
     public async Task Confirm_tool_receives_the_verified_caller()
     {
         var store = RealStore();
@@ -272,7 +266,7 @@ public partial class CallerOwnedScopeTests
     [Fact]
     public async Task Recursive_types_are_supported()
     {
-        var inner = CallerOwnedTool.Create((TreeNode root) => root.Children![0].Children![0].Label, ToolName);
+        var inner = CallerOwnedTool.Create((VerifiedCaller caller, TreeNode root) => root.Children![0].Children![0].Label, ToolName);
         BuildRegistry(CallerOwnedRead(inner)).Count.Should().Be(1);
         var fn = Wrap(inner);
 
@@ -334,6 +328,24 @@ public partial class CallerOwnedScopeTests
     }
 
     [Fact]
+    public void Registry_refuses_a_tool_that_does_not_take_the_verified_caller()
+    {
+        ShouldRefuseSchema(
+            CallerOwnedTool.Create((string reference) => "ok", ToolName),
+            AiSafetyTelemetry.ErrorTypeCallerOwnedCallerParameterMissing);
+    }
+
+    [Fact]
+    public void Registry_refuses_a_tool_whose_method_is_unknown()
+    {
+        using var doc = JsonDocument.Parse("""{"type":"object","properties":{},"additionalProperties":false}""");
+
+        ShouldRefuseSchema(
+            new SchemaOnlyFunction(ToolName, doc.RootElement.Clone()),
+            AiSafetyTelemetry.ErrorTypeCallerOwnedCallerParameterMissing);
+    }
+
+    [Fact]
     public void Registry_refuses_the_plain_factory_schema()
     {
         var fn = AIFunctionFactory.Create((BenignFilter filter) => "ok", name: ToolName);
@@ -346,10 +358,10 @@ public partial class CallerOwnedScopeTests
     {
         AIFunction[] tools =
         [
-            CallerOwnedTool.Create((Dictionary<string, string> filter) => "ok", ToolName),
-            CallerOwnedTool.Create((object filter) => "ok", ToolName),
-            CallerOwnedTool.Create((JsonElement filter) => "ok", ToolName),
-            CallerOwnedTool.Create((object[] filters) => "ok", ToolName),
+            CallerOwnedTool.Create((VerifiedCaller caller, Dictionary<string, string> filter) => "ok", ToolName),
+            CallerOwnedTool.Create((VerifiedCaller caller, object filter) => "ok", ToolName),
+            CallerOwnedTool.Create((VerifiedCaller caller, JsonElement filter) => "ok", ToolName),
+            CallerOwnedTool.Create((VerifiedCaller caller, object[] filters) => "ok", ToolName),
         ];
 
         foreach (var tool in tools)
