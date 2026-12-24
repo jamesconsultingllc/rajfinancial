@@ -1,3 +1,4 @@
+using RajFinancial.Api.Services.Versioning;
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -120,7 +121,7 @@ public sealed class AssetServiceSqlServerTests(SqlServerTestDatabase database) :
         var original = await FindAsync(created.Id);
 
         var depreciable = await RunAsync(s => s.UpdateAssetAsync(
-            ownerId, created.Id, Depreciable(), AssetVersion.Format(original.RowVersion)));
+            ownerId, created.Id, Depreciable(), RecordVersion.Format(original.RowVersion)));
         depreciable.IsDepreciable.Should().BeTrue();
         var asDepreciable = (await FindAsync(created.Id)).Should().BeOfType<DepreciableAsset>().Subject;
         asDepreciable.Should().BeEquivalentTo(new

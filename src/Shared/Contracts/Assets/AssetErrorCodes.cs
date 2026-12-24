@@ -84,6 +84,16 @@ public static class AssetErrorCodes
 
     public const string NotFound = "ASSET_NOT_FOUND";
 
+    // =========================================================================
+    // Depreciation schedule (422)
+    // =========================================================================
+
+    public const string NotDepreciable = "ASSET_NOT_DEPRECIABLE";
+    public const string DepreciationMethodUnsupported = "ASSET_DEPRECIATION_METHOD_UNSUPPORTED";
+    public const string DepreciationDataMissing = "ASSET_DEPRECIATION_DATA_MISSING";
+    public const string DepreciationLifeTooLong = "ASSET_DEPRECIATION_LIFE_TOO_LONG";
+    public const string DepreciationSalvageNotBelowCost = "ASSET_DEPRECIATION_SALVAGE_NOT_BELOW_COST";
+
     /// <summary>400 - the query string has a parameter the endpoint does not support.</summary>
     public const string QueryParameterUnknown = "ASSET_QUERY_PARAMETER_UNKNOWN";
 

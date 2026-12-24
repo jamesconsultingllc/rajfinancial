@@ -4,6 +4,7 @@ using System.Text.Json.Nodes;
 using FluentAssertions;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Moq;
@@ -20,15 +21,14 @@ namespace RajFinancial.Api.Tests.Services.Ai.Safety;
 /// <summary>
 /// <see cref="EntityScopeRequirement.CallerOwned"/> enforcement in
 /// <see cref="SafetyAIFunction"/>, <see cref="AiConfirmFunction"/> and
-/// <see cref="AiToolRegistry"/>. Every tool here is registered in the test only;
-/// production registers no caller-owned tool.
+/// <see cref="AiToolRegistry"/>. Every tool here is registered in the test only.
 /// </summary>
 [Collection(AiTestCollections.ToolTelemetry)]
 public partial class CallerOwnedScopeTests
 {
-    private const string ToolName = "synthetic.caller_owned";
-    private const string PreviewName = "synthetic.caller_owned.preview";
-    private const string ConfirmName = "synthetic.caller_owned.confirm";
+    private const string ToolName = "synthetic_caller_owned";
+    private const string PreviewName = "synthetic_caller_owned_preview";
+    private const string ConfirmName = "synthetic_caller_owned_confirm";
     private const string Scope = AiToolScopes.Diagnostics;
     private const string CallerA = "8a7f1d0e-2c3b-4f5a-9e8d-1b2c3d4e5f60";
     private const string CallerB = "0f9e8d7c-6b5a-4c3d-8e2f-1a0b9c8d7e6f";
@@ -53,10 +53,10 @@ public partial class CallerOwnedScopeTests
 
     private static SafetyAIFunction WrapRead(CallCounter counter) => Wrap(MakeEcho(counter));
 
-    private static SafetyAIFunction Wrap(AIFunction inner)
+    private static SafetyAIFunction Wrap(AIFunction inner, ILogger<SafetyAIFunction>? logger = null)
     {
         var descriptor = new AiToolDescriptor(Scope, inner.Name, _ => inner, AiToolKind.Read, EntityScopeRequirement.CallerOwned);
-        return new SafetyAIFunction(inner, descriptor, NullLogger<SafetyAIFunction>.Instance);
+        return new SafetyAIFunction(inner, descriptor, logger ?? NullLogger<SafetyAIFunction>.Instance);
     }
 
     private static ClaimsPrincipal Principal(
@@ -533,10 +533,11 @@ public partial class CallerOwnedScopeTests
     private static AiConfirmFunction BuildConfirm(IConfirmationTokenStore store, CallCounter counter) =>
         BuildConfirm(store, MakeEcho(counter, ConfirmName));
 
-    private static AiConfirmFunction BuildConfirm(IConfirmationTokenStore store, AIFunction inner)
+    private static AiConfirmFunction BuildConfirm(
+        IConfirmationTokenStore store, AIFunction inner, ILogger<AiConfirmFunction>? logger = null)
     {
         var descriptor = new AiToolDescriptor(Scope, ConfirmName, _ => inner, AiToolKind.Confirm, EntityScopeRequirement.CallerOwned);
-        return new AiConfirmFunction(inner, descriptor, PreviewName, store, NullLogger<AiConfirmFunction>.Instance);
+        return new AiConfirmFunction(inner, descriptor, PreviewName, store, logger ?? NullLogger<AiConfirmFunction>.Instance);
     }
 
     private static ConfirmationTokenEntry Entry(string callerHash, string? entityId = null) => new()
@@ -578,6 +579,7 @@ public partial class CallerOwnedScopeTests
 
         var ex = await asOtherCaller.Should().ThrowAsync<AiSafetyInvariantViolationException>();
         ex.Which.ErrorCode.Should().Be(AiSafetyErrorCodes.WriteRequiresPreview);
+        ex.Which.ReasonCode.Should().BeNull("another caller's token looks like an unknown one");
         counter.Calls.Should().Be(0);
 
         // The rightful caller can still redeem the untouched token.
@@ -595,8 +597,9 @@ public partial class CallerOwnedScopeTests
         var args = ConfirmArgs(Services(Principal(), HashOf(CallerA)), "tok");
         args["UserId"] = CallerB;
 
-        await ShouldRejectScope(() => confirm.InvokeAsync(args).AsTask());
+        var ex = await ShouldRejectScope(() => confirm.InvokeAsync(args).AsTask());
 
+        ex.ReasonCode.Should().Be(AiSafetyTelemetry.ErrorTypeCallerOwnedForbiddenArgument);
         store.VerifyNoOtherCalls();
         counter.Calls.Should().Be(0);
     }
@@ -608,9 +611,10 @@ public partial class CallerOwnedScopeTests
         var counter = new CallCounter();
         var confirm = BuildConfirm(store.Object, counter);
 
-        await ShouldRejectScope(() =>
+        var ex = await ShouldRejectScope(() =>
             confirm.InvokeAsync(ConfirmArgs(Services(Principal(authenticated: false), HashOf(CallerA)), "tok")).AsTask());
 
+        ex.ReasonCode.Should().Be(AiSafetyTelemetry.ErrorTypeCallerNotAuthenticated);
         store.VerifyNoOtherCalls();
         counter.Calls.Should().Be(0);
     }
@@ -622,9 +626,10 @@ public partial class CallerOwnedScopeTests
         var counter = new CallCounter();
         var confirm = BuildConfirm(store.Object, counter);
 
-        await ShouldRejectScope(() =>
+        var ex = await ShouldRejectScope(() =>
             confirm.InvokeAsync(ConfirmArgs(Services(Principal("not-a-guid"), HashOf("not-a-guid")), "tok")).AsTask());
 
+        ex.ReasonCode.Should().Be(AiSafetyTelemetry.ErrorTypeCallerObjectIdInvalid);
         store.VerifyNoOtherCalls();
         counter.Calls.Should().Be(0);
     }
@@ -642,9 +647,10 @@ public partial class CallerOwnedScopeTests
         var counter = new CallCounter();
         var confirm = BuildConfirm(store.Object, counter);
 
-        await ShouldRejectScope(() =>
+        var ex = await ShouldRejectScope(() =>
             confirm.InvokeAsync(ConfirmArgs(Services(Principal(), HashOf(CallerA)), "tok")).AsTask());
 
+        ex.ReasonCode.Should().Be(AiSafetyTelemetry.ErrorTypeCallerSubjectMismatch);
         store.Verify(s => s.AbandonAsync("tok", HashOf(CallerA), It.IsAny<CancellationToken>()), Times.Once);
         counter.Calls.Should().Be(0);
     }
@@ -660,9 +666,10 @@ public partial class CallerOwnedScopeTests
         var counter = new CallCounter();
         var confirm = BuildConfirm(store.Object, counter);
 
-        await ShouldRejectScope(() =>
+        var ex = await ShouldRejectScope(() =>
             confirm.InvokeAsync(ConfirmArgs(Services(Principal(), HashOf(CallerA)), "tok")).AsTask());
 
+        ex.ReasonCode.Should().Be(AiSafetyTelemetry.ErrorTypeCallerOwnedEntityBound);
         store.Verify(s => s.AbandonAsync("tok", HashOf(CallerA), It.IsAny<CancellationToken>()), Times.Once);
         counter.Calls.Should().Be(0);
     }

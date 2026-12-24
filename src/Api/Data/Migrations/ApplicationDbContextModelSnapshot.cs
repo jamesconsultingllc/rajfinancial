@@ -17,7 +17,7 @@ namespace RajFinancial.Api.Data.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "10.0.2")
+                .HasAnnotation("ProductVersion", "10.0.16")
                 .HasAnnotation("Relational:MaxIdentifierLength", 128);
 
             SqlServerModelBuilderExtensions.UseIdentityColumns(modelBuilder);
@@ -230,6 +230,18 @@ namespace RajFinancial.Api.Data.Migrations
 
                     b.Property<Guid?>("ParentEntityId")
                         .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("ProtectedValueSuffixes")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("ProtectedValues")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
 
                     b.Property<string>("Slug")
                         .IsRequired()
@@ -458,8 +470,6 @@ namespace RajFinancial.Api.Data.Migrations
 
                             b1.Property<string>("DunsNumber");
 
-                            b1.Property<string>("Ein");
-
                             b1.Property<int>("EntityFormationType");
 
                             b1.Property<int?>("FiscalYearEnd");
@@ -467,6 +477,9 @@ namespace RajFinancial.Api.Data.Migrations
                             b1.Property<DateTimeOffset?>("FormationDate");
 
                             b1.Property<string>("Industry");
+
+                            b1.Property<string>("LegacyEin")
+                                .HasJsonPropertyName("Ein");
 
                             b1.Property<string>("NaicsCode");
 
@@ -530,8 +543,6 @@ namespace RajFinancial.Api.Data.Migrations
 
                             b1.Property<int>("DistributionRule");
 
-                            b1.Property<string>("Ein");
-
                             b1.Property<int>("Features");
 
                             b1.Property<decimal?>("FundingAmount");
@@ -541,6 +552,9 @@ namespace RajFinancial.Api.Data.Migrations
                             b1.Property<int?>("IncomeTreatment");
 
                             b1.Property<string>("Jurisdiction");
+
+                            b1.Property<string>("LegacyEin")
+                                .HasJsonPropertyName("Ein");
 
                             b1.Property<string>("OtherTypeDescription");
 

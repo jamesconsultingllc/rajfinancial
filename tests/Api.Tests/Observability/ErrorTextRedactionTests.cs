@@ -1,5 +1,6 @@
-﻿using System.Collections.Concurrent;
+using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Text.Json;
 using System.Diagnostics.Metrics;
 using Azure.Monitor.OpenTelemetry.Exporter;
 using FluentAssertions;
@@ -78,6 +79,8 @@ public sealed class ErrorTextRedactionTests : IDisposable
         ["conflict"] = () => new ConflictException("SYNTHETIC_CONFLICT", MARKER),
         ["business rule"] = () => new BusinessRuleException("SYNTHETIC_RULE", MARKER),
         ["forbidden"] = () => new ForbiddenException(MARKER),
+        ["precondition missing"] = () => new PreconditionException("SYNTHETIC_VERSION_REQUIRED", MARKER) { IsMissing = true },
+        ["precondition failed"] = () => new PreconditionException("SYNTHETIC_VERSION_STALE", MARKER),
     };
 
     public static TheoryData<string> FailureNames() => new(Failures.Keys);
@@ -110,14 +113,15 @@ public sealed class ErrorTextRedactionTests : IDisposable
         var middleware = new ExceptionMiddleware(
             services.GetRequiredService<ILogger<ExceptionMiddleware>>(), factory);
 
-        foreach (var name in new[] { "validation", "not found", "business rule" })
+        foreach (var name in new[] { "validation", "not found", "business rule", "precondition missing", "precondition failed" })
         {
             var (context, _, _) = CreateContext(factory);
             await middleware.Invoke(context, _ => throw Failures[name]());
         }
 
         logs.Text.Should().Contain("Name").And.Contain("SYNTHETIC_NOT_FOUND").And.Contain("SYNTHETIC_RULE")
-            .And.Contain(MiddlewareErrorCodes.ValidationFailed);
+            .And.Contain(MiddlewareErrorCodes.ValidationFailed)
+            .And.Contain("SYNTHETIC_VERSION_REQUIRED").And.Contain("SYNTHETIC_VERSION_STALE");
     }
 
     [Fact]
@@ -219,6 +223,20 @@ public sealed class ErrorTextRedactionTests : IDisposable
             "SYNTHETIC_NOT_FOUND", $"Role {role} was not found on entity {entity}. {MARKER}"));
 
         logs.Text.Should().NotContain(MARKER).And.Contain($"resource={role},{entity} ");
+    }
+
+    [Fact]
+    public async Task An_unreadable_body_logs_its_position_as_numbers_and_no_parser_text()
+    {
+        var factory = CreateMemoryPackNegotiatingFactory();
+        var middleware = new ExceptionMiddleware(
+            services.GetRequiredService<ILogger<ExceptionMiddleware>>(), factory);
+        var (context, _, _) = CreateContext(factory);
+
+        await middleware.Invoke(context, _ => throw new ValidationException(
+            MARKER, errors: null, new JsonException(MARKER, path: null, lineNumber: 2, bytePositionInLine: 17)));
+
+        logs.Text.Should().NotContain(MARKER).And.Contain("LineNumber=2").And.Contain("BytePosition=17");
     }
 
     [Fact]

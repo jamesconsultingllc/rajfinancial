@@ -90,12 +90,12 @@ internal static class DatabaseRegistration
         ApplyDevelopmentOptions(options, environment);
     }
 
-    private static void ApplyDevelopmentOptions(DbContextOptionsBuilder options, IHostEnvironment environment)
+    internal static void ApplyDevelopmentOptions(DbContextOptionsBuilder options, IHostEnvironment environment)
     {
         if (!environment.IsDevelopment())
             return;
 
+        // Not EnableSensitiveDataLogging: it writes every parameter, so also the text a person typed, to the log.
         options.EnableDetailedErrors();
-        options.EnableSensitiveDataLogging();
     }
 }

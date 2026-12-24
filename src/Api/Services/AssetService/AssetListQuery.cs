@@ -28,7 +28,9 @@ public sealed record AssetListQuery
 
     public AssetDisposedFilter Disposed { get; init; } = AssetDisposedFilter.Active;
 
-    /// <summary>Orders by descending name instead of ascending.</summary>
+    public AssetSortBy SortBy { get; init; } = AssetSortBy.Name;
+
+    /// <summary>Orders by <see cref="SortBy"/> descending instead of ascending.</summary>
     public bool Descending { get; init; }
 
     public int Limit { get; init; } = DEFAULT_LIMIT;

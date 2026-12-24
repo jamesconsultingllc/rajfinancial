@@ -230,7 +230,8 @@ public partial class ExceptionMiddleware(
                 return new ErrorBody(nfe.ErrorCode, nfe.Message);
             case ValidationException vex:
                 LogValidationFailed(
-                    vex, vex.LogCode ?? vex.ErrorCode, ExceptionLogFields.FieldNames(vex), function, invocation);
+                    vex, vex.LogCode ?? vex.ErrorCode, ExceptionLogFields.FieldNames(vex),
+                    ExceptionLogFields.LineNumber(vex), ExceptionLogFields.BytePosition(vex), function, invocation);
                 return new ErrorBody(vex.ErrorCode, vex.Message, vex.Errors);
             case UnauthorizedException uex:
                 // 401 and 403 never say why access was refused.
@@ -292,9 +293,11 @@ public partial class ExceptionMiddleware(
     private partial void LogResourceNotFound(
         System.Exception ex, string code, string? resourceId, string functionName, string invocationId);
 
-    [LoggerMessage(EventId = 5002, Level = LogLevel.Warning, Message = "Validation failed: {Code} fields={Fields} in {FunctionName} (invocation {InvocationId})")]
+    [LoggerMessage(EventId = 5002, Level = LogLevel.Warning,
+        Message = "Validation failed: {Code} fields={Fields} line={LineNumber} byte={BytePosition} in {FunctionName} (invocation {InvocationId})")]
     private partial void LogValidationFailed(
-        System.Exception ex, string code, string fields, string functionName, string invocationId);
+        System.Exception ex, string code, string fields, long? lineNumber, long? bytePosition,
+        string functionName, string invocationId);
 
     [LoggerMessage(EventId = 5003, Level = LogLevel.Warning, Message = "Unauthorized: {Code} in {FunctionName} (invocation {InvocationId})")]
     private partial void LogUnauthorized(

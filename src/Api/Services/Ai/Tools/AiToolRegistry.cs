@@ -17,6 +17,7 @@ namespace RajFinancial.Api.Services.Ai.Tools;
 /// <para>
 /// At construction:
 /// <list type="number">
+///   <item>Rejects a name the provider would refuse (see <see cref="AiToolDescriptor.HasValidName"/>).</item>
 ///   <item>Validates non-empty scope/name on each descriptor (defense-in-depth — the
 ///   <see cref="AiToolServiceCollectionExtensions.AddAiTool"/> entry point and the
 ///   registry both reject null/whitespace; <see cref="AiToolDescriptor"/> itself is
@@ -35,7 +36,7 @@ namespace RajFinancial.Api.Services.Ai.Tools;
 ///   configuration bug and throws.</item>
 ///   <item>Wraps the resulting <see cref="AIFunction"/> in a <see cref="TelemetryAIFunction"/>
 ///   so per-invocation telemetry is automatic for every registered tool.</item>
-///   <item>Detects duplicate <c>(scope, name)</c> pairs and throws —
+///   <item>Detects a name used twice, in any scope and ignoring case, and throws —
 ///   <see cref="InvalidOperationException"/>. The chat model would silently pick one of the
 ///   duplicates otherwise.</item>
 ///   <item>Snapshots into <see cref="ImmutableArray{T}"/> + a <see cref="FrozenDictionary{TKey,TValue}"/>
@@ -78,10 +79,8 @@ internal sealed partial class AiToolRegistry : IAiToolRegistry
         ValidateDescriptorMetadata(descriptorList);
 
         // Build (scope, confirmName) → partnerPreviewName lookup. Keying on
-        // the composite tuple matches the registry's (scope, name) uniqueness
-        // contract — keying on the confirm name alone would collide if two
-        // scopes registered preview→confirm pairs that happened to share a
-        // confirm tool name. ValidateDescriptorMetadata above ensures every
+        // the composite tuple keeps a preview paired within its own scope.
+        // ValidateDescriptorMetadata above ensures every
         // Confirm has exactly one referencing WritePreview within its own
         // scope (orphan check + duplicate-reference check), so this
         // dictionary is total for every Confirm-kind descriptor.
@@ -92,18 +91,11 @@ internal sealed partial class AiToolRegistry : IAiToolRegistry
         var allBuilder = ImmutableArray.CreateBuilder<AIFunction>();
         var modelVisibleBuilder = ImmutableArray.CreateBuilder<AIFunction>();
         var scopeBuilders = new Dictionary<string, ImmutableArray<AIFunction>.Builder>(StringComparer.Ordinal);
-        var seen = new HashSet<(string Scope, string Name)>();
 
         foreach (var descriptor in descriptorList)
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(descriptor.Scope);
             ArgumentException.ThrowIfNullOrWhiteSpace(descriptor.Name);
-
-            if (!seen.Add((descriptor.Scope, descriptor.Name)))
-            {
-                throw new InvalidOperationException(
-                    $"Duplicate AI tool registration: scope='{descriptor.Scope}', name='{descriptor.Name}'.");
-            }
 
             var raw = descriptor.Factory(rootServices)
                 ?? throw new InvalidOperationException(
@@ -198,20 +190,20 @@ internal sealed partial class AiToolRegistry : IAiToolRegistry
 
     private void ValidateDescriptorMetadata(IReadOnlyList<AiToolDescriptor> descriptors)
     {
-        // Key by (scope, name) — the registry's true uniqueness constraint. Keying by
-        // Name alone would silently pair a WritePreview against a Confirm tool in a
-        // different scope when the same name is reused across scopes.
+        // A name is unique across all scopes, ignoring case: a model's call carries the name alone.
+        // Pairing is looked up by (scope, name), so a preview cannot pair with another scope's confirm.
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var byScopedName = new Dictionary<(string Scope, string Name), AiToolDescriptor>();
 
         foreach (var descriptor in descriptors)
         {
             ValidateSingleDescriptor(descriptor);
-            // Detect duplicate (scope, name) registrations up-front so a duplicate fails as
+            // Detect duplicate names up-front so a duplicate fails as
             // "Duplicate AI tool registration" before any pairing/Kind logic runs against
-            // the first-win entry. Without this, two descriptors that share a (scope, name)
+            // the first-win entry. Without this, two descriptors that share a name
             // but differ in Kind could surface as a misleading pairing error (e.g.,
             // "expected Kind=Confirm") because TryAdd would silently keep the first one.
-            if (!byScopedName.TryAdd((descriptor.Scope, descriptor.Name), descriptor))
+            if (!names.Add(descriptor.Name))
             {
                 LogRegistrationViolationAndThrow(
                     AiSafetyTelemetry.InvariantRegistrationUniqueness,
@@ -220,6 +212,8 @@ internal sealed partial class AiToolRegistry : IAiToolRegistry
                     descriptor.Name,
                     $"Duplicate AI tool registration: scope='{descriptor.Scope}', name='{descriptor.Name}'.");
             }
+
+            byScopedName.Add((descriptor.Scope, descriptor.Name), descriptor);
         }
 
         foreach (var descriptor in descriptors)
@@ -330,6 +324,17 @@ internal sealed partial class AiToolRegistry : IAiToolRegistry
         // of "Name is missing".
         ArgumentException.ThrowIfNullOrWhiteSpace(descriptor.Scope);
         ArgumentException.ThrowIfNullOrWhiteSpace(descriptor.Name);
+
+        if (!descriptor.HasValidName)
+        {
+            LogRegistrationViolationAndThrow(
+                AiSafetyTelemetry.InvariantRegistrationMetadata,
+                AiSafetyTelemetry.ErrorTypeToolNameInvalid,
+                descriptor.Scope,
+                descriptor.Name,
+                $"AI tool '{descriptor.Name}' has an invalid name: a tool name must be 1 to 64 letters, digits, " +
+                "underscores or dashes, or the provider refuses the request.");
+        }
 
         if (descriptor.Kind == AiToolKind.Unknown)
         {
