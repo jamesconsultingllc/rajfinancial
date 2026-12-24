@@ -36,6 +36,7 @@ namespace RajFinancial.Api.Tests.Observability;
 ///     Sends a whole asset life, with refused requests, through the request pipeline and checks that no
 ///     text a person typed reaches a log, a span or a metric. Every text carries <see cref="MARKER"/>.
 /// </summary>
+[Collection(nameof(AssetTextPrivacyTests))]
 public sealed class AssetTextPrivacyTests : IDisposable
 {
     private const string MARKER = "qzmk7f3a9c";
@@ -355,3 +356,10 @@ public sealed class AssetTextPrivacyTests : IDisposable
                 : $"{state}";
     }
 }
+
+/// <summary>
+///     Runs <see cref="AssetTextPrivacyTests"/> alone: it listens to every span source, which would
+///     change what tests running beside it execute.
+/// </summary>
+[CollectionDefinition(nameof(AssetTextPrivacyTests), DisableParallelization = true)]
+public sealed class AssetTextPrivacyCollection;
