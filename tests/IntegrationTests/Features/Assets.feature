@@ -576,6 +576,12 @@ Feature: Asset CRUD Operations
             | update | two versions  | with the If-Match value "0000000000000001", "0000000000000002"        | 400    | ASSET_VERSION_INVALID  |
             | update | never current | with the If-Match value "0000000000000001"                            | 412    | ASSET_VERSION_STALE    |
             | delete | never current | with the If-Match value "0000000000000001"                            | 412    | ASSET_VERSION_STALE    |
+            | dispose | missing       | without a version                                                    | 428    | ASSET_VERSION_REQUIRED |
+            | restore | missing       | without a version                                                    | 428    | ASSET_VERSION_REQUIRED |
+            | dispose | any version   | with the If-Match value *                                            | 400    | ASSET_VERSION_INVALID  |
+            | restore | any version   | with the If-Match value *                                            | 400    | ASSET_VERSION_INVALID  |
+            | dispose | never current | with the If-Match value "0000000000000001"                           | 412    | ASSET_VERSION_STALE    |
+            | restore | never current | with the If-Match value "0000000000000001"                           | 412    | ASSET_VERSION_STALE    |
 
     Scenario Outline: A change based on an old version is refused: <Change>
         Given I am authenticated as user "owner@rajfinancial.com" with role "Client"
@@ -586,14 +592,16 @@ Feature: Asset CRUD Operations
         And the error code should be "ASSET_VERSION_STALE"
 
         Examples:
-            | Change |
-            | update |
-            | delete |
+            | Change  |
+            | update  |
+            | delete  |
+            | dispose |
+            | restore |
 
-    Scenario: Updates sent at the same time cannot overwrite each other
+    Scenario: Changes sent at the same time cannot overwrite each other
         Given I am authenticated as user "owner@rajfinancial.com" with role "Client"
         And I have created an asset "Sample" of type "BankAccount" worth 1000
-        Then only one of 8 updates sent at once with the same version should succeed
+        Then only one of 9 changes sent at once with the same version should succeed
 
     Scenario: Changing between depreciable and other assets keeps the stored row
         Given I am authenticated as user "owner@rajfinancial.com" with role "Client"
@@ -625,3 +633,97 @@ Feature: Asset CRUD Operations
             | A read-only grantee | other@rajfinancial.com | Client        | a read-only grant | 404   | 404    | 404     |
             | A full grantee      | other@rajfinancial.com | Client        | a full grant      | 412   | 200    | 204     |
             | An administrator    | admin@rajfinancial.com | Administrator | the role's access | 412   | 200    | 204     |
+
+    # =========================================================================
+    # POST /api/assets/{id}/dispose and /restore
+    # =========================================================================
+
+    @security @A01
+    Scenario Outline: <Change> needs a signed-in user
+        Given I am not authenticated
+        When I send a POST request to "/api/assets/00000000-0000-0000-0000-000000000001/<Change>" with an empty body
+        Then the response status should be 401
+
+        Examples:
+            | Change  |
+            | dispose |
+            | restore |
+
+    @smoke
+    Scenario: An asset is disposed of and restored
+        Given I am authenticated as user "owner@rajfinancial.com" with role "Client"
+        And I have created an asset that was purchased on "2026-01-10"
+        When I dispose the asset
+        Then the response status should be 200
+        And the response should carry the version as its entity tag
+        And the asset should be disposed on "2026-02-01" for 2500 with the note "Sample note"
+        When I request the asset by its ID
+        Then the asset should be disposed on "2026-02-01" for 2500 with the note "Sample note"
+        When I dispose the asset
+        Then the response status should be 409
+        And the error code should be "ASSET_ALREADY_DISPOSED"
+        When I request the asset by its ID
+        And I restore the asset
+        Then the response status should be 200
+        And the response should carry the version as its entity tag
+        And the asset should be active without details of a disposal
+        When I restore the asset
+        Then the response status should be 409
+        And the error code should be "ASSET_NOT_DISPOSED"
+
+    Scenario: A disposal is answered in the binary format
+        Given I am authenticated as user "owner@rajfinancial.com" with role "Client"
+        And I have created an asset "Sample" of type "Vehicle" worth 1000
+        When I dispose of the asset and ask for the binary format
+        Then the response status should be 200
+        And the response should be in the binary format
+
+    Scenario Outline: A disposal that is not valid is refused: <Case>
+        Given I am authenticated as user "owner@rajfinancial.com" with role "Client"
+        And I have created an asset that was purchased on "2026-01-10"
+        When I dispose of the asset with this body: <Body>
+        Then the response status should be 400
+        And the error code should be "<Code>"
+        And the response should contain the text "<Field>"
+        When I request the asset by its ID
+        Then the asset should be active without details of a disposal
+
+        Examples:
+            | Case                | Body                                                | Code                           | Field         |
+            | no date             | {"disposalPrice":1}                                 | VALIDATION_FAILED              | DisposalDate  |
+            | date in the future  | {"disposalDate":"2999-01-01"}                       | VALIDATION_FAILED              | DisposalDate  |
+            | before the purchase | {"disposalDate":"2026-01-09"}                       | ASSET_DISPOSAL_BEFORE_PURCHASE | DisposalDate  |
+            | negative price      | {"disposalDate":"2026-02-01","disposalPrice":-1}    | VALIDATION_FAILED              | DisposalPrice |
+            | price too large     | {"disposalDate":"2026-02-01","disposalPrice":1e300} | VALIDATION_FAILED              | DisposalPrice |
+
+    Scenario: An update cannot move the purchase after the disposal
+        Given I am authenticated as user "owner@rajfinancial.com" with role "Client"
+        And I have created an asset "Sample" of type "Vehicle" worth 1000
+        When I dispose the asset
+        And I update the asset with this body:
+            """
+            {"name":"Sample","type":"Vehicle","currentValue":1000,"purchaseDate":"2026-02-03T00:00:00Z"}
+            """
+        Then the response status should be 400
+        And the error code should be "ASSET_DISPOSAL_BEFORE_PURCHASE"
+
+    @security @A01 @idor @localJwtOnly
+    Scenario Outline: <Caller> gets <Status> for the disposal of an asset of another user
+        Given user "owner@rajfinancial.com" has an asset with a known ID
+        And I am authenticated as user "<Email>" with role "<Role>"
+        And I have <Access> to the assets of "owner@rajfinancial.com"
+        When I dispose the asset with the If-Match value "0000000000000001"
+        Then the response status should be <Stale>
+        When I restore the asset with the If-Match value "0000000000000001"
+        Then the response status should be <Stale>
+        When I dispose the asset
+        Then the response status should be <Status>
+        When I restore the asset
+        Then the response status should be <Status>
+
+        Examples:
+            | Caller              | Email                  | Role          | Access            | Stale | Status |
+            | Another user        | other@rajfinancial.com | Client        | no access         | 404   | 404    |
+            | A read-only grantee | other@rajfinancial.com | Client        | a read-only grant | 404   | 404    |
+            | A full grantee      | other@rajfinancial.com | Client        | a full grant      | 412   | 200    |
+            | An administrator    | admin@rajfinancial.com | Administrator | the role's access | 412   | 200    |

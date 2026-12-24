@@ -191,6 +191,8 @@ public partial class AssetService(
 
             activity?.SetTag(AssetsTelemetry.TagOwnerUserId, asset.UserId);
 
+            AssetDisposalDates.CheckPurchaseDate(request.PurchaseDate, asset.DisposalDate);
+
             // Metadata that is left out stays as it is, unless it belongs to an earlier asset type.
             var keepsMetadata = request.Metadata is null && request.Type == asset.Type;
 

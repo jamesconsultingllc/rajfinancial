@@ -141,18 +141,10 @@ public partial class AssetSteps
 
     private async Task MarkDisposedAsync(string name)
     {
-        // Mark it as disposed directly in the DB (no dispose endpoint exists yet)
-        var connectionString = fixture.Configuration.GetConnectionString("SqlConnectionString")
-                               ?? throw new InvalidOperationException("SqlConnectionString not configured");
-
-        await using var conn = new SqlConnection(connectionString);
-        await conn.OpenAsync();
-        await using var cmd = conn.CreateCommand();
-        cmd.CommandText = "UPDATE Assets SET IsDisposed = 1, DisposalDate = @date WHERE Id = @id";
-        cmd.Parameters.AddWithValue("@date", DateTimeOffset.UtcNow);
-        cmd.Parameters.AddWithValue("@id", Guid.Parse(createdAssetIds[name]));
-        var rows = await cmd.ExecuteNonQueryAsync();
-        rows.Should().Be(1, $"asset '{name}' should exist in the database");
+        lastCreatedAssetId = createdAssetIds[name];
+        await WhenIRequestTheAssetByItsId();
+        await WhenIChangeTheAsset("dispose");
+        response!.StatusCode.Should().Be(HttpStatusCode.OK, "setup: disposing of asset '{0}' should succeed, body: {1}", name, TruncateBody());
     }
 
     [Given(@"user ""(.*)"" has assets")]

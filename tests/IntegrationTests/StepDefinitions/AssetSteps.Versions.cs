@@ -17,6 +17,7 @@ public partial class AssetSteps
     private const string UNUSED_VERSION = "0000000000000001";
     private const string VERSION_PROPERTY = "version";
     private const string SAMPLE_UPDATE = """{"name":"Sample","type":"BankAccount","currentValue":3000}""";
+    private const string SAMPLE_DISPOSAL = """{"disposalDate":"2026-02-01T00:00:00Z","disposalPrice":2500,"disposalNotes":"Sample note"}""";
     private const string DEPRECIABLE_UPDATE =
         """{"name":"Sample","type":"Vehicle","currentValue":3000,"depreciationMethod":"StraightLine","usefulLifeMonths":60,"salvageValue":10}""";
 
@@ -32,13 +33,13 @@ public partial class AssetSteps
         lastVersion = readVersion;
     }
 
-    [When(@"^I (update|delete) the asset without a version$")]
+    [When(@"^I (update|delete|dispose|restore) the asset without a version$")]
     public Task WhenIChangeTheAssetWithoutAVersion(string change) => SendChangeAsync(change, ifMatch: null);
 
-    [When(@"^I (update|delete) the asset with the If-Match value (.*)$")]
+    [When(@"^I (update|delete|dispose|restore) the asset with the If-Match value (.*)$")]
     public Task WhenIChangeTheAssetWithTheIfMatchValue(string change, string ifMatch) => SendChangeAsync(change, ifMatch);
 
-    [When(@"^I (update|delete) the asset$")]
+    [When(@"^I (update|delete|dispose|restore) the asset$")]
     public Task WhenIChangeTheAsset(string change) => SendChangeAsync(change, $"\"{lastVersion}\"");
 
     [When(@"^I make the asset (depreciable|not depreciable)$")]
@@ -48,18 +49,23 @@ public partial class AssetSteps
         await WhenIUpdateTheAssetWithThisBody(target == "depreciable" ? DEPRECIABLE_UPDATE : SAMPLE_UPDATE);
     }
 
-    [Then(@"only one of (\d+) updates sent at once with the same version should succeed")]
-    public async Task ThenOnlyOneOfTheUpdatesShouldSucceed(int count)
+    [Then(@"only one of (\d+) changes sent at once with the same version should succeed")]
+    public async Task ThenOnlyOneOfTheChangesShouldSucceed(int count)
     {
-        var updates = Enumerable.Range(0, count).Select(async i =>
+        var changes = Enumerable.Range(0, count).Select(async i =>
         {
-            // Every other update also changes the type, so both kinds of statement take part.
-            using var request = NewChange("update", $"\"{lastVersion}\"", i % 2 == 0 ? SAMPLE_UPDATE : DEPRECIABLE_UPDATE);
+            // Updates, updates that also change the type, and disposals take part.
+            using var request = (i % 3) switch
+            {
+                0 => NewChange("update", $"\"{lastVersion}\"", SAMPLE_UPDATE),
+                1 => NewChange("update", $"\"{lastVersion}\"", DEPRECIABLE_UPDATE),
+                _ => NewChange("dispose", $"\"{lastVersion}\"", SAMPLE_DISPOSAL)
+            };
             using var answer = await client.SendAsync(request);
             return (answer.StatusCode, Body: await answer.Content.ReadAsStringAsync());
         });
 
-        var answers = await Task.WhenAll(updates);
+        var answers = await Task.WhenAll(changes);
 
         answers.Count(a => a.StatusCode == HttpStatusCode.OK).Should().Be(1);
         answers.Where(a => a.StatusCode != HttpStatusCode.OK).Should().OnlyContain(a =>
@@ -85,15 +91,20 @@ public partial class AssetSteps
 
     private async Task SendChangeAsync(string change, string? ifMatch)
     {
-        using var request = NewChange(change, ifMatch, SAMPLE_UPDATE);
+        using var request = NewChange(change, ifMatch, change == "dispose" ? SAMPLE_DISPOSAL : SAMPLE_UPDATE);
         await SendAsync(request);
     }
 
     private HttpRequestMessage NewChange(string change, string? ifMatch, string body)
     {
-        var isUpdate = change == "update";
-        var request = new HttpRequestMessage(isUpdate ? HttpMethod.Put : HttpMethod.Delete, $"/api/assets/{lastCreatedAssetId}");
-        if (isUpdate)
+        var path = $"/api/assets/{lastCreatedAssetId}";
+        var request = change switch
+        {
+            "update" => new HttpRequestMessage(HttpMethod.Put, path),
+            "delete" => new HttpRequestMessage(HttpMethod.Delete, path),
+            _ => new HttpRequestMessage(HttpMethod.Post, $"{path}/{change}")
+        };
+        if (change is "update" or "dispose")
             request.Content = new StringContent(body, Encoding.UTF8, "application/json");
         SetAuthHeader(request);
 

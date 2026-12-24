@@ -38,6 +38,8 @@ internal static class AssetsTelemetry
     internal const string ActivityCreate = "Assets.Create";
     internal const string ActivityUpdate = "Assets.Update";
     internal const string ActivityDelete = "Assets.Delete";
+    internal const string ActivityDispose = "Assets.Dispose";
+    internal const string ActivityRestore = "Assets.Restore";
 
     // Activity names (service layer — Assets.<Op>.Service)
     internal const string ActivityGetListService = "Assets.GetList.Service";
@@ -46,6 +48,8 @@ internal static class AssetsTelemetry
     internal const string ActivityCreateService = "Assets.Create.Service";
     internal const string ActivityUpdateService = "Assets.Update.Service";
     internal const string ActivityDeleteService = "Assets.Delete.Service";
+    internal const string ActivityDisposeService = "Assets.Dispose.Service";
+    internal const string ActivityRestoreService = "Assets.Restore.Service";
 
     // Tag keys
     internal const string TagOwnerUserId = "owner.user.id";

@@ -35,6 +35,7 @@ namespace RajFinancial.Api.Functions.Assets;
 ///             <item><c>PUT    /api/assets/{id}</c>  — Update an existing asset</item>
 ///             <item><c>DELETE /api/assets/{id}</c>  — Delete an asset</item>
 ///         </list>
+///         <see cref="AssetDisposalFunctions"/> has the endpoints that dispose of and restore an asset.
 ///     </para>
 /// </remarks>
 public partial class AssetFunctions(

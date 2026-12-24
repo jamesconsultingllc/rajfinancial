@@ -50,6 +50,44 @@ public sealed class AssetServiceSqlServerTests(SqlServerTestDatabase database) :
     }
 
     [SqlServerFact]
+    public async Task A_disposal_cannot_overwrite_a_change_it_has_not_seen()
+    {
+        var created = await CreateAsync();
+
+        await ShouldLoseTheRaceAsync(created, (db, version) => NewDisposalService(db).DisposeAsync(ownerId, created.Id, Disposal, version));
+
+        (await FindAsync(created.Id)).IsDisposed.Should().BeFalse();
+    }
+
+    [SqlServerFact]
+    public async Task A_restore_cannot_overwrite_a_change_it_has_not_seen()
+    {
+        var created = await CreateAsync();
+        var disposed = await DisposeAsync(created);
+
+        await ShouldLoseTheRaceAsync(
+            created with { Version = disposed.Version },
+            (db, version) => NewDisposalService(db).RestoreAsync(ownerId, created.Id, version));
+
+        (await FindAsync(created.Id)).Should().BeEquivalentTo(new { IsDisposed = true, Disposal.DisposalNotes });
+    }
+
+    [SqlServerFact]
+    public async Task Another_change_cannot_undo_a_disposal_it_has_not_seen()
+    {
+        var created = await CreateAsync();
+
+        var update = async () =>
+        {
+            await using var db = database.NewContext(beforeSave: () => DisposeAsync(created));
+            await NewService(db).UpdateAssetAsync(ownerId, created.Id, Plain(), created.Version);
+        };
+
+        (await update.Should().ThrowAsync<PreconditionException>()).Which.ErrorCode.Should().Be(AssetErrorCodes.VersionStale);
+        (await FindAsync(created.Id)).IsDisposed.Should().BeTrue();
+    }
+
+    [SqlServerFact]
     public async Task A_type_change_cannot_overwrite_a_change_it_has_not_seen_in_either_direction()
     {
         var plain = await CreateAsync();
@@ -118,12 +156,16 @@ public sealed class AssetServiceSqlServerTests(SqlServerTestDatabase database) :
     ///     Runs <paramref name="change"/> with the current version while a second context replaces the
     ///     account number between its read and its save.
     /// </summary>
-    private async Task ShouldLoseTheRaceAsync(AssetDto asset, Func<AssetServiceImpl, string, Task> change)
+    private Task ShouldLoseTheRaceAsync(AssetDto asset, Func<AssetServiceImpl, string, Task> change) =>
+        ShouldLoseTheRaceAsync(asset, (db, version) => change(NewService(db), version));
+
+    /// <inheritdoc cref="ShouldLoseTheRaceAsync(AssetDto, Func{AssetServiceImpl, string, Task})"/>
+    private async Task ShouldLoseTheRaceAsync(AssetDto asset, Func<ApplicationDbContext, string, Task> change)
     {
         var act = async () =>
         {
             await using var db = database.NewContext(beforeSave: () => ReplaceAccountNumberAsync(asset));
-            await change(NewService(db), asset.Version);
+            await change(db, asset.Version);
         };
 
         (await act.Should().ThrowAsync<PreconditionException>()).Which.ErrorCode.Should().Be(AssetErrorCodes.VersionStale);
@@ -169,18 +211,34 @@ public sealed class AssetServiceSqlServerTests(SqlServerTestDatabase database) :
         return await action(NewService(db));
     }
 
-    private AssetServiceImpl NewService(ApplicationDbContext db)
+    private async Task<AssetDetailDto> DisposeAsync(AssetDto asset)
+    {
+        await using var db = database.NewContext();
+        return await NewDisposalService(db).DisposeAsync(ownerId, asset.Id, Disposal, asset.Version);
+    }
+
+    private AssetServiceImpl NewService(ApplicationDbContext db) => new(
+        db,
+        NewAuthorization(),
+        new AssetSensitiveValues(new UnencryptedSensitiveValueProtector()),
+        NullLogger<AssetServiceImpl>.Instance);
+
+    private AssetDisposalService NewDisposalService(ApplicationDbContext db) =>
+        new(db, NewAuthorization(), NullLogger<AssetDisposalService>.Instance);
+
+    private IAuthorizationService NewAuthorization()
     {
         var authorization = new Mock<IAuthorizationService>();
         authorization
             .Setup(a => a.CheckAccessAsync(ownerId, ownerId, DataCategories.Assets, It.IsAny<AccessType>()))
             .ReturnsAsync(AccessDecision.Grant(AccessDecisionReason.ResourceOwner, AccessType.Owner));
-        return new AssetServiceImpl(
-            db,
-            authorization.Object,
-            new AssetSensitiveValues(new UnencryptedSensitiveValueProtector()),
-            NullLogger<AssetServiceImpl>.Instance);
+        return authorization.Object;
     }
+
+    private static DisposeAssetRequest Disposal => new()
+    {
+        DisposalDate = new DateTime(2026, 2, 1, 0, 0, 0, DateTimeKind.Utc), DisposalPrice = 100, DisposalNotes = "Sold"
+    };
 
     private static UpdateAssetRequest Plain(AssetSensitiveChanges? sensitive = null) =>
         new() { Name = "Sample", Type = AssetType.BankAccount, CurrentValue = 1, Sensitive = sensitive };
