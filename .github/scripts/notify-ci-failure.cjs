@@ -12,6 +12,7 @@ const LABEL = {
 };
 
 const JOBS = [
+  ['Check release paths', 'CHANGES'],
   ['Build and Test', 'BUILD'],
   ['Migrate Dev DB', 'MIGRATE_DEV'],
   ['Deploy to Dev', 'DEPLOY_DEV'],

@@ -12,16 +12,11 @@ on:
           - dev
           - prod
   push:
+    # GitHub applies push.paths to every branch. Filter develop in the
+    # changes job instead so even a docs-only main release runs migrations.
     branches:
       - main
       - develop
-    paths:
-      - 'src/Api/**'
-      - 'src/Shared/**'
-      - 'tests/Api.Tests/**'
-      - 'tests/IntegrationTests/**'
-      - '.github/workflows/azure-functions.yml'
-      - '.github/actions/functions-warmup/**'
   pull_request:
     branches:
       - main
@@ -61,6 +56,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
+  PRODUCTION_RELEASE: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.environment == 'prod') }}
   DOTNET_VERSION: '10.0.x'
   # dotnet-ef must equal the Microsoft.EntityFrameworkCore.Design version in the
   # API project (keep scripts/dev-up.ps1 in step); the build job fails if they drift.
@@ -72,15 +68,53 @@ env:
   INTEGRATION_TEST_PROJECT: 'tests/IntegrationTests/RajFinancial.IntegrationTests.csproj'
 
 jobs:
-  build:
+  changes:
     runs-on: ubuntu-latest
-    name: Build and Test
-    # Override deployment permissions: paths-filter needs PR file access, not OIDC.
+    name: Check release paths
     permissions:
       contents: read
       pull-requests: read
     outputs:
-      migrations_changed: ${{ steps.changes.outputs.migrations }}
+      api: ${{ steps.paths.outputs.api }}
+      migrations: ${{ steps.paths.outputs.migrations }}
+      production: ${{ env.PRODUCTION_RELEASE }}
+    steps:
+      # Release merges can have an empty diff against the default branch.
+      - name: Use all migrations for production
+        if: env.PRODUCTION_RELEASE == 'true'
+        run: echo 'Production uses the full idempotent script, regardless of changed paths.'
+
+      - uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
+        if: env.PRODUCTION_RELEASE != 'true'
+
+      - name: Check dev and pull request paths
+        if: env.PRODUCTION_RELEASE != 'true'
+        uses: dorny/paths-filter@fbd0ab8f3e69293af611ebaee6363fc25e6d187d # v4.0.1
+        id: paths
+        with:
+          filters: |
+            api:
+              - 'src/Api/**'
+              - 'src/Shared/**'
+              - 'tests/Api.Tests/**'
+              - 'tests/IntegrationTests/**'
+              - '.github/workflows/azure-functions.yml'
+              - '.github/actions/functions-warmup/**'
+            migrations:
+              - 'src/Api/Data/Migrations/**'
+
+  build:
+    needs: changes
+    if: github.event_name != 'push' || needs.changes.outputs.production == 'true' || needs.changes.outputs.api == 'true'
+    runs-on: ubuntu-latest
+    name: Build and Test
+    permissions:
+      contents: read
+    env:
+      GENERATE_MIGRATIONS: ${{ needs.changes.outputs.production == 'true' || needs.changes.outputs.migrations == 'true' }}
+    outputs:
+      migrations_changed: ${{ needs.changes.outputs.migrations }}
+      development: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/develop') || (github.event_name == 'workflow_dispatch' && inputs.environment == 'dev') }}
     steps:
       - uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
 
@@ -140,34 +174,27 @@ jobs:
           npm ci --no-audit --no-fund
           npm test
 
-      - name: Check for migration changes
-        uses: dorny/paths-filter@fbd0ab8f3e69293af611ebaee6363fc25e6d187d # v4.0.1
-        id: changes
-        with:
-          filters: |
-            migrations:
-              - 'src/Api/Data/Migrations/**'
-
       # Pinned, job-scoped install called by its full path: RUNNER_TEMP is emptied
       # for every job, so this neither relies on PATH nor leaves a global tool on
       # the self-hosted runner (a stale global dotnet-ef is ignored).
       - name: Install EF Core tools
-        if: steps.changes.outputs.migrations == 'true'
+        if: env.GENERATE_MIGRATIONS == 'true'
         run: dotnet tool install dotnet-ef --version "$DOTNET_EF_VERSION" --tool-path "$RUNNER_TEMP/dotnet-tools"
 
       - name: Generate idempotent migration script
-        if: steps.changes.outputs.migrations == 'true'
+        if: env.GENERATE_MIGRATIONS == 'true'
         run: |
           "$RUNNER_TEMP/dotnet-tools/dotnet-ef" migrations script --idempotent --project "$API_PROJECT_PATH" --configuration Release --no-build --output migrations.sql
 
       # Artifacts are only consumed by the migrate/deploy jobs, which never run on
       # pull requests: skip the uploads there to save artifact storage.
       - name: Upload migration script
-        if: steps.changes.outputs.migrations == 'true' && github.event_name != 'pull_request'
+        if: env.GENERATE_MIGRATIONS == 'true' && github.event_name != 'pull_request'
         uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
         with:
           name: ef-migration-script
           path: migrations.sql
+          if-no-files-found: error
           retention-days: 30
 
       - name: Publish
@@ -183,7 +210,7 @@ jobs:
           include-hidden-files: true
 
   migrate-dev:
-    if: (github.ref == 'refs/heads/develop' || (github.event_name == 'workflow_dispatch' && github.event.inputs.environment == 'dev')) && needs.build.outputs.migrations_changed == 'true'
+    if: needs.build.outputs.development == 'true' && needs.build.outputs.migrations_changed == 'true'
     # Windows, not Linux: standard Linux runners may run on AWS, and the Azure SQL firewall admits only Azure IPs. See AGENTS.md#ci-runners.
     runs-on: windows-latest
     name: Migrate Dev DB
@@ -225,7 +252,7 @@ jobs:
     runs-on: ubuntu-latest
     name: Deploy to Dev
     needs: [build, migrate-dev]
-    if: ${{ always() && (github.ref == 'refs/heads/develop' || (github.event_name == 'workflow_dispatch' && github.event.inputs.environment == 'dev')) && needs.build.result == 'success' && (needs.migrate-dev.result == 'success' || needs.migrate-dev.result == 'skipped') }}
+    if: ${{ always() && needs.build.outputs.development == 'true' && needs.build.result == 'success' && (needs.migrate-dev.result == 'success' || needs.migrate-dev.result == 'skipped') }}
     environment: development
     steps:
       # Required so the local composite action at .github/actions/functions-warmup
@@ -380,11 +407,11 @@ jobs:
           exit 1
 
   migrate-prod:
-    if: (github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && github.event.inputs.environment == 'prod')) && needs.build.outputs.migrations_changed == 'true'
+    if: needs.changes.outputs.production == 'true'
     # Windows, not Linux: standard Linux runners may run on AWS, and the Azure SQL firewall admits only Azure IPs. See AGENTS.md#ci-runners.
     runs-on: windows-latest
     name: Migrate Prod DB
-    needs: build
+    needs: [changes, build]
     environment: production
     steps:
       - name: Checkout (composite actions only)
@@ -422,7 +449,7 @@ jobs:
     runs-on: ubuntu-latest
     name: Deploy to Prod
     needs: [build, migrate-prod]
-    if: ${{ always() && (github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && github.event.inputs.environment == 'prod')) && needs.build.result == 'success' && (needs.migrate-prod.result == 'success' || needs.migrate-prod.result == 'skipped') }}
+    if: needs.build.result == 'success' && needs.migrate-prod.result == 'success'
     environment: production
     steps:
       # Required so the local composite action at .github/actions/functions-warmup
@@ -511,12 +538,13 @@ jobs:
     # build/migrate/deploy were dying with no one noticing because there was no notification.
     name: Notify on failure
     runs-on: ubuntu-latest
-    needs: [build, migrate-dev, deploy-dev, integration-test-dev, migrate-prod, deploy-prod]
+    needs: [changes, build, migrate-dev, deploy-dev, integration-test-dev, migrate-prod, deploy-prod]
     if: |
       always() &&
       github.event_name == 'push' &&
       (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main') &&
-      (needs.build.result == 'failure' ||
+      (needs.changes.result == 'failure' ||
+       needs.build.result == 'failure' ||
        needs.migrate-dev.result == 'failure' ||
        needs.deploy-dev.result == 'failure' ||
        needs.integration-test-dev.result == 'failure' ||
@@ -550,6 +578,7 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           BRANCH: ${{ github.ref_name }}
           COMMIT: ${{ github.sha }}
+          CHANGES: ${{ needs.changes.result }}
           BUILD: ${{ needs.build.result }}
           MIGRATE_DEV: ${{ needs.migrate-dev.result }}
           DEPLOY_DEV: ${{ needs.deploy-dev.result }}
