@@ -42,6 +42,54 @@ public sealed class AssetListSqlServerTests(SqlServerTestDatabase database) : IC
     }
 
     [SqlServerFact]
+    public async Task Value_and_date_sorts_page_exactly_over_equal_and_missing_values()
+    {
+        var early = new DateTimeOffset(2024, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        // The last date is the same moment as the first, written with another time zone offset.
+        DateTimeOffset?[] dates = [early, early, early.AddTicks(1), null, null, null, early.ToOffset(TimeSpan.FromHours(5))];
+        decimal[] values = [10.01m, 10.01m, 10m, 10.01m, 0m, 9999999999999999.99m, 9999999999999999.98m];
+        await AddOwnerAsync(ownerId);
+        var assets = dates.Select((date, index) =>
+        {
+            var asset = NewAsset(ownerId, "Same", AssetType.Other, values[index]);
+            asset.PurchaseDate = date;
+            return asset;
+        }).ToArray();
+        await using (var db = database.NewContext())
+        {
+            db.Assets.AddRange(assets);
+            await db.SaveChangesAsync();
+        }
+
+        foreach (var sortBy in new[] { AssetSortBy.CurrentValue, AssetSortBy.PurchaseDate })
+        {
+            foreach (var descending in new[] { false, true })
+            {
+                var query = new AssetListQuery { SortBy = sortBy, Descending = descending };
+                var whole = (await ListAsync(query)).Items;
+                whole.Select(a => a.Id).Should().BeEquivalentTo(assets.Select(a => a.Id));
+                if (sortBy == AssetSortBy.PurchaseDate)
+                    whole.TakeLast(3).Should().OnlyContain(a => a.PurchaseDate == null);
+
+                var keys = whole
+                    .Where(a => sortBy == AssetSortBy.CurrentValue || a.PurchaseDate != null)
+                    .Select(a => assets.Single(seed => seed.Id == a.Id))
+                    .Select(a => sortBy == AssetSortBy.CurrentValue ? a.CurrentValue : a.PurchaseDate!.Value.UtcTicks);
+                if (descending)
+                    keys.Should().BeInDescendingOrder();
+                else
+                    keys.Should().BeInAscendingOrder();
+
+                for (var limit = 1; limit <= assets.Length; limit++)
+                {
+                    var paged = await ReadAllAsync(query with { Limit = limit });
+                    paged.Select(a => a.Id).Should().Equal(whole.Select(a => a.Id), "{0} {1} by {2}", sortBy, descending, limit);
+                }
+            }
+        }
+    }
+
+    [SqlServerFact]
     public async Task Changes_between_two_pages_do_not_repeat_or_skip_the_other_assets()
     {
         await SeedAsync(ownerId, "B", "D", "F", "H");

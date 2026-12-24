@@ -400,17 +400,22 @@ All query parameters are optional:
 | `ownerUserId` | A user ID | The caller |
 | `type` | Name or number of an `AssetType` | All types |
 | `disposed` | `false` (active assets), `true` (disposed assets) or `all` | `false` |
-| `sort` | `name` or `-name`; assets with the same name are ordered by ID | `name` |
+| `sort` | `name`, `value` (current value) or `purchaseDate`; `-` in front for descending, as in `-value` | `name` |
 | `limit` | 1 to 200 | 50 |
 | `cursor` | `nextCursor` of the previous page, with the same filters and sort | The first page |
 
+Assets that are equal in the sort column are ordered by ID, in the same direction. Assets without a
+purchase date come last in both `purchaseDate` and `-purchaseDate`. `value` compares the stored amounts, which
+have two decimal places.
+
 A parameter that is unknown, repeated or empty, or has another value, is refused with `400` and never
 ignored. Assets that are added, changed or removed between two pages do not make a page repeat or skip any
-other asset. If the last asset of a page has itself changed or been deleted, its cursor is refused with
-`ASSET_CURSOR_INVALID`: start again from the first page.
+other asset. An asset that is itself changed between two pages can move in the order, so it can appear twice
+or not at all. If the last asset of a page has changed or been deleted, its cursor is refused with
+`400` `ASSET_CURSOR_INVALID`, and so is a cursor sent with another sort: start again from the first page.
 
-The cursor is opaque. It holds the ID and the version of the last asset, never its name, because URLs are
-logged.
+The cursor is opaque. It holds the sort and the ID and version of the last asset, never its name, value or
+date, because URLs are logged.
 
 #### Summary
 

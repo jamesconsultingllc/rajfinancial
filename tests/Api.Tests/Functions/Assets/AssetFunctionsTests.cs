@@ -73,6 +73,10 @@ public class AssetFunctionsTests
         { "disposed", "all", new AssetListQuery { Disposed = AssetDisposedFilter.All } },
         { "sort", "name", new AssetListQuery() },
         { "sort", "-name", new AssetListQuery { Descending = true } },
+        { "sort", "value", new AssetListQuery { SortBy = AssetSortBy.CurrentValue } },
+        { "sort", "-value", new AssetListQuery { SortBy = AssetSortBy.CurrentValue, Descending = true } },
+        { "sort", "purchaseDate", new AssetListQuery { SortBy = AssetSortBy.PurchaseDate } },
+        { "sort", "-purchaseDate", new AssetListQuery { SortBy = AssetSortBy.PurchaseDate, Descending = true } },
         { "limit", "1", new AssetListQuery { Limit = 1 } },
         { "limit", "200", new AssetListQuery { Limit = 200 } },
         { "cursor", "opaque", new AssetListQuery { Cursor = "opaque" } }

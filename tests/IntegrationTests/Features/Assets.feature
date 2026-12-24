@@ -148,6 +148,8 @@ Feature: Asset CRUD Operations
             | Query                               | Names                          |
             | ?limit=1                            | Alpha, Same, Same, Zulu        |
             | ?limit=2&sort=-name                 | Zulu, Same, Same, Alpha        |
+            | ?limit=1&sort=value                 | Same, Zulu, Same, Alpha        |
+            | ?limit=3&sort=-value                | Alpha, Same, Zulu, Same        |
             | ?limit=2&disposed=all               | Alpha, Gone, Same, Same, Zulu  |
             | ?limit=2&disposed=true              | Gone                           |
             | ?limit=2&disposed=false&type=Vehicle | Alpha, Same, Zulu             |
@@ -165,6 +167,16 @@ Feature: Asset CRUD Operations
         And there should be no next page
         When I send a GET request to "/api/assets?limit=1"
         And I change the last asset and request the next page of "/api/assets?limit=1"
+        Then the response status should be 400
+        And the error code should be "ASSET_CURSOR_INVALID"
+
+    @localJwtOnly
+    Scenario: A cursor cannot be used with another sort
+        Given I am authenticated as a new user
+        And I have created an asset "Bravo" of type "Vehicle" worth 1
+        And I have created an asset "Alpha" of type "Vehicle" worth 2
+        When I send a GET request to "/api/assets?limit=1&sort=value"
+        And I request the next page of "/api/assets?limit=1&sort=-value"
         Then the response status should be 400
         And the error code should be "ASSET_CURSOR_INVALID"
 

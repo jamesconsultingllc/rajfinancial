@@ -61,7 +61,7 @@ public partial class AssetFunctions(
     ///             <item><c>ownerUserId</c> — The user whose assets to retrieve. Defaults to the authenticated user.</item>
     ///             <item><c>type</c> — Name or number of an <see cref="AssetType"/>.</item>
     ///             <item><c>disposed</c> — <c>false</c> (default, active assets), <c>true</c> or <c>all</c>.</item>
-    ///             <item><c>sort</c> — <c>name</c> (default) or <c>-name</c>.</item>
+    ///             <item><c>sort</c> — <c>name</c> (default), <c>value</c> or <c>purchaseDate</c>; <c>-</c> in front for descending.</item>
     ///             <item><c>limit</c> — 1 to 200. Defaults to 50.</item>
     ///             <item><c>cursor</c> — <c>nextCursor</c> of the previous page.</item>
     ///         </list>
