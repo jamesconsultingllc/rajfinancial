@@ -4,6 +4,7 @@ using System.Text.Json;
 using FluentAssertions;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using RajFinancial.Api.Services.Ai;
@@ -159,6 +160,21 @@ public sealed class ChatClientFactoryFunctionInvokerTests
         probe.Invocations.Should().Be(3 * ChatClientFactory.MAX_TOOL_ROUNDS_PER_REQUEST);
     }
 
+    [Fact]
+    public async Task Refused_calls_are_logged_once_for_each_round()
+    {
+        var logger = new RecordingLogger();
+        var scripted = new ScriptedToolCallClient("probe", toolCallTurns: 2, callsPerTurn: 6);
+        var (factory, registry) = Factory(new AiRequestContextAccessor(), new ProbeFunction(), scripted, logger);
+
+        await factory.GetClient().GetResponseAsync(
+            [new ChatMessage(ChatRole.User, "go")],
+            new ChatOptions { Tools = [.. registry.GetAll()] });
+
+        logger.Events.Count(id => id == 8012).Should().Be(2);
+        scripted.Results.Should().HaveCount(12, "every call gets an answer");
+    }
+
     // The limit relies on this numbering, which the library's documentation does not spell out.
     [Theory]
     [InlineData(false)]
@@ -184,7 +200,8 @@ public sealed class ChatClientFactoryFunctionInvokerTests
     }
 
     private static (ChatClientFactory Factory, AiToolRegistry Registry) Factory(
-        AiRequestContextAccessor accessor, AIFunction tool, IChatClient provider)
+        AiRequestContextAccessor accessor, AIFunction tool, IChatClient provider,
+        ILogger<ChatClientFactory>? logger = null)
     {
         var descriptor = new AiToolDescriptor(
             AiToolScopes.Diagnostics,
@@ -210,9 +227,19 @@ public sealed class ChatClientFactoryFunctionInvokerTests
             new AiProviderCapabilities(new TestOptionsMonitor(options)),
             accessor,
             NullLoggerFactory.Instance,
-            NullLogger<ChatClientFactory>.Instance);
+            logger ?? NullLogger<ChatClientFactory>.Instance);
 
         return (factory, registry);
+    }
+
+    private sealed class RecordingLogger : ILogger<ChatClientFactory>
+    {
+        public System.Collections.Concurrent.ConcurrentQueue<int> Events { get; } = new();
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter) => Events.Enqueue(eventId.Id);
     }
 
     private sealed class RequestMarker

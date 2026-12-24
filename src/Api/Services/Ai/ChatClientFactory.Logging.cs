@@ -41,6 +41,6 @@ internal sealed partial class ChatClientFactory
     [LoggerMessage(
         EventId = 8012,
         Level = LogLevel.Warning,
-        Message = "A tool call above the limit of calls per round was not run")]
+        Message = "Tool calls above the limit of calls per round were not run")]
     private partial void LogToolCallRefused();
 }

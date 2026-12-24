@@ -262,7 +262,12 @@ internal sealed partial class ChatClientFactory : IChatClientFactory, IDisposabl
                     // calls run concurrently.
                     if (ctx.FunctionCallIndex >= MAX_TOOL_CALLS_PER_ROUND)
                     {
-                        LogToolCallRefused();
+                        // One line for each answer, however many calls it asks for.
+                        if (ctx.FunctionCallIndex == MAX_TOOL_CALLS_PER_ROUND)
+                        {
+                            LogToolCallRefused();
+                        }
+
                         return TooManyToolCallsResult;
                     }
 
