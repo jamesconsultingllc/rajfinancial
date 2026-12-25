@@ -686,12 +686,14 @@ Feature: Asset CRUD Operations
         Then the response status should be 409
         And the error code should be "ASSET_NOT_DISPOSED"
 
-    Scenario: A disposal is answered in the binary format
+    # A local host answers in MemoryPack only with Serialization__PreferMemoryPackInDevelopment=true.
+    # The test configuration must carry the same value; a deployed host ignores it.
+    Scenario: A disposal requested in the binary format is answered in the host's format
         Given I am authenticated as user "owner@rajfinancial.com" with role "Client"
         And I have created an asset "Sample" of type "Vehicle" worth 1000
         When I dispose of the asset and ask for the binary format
         Then the response status should be 200
-        And the response should be in the binary format
+        And the response should be in the binary format, or in JSON from a local host that has not opted in
 
     Scenario Outline: A disposal that is not valid is refused: <Case>
         Given I am authenticated as user "owner@rajfinancial.com" with role "Client"

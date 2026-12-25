@@ -82,6 +82,15 @@ $env:EntraExternalId__TenantId = '11111111-1111-1111-1111-111111111111'
 Then set `$env:Mcp__Enabled = 'true'` in the test terminal and run
 `dotnet test tests/IntegrationTests --filter "Category=mcp"`.
 
+## Binary format of a disposal
+
+A local host answers in JSON unless it runs with `Serialization__PreferMemoryPackInDevelopment=true`
+(in `src/Api/local.settings.json` or the launcher terminal). The disposal scenario reads the same
+setting, as `Serialization__PreferMemoryPackInDevelopment` in the test terminal or as
+`Serialization:PreferMemoryPackInDevelopment` in `appsettings.local.json`, so its value there must
+match the host, or the scenario fails and names the setting. A deployed host ignores the setting and
+must answer in MemoryPack.
+
 ## Living Documentation report (Expressium LivingDoc)
 
 The project uses the [Expressium.LivingDoc.ReqnrollPlugin](https://www.nuget.org/packages/Expressium.LivingDoc.ReqnrollPlugin/) formatter, configured in `reqnroll.json`. After every test run the plugin writes:

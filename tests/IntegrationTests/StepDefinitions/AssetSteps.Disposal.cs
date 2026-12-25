@@ -1,4 +1,5 @@
 using System.Net.Http.Headers;
+using System.Net.Mime;
 using System.Text.Json.Nodes;
 using AwesomeAssertions;
 using Reqnroll;
@@ -10,6 +11,20 @@ namespace RajFinancial.IntegrationTests.StepDefinitions;
 /// </summary>
 public partial class AssetSteps
 {
+    /// <summary>
+    ///     The host setting that lets a local Development host answer in the binary format. The test configuration
+    ///     must carry the host's value, as <see cref="McpEndpointSteps" /> does for its setting.
+    /// </summary>
+    private const string PREFER_MEMORYPACK_SETTING = "Serialization:PreferMemoryPackInDevelopment";
+
+    /// <summary>
+    ///     A deployed host must answer in the binary format. A local host runs in Development (the fixture refuses one
+    ///     that does not) and must answer in JSON unless it opted in.
+    /// </summary>
+    private bool HostAnswersInBinaryFormat =>
+        !fixture.IsLocal
+        || (bool.TryParse(fixture.Configuration[PREFER_MEMORYPACK_SETTING], out var preferred) && preferred);
+
     [Given(@"I have created an asset that was purchased on ""(.*)""")]
     public async Task GivenIHaveCreatedAnAssetThatWasPurchasedOn(string date)
     {
@@ -33,9 +48,14 @@ public partial class AssetSteps
         responseBody = await response.Content.ReadAsStringAsync();
     }
 
-    [Then(@"the response should be in the binary format")]
-    public void ThenTheResponseShouldBeInTheBinaryFormat() =>
-        response!.Content.Headers.ContentType!.MediaType.Should().Be(BINARY_FORMAT);
+    [Then(@"the response should be in the binary format, or in JSON from a local host that has not opted in")]
+    public void ThenTheResponseShouldBeInTheBinaryFormatOrInJsonFromALocalHost() =>
+        (response!.Content.Headers.ContentType?.MediaType).Should().Be(
+            HostAnswersInBinaryFormat ? BINARY_FORMAT : MediaTypeNames.Application.Json,
+            "the host is {0} and {1} is {2} in the test configuration, which must match a local host",
+            fixture.IsLocal ? "local" : "deployed",
+            PREFER_MEMORYPACK_SETTING,
+            fixture.Configuration[PREFER_MEMORYPACK_SETTING] ?? "unset");
 
     [Then(@"the asset should be disposed on ""(.*)"" for (.*) with the note ""(.*)""")]
     public void ThenTheAssetShouldBeDisposed(string date, double price, string note)
