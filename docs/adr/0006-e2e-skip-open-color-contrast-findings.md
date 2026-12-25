@@ -4,7 +4,7 @@
 - **Date:** 2026-12-24
 - **Deciders:** Rudy James Jr (sign-off pending)
 - **Related:**
-  - Work items: AB#441 (Settings accessibility), AB#1199 (shared accessibility scan step)
+  - Work items: AB#441 (Settings accessibility), AB#1427 (light theme colors), AB#1199 (shared accessibility scan step)
   - Rule this is an exception to: [`tests/e2e/AGENTS.md`](../../tests/e2e/AGENTS.md)
     (no default axe rule is disabled without an ADR)
   - Code: `KNOWN_ELEMENTS` in
@@ -20,7 +20,7 @@ fail on these findings and could not catch new ones.
 
 ## Decision
 
-A scenario tagged `@ab441-open-colors` runs the same scan step, except that:
+A scenario tagged `@ab1427-open-colors` runs the same scan step, except that:
 
 - only the `color-contrast` rule is skipped;
 - only on the elements listed in `KNOWN_ELEMENTS`, each entry naming one tab, a selector
@@ -62,9 +62,11 @@ Outside Settings, a focused destructive menu item in the light theme is white on
 
 - The listed elements still fail WCAG 2.2 AA contrast on the light theme. This records
   the gap; it does not accept it.
-- A contrast regression on a listed element is not caught while the exception exists.
-- **It ends** when the color decision on AB#441 is made. The change that applies the new
-  colors also removes the `@ab441-open-colors` tags, the hook in
+- A contrast regression on a listed element is not caught while the exception exists. Nor is
+  a new failure that a listed selector matches when a listed one is fixed in the same change,
+  because the count stays the same.
+- **It ends** when the color decision on AB#1427 is made. The change that applies the new
+  colors also removes the `@ab1427-open-colors` tags, the hook in
   `tests/e2e/support/hooks.ts`, the list and its filter, their unit tests, and marks this
   record superseded.
 

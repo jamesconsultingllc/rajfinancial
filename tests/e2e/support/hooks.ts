@@ -163,8 +163,8 @@ Before({ tags: "@signup" }, async function (this: CustomWorld, scenario) {
   }
 });
 
-// Only for scenarios on pages that still carry the colors waiting on the AB#441 decision.
-Before({ tags: "@ab441-open-colors" }, function (this: CustomWorld) {
+// Only for scenarios on pages that still carry the colors waiting on the AB#1427 decision.
+Before({ tags: "@ab1427-open-colors" }, function (this: CustomWorld) {
   this.set(SKIP_KNOWN_FINDINGS_KEY, true);
 });
 

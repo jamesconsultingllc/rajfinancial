@@ -170,11 +170,11 @@ interface FrameWatch {
 }
 
 // ============================================================================
-// Accessibility findings that are known and waiting on a decision (AB#441)
+// Accessibility findings that are known and waiting on a decision (AB#1427)
 // ============================================================================
 // The gold accent and the light theme fail text contrast (for example Save at
 // 2.76:1 and the active Settings tab at 2.43:1). New colors are the owner's
-// decision, open on AB#441. Until then, exactly the color-contrast rule is
+// decision, open on AB#1427. Until then, exactly the color-contrast rule is
 // skipped on exactly the elements below, and only in the light theme. Each entry
 // names its Settings tab and how many elements it must find: more (a new failure
 // behind an old selector) and fewer (a stale entry) both fail the step. Delete
@@ -185,7 +185,7 @@ interface FrameWatch {
 // An exception to a default axe rule: docs/adr/0006-e2e-skip-open-color-contrast-findings.md.
 export const KNOWN_RULE_ID = "color-contrast";
 
-/** World flag set for scenarios tagged `@ab441-open-colors`. */
+/** World flag set for scenarios tagged `@ab1427-open-colors`. */
 export const SKIP_KNOWN_FINDINGS_KEY = "SkipKnownAccessibilityFindings";
 
 export const SETTINGS_TABS = [
@@ -313,7 +313,7 @@ async function knownElementsFor(page: Page): Promise<readonly KnownElement[]> {
 }
 
 export interface ScanOptions {
-  /** Skip the findings listed in known-accessibility-findings.ts (AB#441). */
+  /** Skip the findings in the list above (AB#1427). */
   skipKnownFindings?: boolean;
   /** Told how many elements were skipped, so that the report can say so. */
   onSkipped?: (count: number) => void;

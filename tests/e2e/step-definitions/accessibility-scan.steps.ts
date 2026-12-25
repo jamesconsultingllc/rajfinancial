@@ -34,7 +34,7 @@ Then(
   { timeout: ACCESSIBILITY_SCAN_STEP_TIMEOUT_MS },
   async function (this: CustomWorld) {
     try {
-      // Set only by the hook for the AB#441 tag (support/hooks.ts).
+      // Set only by the hook for the AB#1427 tag (support/hooks.ts).
       const skipKnownFindings = this.has(SKIP_KNOWN_FINDINGS_KEY);
       let skipped = 0;
       const summary = await runAccessibilityScan(this.page, {
@@ -44,7 +44,7 @@ Then(
       const report =
         formatAccessibilityScanReport(summary) +
         (skipKnownFindings
-          ? `\nSkipped as open AB#441 color decisions: ${KNOWN_RULE_ID} on ${skipped} listed elements`
+          ? `\nSkipped as open AB#1427 color decisions: ${KNOWN_RULE_ID} on ${skipped} listed elements`
           : "");
       await this.attach(report, "text/plain");
       if (hasBlockingFindings(summary)) {
