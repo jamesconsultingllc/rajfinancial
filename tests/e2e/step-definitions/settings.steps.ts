@@ -1,7 +1,20 @@
 import { Given, Then, When } from "@cucumber/cucumber";
 import { expect, type Locator } from "@playwright/test";
-import { appearance, profile, tabs } from "../../../src/Client/src/locales/en/settings.json";
+import en from "../../../src/Client/src/locales/en/settings.json";
 import type { CustomWorld } from "../support/world";
+
+const { appearance, profile, tabs } = en;
+
+/** Text that only the tab's own content shows, so a step can wait for that content. */
+const TAB_CONTENT: Readonly<Record<string, string>> = {
+  profile: profile.personalInfo,
+  subscription: en.subscription.currentPlan,
+  sharing: en.sharing.inviteAdvisor,
+  notifications: en.notifications.digest,
+  appearance: appearance.systemDescription,
+  export: en.export.requestExport,
+  delete: en.delete.title,
+};
 
 const preferences = [profile.locale, profile.timezone, profile.currency];
 
@@ -100,7 +113,16 @@ Given("the viewport is {int} pixels wide", async function (this: CustomWorld, wi
   await this.page.setViewportSize({ width, height: 900 });
 });
 
-Then("the page does not scroll sideways", async function (this: CustomWorld) {
-  await expect(this.page.getByRole("heading", { level: 1 })).toBeVisible();
-  await expect.poll(() => this.page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBe(0);
+Given(/^my system uses the (light|dark) theme$/, async function (this: CustomWorld, theme: "light" | "dark") {
+  await this.page.emulateMedia({ colorScheme: theme });
+});
+
+Then(/^the (\w+) settings are shown$/, async function (this: CustomWorld, tab: string) {
+  const content = TAB_CONTENT[tab];
+  expect(content, `No content is listed for the '${tab}' tab.`).toBeTruthy();
+  await expect(this.page.getByText(content, { exact: true }).first()).toBeVisible();
+});
+
+Then(/^the page is in the (light|dark) theme$/, async function (this: CustomWorld, theme: string) {
+  await expect(this.page.locator("html")).toHaveClass(new RegExp(`\\b${theme}\\b`));
 });

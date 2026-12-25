@@ -12,26 +12,42 @@
 
 ## Context
 
-The Settings scenarios now run the shared axe scan on the real Profile and Appearance
-pages. On the light theme it reports `color-contrast` violations that come from the gold
-accent and the light theme's colors, for example Save Changes at 2.76:1 and the active
-Settings tab at 2.43:1, where WCAG 2.2 AA asks for 4.5:1. New colors are the owner's
-decision, which is still open. Without an exception the scenarios would fail on these
-findings and could not catch new ones.
+The Settings scenarios run the shared axe scan on every Settings tab. In the dark theme
+it finds nothing. In the light theme it reports `color-contrast` violations that come from
+the gold accent and the light theme's colors, where WCAG 2.2 AA asks for 4.5:1. New colors
+are the owner's decision, which is still open. Without an exception the scenarios would
+fail on these findings and could not catch new ones.
 
 ## Decision
 
 A scenario tagged `@ab441-open-colors` runs the same scan step, except that:
 
 - only the `color-contrast` rule is skipped;
-- only on the elements listed in `KNOWN_ELEMENTS`: the Settings tabs in the side list
-  (not Delete Account), the subtitle under the heading, the gold initials, the gold
-  button, "Log out", and the description on the System theme card;
+- only on the elements listed in `KNOWN_ELEMENTS`, each entry naming one tab, a selector
+  and how many elements it must find. A different number, more or fewer, fails the step;
 - only in the light theme;
 - the attached report says how many elements were skipped.
 
 Every other rule, every other element, the dark theme and every untagged scenario still
 fail as before.
+
+### What is open (light theme, measured at 1280 px)
+
+| Where | Elements | Contrast |
+|---|---|---|
+| Every tab | the subtitle (1), the other side tabs (5, or 6 on Delete Account) | 4.45:1 |
+| Every tab | the current side tab (1) | 2.43:1 |
+| Every tab but Delete Account | the Delete Account side tab (1) | 4.33:1 |
+| Profile | the gold initials (1), Save Changes (1) | 2.29:1, 2.76:1 |
+| Subscription | the plan badge (1), the usage figures (5) | 2.76:1, 4.37:1 |
+| Sharing | Invite (1), the "Full" badge (1) | 2.76:1 |
+| Sharing | each advisor's email and expiry (4), the category chips (7) | 4.37:1, 3.94:1 |
+| Sharing | Revoke Access (2) | 4.26:1 |
+| Notifications, Export | the gold button (1 each) | 2.76:1 |
+| Appearance | the System card's description (1) | 4.45:1 |
+
+Outside Settings, a focused destructive menu item in the light theme is white on gold
+(2.77:1). No scan scenario covers it; it waits on the same decision.
 
 ## Alternatives considered
 
@@ -56,3 +72,4 @@ fail as before.
 
 - `tests/e2e/features/Settings.feature`
 - `tests/e2e/unit/known-accessibility-findings.test.ts`
+- `tests/e2e/self-tests/known-findings/verify.test.ts` (runs the list in a browser)

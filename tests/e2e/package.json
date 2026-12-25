@@ -11,6 +11,7 @@
     "test:headed": "cross-env HEADED=true cucumber-js",
     "playwright:install": "playwright install --with-deps",
     "test:accessibility-scan-selftest": "node --no-experimental-strip-types --require ./self-tests/accessibility-scan/bootstrap.js --test self-tests/accessibility-scan/verify.ts",
+    "test:known-findings-selftest": "node --require ts-node/register --test self-tests/known-findings/verify.test.ts",
     "report": "echo 'Reports generated in reports/'"
   },
   "devDependencies": {

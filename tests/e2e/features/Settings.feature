@@ -27,7 +27,43 @@ Feature: Identifying preference controls in Settings
   Scenario Outline: Settings pages fit a screen 320 pixels wide
     Given the viewport is 320 pixels wide
     When I navigate to "/settings/<tab>"
-    Then the page does not scroll sideways
+    Then the <tab> settings are shown
+    And the page does not scroll sideways
+
+    Examples:
+      | tab           |
+      | profile       |
+      | subscription  |
+      | sharing       |
+      | notifications |
+      | appearance    |
+      | export        |
+      | delete        |
+
+  Scenario Outline: Every Settings tab passes the accessibility scan in the dark theme
+    Given my system uses the dark theme
+    When I navigate to "/settings/<tab>"
+    Then the <tab> settings are shown
+    And the page is in the dark theme
+    And the automated accessibility scan should report no serious or critical violations
+
+    Examples:
+      | tab           |
+      | profile       |
+      | subscription  |
+      | sharing       |
+      | notifications |
+      | appearance    |
+      | export        |
+      | delete        |
+
+  @ab441-open-colors
+  Scenario Outline: Every Settings tab has only the listed color findings in the light theme
+    Given my system uses the light theme
+    When I navigate to "/settings/<tab>"
+    Then the <tab> settings are shown
+    And the page is in the light theme
+    And the automated accessibility scan should report no serious or critical violations
 
     Examples:
       | tab           |
