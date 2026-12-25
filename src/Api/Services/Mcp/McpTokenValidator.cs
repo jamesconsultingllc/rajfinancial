@@ -1,6 +1,5 @@
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
-using System.Text.Json;
 using Microsoft.IdentityModel.Protocols;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using Microsoft.IdentityModel.Tokens;
@@ -162,22 +161,8 @@ internal sealed class McpTokenValidator(
             ValidateIssuerSigningKey = true,
             ClockSkew = ClockSkew,
         };
-        try
-        {
-            return new Verification(handler.ValidateToken(token, parameters, out _));
-        }
-        // A header member of the wrong JSON type: the token's fault.
-        catch (JsonException)
-        {
-            throw new SecurityTokenMalformedException("The token could not be read.");
-        }
-        // The library throws other kinds for some tokens, a NullReferenceException among them, and so
-        // does a fault of our own, a disposed key for one. They cannot be told apart here, so the
-        // token is refused and the kind of failure is recorded under a reason of its own.
-        catch (Exception ex) when (ex is not (SecurityTokenException or ArgumentException))
-        {
-            return new Verification(FailureType: ex.GetType().Name);
-        }
+        var read = TokenLibrary.Read(() => handler.ValidateToken(token, parameters, out _));
+        return new Verification(read.Value, read.FailureType);
     }
 
     private static string? Single(ClaimsPrincipal principal, string type)
