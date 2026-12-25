@@ -1,7 +1,7 @@
 using System.Net.Http.Headers;
 using System.Net.Mime;
 using System.Text;
-using FluentAssertions;
+using AwesomeAssertions;
 using RajFinancial.IntegrationTests.Support;
 using Reqnroll;
 using Reqnroll.UnitTestProvider;

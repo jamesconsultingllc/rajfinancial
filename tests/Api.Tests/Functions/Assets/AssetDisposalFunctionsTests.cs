@@ -1,5 +1,5 @@
 using System.Net;
-using FluentAssertions;
+using AwesomeAssertions;
 using FluentValidation;
 using MemoryPack;
 using Microsoft.Azure.Functions.Worker.Http;

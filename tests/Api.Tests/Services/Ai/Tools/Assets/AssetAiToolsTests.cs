@@ -2,7 +2,7 @@ using System.Data.Common;
 using System.Diagnostics;
 using System.Security.Claims;
 using System.Text.Json;
-using FluentAssertions;
+using AwesomeAssertions;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;

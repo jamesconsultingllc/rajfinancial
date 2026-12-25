@@ -28,7 +28,7 @@ Install these when scaffolding a new .NET backend project.
 |---------|---------|
 | `xUnit` | Unit test framework |
 | `xUnit.runner.visualstudio` | VS Test Explorer integration |
-| `FluentAssertions` | Readable assertion syntax |
+| `AwesomeAssertions` | Readable assertion syntax |
 | `NSubstitute` | Mocking framework |
 | `Bogus` | Realistic test data generation |
 | `Reqnroll` | BDD / Gherkin `.feature` file runner (SpecFlow successor) |

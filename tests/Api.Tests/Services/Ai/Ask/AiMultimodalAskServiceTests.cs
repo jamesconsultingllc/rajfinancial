@@ -1,6 +1,6 @@
 using System.Diagnostics;
 using System.Net.Mime;
-using FluentAssertions;
+using AwesomeAssertions;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;

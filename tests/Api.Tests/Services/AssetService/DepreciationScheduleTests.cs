@@ -1,5 +1,5 @@
 using System.Text.Json;
-using FluentAssertions;
+using AwesomeAssertions;
 using MemoryPack;
 using RajFinancial.Api.Services.AssetService;
 using RajFinancial.Shared.Contracts.Assets;

@@ -14,5 +14,5 @@
 // the test. Every exception must be traceable to a work item.
 // ============================================================================
 
-global using FluentAssertions;
+global using AwesomeAssertions;
 global using NetArchTest.Rules;

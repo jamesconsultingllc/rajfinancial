@@ -1,11 +1,5 @@
 <Project>
 
-  <!-- FluentAssertions writes instructions for coding agents into the repository on every local build.
-       Nobody reviews that text, so the step stays off. -->
-  <PropertyGroup>
-    <FluentAssertionsSkill>false</FluentAssertionsSkill>
-  </PropertyGroup>
-
   <!-- Central location for analyzer packages applied to every project in the repo.
        Rules are tuned in `.editorconfig` at the repo root. -->
   <ItemGroup>

@@ -1,4 +1,4 @@
-using FluentAssertions;
+using AwesomeAssertions;
 using RajFinancial.Api.Services.Ai.Citation;
 using RajFinancial.Shared.Contracts.Ai;
 using Xunit;

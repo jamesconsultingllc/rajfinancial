@@ -2,7 +2,7 @@ using System.Diagnostics;
 using System.Net;
 using System.Net.Mime;
 using System.Text.Json;
-using FluentAssertions;
+using AwesomeAssertions;
 using Microsoft.Azure.Functions.Worker;
 using Microsoft.Azure.Functions.Worker.Http;
 using Microsoft.EntityFrameworkCore;

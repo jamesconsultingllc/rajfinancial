@@ -1,6 +1,6 @@
 using System.Security.Claims;
 using System.Text.Json;
-using FluentAssertions;
+using AwesomeAssertions;
 using Microsoft.Extensions.AI;
 using Moq;
 using RajFinancial.Api.Services.Ai.Safety;

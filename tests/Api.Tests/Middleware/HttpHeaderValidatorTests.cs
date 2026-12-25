@@ -1,4 +1,4 @@
-using FluentAssertions;
+using AwesomeAssertions;
 using RajFinancial.Api.Middleware;
 
 namespace RajFinancial.Api.Tests.Middleware;

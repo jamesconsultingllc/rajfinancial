@@ -1,6 +1,6 @@
 using System.Buffers.Text;
 using System.Text;
-using FluentAssertions;
+using AwesomeAssertions;
 using RajFinancial.Api.Services.AssetService;
 
 namespace RajFinancial.Api.Tests.Services.AssetService;

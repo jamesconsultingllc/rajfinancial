@@ -1,4 +1,4 @@
-using FluentAssertions;
+using AwesomeAssertions;
 using Microsoft.EntityFrameworkCore.Migrations.Operations;
 using RajFinancial.Api.Data.Migrations;
 

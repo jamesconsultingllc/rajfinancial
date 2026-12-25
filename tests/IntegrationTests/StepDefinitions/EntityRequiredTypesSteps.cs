@@ -4,7 +4,7 @@ using System.Net.Http.Json;
 using System.Net.Security;
 using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
-using FluentAssertions;
+using AwesomeAssertions;
 using MemoryPack;
 using RajFinancial.IntegrationTests.Support;
 using RajFinancial.Shared.Contracts.Entities;
