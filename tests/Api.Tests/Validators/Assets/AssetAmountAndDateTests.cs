@@ -1,4 +1,4 @@
-using FluentAssertions;
+using AwesomeAssertions;
 using FluentValidation.Results;
 using RajFinancial.Api.Services.AssetService;
 using RajFinancial.Api.Tests.Contracts;

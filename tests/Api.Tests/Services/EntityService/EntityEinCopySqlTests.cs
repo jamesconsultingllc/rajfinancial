@@ -1,6 +1,6 @@
 using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
-using FluentAssertions;
+using AwesomeAssertions;
 using Microsoft.EntityFrameworkCore.Migrations.Operations;
 using RajFinancial.Api.Data.Migrations;
 using RajFinancial.Api.Services.AssetService.Sensitive;

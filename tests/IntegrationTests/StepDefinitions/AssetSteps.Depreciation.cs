@@ -1,6 +1,6 @@
 using System.Globalization;
 using System.Text.Json.Nodes;
-using FluentAssertions;
+using AwesomeAssertions;
 using Reqnroll;
 
 namespace RajFinancial.IntegrationTests.StepDefinitions;

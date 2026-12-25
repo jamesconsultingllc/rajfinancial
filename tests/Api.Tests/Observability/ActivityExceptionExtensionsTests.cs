@@ -1,5 +1,5 @@
 using System.Diagnostics;
-using FluentAssertions;
+using AwesomeAssertions;
 using RajFinancial.Api.Middleware;
 using RajFinancial.Api.Observability;
 

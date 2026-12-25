@@ -11,7 +11,7 @@ using System.Net.Http.Headers;
 using System.Net.Mime;
 using System.Text;
 using System.Text.Json;
-using FluentAssertions;
+using AwesomeAssertions;
 using RajFinancial.IntegrationTests.Support;
 using Reqnroll;
 

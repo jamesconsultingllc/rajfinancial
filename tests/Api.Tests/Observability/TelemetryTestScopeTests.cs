@@ -1,5 +1,5 @@
 using System.Diagnostics.Metrics;
-using FluentAssertions;
+using AwesomeAssertions;
 
 namespace RajFinancial.Api.Tests.Observability;
 

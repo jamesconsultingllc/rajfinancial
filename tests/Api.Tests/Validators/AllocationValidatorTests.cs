@@ -1,4 +1,4 @@
-using FluentAssertions;
+using AwesomeAssertions;
 using RajFinancial.Shared.Contracts.Assets;
 using RajFinancial.Shared.Entities.Assets;
 using RajFinancial.Shared.Validators;

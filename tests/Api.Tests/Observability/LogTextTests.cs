@@ -1,4 +1,4 @@
-using FluentAssertions;
+using AwesomeAssertions;
 using RajFinancial.Api.Observability;
 
 namespace RajFinancial.Api.Tests.Observability;

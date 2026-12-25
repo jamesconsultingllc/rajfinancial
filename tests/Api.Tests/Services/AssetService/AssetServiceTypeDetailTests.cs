@@ -1,6 +1,6 @@
 using RajFinancial.Api.Services.Versioning;
 using System.Text.Json;
-using FluentAssertions;
+using AwesomeAssertions;
 using MemoryPack;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;

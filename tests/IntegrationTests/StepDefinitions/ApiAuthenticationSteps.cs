@@ -1,5 +1,5 @@
 using System.Net.Http.Headers;
-using FluentAssertions;
+using AwesomeAssertions;
 using RajFinancial.IntegrationTests.Support;
 using Reqnroll;
 

@@ -1,5 +1,5 @@
 using RajFinancial.Api.Services.Versioning;
-using FluentAssertions;
+using AwesomeAssertions;
 using RajFinancial.Api.Services.AssetService;
 
 namespace RajFinancial.Api.Tests.Services.AssetService;

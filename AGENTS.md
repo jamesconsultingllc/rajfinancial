@@ -316,7 +316,7 @@ For every feature, follow this exact sequence:
 **Testing (.NET — `tests/Api.Tests/` + `tests/IntegrationTests/`):**
 - `xunit` 2.9.3 + `xunit.runner.visualstudio` - Unit test framework
 - `Reqnroll` 3.3.4 + `Reqnroll.xUnit` - BDD/Gherkin API integration tests
-- `FluentAssertions` 8.12.1 - Assertion library
+- `AwesomeAssertions` 9.6.0 - Assertion library
 - `Moq` 4.20.72 - Mocking framework
 - `coverlet.collector` 6.0.4 - Code coverage
 - `MailKit` 4.14.1 - Email testing
@@ -573,7 +573,7 @@ src/
 │   ├── Entities/           # Domain entities (MemoryPackable, EF-mapped)
 │   └── Contracts/          # DTOs, request models, error codes (by feature)
 tests/
-├── Api.Tests/              # Unit tests (xUnit + FluentAssertions + InMemoryDb)
+├── Api.Tests/              # Unit tests (xUnit + AwesomeAssertions + InMemoryDb)
 ├── IntegrationTests/       # BDD API integration tests (Reqnroll + Gherkin .feature)
 └── e2e/                    # BDD E2E acceptance tests (Cucumber.js + Playwright + Gherkin .feature)
 docs/
@@ -627,7 +627,7 @@ src/Client/public/images/brand/
 
 | Layer | Location | Framework | Purpose |
 |-------|----------|-----------|---------|
-| **Unit Tests** | `tests/Api.Tests/` | xUnit + FluentAssertions + InMemoryDb + Moq | Service logic, validators, middleware |
+| **Unit Tests** | `tests/Api.Tests/` | xUnit + AwesomeAssertions + InMemoryDb + Moq | Service logic, validators, middleware |
 | **API Integration (BDD)** | `tests/IntegrationTests/` | Reqnroll + Gherkin `.feature` (C#) | HTTP endpoints against live Functions host |
 | **E2E Acceptance (BDD)** | `tests/e2e/` | Cucumber.js + Playwright + Gherkin `.feature` (TypeScript) | Full browser flows, navigation, a11y |
 | **Component Tests** | `src/Client/src/**/__tests__/` | Vitest + Testing Library + jsdom | React component behavior |

@@ -2,7 +2,7 @@ using System.Globalization;
 using System.Reflection;
 using System.Text.Json.Nodes;
 using System.Text.Json;
-using FluentAssertions;
+using AwesomeAssertions;
 using MemoryPack;
 using RajFinancial.Shared;
 using RajFinancial.Shared.Contracts.Assets;

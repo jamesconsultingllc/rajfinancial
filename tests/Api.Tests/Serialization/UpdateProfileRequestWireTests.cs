@@ -1,4 +1,4 @@
-using FluentAssertions;
+using AwesomeAssertions;
 using MemoryPack;
 using RajFinancial.Shared.Contracts.Auth;
 

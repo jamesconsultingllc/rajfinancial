@@ -1,5 +1,5 @@
 using RajFinancial.Api.Services.Versioning;
-using FluentAssertions;
+using AwesomeAssertions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;

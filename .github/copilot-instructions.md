@@ -48,7 +48,7 @@ Apply this repository's [worktree and delivery rules](../docs/TEAM.md#worktree-a
 
 | Layer | Location | Framework | Gherkin? |
 |-------|----------|-----------|----------|
-| Unit tests | `tests/Api.Tests/` | xUnit + FluentAssertions | No |
+| Unit tests | `tests/Api.Tests/` | xUnit + AwesomeAssertions | No |
 | API BDD integration | `tests/IntegrationTests/` | Reqnroll + Gherkin (C#) | Yes |
 | E2E BDD acceptance | `tests/e2e/` | Cucumber.js + Playwright + Gherkin (TypeScript) | Yes |
 | Component tests | `src/Client/src/**/__tests__/` | Vitest + Testing Library | No |

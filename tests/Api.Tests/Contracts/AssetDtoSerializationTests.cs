@@ -7,7 +7,7 @@
 // missing [MemoryPackable] attributes, and version-tolerant schema drift.
 // ============================================================================
 
-using FluentAssertions;
+using AwesomeAssertions;
 using MemoryPack;
 using RajFinancial.Shared.Contracts.Assets;
 using RajFinancial.Shared.Entities.Assets;

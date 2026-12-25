@@ -26,7 +26,7 @@ Examples currently enforced:
 |---------|---------|
 | `NetArchTest.Rules` | Fluent rule API over reflected types |
 | `xunit` | Test runner |
-| `FluentAssertions` | Assertion DSL — **always use this**, not `Assert.*` |
+| `AwesomeAssertions` | Assertion DSL — **always use this**, not `Assert.*` |
 
 The csproj references both `RajFinancial.Api` and `RajFinancial.Shared` so rules can target
 either assembly's types.
@@ -44,7 +44,7 @@ tests/Architecture.Tests/
 ├── MapperInvariantsTests.cs        # Mappers: stateless, no service/DbContext deps
 ├── ObservabilityDomainsTests.cs    # Unique ActivitySource/Meter names
 ├── ServiceInvariantsTests.cs       # Services: no Function refs, no HTTP types
-└── GlobalUsings.cs                 # Xunit, FluentAssertions, NetArchTest.Rules
+└── GlobalUsings.cs                 # Xunit, AwesomeAssertions, NetArchTest.Rules
 ```
 
 Add a new file when introducing a new rule family. Don't bloat existing files past ~10

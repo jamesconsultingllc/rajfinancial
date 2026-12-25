@@ -7,7 +7,7 @@
 // a standalone record and as a polymorphic IAssetMetadata union.
 // ============================================================================
 
-using FluentAssertions;
+using AwesomeAssertions;
 using MemoryPack;
 using RajFinancial.Shared.Contracts.Assets;
 using RajFinancial.Shared.Contracts.Assets.Metadata;

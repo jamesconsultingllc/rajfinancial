@@ -1,4 +1,4 @@
-using FluentAssertions;
+using AwesomeAssertions;
 using RajFinancial.Api.Services.Ai.Safety.ConfirmTokens;
 using RajFinancial.Api.Tests.Services.Ai.Safety.Synthetic.Fixtures;
 using RajFinancial.Shared.Contracts.Ai;
