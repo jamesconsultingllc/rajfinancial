@@ -746,7 +746,7 @@ authorization check also logs it at Debug.
 - The MCP C# SDK must be at 2.5.x. The endpoint is built and tested on 2.4.1.
 - The two switched-on scenarios of `McpEndpoint.feature` must pass on a real Functions host
   at the commit being turned on; CI runs with the endpoint off and skips them (see the
-  integration test README). Last result: 2026-12-24 at `98fdce72`, 2 of 2 passed on a local
+  integration test README). Last result: 2026-12-24 at `245bdf62`, 2 of 2 passed on a local
   Functions host with Azurite and LocalDB. They cover a call without a token (401 with the
   challenge) and the public metadata. Neither sends a token. **Run again after the SDK
   update and any later change.**
