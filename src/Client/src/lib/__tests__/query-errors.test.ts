@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import { createQueryClient } from "@/lib/query-client";
 import { shouldThrowApiError, shouldThrowQueryError } from "@/lib/query-errors";
 import { ApiError } from "@/types/api";
 
@@ -7,6 +8,13 @@ const plain = {};
 const keeps = { meta: { keepsNetworkErrors: true } };
 
 describe("query error routing", () => {
+  it("is what the app's query client uses", () => {
+    const { queries, mutations } = createQueryClient().getDefaultOptions();
+
+    expect(queries?.throwOnError).toBe(shouldThrowQueryError);
+    expect(mutations?.throwOnError).toBe(shouldThrowApiError);
+  });
+
   it.each([401, 403, 0])("sends status %i to the global boundary", (status) => {
     expect(shouldThrowApiError(failure(status))).toBe(true);
     expect(shouldThrowQueryError(failure(status), plain)).toBe(true);

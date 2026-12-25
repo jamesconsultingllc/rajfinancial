@@ -31,6 +31,7 @@ import {
 import type { AssetDto } from "@/types/assets";
 import type { AssetContactRole, DesignationType } from "@/types/contacts";
 import { ASSET_CONTACT_ROLE_LABELS, DESIGNATION_LABELS } from "@/types/contacts";
+import { DARK_TEXT } from "./styles";
 
 interface BeneficiaryAssignmentDialogProps {
   open: boolean;
@@ -157,7 +158,7 @@ export function BeneficiaryAssignmentDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-2xl max-h-[85vh] overflow-y-auto">
+      <DialogContent className={cn("max-w-2xl max-h-[85vh] overflow-y-auto", DARK_TEXT)}>
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Users className="w-5 h-5" /> {t("beneficiaryDialog.title")}

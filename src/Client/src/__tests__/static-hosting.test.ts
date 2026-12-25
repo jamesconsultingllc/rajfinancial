@@ -18,7 +18,7 @@ function matches(pattern: string, address: string) {
 
 const isExcluded = (address: string) => fallback.exclude.some((pattern) => matches(pattern, address));
 
-const pages = [...read("src/App.tsx").matchAll(/<Route\s+path="(\/[^"]*)"/g)].map((match) =>
+const pages = [...read("src/App.tsx").matchAll(/\bpath:\s*"(\/[^"]*)"/g)].map((match) =>
   match[1].replace(/:\w+/g, "example").replace(/\*/g, "example"),
 );
 

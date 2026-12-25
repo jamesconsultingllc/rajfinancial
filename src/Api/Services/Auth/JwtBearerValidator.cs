@@ -110,8 +110,7 @@ internal sealed partial class JwtBearerValidator(
         {
             try
             {
-                var principal = handler.ValidateToken(bearerToken, validationParameters, out _);
-                return JwtValidationResult.Success(principal);
+                return Check(bearerToken, validationParameters);
             }
             catch (System.Exception ex) when (ex is not OperationCanceledException
                 && !hasRefreshedConfiguration && IsKeyNotFound(ex))
@@ -123,16 +122,24 @@ internal sealed partial class JwtBearerValidator(
                     return JwtValidationResult.Failure(AuthTelemetry.ReasonInvalidSignature);
                 hasRefreshedConfiguration = true;
             }
-            catch (System.Exception ex) when (ex is not OperationCanceledException)
+            catch (System.Exception ex) when (ex is SecurityTokenException or ArgumentException)
             {
                 var reason = MapValidationException(ex);
-                if (reason is null)
-                    throw; // Unknown exception type — preserve original stack via in-catch rethrow.
-
                 LogValidationFailed(reason, ex);
                 return JwtValidationResult.Failure(reason);
             }
         }
+    }
+
+    // One check of the token. What the library itself says about it is thrown on to the caller.
+    private JwtValidationResult Check(string bearerToken, TokenValidationParameters validationParameters)
+    {
+        var read = TokenLibrary.Read(() => handler.ValidateToken(bearerToken, validationParameters, out _));
+        if (read.Value is { } principal)
+            return JwtValidationResult.Success(principal);
+
+        LogTokenCheckFailed(AuthTelemetry.ReasonTokenCheckFailed, read.FailureType);
+        return JwtValidationResult.Failure(AuthTelemetry.ReasonTokenCheckFailed);
     }
 
     private static bool IsKeyNotFound(System.Exception ex) =>
@@ -140,7 +147,7 @@ internal sealed partial class JwtBearerValidator(
         || (ex is SecurityTokenInvalidSignatureException inv
             && inv.InnerException is SecurityTokenSignatureKeyNotFoundException);
 
-    private static string? MapValidationException(System.Exception ex) => ex switch
+    private static string MapValidationException(System.Exception ex) => ex switch
     {
         SecurityTokenExpiredException => AuthTelemetry.ReasonExpired,
         SecurityTokenInvalidSignatureException => AuthTelemetry.ReasonInvalidSignature,
@@ -148,8 +155,7 @@ internal sealed partial class JwtBearerValidator(
         SecurityTokenInvalidIssuerException => AuthTelemetry.ReasonInvalidIssuer,
         SecurityTokenException => AuthTelemetry.ReasonInvalidToken,
         // ArgumentException is thrown for malformed tokens (e.g. wrong segment count).
-        ArgumentException => AuthTelemetry.ReasonMalformed,
-        _ => null,
+        _ => AuthTelemetry.ReasonMalformed,
     };
 
     /// <summary>
@@ -187,4 +193,9 @@ internal sealed partial class JwtBearerValidator(
     [LoggerMessage(EventId = 1106, Level = LogLevel.Warning,
         Message = "JWT validation failed: {Reason}")]
     private partial void LogValidationFailed(string reason, System.Exception ex);
+
+    // Only the type: the message of an unexpected exception may repeat text of the token.
+    [LoggerMessage(EventId = 1110, Level = LogLevel.Warning,
+        Message = "JWT validation failed: {Reason} errorType={ErrorType}")]
+    private partial void LogTokenCheckFailed(string reason, string? errorType);
 }
