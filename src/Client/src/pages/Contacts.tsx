@@ -188,7 +188,7 @@ function ActionsMenu({
         <DropdownMenuSeparator />
         <DropdownMenuItem
           onClick={() => onDelete(contact)}
-          className="text-destructive focus:text-destructive"
+          className="text-destructive focus:text-accent-foreground"
         >
           <Trash2 className="w-4 h-4 mr-2" /> Delete
         </DropdownMenuItem>
