@@ -695,7 +695,7 @@ The token must also be of the directory that owns the user IDs: exactly one `tid
 | `Mcp:Issuer` | Expected `iss` of a token |
 | `Mcp:MetadataAddress` | https discovery document holding the signing keys |
 | `EntraExternalId:TenantId` | The API's own setting. A token's `tid` must equal it. |
-| `Mcp:Audience` | Expected `aud`; must differ from the API's audiences |
+| `Mcp:Audience` | Expected `aud`, matched as written; must differ from the API's audiences by more than a trailing slash |
 | `Mcp:AllowedClientIds:n` | Client applications that may call (`azp`) |
 | `Mcp:AllowedOrigins:n` | Browser origins that may call; empty refuses every `Origin` |
 | `Mcp:AllowedHosts:n` | Further host names the function sees, for example behind a proxy. The resource URL's host is always allowed. |

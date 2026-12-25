@@ -88,6 +88,8 @@ public class McpEndpointTests
     [InlineData("Mcp:Audience", null)]
     [InlineData("Mcp:Audience", "api://api-test-audience")]
     [InlineData("Mcp:Audience", "api-test-client")]
+    [InlineData("Mcp:Audience", "api://api-test-audience/")]
+    [InlineData("Mcp:Audience", "api-test-client/")]
     [InlineData("Mcp:AllowedClientIds:0", null)]
     [InlineData("Mcp:AllowedClientIds:0", " ")]
     [InlineData("Mcp:AllowedOrigins:0", "not an origin")]
@@ -119,6 +121,35 @@ public class McpEndpointTests
             thrown.Should().NotContain(value);
     }
 
+    [Theory]
+    [InlineData("EntraExternalId:ValidAudiences:0")]
+    [InlineData("EntraExternalId:ClientId")]
+    public void An_API_audience_written_with_a_trailing_slash_is_still_the_APIs(string key)
+    {
+        var settings = McpTestHost.Settings();
+        settings[key] = McpTestHost.Audience + "/";
+        var configuration = Configuration(settings);
+        var services = new ServiceCollection();
+        services.AddApplicationServices(configuration);
+
+        var start = () => services.AddMcpEndpoint(configuration);
+
+        start.Should().Throw<InvalidOperationException>().Which.Message.Should().Contain("Mcp:Audience");
+    }
+
+    [Fact]
+    public async Task The_audience_of_a_token_is_matched_as_it_is_configured()
+    {
+        await using var host = await McpTestHost.StartAsync(
+            settings => settings["Mcp:Audience"] = McpTestHost.Audience + "/");
+
+        var without = await host.PostAsync(McpTestHost.Token());
+        var with = await host.PostAsync(McpTestHost.Token(audience: McpTestHost.Audience + "/"));
+
+        without.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        with.StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
     // ------------------------------------------------------------------
     // Who may call
     // ------------------------------------------------------------------
@@ -147,6 +178,7 @@ public class McpEndpointTests
         return new TheoryData<string, string>
         {
             { "another audience", McpTestHost.Token(audience: "someone-else") },
+            { "the audience with a slash added", McpTestHost.Token(audience: McpTestHost.Audience + "/") },
             { "the API's own audience", McpTestHost.Token(audience: "api://api-test-audience") },
             { "another issuer", McpTestHost.Token(issuer: "https://other.example.test/v2.0") },
             { "expired", McpTestHost.Token(lifetime: TimeSpan.FromMinutes(-10)) },

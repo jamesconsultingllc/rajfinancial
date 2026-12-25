@@ -77,10 +77,12 @@ internal sealed class McpOptions
         }
 
         var audience = Required(section, "Audience");
+        // The API's own token check ignores a trailing slash, so it does not set two audiences apart.
         var apiAudiences = configuration.GetSection($"{EntraExternalIdOptions.SectionName}:ValidAudiences")
             .GetChildren().Select(child => child.Value)
-            .Append(configuration[$"{EntraExternalIdOptions.SectionName}:ClientId"]);
-        if (apiAudiences.Contains(audience, StringComparer.OrdinalIgnoreCase))
+            .Append(configuration[$"{EntraExternalIdOptions.SectionName}:ClientId"])
+            .Select(value => value?.TrimEnd('/'));
+        if (apiAudiences.Contains(audience.TrimEnd('/'), StringComparer.OrdinalIgnoreCase))
         {
             throw Invalid("Audience", "must not be an audience of the API itself");
         }

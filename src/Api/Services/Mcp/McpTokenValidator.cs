@@ -154,6 +154,7 @@ internal sealed class McpTokenValidator(
         {
             ValidIssuer = options.Issuer,
             ValidAudience = options.Audience,
+            IgnoreTrailingSlashWhenValidatingAudience = false,
             IssuerSigningKeys = configuration.SigningKeys,
             ValidAlgorithms = [SecurityAlgorithms.RsaSha256],
             RequireSignedTokens = true,
