@@ -19,7 +19,12 @@ public class McpInvariantsTests
     public void Only_admission_reads_the_token_of_an_MCP_call()
     {
         var api = ApiRoot();
-        var files = new[] { "Services/Mcp", "Middleware/Mcp", "Functions/Mcp", "Services/Ai/Tools" }
+        string[] folders =
+        [
+            Path.Combine("Services", "Mcp"), Path.Combine("Middleware", "Mcp"), Path.Combine("Functions", "Mcp"),
+            Path.Combine("Services", "Ai", "Tools"),
+        ];
+        var files = folders
             .SelectMany(folder => Directory.GetFiles(Path.Combine(api, folder), "*.cs", SearchOption.AllDirectories))
             .ToList();
         files.Should().NotBeEmpty();
@@ -31,7 +36,7 @@ public class McpInvariantsTests
             .ToList();
 
         naming.Should().BeEquivalentTo(MayNameTheHeader);
-        File.ReadAllText(Path.Combine(api, "Services/Mcp/McpTransport.cs"))
+        File.ReadAllText(Path.Combine(api, "Services", "Mcp", "McpTransport.cs"))
             .Should().Contain("Headers.Remove(HeaderNames.Authorization)")
             .And.NotContain("Headers.Authorization");
     }

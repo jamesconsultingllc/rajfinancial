@@ -267,7 +267,15 @@ internal sealed class McpTestHost : IAsyncDisposable
             },
             http,
             ownsHttpClient: true);
-        return await McpClient.CreateAsync(transport);
+        try
+        {
+            return await McpClient.CreateAsync(transport);
+        }
+        catch
+        {
+            await transport.DisposeAsync();
+            throw;
+        }
     }
 
     public async ValueTask DisposeAsync()

@@ -515,9 +515,8 @@ public class McpEndpointTests
 
         var registered = services.Select(s => s.ImplementationInstance).OfType<AiToolDescriptor>().ToList();
 
-        foreach (var name in McpExportedTools.Names)
+        foreach (var tool in McpExportedTools.Names.Select(name => registered.Single(d => d.Name == name)))
         {
-            var tool = registered.Single(d => d.Name == name);
             tool.Kind.Should().Be(AiToolKind.Read);
             tool.EntityScope.Should().Be(EntityScopeRequirement.CallerOwned);
         }
