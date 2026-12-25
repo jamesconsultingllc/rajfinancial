@@ -119,6 +119,18 @@ public sealed class UnreadableTokenTests : IDisposable
             && entry.Text.Contains(nameof(ObjectDisposedException), StringComparison.Ordinal));
     }
 
+    [Theory]
+    [InlineData(typeof(OutOfMemoryException))]
+    [InlineData(typeof(OperationCanceledException))]
+    public void The_shared_read_lets_a_failure_that_is_not_about_the_token_pass(Type type)
+    {
+        var thrown = (System.Exception)Activator.CreateInstance(type)!;
+
+        var read = () => TokenLibrary.Read<string>(() => throw thrown);
+
+        read.Should().Throw<System.Exception>().Which.Should().BeSameAs(thrown);
+    }
+
     [Fact]
     public async Task The_local_validator_still_reads_a_token()
     {

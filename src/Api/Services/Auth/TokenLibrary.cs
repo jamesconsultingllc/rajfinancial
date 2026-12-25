@@ -29,7 +29,9 @@ internal static class TokenLibrary
         }
         // The library throws other kinds for some tokens, a NullReferenceException among them, and
         // so does a fault of our own, a disposed key for one. The kind is handed back to be recorded.
-        catch (System.Exception ex) when (ex is not (SecurityTokenException or ArgumentException))
+        // Cancellation and a lack of memory say nothing about the token, so they pass.
+        catch (System.Exception ex) when (ex is not (SecurityTokenException or ArgumentException
+            or OutOfMemoryException or OperationCanceledException))
         {
             return new TokenRead<T>(null, ex.GetType().Name);
         }
