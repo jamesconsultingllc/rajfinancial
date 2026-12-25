@@ -15,6 +15,9 @@ internal sealed class SyntheticTokenCredential(Func<CancellationToken, AccessTok
     /// <summary>Inert text placed in synthetic identity failures to prove it is never surfaced.</summary>
     public const string InertMarker = "INERTMARKER7f3a";
 
+    /// <summary>The value of the fake access tokens that successful synthetic credentials return.</summary>
+    public const string AccessTokenValue = "synthetic-not-a-token";
+
     private readonly ConcurrentQueue<string> requestedScopes = new();
     private int calls;
 
@@ -24,11 +27,18 @@ internal sealed class SyntheticTokenCredential(Func<CancellationToken, AccessTok
 
     public bool FaultAsynchronously { get; init; }
 
+    /// <summary>
+    /// The type of the exception the failing factories' credentials throw, so tests can check that it
+    /// never surfaces; null for credentials built directly.
+    /// </summary>
+    public Type? FailureType { get; private init; }
+
     public static SyntheticTokenCredential FailingWithMarker() =>
         new(_ => throw new AuthenticationFailedException(
             $"Synthetic identity endpoint failure {InertMarker} for resource {InertMarker}."))
         {
             FaultAsynchronously = true,
+            FailureType = typeof(AuthenticationFailedException),
         };
 
     /// <summary>
@@ -39,6 +49,7 @@ internal sealed class SyntheticTokenCredential(Func<CancellationToken, AccessTok
         new(_ => throw new OperationCanceledException($"Synthetic identity endpoint timeout {InertMarker}."))
         {
             FaultAsynchronously = true,
+            FailureType = typeof(OperationCanceledException),
         };
 
     /// <summary>A credential that must never be asked for a token (tripwire for offline tests).</summary>

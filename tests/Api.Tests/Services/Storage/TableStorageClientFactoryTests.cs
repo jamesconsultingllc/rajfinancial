@@ -20,13 +20,13 @@ public sealed class TableStorageClientFactoryTests
                 return new TableStorageCredential(() => SyntheticTokenCredential.FailingWithMarker());
             })
             .BuildServiceProvider();
-        var endpoint = "https://examplefake01.table.core.windows.net/?sig=" + SyntheticTokenCredential.InertMarker;
+        var endpoint = SyntheticTableEndpoints.Example + SyntheticTableEndpoints.SasMarkerQuery;
 
         var act = () => TableStorageClientFactory.CreateKeyless(provider, endpoint, SettingKey);
 
         var thrown = act.Should().Throw<InvalidOperationException>().Which;
         thrown.Message.Should().StartWith(SettingKey);
-        thrown.Message.Should().NotContain(SyntheticTokenCredential.InertMarker).And.NotContain("sig=");
+        thrown.Message.Should().NotContain(SyntheticTokenCredential.InertMarker).And.NotContain(SyntheticTableEndpoints.SasSignatureParameter);
         credentialResolutions.Should().Be(0);
     }
 
@@ -40,8 +40,8 @@ public sealed class TableStorageClientFactoryTests
         var client = TableStorageClientFactory.CreateKeyless(
             provider, "https://EXAMPLEFAKE01.table.core.windows.net", SettingKey);
 
-        client.AccountName.Should().Be("examplefake01");
-        client.Uri.Should().Be(new Uri("https://examplefake01.table.core.windows.net/"));
+        client.AccountName.Should().Be(SyntheticTableEndpoints.ExampleAccount);
+        client.Uri.Should().Be(new Uri(SyntheticTableEndpoints.Example));
     }
 
     [Theory]

@@ -5,10 +5,10 @@ namespace RajFinancial.Api.Tests.Services.Storage;
 
 public sealed class TableStorageEndpointRulesTests
 {
-    private const string Canonical = "https://examplefake01.table.core.windows.net/";
+    private const string Canonical = SyntheticTableEndpoints.Example;
 
     [Theory]
-    [InlineData("https://examplefake01.table.core.windows.net/")]
+    [InlineData(Canonical)]
     [InlineData("https://examplefake01.table.core.windows.net")]
     [InlineData("https://EXAMPLEFAKE01.table.core.windows.net/")]
     [InlineData("https://examplefake01.table.core.windows.net:443/")]
@@ -25,22 +25,24 @@ public sealed class TableStorageEndpointRulesTests
     [InlineData("abcdefghijklmnopqrstuvwx")]
     public void TryNormalize_accepts_the_storage_account_name_length_boundaries(string account)
     {
-        var accepted = TableStorageEndpointRules.TryNormalize($"https://{account}.table.core.windows.net/", out var endpoint);
+        var configured = $"https://{account}.table.core.windows.net/";
+
+        var accepted = TableStorageEndpointRules.TryNormalize(configured, out var endpoint);
 
         accepted.Should().BeTrue();
-        endpoint.Should().Be(new Uri($"https://{account}.table.core.windows.net/"));
+        endpoint.Should().Be(new Uri(configured));
     }
 
     [Theory]
     [InlineData(null)]
     [InlineData("")]
-    [InlineData("   ")]
+    [InlineData(WhiteSpaceValues.Spaces)]
     [InlineData("examplefake01.table.core.windows.net")]
     [InlineData("http://examplefake01.table.core.windows.net/")]
     [InlineData("https://examplefake01.table.core.windows.net:8443/")]
-    [InlineData("https://" + SyntheticTokenCredential.InertMarker + ":" + SyntheticTokenCredential.InertMarker + "@examplefake01.table.core.windows.net/")]
+    [InlineData(SyntheticTableEndpoints.Scheme + SyntheticTokenCredential.InertMarker + ":" + SyntheticTokenCredential.InertMarker + "@examplefake01.table.core.windows.net/")]
     [InlineData("https://examplefake01.table.core.windows.net/RateLimitCounters")]
-    [InlineData("https://examplefake01.table.core.windows.net/?sv=2024-01-01&sig=" + SyntheticTokenCredential.InertMarker)]
+    [InlineData(SyntheticTableEndpoints.Example + SyntheticTableEndpoints.SasMarkerQuery)]
     [InlineData("https://examplefake01.table.core.windows.net/?")]
     [InlineData("https://examplefake01.table.core.windows.net/#fragment")]
     [InlineData("https://examplefake01.blob.core.windows.net/")]

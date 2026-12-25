@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using Azure;
 using Azure.Core;
 using Azure.Data.Tables;
@@ -23,32 +24,30 @@ namespace RajFinancial.Api.Tests.Services.RateLimit;
 /// </summary>
 public sealed class RateLimitStorageAuthenticationTests
 {
-    private const string KeylessAccount = "examplerlfake01";
-    private const string KeylessEndpoint = "https://" + KeylessAccount + ".table.core.windows.net/";
-    private const string SasMarkerEndpoint = KeylessEndpoint + "?sv=2024-01-01&sig=" + SyntheticTokenCredential.InertMarker;
-    private const string DevelopmentStorage = "UseDevelopmentStorage=true";
-    private const string KeylessMode = "SystemAssignedManagedIdentity";
-    private const string RequestFailedReason = "request_failed";
-    private const string CleanupTableInitFailedReason = "cleanup_table_init_failed";
+    private const string KeylessAccount = SyntheticTableEndpoints.RateLimitAccount;
+    private const string UserHash = SyntheticStoreInputs.UserHash;
+    private const string KeylessEndpoint = SyntheticTableEndpoints.RateLimit;
+    private const string SasMarkerEndpoint = KeylessEndpoint + SyntheticTableEndpoints.SasMarkerQuery;
+    private const string DevelopmentStorage = SyntheticStorageConnection.DevelopmentStorage;
+    private const string KeylessMode = StorageAuthenticationModes.SystemAssignedManagedIdentity;
+    private const string ConnectionStringMode = StorageAuthenticationModes.ConnectionString;
+    private const string RequestFailedReason = TableStoreFailures.RequestFailedReason;
+    private const string CleanupTableInitFailedReason = TableStoreFailures.CleanupTableInitFailedReason;
     private const string StorageScope = TableStorageCredential.StorageScope;
-    private const string AuthenticationKey = RateLimitStorageAuthenticationValidator.StorageAuthenticationKey;
-    private const string TableServiceUriKey = RateLimitStorageAuthenticationValidator.StorageTableServiceUriKey;
+    private const string AuthenticationKey = StorageConfigurationKeys.RateLimitAuthentication;
+    private const string TableServiceUriKey = StorageConfigurationKeys.RateLimitTableServiceUri;
+    private const string ConnectionNameKey = StorageConfigurationKeys.RateLimitConnectionName;
 
-    private static readonly RateLimitPolicy FailClosedPolicy = new(
-        RateLimitPolicyKind.AiToolCalling, RequestsPerMinute: 10, RequestsPerHour: 100, RateLimitFailureMode.FailClosed);
-
-    private static readonly RateLimitPolicy FailOpenPolicy = FailClosedPolicy with
-    {
-        FailureMode = RateLimitFailureMode.FailOpen,
-    };
+    private static readonly RateLimitPolicy FailClosedPolicy = SyntheticRateLimitPolicies.FailClosed;
+    private static readonly RateLimitPolicy FailOpenPolicy = SyntheticRateLimitPolicies.FailOpen;
 
     [Fact]
     public void Default_settings_keep_the_connection_string_client_and_never_create_the_credential()
     {
         var credentialResolutions = 0;
         using var provider = BuildProvider(
-            new() { ["ConnectionStrings:AzureWebJobsStorage"] = DevelopmentStorage },
-            Environments.Development,
+            new() { [StorageConfigurationKeys.ConnectionString(SyntheticStorageConnection.RateLimitDefaultConnectionName)] = DevelopmentStorage },
+            StubHostEnvironment.Development,
             configure: services => services.AddSingleton(_ =>
             {
                 credentialResolutions++;
@@ -58,25 +57,28 @@ public sealed class RateLimitStorageAuthenticationTests
         var client = provider.GetRequiredService<TableServiceClient>();
         var store = provider.GetRequiredService<IRateLimitStore>();
 
-        client.AccountName.Should().Be("devstoreaccount1");
+        client.AccountName.Should().Be(SyntheticStorageConnection.DevelopmentStorageAccount);
         TableStoreProbe.ProvisioningOf(store).Should().Be(TableProvisioning.CreateIfMissing,
-            "the legacy path still creates a missing table, as on a fresh Azurite instance");
+            TableStoreProbe.LegacyCreatesMissingTable);
         credentialResolutions.Should().Be(0);
     }
 
     [Fact]
     public void Connection_string_lookup_order_is_unchanged_ConnectionStrings_then_top_level_then_environment()
     {
-        var name = "AB674_RL_LOOKUP_" + Guid.NewGuid().ToString("N");
+        var name = SyntheticStorageConnection.UniqueName("AB674_RL_LOOKUP_");
         try
         {
-            Environment.SetEnvironmentVariable(name, SyntheticConnectionString("examplerlenv01"));
+            const string FromConnectionStrings = "examplerlcs01";
+            const string FromTopLevel = "examplerltop01";
+            const string FromEnvironment = "examplerlenv01";
+            Environment.SetEnvironmentVariable(name, SyntheticStorageConnection.PublicCloud(FromEnvironment));
 
-            AccountFor(new() { ["ConnectionStrings:" + name] = SyntheticConnectionString("examplerlcs01"), [name] = SyntheticConnectionString("examplerltop01") })
-                .Should().Be("examplerlcs01");
-            AccountFor(new() { [name] = SyntheticConnectionString("examplerltop01") })
-                .Should().Be("examplerltop01");
-            AccountFor([]).Should().Be("examplerlenv01");
+            AccountFor(new() { [StorageConfigurationKeys.ConnectionString(name)] = SyntheticStorageConnection.PublicCloud(FromConnectionStrings), [name] = SyntheticStorageConnection.PublicCloud(FromTopLevel) })
+                .Should().Be(FromConnectionStrings);
+            AccountFor(new() { [name] = SyntheticStorageConnection.PublicCloud(FromTopLevel) })
+                .Should().Be(FromTopLevel);
+            AccountFor([]).Should().Be(FromEnvironment);
         }
         finally
         {
@@ -85,7 +87,7 @@ public sealed class RateLimitStorageAuthenticationTests
 
         string AccountFor(Dictionary<string, string?> settings)
         {
-            settings["RateLimit:StorageConnectionName"] = name;
+            settings[ConnectionNameKey] = name;
             using var provider = BuildProvider(settings);
             return provider.GetRequiredService<TableServiceClient>().AccountName;
         }
@@ -98,10 +100,10 @@ public sealed class RateLimitStorageAuthenticationTests
         using var provider = BuildProvider(
             new()
             {
-                ["RateLimit:StorageAuthentication"] = KeylessMode,
-                ["RateLimit:StorageTableServiceUri"] = KeylessEndpoint,
-                ["RateLimit:StorageConnectionName"] = "AzureStorageConnection",
-                ["ConnectionStrings:AzureStorageConnection"] = SyntheticStorageConnection.LoopbackOnly,
+                [AuthenticationKey] = KeylessMode,
+                [TableServiceUriKey] = KeylessEndpoint,
+                [ConnectionNameKey] = SyntheticStorageConnection.DeployedConnectionName,
+                [StorageConfigurationKeys.ConnectionString(SyntheticStorageConnection.DeployedConnectionName)] = SyntheticStorageConnection.LoopbackOnly,
             },
             configure: services => services.AddSingleton(new TableStorageCredential(() => credential)));
 
@@ -115,32 +117,47 @@ public sealed class RateLimitStorageAuthenticationTests
     [Fact]
     public async Task Keyless_mode_never_looks_up_the_configured_connection_string_even_after_a_failure()
     {
-        const string LoopbackOnlyLegacy = SyntheticStorageConnection.LoopbackOnly;
         var credential = SyntheticTokenCredential.FailingWithMarker();
         RecordingConfigurationSource? reads = null;
         using var provider = BuildProvider(
-            new()
-            {
-                ["RateLimit:StorageAuthentication"] = KeylessMode,
-                ["RateLimit:StorageTableServiceUri"] = KeylessEndpoint,
-                ["RateLimit:StorageConnectionName"] = "AzureStorageConnection",
-                ["ConnectionStrings:AzureStorageConnection"] = LoopbackOnlyLegacy,
-                ["AzureStorageConnection"] = LoopbackOnlyLegacy,
-            },
+            SyntheticStorageConnection.WithLoopbackShadows(
+                new()
+                {
+                    [AuthenticationKey] = KeylessMode,
+                    [TableServiceUriKey] = KeylessEndpoint,
+                    // The configured name is test-specific, never a deployed one. It, the deployed name and the
+                    // default are shadowed with a loopback-only connection, so a regression onto the legacy path
+                    // under any of them stays local and is seen. The spy observes IConfiguration lookups only,
+                    // not direct environment-variable reads.
+                    [ConnectionNameKey] = LegacyConnectionName,
+                },
+                LegacyConnectionName),
             configure: services => services.AddSingleton(new TableStorageCredential(() => credential)),
             source: values => reads = new RecordingConfigurationSource(values));
 
         provider.GetRequiredService<IStartupValidator>().Validate();
         var store = provider.GetRequiredService<IRateLimitStore>();
-        var decision = await store.TryConsumeAsync("user-hash", FailClosedPolicy, CancellationToken.None);
+        var decision = await store.TryConsumeAsync(UserHash, FailClosedPolicy, CancellationToken.None);
         var deleted = await store.CleanupExpiredAsync(DateTimeOffset.UtcNow, CancellationToken.None);
 
         decision.StoreUnavailable.Should().BeTrue();
         deleted.Should().Be(0);
         credential.Calls.Should().BeGreaterThan(0, "the failures must come from the identity path");
-        reads!.Keys.Should().Contain("RateLimit:StorageTableServiceUri", "the spy must observe the keyless lookups")
-            .And.NotContain(key => key.EndsWith("AzureStorageConnection", StringComparison.OrdinalIgnoreCase),
-                "identity mode must never look up a connection string, even one that is available");
+        reads!.AssertNoConnectionStringLookups(TableServiceUriKey, SyntheticStorageConnection.ShadowedNames(LegacyConnectionName));
+    }
+
+    // An SDK operation started inline while the store is validated, resolved or constructed would request
+    // a token without any GetToken reference in the registration code, which the architecture rule scans.
+    [Fact]
+    public void Keyless_store_validation_and_resolution_request_no_token()
+    {
+        var credential = SyntheticTokenCredential.NeverCalled();
+        using var provider = BuildKeylessProvider(credential, new CapturingLoggerProvider());
+
+        provider.GetRequiredService<IStartupValidator>().Validate();
+        provider.GetRequiredService<IRateLimitStore>();
+
+        credential.Calls.Should().Be(0, "validating, resolving or constructing the keyless store does no identity work");
     }
 
     [Fact]
@@ -149,9 +166,9 @@ public sealed class RateLimitStorageAuthenticationTests
         using var provider = BuildProvider(
             new()
             {
-                ["RateLimit:StorageAuthentication"] = KeylessMode,
-                ["RateLimit:StorageTableServiceUri"] = KeylessEndpoint,
-                ["RateLimit:StorageConnectionName"] = "",
+                [AuthenticationKey] = KeylessMode,
+                [TableServiceUriKey] = KeylessEndpoint,
+                [ConnectionNameKey] = "",
             },
             configure: services => services.AddSingleton(new TableStorageCredential(() => SyntheticTokenCredential.NeverCalled())));
 
@@ -160,27 +177,46 @@ public sealed class RateLimitStorageAuthenticationTests
         client.AccountName.Should().Be(KeylessAccount);
     }
 
-    // The production registration is the only TableStorageCredential construction in the API
-    // assembly (CreateSystemAssigned; proven from IL by the architecture tests), so this checks that a
-    // registered TokenCredential is ignored and the identity client is not created on resolution.
+    // The synthetic credential's factory counts the identity clients it creates, so a regression that made
+    // resolution eager is seen here without any test reaching an identity endpoint.
     [Fact]
-    public void Keyless_production_default_ignores_a_registered_TokenCredential_and_defers_the_identity()
+    public void Keyless_store_resolution_creates_no_identity_client_and_calls_no_registered_TokenCredential()
     {
         var sentinel = SyntheticTokenCredential.NeverCalled();
+        var identityClientsCreated = 0;
         using var provider = BuildProvider(
             new()
             {
-                ["RateLimit:StorageAuthentication"] = KeylessMode,
-                ["RateLimit:StorageTableServiceUri"] = KeylessEndpoint,
+                [AuthenticationKey] = KeylessMode,
+                [TableServiceUriKey] = KeylessEndpoint,
             },
-            configure: services => services.AddSingleton<TokenCredential>(sentinel));
+            configure: services => services
+                .AddSingleton<TokenCredential>(sentinel)
+                .AddSingleton(new TableStorageCredential(() =>
+                {
+                    Interlocked.Increment(ref identityClientsCreated);
+                    return SyntheticTokenCredential.NeverCalled();
+                })));
 
         provider.GetRequiredService<TableServiceClient>();
-        var credential = provider.GetRequiredService<TableStorageCredential>();
+        provider.GetRequiredService<IRateLimitStore>();
 
-        TableStorageCredentialProbe.IsInnerCreated(credential).Should().BeFalse(
-            "building the keyless client must not create the identity client");
+        identityClientsCreated.Should().Be(0, "resolving the keyless client and store must not create the identity client");
         sentinel.Calls.Should().Be(0);
+    }
+
+    // The production registration is checked from its descriptor, without building a provider, so this test
+    // never runs the production identity factory.
+    [Fact]
+    public void Keyless_production_default_binds_CreateSystemAssigned_without_running_it()
+    {
+        var services = BuildServices(new()
+        {
+            [AuthenticationKey] = KeylessMode,
+            [TableServiceUriKey] = KeylessEndpoint,
+        });
+
+        TestCredentialRegistration.AssertProductionDefaultBindsCreateSystemAssigned(services);
     }
 
     [Theory]
@@ -201,7 +237,7 @@ public sealed class RateLimitStorageAuthenticationTests
         var policy = failureMode == RateLimitFailureMode.FailClosed ? FailClosedPolicy : FailOpenPolicy;
 
         var (decision, activity) = await CaptureStoreActivityAsync(
-            () => store.TryConsumeAsync("user-hash", policy, CancellationToken.None));
+            () => store.TryConsumeAsync(UserHash, policy, CancellationToken.None));
 
         decision.StoreUnavailable.Should().BeTrue();
         decision.Allowed.Should().Be(failureMode == RateLimitFailureMode.FailOpen);
@@ -212,8 +248,8 @@ public sealed class RateLimitStorageAuthenticationTests
         activity!.StatusDescription.Should().Be(RequestFailedReason,
             "identity mode must skip CreateIfNotExists, so the first failure is a data request, not table init");
         activity.GetTagItem(RateLimitTelemetry.ErrorTypeTag).Should().Be(nameof(RequestFailedException));
-        logs.Entries.Should().Contain(entry => entry.Contains(TableStorageCredential.TokenUnavailableMessage));
-        logs.Entries.Should().NotContain(entry => entry.Contains(SyntheticTokenCredential.InertMarker));
+        SanitizedActivity.AssertCarriesNoIdentityText(activity, credential, KeylessAccount);
+        SanitizedTokenFailure.AssertOnlySanitizedFailuresLogged(logs);
     }
 
     [Fact]
@@ -228,11 +264,11 @@ public sealed class RateLimitStorageAuthenticationTests
         using var provider = BuildKeylessProvider(credential, new CapturingLoggerProvider());
         var store = provider.GetRequiredService<IRateLimitStore>();
 
-        var act = () => store.TryConsumeAsync("user-hash", FailOpenPolicy, cts.Token);
+        var act = () => store.TryConsumeAsync(UserHash, FailOpenPolicy, cts.Token);
 
         var thrown = (await act.Should().ThrowAsync<OperationCanceledException>()).Which;
-        // Azure.Core's shared token cache hands every waiter its own TaskCanceledException, so the
-        // token on it is SDK-owned; callers (RateLimitMiddleware, ExceptionMiddleware) catch any
+        // Azure.Core's shared token cache hands every waiter its own TaskCanceledException, which
+        // carries no cancellation token; callers (RateLimitMiddleware, ExceptionMiddleware) catch any
         // OperationCanceledException. What matters here: cancellation, with nothing attached.
         thrown.InnerException.Should().BeNull("no identity-side exception travels with the cancellation");
     }
@@ -250,7 +286,7 @@ public sealed class RateLimitStorageAuthenticationTests
         var store = provider.GetRequiredService<IRateLimitStore>();
 
         var (_, activity) = await CaptureStoreActivityAsync(
-            () => store.TryConsumeAsync("user-hash", FailClosedPolicy, CancellationToken.None));
+            () => store.TryConsumeAsync(UserHash, FailClosedPolicy, CancellationToken.None));
 
         activity.Should().NotBeNull();
         activity!.StatusDescription.Should().Be(RequestFailedReason,
@@ -272,14 +308,13 @@ public sealed class RateLimitStorageAuthenticationTests
         IEnumerable<(long Value, string? Reason)> expected = [(1, CleanupTableInitFailedReason)];
         errors.Measurements.Should().Equal(expected, "exactly one store error, tagged as a failed table init");
         credential.Calls.Should().BeGreaterThan(0);
-        logs.Entries.Should().Contain(entry => entry.Contains(TableStorageCredential.TokenUnavailableMessage));
-        logs.Entries.Should().NotContain(entry => entry.Contains(SyntheticTokenCredential.InertMarker));
+        SanitizedTokenFailure.AssertOnlySanitizedFailuresLogged(logs);
     }
 
     [Fact]
     public void Keyless_mode_without_an_endpoint_fails_validation()
     {
-        var failures = ValidationFailures(new() { ["RateLimit:StorageAuthentication"] = KeylessMode });
+        var failures = ValidationFailures(new() { [AuthenticationKey] = KeylessMode });
 
         failures.Should().Contain(f => f.StartsWith(TableServiceUriKey, StringComparison.Ordinal));
     }
@@ -290,13 +325,13 @@ public sealed class RateLimitStorageAuthenticationTests
         var failures = ValidationFailures(
             new()
             {
-                ["RateLimit:StorageAuthentication"] = KeylessMode,
-                ["RateLimit:StorageTableServiceUri"] = KeylessEndpoint,
+                [AuthenticationKey] = KeylessMode,
+                [TableServiceUriKey] = KeylessEndpoint,
             },
-            Environments.Development);
+            StubHostEnvironment.Development);
 
         failures.Should().Contain(f =>
-            f.StartsWith(AuthenticationKey, StringComparison.Ordinal) && f.Contains("Development"));
+            f.StartsWith(AuthenticationKey, StringComparison.Ordinal) && f.Contains(StubHostEnvironment.Development));
     }
 
     [Fact]
@@ -304,8 +339,8 @@ public sealed class RateLimitStorageAuthenticationTests
     {
         var failures = ValidationFailures(new()
         {
-            ["RateLimit:StorageAuthentication"] = "ConnectionString",
-            ["RateLimit:StorageTableServiceUri"] = KeylessEndpoint,
+            [AuthenticationKey] = ConnectionStringMode,
+            [TableServiceUriKey] = KeylessEndpoint,
         });
 
         failures.Should().Contain(f => f.StartsWith(TableServiceUriKey, StringComparison.Ordinal));
@@ -313,15 +348,15 @@ public sealed class RateLimitStorageAuthenticationTests
 
     // Only null or empty is unset; a white-space-only endpoint is an incomplete setting, not a default.
     [Theory]
-    [InlineData(null, " ")]
-    [InlineData(null, "\t\r\n")]
-    [InlineData("ConnectionString", "   ")]
+    [InlineData(null, WhiteSpaceValues.Space)]
+    [InlineData(null, WhiteSpaceValues.TabAndLineBreaks)]
+    [InlineData(ConnectionStringMode, WhiteSpaceValues.Spaces)]
     public void White_space_only_endpoint_on_the_connection_string_path_fails_startup_validation(string? mode, string endpoint)
     {
         var settings = new Dictionary<string, string?>
         {
-            ["RateLimit:StorageConnectionName"] = "AzureStorageConnection",
-            ["ConnectionStrings:AzureStorageConnection"] = DevelopmentStorage,
+            [ConnectionNameKey] = SyntheticStorageConnection.DeployedConnectionName,
+            [StorageConfigurationKeys.ConnectionString(SyntheticStorageConnection.DeployedConnectionName)] = DevelopmentStorage,
             [TableServiceUriKey] = endpoint,
         };
         if (mode is not null)
@@ -331,38 +366,38 @@ public sealed class RateLimitStorageAuthenticationTests
         var act = () => provider.GetRequiredService<IStartupValidator>().Validate();
 
         act.Should().Throw<OptionsValidationException>().Which.Failures
-            .Should().ContainSingle().Which.Should().StartWith(TableServiceUriKey).And.Contain("half-applied switch");
+            .Should().ContainSingle().Which.Should().StartWith(TableServiceUriKey).And.Contain(StorageValidationMessages.HalfAppliedSwitch);
     }
 
     [Theory]
-    [InlineData(KeylessMode, "Production")]
-    [InlineData(KeylessMode, "Development")]
-    [InlineData("ConnectionString", "Production")]
+    [InlineData(KeylessMode, StubHostEnvironment.Production)]
+    [InlineData(KeylessMode, StubHostEnvironment.Development)]
+    [InlineData(ConnectionStringMode, StubHostEnvironment.Production)]
     public void Endpoint_failures_never_echo_the_configured_value(string mode, string environment)
     {
         var failures = ValidationFailures(
             new()
             {
-                ["RateLimit:StorageAuthentication"] = mode,
-                ["RateLimit:StorageTableServiceUri"] = SasMarkerEndpoint,
+                [AuthenticationKey] = mode,
+                [TableServiceUriKey] = SasMarkerEndpoint,
             },
             environment);
 
         failures.Should().Contain(f => f.StartsWith(TableServiceUriKey, StringComparison.Ordinal));
         failures.Should().NotContain(f =>
-            f.Contains(SyntheticTokenCredential.InertMarker) || f.Contains("sig=") || f.Contains(KeylessAccount));
+            f.Contains(SyntheticTokenCredential.InertMarker) || f.Contains(SyntheticTableEndpoints.SasSignatureParameter) || f.Contains(KeylessAccount));
     }
 
     [Theory]
-    [InlineData("7")]
+    [InlineData(StorageAuthenticationModes.UndefinedNumberText)]
     [InlineData("-1")]
     [InlineData("-01")]
     public void Undefined_authentication_value_is_rejected_without_echoing_it(string value)
     {
-        var failures = ValidationFailures(new() { ["RateLimit:StorageAuthentication"] = value });
+        var failures = ValidationFailures(new() { [AuthenticationKey] = value });
 
         var failure = failures.Should().ContainSingle(f => f.StartsWith(AuthenticationKey, StringComparison.Ordinal)).Which;
-        failure.Should().Contain("not a defined value").And.NotContain(value);
+        failure.Should().Contain(StorageValidationMessages.NotADefinedValue).And.NotContain(value);
     }
 
     // Surrounding white space is trimmed as string.Trim does (spaces, tabs, line breaks); an ASCII
@@ -381,9 +416,9 @@ public sealed class RateLimitStorageAuthenticationTests
     public void Authentication_binding_trims_surrounding_white_space_and_accepts_any_casing_or_the_integer_value(
         string value, TableStorageAuthentication expected)
     {
-        var settings = new Dictionary<string, string?> { ["RateLimit:StorageAuthentication"] = value };
+        var settings = new Dictionary<string, string?> { [AuthenticationKey] = value };
         if (expected == TableStorageAuthentication.SystemAssignedManagedIdentity)
-            settings["RateLimit:StorageTableServiceUri"] = KeylessEndpoint;
+            settings[TableServiceUriKey] = KeylessEndpoint;
         using var provider = BuildProvider(settings);
 
         provider.GetRequiredService<IOptions<RateLimitOptions>>().Value.StorageAuthentication.Should().Be(expected);
@@ -391,19 +426,19 @@ public sealed class RateLimitStorageAuthenticationTests
 
     [Theory]
     [InlineData(SyntheticTokenCredential.InertMarker)]
-    [InlineData("https://example.table.core.windows.net/?sv=2024-01-01&sig=" + SyntheticTokenCredential.InertMarker)]
+    [InlineData(SasMarkerEndpoint)]
     [InlineData("1," + SyntheticTokenCredential.InertMarker)]
-    [InlineData("1\u0000" + SyntheticTokenCredential.InertMarker)]
+    [InlineData(StorageAuthenticationModes.NumberWithTrailingNul + SyntheticTokenCredential.InertMarker)]
     public void Unrecognized_authentication_text_fails_startup_validation_without_echoing_it(string value)
     {
-        using var provider = BuildProvider(new() { ["RateLimit:StorageAuthentication"] = value });
+        using var provider = BuildProvider(new() { [AuthenticationKey] = value });
 
         var act = () => provider.GetRequiredService<IStartupValidator>().Validate();
 
         var thrown = act.Should().Throw<OptionsValidationException>().Which;
         thrown.Failures.Should().ContainSingle(f => f.StartsWith(AuthenticationKey, StringComparison.Ordinal))
-            .Which.Should().Contain("not a defined value");
-        thrown.ToString().Should().NotContain(SyntheticTokenCredential.InertMarker).And.NotContain("sig=");
+            .Which.Should().Contain(StorageValidationMessages.NotADefinedValue);
+        thrown.ToString().Should().NotContain(SyntheticTokenCredential.InertMarker).And.NotContain(SyntheticTableEndpoints.SasSignatureParameter);
     }
 
     [Fact]
@@ -411,20 +446,20 @@ public sealed class RateLimitStorageAuthenticationTests
     {
         var failures = ValidationFailures(new()
         {
-            ["RateLimit:StorageAuthentication"] = "ConnectionString," + KeylessMode,
-            ["RateLimit:StorageTableServiceUri"] = KeylessEndpoint,
+            [AuthenticationKey] = ConnectionStringMode + "," + KeylessMode,
+            [TableServiceUriKey] = KeylessEndpoint,
         });
 
         failures.Should().ContainSingle(f => f.StartsWith(AuthenticationKey, StringComparison.Ordinal))
-            .Which.Should().Contain("not a defined value");
+            .Which.Should().Contain(StorageValidationMessages.NotADefinedValue);
     }
 
     // Only an absent setting means ConnectionString; an explicit blank or malformed selector is an
     // incomplete setting and must fail startup instead of silently selecting the connection string.
     [Theory]
     [InlineData("")]
-    [InlineData("   ")]
-    [InlineData("1\u0000")]
+    [InlineData(WhiteSpaceValues.Spaces)]
+    [InlineData(StorageAuthenticationModes.NumberWithTrailingNul)]
     [InlineData("\u0000")]
     [InlineData("\u00071")]
     [InlineData("SystemAssignedManagedIdentity\u0000")]
@@ -438,44 +473,32 @@ public sealed class RateLimitStorageAuthenticationTests
     {
         using var provider = BuildProvider(new()
         {
-            ["RateLimit:StorageAuthentication"] = value,
-            ["RateLimit:StorageConnectionName"] = "AzureStorageConnection",
-            ["ConnectionStrings:AzureStorageConnection"] = DevelopmentStorage,
+            [AuthenticationKey] = value,
+            [ConnectionNameKey] = SyntheticStorageConnection.DeployedConnectionName,
+            [StorageConfigurationKeys.ConnectionString(SyntheticStorageConnection.DeployedConnectionName)] = DevelopmentStorage,
         });
 
         var act = () => provider.GetRequiredService<IStartupValidator>().Validate();
 
         act.Should().Throw<OptionsValidationException>().Which.Failures
             .Should().ContainSingle(f => f.StartsWith(AuthenticationKey, StringComparison.Ordinal))
-            .Which.Should().Contain("not a defined value");
+            .Which.Should().Contain(StorageValidationMessages.NotADefinedValue);
     }
 
     // The binder does not call the converter for an explicit null or a section with child keys,
     // so these shapes are detected separately and rejected like any other malformed selector.
     [Theory]
-    [InlineData("null")]
-    [InlineData("child")]
-    [InlineData("value-and-child")]
-    public void Explicit_null_or_object_shaped_authentication_fails_startup_validation(string shape)
+    [InlineData(SelectorShape.ExplicitNull)]
+    [InlineData(SelectorShape.ChildKeysOnly)]
+    [InlineData(SelectorShape.ValueWithChildKeys)]
+    public void Explicit_null_or_object_shaped_authentication_fails_startup_validation(SelectorShape shape)
     {
         var settings = new Dictionary<string, string?>
         {
-            ["RateLimit:StorageConnectionName"] = "AzureStorageConnection",
-            ["ConnectionStrings:AzureStorageConnection"] = DevelopmentStorage,
+            [ConnectionNameKey] = SyntheticStorageConnection.DeployedConnectionName,
+            [StorageConfigurationKeys.ConnectionString(SyntheticStorageConnection.DeployedConnectionName)] = DevelopmentStorage,
         };
-        switch (shape)
-        {
-            case "null":
-                settings[AuthenticationKey] = null;
-                break;
-            case "child":
-                settings[AuthenticationKey + ":Mode"] = SyntheticTokenCredential.InertMarker;
-                break;
-            default:
-                settings[AuthenticationKey] = "ConnectionString";
-                settings[AuthenticationKey + ":Mode"] = SyntheticTokenCredential.InertMarker;
-                break;
-        }
+        SelectorShapeSettings.Apply(settings, AuthenticationKey, shape);
 
         using var provider = BuildProvider(settings);
 
@@ -483,7 +506,7 @@ public sealed class RateLimitStorageAuthenticationTests
 
         var thrown = act.Should().Throw<OptionsValidationException>().Which;
         thrown.Failures.Should().ContainSingle(f => f.StartsWith(AuthenticationKey, StringComparison.Ordinal))
-            .Which.Should().Contain("not a defined value");
+            .Which.Should().Contain(StorageValidationMessages.NotADefinedValue);
         thrown.ToString().Should().NotContain(SyntheticTokenCredential.InertMarker);
     }
 
@@ -498,9 +521,9 @@ public sealed class RateLimitStorageAuthenticationTests
     {
         var settings = new Dictionary<string, string?>
         {
-            ["RateLimit:StorageConnectionName"] = "AzureStorageConnection",
-            ["ConnectionStrings:AzureStorageConnection"] = DevelopmentStorage,
-            [TableServiceUriKey + ":Value"] = SyntheticTokenCredential.InertMarker,
+            [ConnectionNameKey] = SyntheticStorageConnection.DeployedConnectionName,
+            [StorageConfigurationKeys.ConnectionString(SyntheticStorageConnection.DeployedConnectionName)] = DevelopmentStorage,
+            [TableServiceUriKey + StorageConfigurationKeys.ValueChildSuffix] = SyntheticTokenCredential.InertMarker,
         };
         if (keyless)
             settings[AuthenticationKey] = KeylessMode;
@@ -513,7 +536,7 @@ public sealed class RateLimitStorageAuthenticationTests
 
         var thrown = act.Should().Throw<OptionsValidationException>().Which;
         thrown.Failures.Should().ContainSingle().Which.Should().Be(
-            TableServiceUriKey + " must be a single value, not a section with child keys. The configured value is not shown.");
+            TableServiceUriKey + StorageValidationMessages.SectionShapedSuffix);
         thrown.ToString().Should().NotContain(SyntheticTokenCredential.InertMarker).And.NotContain(KeylessAccount);
     }
 
@@ -525,8 +548,8 @@ public sealed class RateLimitStorageAuthenticationTests
     {
         using var provider = BuildProvider(new Dictionary<string, string?>
         {
-            ["RateLimit:StorageConnectionName"] = "AzureStorageConnection",
-            ["ConnectionStrings:AzureStorageConnection"] = DevelopmentStorage,
+            [ConnectionNameKey] = SyntheticStorageConnection.DeployedConnectionName,
+            [StorageConfigurationKeys.ConnectionString(SyntheticStorageConnection.DeployedConnectionName)] = DevelopmentStorage,
             [TableServiceUriKey] = endpoint,
         });
 
@@ -549,8 +572,8 @@ public sealed class RateLimitStorageAuthenticationTests
     {
         var failures = ValidationFailures(new()
         {
-            ["RateLimit:Enabled"] = "false",
-            ["RateLimit:StorageAuthentication"] = KeylessMode,
+            [StorageConfigurationKeys.RateLimitEnabled] = "false",
+            [AuthenticationKey] = KeylessMode,
         });
 
         failures.Should().Contain(f => f.StartsWith(TableServiceUriKey, StringComparison.Ordinal));
@@ -559,7 +582,7 @@ public sealed class RateLimitStorageAuthenticationTests
     [Fact]
     public void Authentication_rules_run_at_host_startup()
     {
-        using var provider = BuildProvider(new() { ["RateLimit:StorageAuthentication"] = KeylessMode });
+        using var provider = BuildProvider(new() { [AuthenticationKey] = KeylessMode });
 
         var act = () => provider.GetRequiredService<IStartupValidator>().Validate();
 
@@ -567,24 +590,22 @@ public sealed class RateLimitStorageAuthenticationTests
             .Which.Failures.Should().Contain(f => f.StartsWith(TableServiceUriKey, StringComparison.Ordinal));
     }
 
-    private static string SyntheticConnectionString(string account) =>
-        $"DefaultEndpointsProtocol=https;AccountName={account};AccountKey={Convert.ToBase64String(new byte[32])};EndpointSuffix=core.windows.net";
-
-    private const string LegacyConnectionName = "ExampleLegacy";
+    private const string LegacyConnectionName = SyntheticStorageConnection.ExampleLegacyName;
 
     private static ServiceProvider BuildKeylessProvider(SyntheticTokenCredential credential, CapturingLoggerProvider logs) =>
         BuildProvider(
-            new()
-            {
-                ["RateLimit:StorageAuthentication"] = KeylessMode,
-                ["RateLimit:StorageTableServiceUri"] = KeylessEndpoint,
-                ["RateLimit:RetryAttempts"] = "1",
-                ["RateLimit:JitterMaxMs"] = "0",
-                // Never the AzureWebJobsStorage default: a regression onto the legacy path must not
-                // find a real connection in the process environment.
-                ["RateLimit:StorageConnectionName"] = LegacyConnectionName,
-                ["ConnectionStrings:" + LegacyConnectionName] = SyntheticStorageConnection.LoopbackOnly,
-            },
+            SyntheticStorageConnection.WithLoopbackShadows(
+                new()
+                {
+                    [AuthenticationKey] = KeylessMode,
+                    [TableServiceUriKey] = KeylessEndpoint,
+                    [StorageConfigurationKeys.RateLimitRetryAttempts] = SyntheticRateLimitPolicies.SingleAttempt.ToString(CultureInfo.InvariantCulture),
+                    [StorageConfigurationKeys.RateLimitJitterMaxMs] = SyntheticRateLimitPolicies.NoJitterMs.ToString(CultureInfo.InvariantCulture),
+                    // A test-specific name, shadowed with the deployed name and the default: a regression onto
+                    // the legacy path stays on loopback instead of finding a real connection.
+                    [ConnectionNameKey] = LegacyConnectionName,
+                },
+                LegacyConnectionName),
             configure: services =>
             {
                 services.AddSingleton(new TableStorageCredential(() => credential));
@@ -593,7 +614,7 @@ public sealed class RateLimitStorageAuthenticationTests
 
     private static IReadOnlyList<string> ValidationFailures(
         Dictionary<string, string?> settings,
-        string environment = "Production")
+        string environment = StubHostEnvironment.Production)
     {
         using var provider = BuildProvider(settings, environment);
 
@@ -604,15 +625,18 @@ public sealed class RateLimitStorageAuthenticationTests
 
     private static ServiceProvider BuildProvider(
         Dictionary<string, string?> settings,
-        string environment = "Production",
+        string environment = StubHostEnvironment.Production,
+        Action<IServiceCollection>? configure = null,
+        Func<Dictionary<string, string?>, IConfigurationSource>? source = null) =>
+        BuildServices(settings, environment, configure, source).BuildServiceProvider();
+
+    private static ServiceCollection BuildServices(
+        Dictionary<string, string?> settings,
+        string environment = StubHostEnvironment.Production,
         Action<IServiceCollection>? configure = null,
         Func<Dictionary<string, string?>, IConfigurationSource>? source = null)
     {
-        var values = new Dictionary<string, string?>
-        {
-            ["RateLimit:AiTierPolicies:Premium:RequestsPerMinute"] = "60",
-            ["RateLimit:AiTierPolicies:Premium:RequestsPerHour"] = "1000",
-        };
+        var values = new Dictionary<string, string?>(RequiredRateLimitSettings.PremiumAiTierPolicy);
         foreach (var (key, value) in settings)
             values[key] = value;
 
@@ -630,7 +654,7 @@ public sealed class RateLimitStorageAuthenticationTests
         var testCredential = TestCredentialRegistration.Find(services);
         services.AddRajFinancialRateLimit(configuration);
         TestCredentialRegistration.AssertStillWins(services, testCredential);
-        return services.BuildServiceProvider();
+        return services;
     }
 
     // Other tests emit spans with the same name concurrently, so only this call's own trace counts.

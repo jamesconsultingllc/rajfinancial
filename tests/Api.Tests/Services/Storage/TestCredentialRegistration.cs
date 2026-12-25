@@ -27,4 +27,28 @@ internal static class TestCredentialRegistration
                 testRegistration, "no production credential registration may replace a test's synthetic credential");
         }
     }
+
+    /// <summary>
+    /// The production default binds the static <see cref="TableStorageCredential.CreateSystemAssigned"/> method as
+    /// a singleton factory. Checked on descriptors, without building a provider, so no test runs the production
+    /// identity factory, even after a regression that made it request a token; that the factory defers the
+    /// identity client, and which client it builds, is proven from IL by the architecture tests.
+    /// </summary>
+    public static void AssertProductionDefaultBindsCreateSystemAssigned(IServiceCollection services)
+    {
+        var descriptor = services.Should().ContainSingle(d => d.ServiceType == typeof(TableStorageCredential)).Which;
+        descriptor.IsKeyedService.Should().BeFalse();
+        descriptor.Lifetime.Should().Be(ServiceLifetime.Singleton);
+        descriptor.ImplementationInstance.Should().BeNull();
+        descriptor.ImplementationFactory.Should().NotBeNull();
+        descriptor.ImplementationFactory!.GetInvocationList().Should().ContainSingle(
+            "a combined (multicast) factory would run every method in it, while Target and Method describe only the last");
+        descriptor.ImplementationFactory.Target.Should().BeNull(
+            "the factory is the static method itself, not a closure that could run other code first");
+        object factoryMethod = descriptor.ImplementationFactory.Method;
+        factoryMethod.Should().Be(
+            typeof(TableStorageCredential).GetMethod(
+                nameof(TableStorageCredential.CreateSystemAssigned), [typeof(IServiceProvider)]),
+            "the registration runs exactly the factory whose deferral the architecture tests prove");
+    }
 }

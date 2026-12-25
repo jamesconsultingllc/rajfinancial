@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Reflection;
 using Azure;
 using Azure.Core;
 using Azure.Data.Tables;
@@ -30,15 +29,24 @@ namespace RajFinancial.Api.Tests.Services.Ai.Safety.ConfirmTokens.Storage;
 /// </summary>
 public sealed class ConfirmTokenStoreAuthenticationTests
 {
-    private const string KeylessAccount = "examplecffake01";
-    private const string KeylessEndpoint = "https://" + KeylessAccount + ".table.core.windows.net/";
-    private const string RateLimitKeylessAccount = "examplerlfake01";
-    private const string RateLimitKeylessEndpoint = "https://" + RateLimitKeylessAccount + ".table.core.windows.net/";
-    private const string DevelopmentStorage = "UseDevelopmentStorage=true";
-    private const string KeylessMode = "SystemAssignedManagedIdentity";
-    private const string RequestFailedReason = "request_failed";
+    private const string KeylessAccount = SyntheticTableEndpoints.ConfirmAccount;
+    private const string KeylessEndpoint = SyntheticTableEndpoints.Confirm;
+    private const string RateLimitKeylessAccount = SyntheticTableEndpoints.RateLimitAccount;
+    private const string RateLimitKeylessEndpoint = SyntheticTableEndpoints.RateLimit;
+    private const string DevelopmentStorage = SyntheticStorageConnection.DevelopmentStorage;
+    private const string KeylessMode = StorageAuthenticationModes.SystemAssignedManagedIdentity;
+    private const string ConnectionStringMode = StorageAuthenticationModes.ConnectionString;
+    private const string RequestFailedReason = TableStoreFailures.RequestFailedReason;
     private const string StorageScope = TableStorageCredential.StorageScope;
-    private const string StoreUnavailableMessage = "Confirmation token store unavailable.";
+    private const string StoreUnavailableMessage = TableStoreFailures.ConfirmStoreUnavailableMessage;
+    private const string RawToken = SyntheticStoreInputs.RawToken;
+    private const string SubjectHash = SyntheticStoreInputs.SubjectHash;
+    private const string NotRetriedPerOperation = "the sanitized token failure is not retried per operation";
+    private const string CompletedResultJson = "{}";
+    private const string AuthenticationKey = StorageConfigurationKeys.ConfirmAuthentication;
+    private const string TableServiceUriKey = StorageConfigurationKeys.ConfirmTableServiceUri;
+    private const string ConnectionStringNameKey = StorageConfigurationKeys.ConfirmConnectionStringName;
+    private const string StorageTypeKey = StorageConfigurationKeys.ConfirmStorageType;
 
     [Fact]
     public void Default_settings_keep_the_connection_string_client_and_never_create_the_credential()
@@ -47,8 +55,8 @@ public sealed class ConfirmTokenStoreAuthenticationTests
         using var provider = BuildProvider(
             new()
             {
-                ["Ai:Safety:Confirm:Storage:ConnectionStringName"] = "AzureStorageConnection",
-                ["ConnectionStrings:AzureStorageConnection"] = DevelopmentStorage,
+                [ConnectionStringNameKey] = SyntheticStorageConnection.DeployedConnectionName,
+                [StorageConfigurationKeys.ConnectionString(SyntheticStorageConnection.DeployedConnectionName)] = DevelopmentStorage,
             },
             configure: services => services.AddSingleton(_ =>
             {
@@ -58,25 +66,28 @@ public sealed class ConfirmTokenStoreAuthenticationTests
 
         var store = provider.GetRequiredService<IConfirmationTokenStore>();
 
-        AccountOf(store).Should().Be("devstoreaccount1");
+        AccountOf(store).Should().Be(SyntheticStorageConnection.DevelopmentStorageAccount);
         TableStoreProbe.ProvisioningOf(store).Should().Be(TableProvisioning.CreateIfMissing,
-            "the legacy path still creates a missing table, as on a fresh Azurite instance");
+            TableStoreProbe.LegacyCreatesMissingTable);
         credentialResolutions.Should().Be(0);
     }
 
     [Fact]
     public void Connection_string_lookup_order_is_unchanged_ConnectionStrings_then_top_level_then_environment()
     {
-        var name = "AB674_CT_LOOKUP_" + Guid.NewGuid().ToString("N");
+        var name = SyntheticStorageConnection.UniqueName("AB674_CT_LOOKUP_");
         try
         {
-            Environment.SetEnvironmentVariable(name, SyntheticConnectionString("examplecfenv01"));
+            const string FromConnectionStrings = "examplecfcs01";
+            const string FromTopLevel = "examplecftop01";
+            const string FromEnvironment = "examplecfenv01";
+            Environment.SetEnvironmentVariable(name, SyntheticStorageConnection.PublicCloud(FromEnvironment));
 
-            AccountFor(new() { ["ConnectionStrings:" + name] = SyntheticConnectionString("examplecfcs01"), [name] = SyntheticConnectionString("examplecftop01") })
-                .Should().Be("examplecfcs01");
-            AccountFor(new() { [name] = SyntheticConnectionString("examplecftop01") })
-                .Should().Be("examplecftop01");
-            AccountFor([]).Should().Be("examplecfenv01");
+            AccountFor(new() { [StorageConfigurationKeys.ConnectionString(name)] = SyntheticStorageConnection.PublicCloud(FromConnectionStrings), [name] = SyntheticStorageConnection.PublicCloud(FromTopLevel) })
+                .Should().Be(FromConnectionStrings);
+            AccountFor(new() { [name] = SyntheticStorageConnection.PublicCloud(FromTopLevel) })
+                .Should().Be(FromTopLevel);
+            AccountFor([]).Should().Be(FromEnvironment);
         }
         finally
         {
@@ -85,34 +96,52 @@ public sealed class ConfirmTokenStoreAuthenticationTests
 
         string AccountFor(Dictionary<string, string?> settings)
         {
-            settings["Ai:Safety:Confirm:Storage:ConnectionStringName"] = name;
+            settings[ConnectionStringNameKey] = name;
             using var provider = BuildProvider(settings);
             return AccountOf(provider.GetRequiredService<IConfirmationTokenStore>());
         }
     }
 
-    // The production registration is the only TableStorageCredential construction in the API
-    // assembly (CreateSystemAssigned; proven from IL by the architecture tests), so this checks that a
-    // registered TokenCredential is ignored and the identity client is not created on resolution.
+    // The synthetic credential's factory counts the identity clients it creates, so a regression that made
+    // resolution eager is seen here without any test reaching an identity endpoint.
     [Fact]
-    public void Keyless_production_default_ignores_a_registered_TokenCredential_and_defers_the_identity()
+    public void Keyless_store_resolution_creates_no_identity_client_and_calls_no_registered_TokenCredential()
     {
         var sentinel = SyntheticTokenCredential.NeverCalled();
+        var identityClientsCreated = 0;
         using var provider = BuildProvider(
             new()
             {
-                ["Ai:Safety:Confirm:Storage:Authentication"] = KeylessMode,
-                ["Ai:Safety:Confirm:Storage:TableServiceUri"] = KeylessEndpoint,
+                [AuthenticationKey] = KeylessMode,
+                [TableServiceUriKey] = KeylessEndpoint,
             },
-            configure: services => services.AddSingleton<TokenCredential>(sentinel));
+            configure: services => services
+                .AddSingleton<TokenCredential>(sentinel)
+                .AddSingleton(new TableStorageCredential(() =>
+                {
+                    Interlocked.Increment(ref identityClientsCreated);
+                    return SyntheticTokenCredential.NeverCalled();
+                })));
 
         var store = provider.GetRequiredService<IConfirmationTokenStore>();
-        var credential = provider.GetRequiredService<TableStorageCredential>();
 
         AccountOf(store).Should().Be(KeylessAccount);
-        TableStorageCredentialProbe.IsInnerCreated(credential).Should().BeFalse(
-            "building the keyless store must not create the identity client");
+        identityClientsCreated.Should().Be(0, "resolving the keyless store must not create the identity client");
         sentinel.Calls.Should().Be(0);
+    }
+
+    // The production registration is checked from its descriptor, without building a provider, so this test
+    // never runs the production identity factory.
+    [Fact]
+    public void Keyless_production_default_binds_CreateSystemAssigned_without_running_it()
+    {
+        var services = BuildServices(new()
+        {
+            [AuthenticationKey] = KeylessMode,
+            [TableServiceUriKey] = KeylessEndpoint,
+        });
+
+        TestCredentialRegistration.AssertProductionDefaultBindsCreateSystemAssigned(services);
     }
 
     [Theory]
@@ -128,15 +157,17 @@ public sealed class ConfirmTokenStoreAuthenticationTests
         using var provider = BuildKeylessProvider(credential, logs, out var reads);
         var store = provider.GetRequiredService<IConfirmationTokenStore>();
 
-        var (thrown, activity) = await CaptureAsync(() => IssueAsync(store));
+        var (thrown, activity) = await CaptureAsync(() => SyntheticConfirmRequests.IssueAsync(store));
 
         AssertStoreUnavailable(thrown);
         AssertNoConnectionStringLookups(reads);
-        credential.Calls.Should().Be(1, "the sanitized token failure is not retried per operation");
+        credential.Calls.Should().Be(1, NotRetriedPerOperation);
         credential.RequestedScopes.Should().NotBeEmpty().And.OnlyContain(scope => scope == StorageScope);
         activity.StatusDescription.Should().Be(RequestFailedReason,
             "identity mode must skip CreateIfNotExists, so the first failure is the entity write, not table init");
-        AssertSanitizedLogs(logs);
+        activity.GetTagItem(AiSafetyTelemetry.TagErrorType).Should().Be(nameof(RequestFailedException));
+        SanitizedActivity.AssertCarriesNoIdentityText(activity, credential, KeylessAccount);
+        SanitizedTokenFailure.AssertOnlySanitizedFailuresLogged(logs);
     }
 
     [Fact]
@@ -148,13 +179,15 @@ public sealed class ConfirmTokenStoreAuthenticationTests
         var store = provider.GetRequiredService<IConfirmationTokenStore>();
 
         var (thrown, activity) = await CaptureAsync(
-            () => store.ClaimAsync("raw-token", "subject-hash", new string('b', 64), CancellationToken.None));
+            () => SyntheticConfirmRequests.ClaimAsync(store));
 
         AssertStoreUnavailable(thrown);
         AssertNoConnectionStringLookups(reads);
-        credential.Calls.Should().Be(1, "the sanitized token failure is not retried per operation");
+        credential.Calls.Should().Be(1, NotRetriedPerOperation);
         activity.StatusDescription.Should().Be(RequestFailedReason);
-        AssertSanitizedLogs(logs);
+        activity.GetTagItem(AiSafetyTelemetry.TagErrorType).Should().Be(nameof(RequestFailedException));
+        SanitizedActivity.AssertCarriesNoIdentityText(activity, credential, KeylessAccount);
+        SanitizedTokenFailure.AssertOnlySanitizedFailuresLogged(logs);
     }
 
     [Fact]
@@ -165,12 +198,15 @@ public sealed class ConfirmTokenStoreAuthenticationTests
         using var provider = BuildKeylessProvider(credential, logs, out var reads);
         var store = provider.GetRequiredService<IConfirmationTokenStore>();
 
-        var (thrown, _) = await CaptureAsync(
-            () => store.CompleteAsync("raw-token", "subject-hash", "{}", CancellationToken.None));
+        var (thrown, activity) = await CaptureAsync(
+            () => store.CompleteAsync(RawToken, SubjectHash, CompletedResultJson, CancellationToken.None));
 
         AssertStoreUnavailable(thrown);
         AssertNoConnectionStringLookups(reads);
-        AssertSanitizedLogs(logs);
+        activity.StatusDescription.Should().Be(RequestFailedReason);
+        activity.GetTagItem(AiSafetyTelemetry.TagErrorType).Should().Be(nameof(RequestFailedException));
+        SanitizedActivity.AssertCarriesNoIdentityText(activity, credential, KeylessAccount);
+        SanitizedTokenFailure.AssertOnlySanitizedFailuresLogged(logs);
     }
 
     [Fact]
@@ -181,33 +217,37 @@ public sealed class ConfirmTokenStoreAuthenticationTests
         using var provider = BuildKeylessProvider(credential, logs, out var reads);
         var store = provider.GetRequiredService<IConfirmationTokenStore>();
 
-        var abandon = () => store.AbandonAsync("raw-token", "subject-hash", CancellationToken.None);
+        var abandon = () => store.AbandonAsync(RawToken, SubjectHash, CancellationToken.None);
         var cleanup = () => store.CleanupExpiredAsync(DateTimeOffset.UtcNow, CancellationToken.None);
 
         await abandon.Should().NotThrowAsync();
-        AssertSanitizedLogs(logs.Entries);
+        SanitizedTokenFailure.AssertOnlySanitizedFailuresLogged(logs);
         var callsBeforeCleanup = credential.Calls;
         var entriesBeforeCleanup = logs.Entries.Count;
+        var exceptionsBeforeCleanup = logs.Exceptions.Count;
 
         (await cleanup.Should().NotThrowAsync()).Which.Should().Be(0);
 
         credential.Calls.Should().BeGreaterThan(callsBeforeCleanup, "cleanup must reach storage itself");
-        AssertSanitizedLogs(logs.Entries.Skip(entriesBeforeCleanup).ToList());
+        SanitizedTokenFailure.AssertOnlySanitizedFailuresLogged(
+            logs.Entries.Skip(entriesBeforeCleanup).ToList(),
+            logs.Exceptions.Skip(exceptionsBeforeCleanup).ToList());
         AssertNoConnectionStringLookups(reads);
     }
 
     [Fact]
     public async Task Keyless_confirm_store_with_connection_string_rate_limit_keeps_each_store_on_its_own_path()
     {
+        var missingRateLimitConnection = SyntheticStorageConnection.UniqueName("AB674_RL_MISSING_");
         var credentialResolutions = 0;
         var credential = SyntheticTokenCredential.FailingWithMarker();
         RecordingConfigurationSource? recorded = null;
         using var provider = BuildProvider(
             WithFallbackConnection(new()
             {
-                ["Ai:Safety:Confirm:Storage:Authentication"] = KeylessMode,
-                ["Ai:Safety:Confirm:Storage:TableServiceUri"] = KeylessEndpoint,
-                ["RateLimit:StorageConnectionName"] = "MissingRateLimitConnection",
+                [AuthenticationKey] = KeylessMode,
+                [TableServiceUriKey] = KeylessEndpoint,
+                [StorageConfigurationKeys.RateLimitConnectionName] = missingRateLimitConnection,
             }),
             includeRateLimit: true,
             configure: services => services.AddSingleton(_ =>
@@ -220,7 +260,7 @@ public sealed class ConfirmTokenStoreAuthenticationTests
 
         var store = provider.GetRequiredService<IConfirmationTokenStore>();
         var rateLimitClient = () => provider.GetRequiredService<TableServiceClient>();
-        var (thrown, _) = await CaptureAsync(() => IssueAsync(store));
+        var (thrown, _) = await CaptureAsync(() => SyntheticConfirmRequests.IssueAsync(store));
 
         AccountOf(store).Should().Be(KeylessAccount);
         AssertStoreUnavailable(thrown);
@@ -228,19 +268,22 @@ public sealed class ConfirmTokenStoreAuthenticationTests
         credential.Calls.Should().BeGreaterThan(0, "the confirm store authenticates with the identity credential");
         credentialResolutions.Should().Be(1);
         rateLimitClient.Should().Throw<InvalidOperationException>()
-            .WithMessage("Rate-limit storage connection 'MissingRateLimitConnection' is not configured.*");
+            .WithMessage($"Rate-limit storage connection '{missingRateLimitConnection}' is not configured.*");
     }
 
     [Fact]
     public void Keyless_rate_limit_with_connection_string_confirm_store_keeps_each_store_on_its_own_path()
     {
+        var missingConfirmConnection = SyntheticStorageConnection.UniqueName("AB674_CT_MISSING_");
         using var provider = BuildProvider(
-            new()
+            // The deployed name and the rate-limit default hold loopback-only connections, so a confirm store that
+            // fell back to either would resolve instead of failing.
+            SyntheticStorageConnection.WithLoopbackShadows(new()
             {
-                ["Ai:Safety:Confirm:Storage:ConnectionStringName"] = "MissingConfirmConnection",
-                ["RateLimit:StorageAuthentication"] = KeylessMode,
-                ["RateLimit:StorageTableServiceUri"] = RateLimitKeylessEndpoint,
-            },
+                [ConnectionStringNameKey] = missingConfirmConnection,
+                [StorageConfigurationKeys.RateLimitAuthentication] = KeylessMode,
+                [StorageConfigurationKeys.RateLimitTableServiceUri] = RateLimitKeylessEndpoint,
+            }),
             includeRateLimit: true,
             configure: services => services.AddSingleton(
                 new TableStorageCredential(() => SyntheticTokenCredential.NeverCalled())));
@@ -250,19 +293,19 @@ public sealed class ConfirmTokenStoreAuthenticationTests
 
         rateLimitClient.AccountName.Should().Be(RateLimitKeylessAccount);
         confirmStore.Should().Throw<InvalidOperationException>()
-            .WithMessage("AI confirmation-token storage connection 'MissingConfirmConnection' is not configured.*");
+            .WithMessage($"AI confirmation-token storage connection '{missingConfirmConnection}' is not configured.*");
     }
 
     [Fact]
     public void Undefined_authentication_value_is_rejected_through_registration_without_echoing_it()
     {
-        using var provider = BuildProvider(new() { ["Ai:Safety:Confirm:Storage:Authentication"] = "7" });
+        using var provider = BuildProvider(new() { [AuthenticationKey] = StorageAuthenticationModes.UndefinedNumberText });
 
         var act = () => provider.GetRequiredService<IOptions<AiOptions>>().Value;
 
         var failure = act.Should().Throw<OptionsValidationException>().Which.Failures
-            .Should().ContainSingle(f => f.StartsWith(AiOptionsValidator.ConfirmStorageAuthenticationKey, StringComparison.Ordinal)).Which;
-        failure.Should().Contain("not a defined value").And.NotContain("7");
+            .Should().ContainSingle(f => f.StartsWith(AuthenticationKey, StringComparison.Ordinal)).Which;
+        failure.Should().Contain(StorageValidationMessages.NotADefinedValue).And.NotContain(StorageAuthenticationModes.UndefinedNumberText);
     }
 
     [Fact]
@@ -270,73 +313,61 @@ public sealed class ConfirmTokenStoreAuthenticationTests
     {
         using var provider = BuildProvider(new()
         {
-            ["Ai:Safety:Confirm:Storage:Authentication"] = "sig=" + SyntheticTokenCredential.InertMarker,
+            [AuthenticationKey] = SyntheticTableEndpoints.SasSignatureParameter + SyntheticTokenCredential.InertMarker,
         });
 
         var act = () => provider.GetRequiredService<IStartupValidator>().Validate();
 
         var thrown = act.Should().Throw<OptionsValidationException>().Which;
-        thrown.Failures.Should().ContainSingle(f => f.StartsWith(AiOptionsValidator.ConfirmStorageAuthenticationKey, StringComparison.Ordinal))
-            .Which.Should().Contain("not a defined value");
-        thrown.ToString().Should().NotContain(SyntheticTokenCredential.InertMarker).And.NotContain("sig=");
+        thrown.Failures.Should().ContainSingle(f => f.StartsWith(AuthenticationKey, StringComparison.Ordinal))
+            .Which.Should().Contain(StorageValidationMessages.NotADefinedValue);
+        thrown.ToString().Should().NotContain(SyntheticTokenCredential.InertMarker).And.NotContain(SyntheticTableEndpoints.SasSignatureParameter);
     }
 
     // Only an absent setting means ConnectionString; an explicit blank or malformed selector fails
     // startup for every backend instead of silently selecting the connection string.
     [Theory]
-    [InlineData("", nameof(AiConfirmTokenStorageType.Azure), "Production")]
-    [InlineData("   ", nameof(AiConfirmTokenStorageType.Azure), "Production")]
-    [InlineData("1\u0000", nameof(AiConfirmTokenStorageType.Azure), "Production")]
-    [InlineData("", nameof(AiConfirmTokenStorageType.InMemory), "Development")]
-    [InlineData(SyntheticTokenCredential.InertMarker, nameof(AiConfirmTokenStorageType.InMemory), "Development")]
+    [InlineData("", nameof(AiConfirmTokenStorageType.Azure), StubHostEnvironment.Production)]
+    [InlineData(WhiteSpaceValues.Spaces, nameof(AiConfirmTokenStorageType.Azure), StubHostEnvironment.Production)]
+    [InlineData(StorageAuthenticationModes.NumberWithTrailingNul, nameof(AiConfirmTokenStorageType.Azure), StubHostEnvironment.Production)]
+    [InlineData("", nameof(AiConfirmTokenStorageType.InMemory), StubHostEnvironment.Development)]
+    [InlineData(SyntheticTokenCredential.InertMarker, nameof(AiConfirmTokenStorageType.InMemory), StubHostEnvironment.Development)]
     public void Explicit_blank_or_malformed_authentication_fails_startup_validation(
         string value, string storageType, string environment)
     {
         using var provider = BuildProvider(
             new()
             {
-                ["Ai:Safety:Confirm:Storage:Type"] = storageType,
-                ["Ai:Safety:Confirm:Storage:Authentication"] = value,
-                ["Ai:Safety:Confirm:Storage:ConnectionStringName"] = "AzureStorageConnection",
-                ["ConnectionStrings:AzureStorageConnection"] = DevelopmentStorage,
+                [StorageTypeKey] = storageType,
+                [AuthenticationKey] = value,
+                [ConnectionStringNameKey] = SyntheticStorageConnection.DeployedConnectionName,
+                [StorageConfigurationKeys.ConnectionString(SyntheticStorageConnection.DeployedConnectionName)] = DevelopmentStorage,
             },
             environment: environment);
 
         var act = () => provider.GetRequiredService<IStartupValidator>().Validate();
 
         var thrown = act.Should().Throw<OptionsValidationException>().Which;
-        thrown.Failures.Should().ContainSingle(f => f.StartsWith(AiOptionsValidator.ConfirmStorageAuthenticationKey, StringComparison.Ordinal))
-            .Which.Should().Contain("not a defined value");
+        thrown.Failures.Should().ContainSingle(f => f.StartsWith(AuthenticationKey, StringComparison.Ordinal))
+            .Which.Should().Contain(StorageValidationMessages.NotADefinedValue);
         thrown.ToString().Should().NotContain(SyntheticTokenCredential.InertMarker);
     }
 
     // The binder does not call the converter for an explicit null or a section with child keys,
     // so these shapes are detected separately and rejected like any other malformed selector.
     [Theory]
-    [InlineData("null")]
-    [InlineData("child")]
-    [InlineData("value-and-child")]
-    public void Explicit_null_or_object_shaped_authentication_fails_startup_validation(string shape)
+    [InlineData(SelectorShape.ExplicitNull)]
+    [InlineData(SelectorShape.ChildKeysOnly)]
+    [InlineData(SelectorShape.ValueWithChildKeys)]
+    public void Explicit_null_or_object_shaped_authentication_fails_startup_validation(SelectorShape shape)
     {
-        const string key = AiOptionsValidator.ConfirmStorageAuthenticationKey;
+        const string key = AuthenticationKey;
         var settings = new Dictionary<string, string?>
         {
-            ["Ai:Safety:Confirm:Storage:ConnectionStringName"] = "AzureStorageConnection",
-            ["ConnectionStrings:AzureStorageConnection"] = DevelopmentStorage,
+            [ConnectionStringNameKey] = SyntheticStorageConnection.DeployedConnectionName,
+            [StorageConfigurationKeys.ConnectionString(SyntheticStorageConnection.DeployedConnectionName)] = DevelopmentStorage,
         };
-        switch (shape)
-        {
-            case "null":
-                settings[key] = null;
-                break;
-            case "child":
-                settings[key + ":Mode"] = SyntheticTokenCredential.InertMarker;
-                break;
-            default:
-                settings[key] = "ConnectionString";
-                settings[key + ":Mode"] = SyntheticTokenCredential.InertMarker;
-                break;
-        }
+        SelectorShapeSettings.Apply(settings, key, shape);
 
         using var provider = BuildProvider(settings);
 
@@ -344,7 +375,7 @@ public sealed class ConfirmTokenStoreAuthenticationTests
 
         var thrown = act.Should().Throw<OptionsValidationException>().Which;
         thrown.Failures.Should().ContainSingle(f => f.StartsWith(key, StringComparison.Ordinal))
-            .Which.Should().Contain("not a defined value");
+            .Which.Should().Contain(StorageValidationMessages.NotADefinedValue);
         thrown.ToString().Should().NotContain(SyntheticTokenCredential.InertMarker);
     }
 
@@ -357,15 +388,15 @@ public sealed class ConfirmTokenStoreAuthenticationTests
     [InlineData(true, true)]
     public void Section_shaped_endpoint_fails_startup_validation(bool keyless, bool withValue)
     {
-        const string key = AiOptionsValidator.ConfirmStorageTableServiceUriKey;
+        const string key = TableServiceUriKey;
         var settings = new Dictionary<string, string?>
         {
-            ["Ai:Safety:Confirm:Storage:ConnectionStringName"] = "AzureStorageConnection",
-            ["ConnectionStrings:AzureStorageConnection"] = DevelopmentStorage,
-            [key + ":Value"] = SyntheticTokenCredential.InertMarker,
+            [ConnectionStringNameKey] = SyntheticStorageConnection.DeployedConnectionName,
+            [StorageConfigurationKeys.ConnectionString(SyntheticStorageConnection.DeployedConnectionName)] = DevelopmentStorage,
+            [key + StorageConfigurationKeys.ValueChildSuffix] = SyntheticTokenCredential.InertMarker,
         };
         if (keyless)
-            settings[AiOptionsValidator.ConfirmStorageAuthenticationKey] = KeylessMode;
+            settings[AuthenticationKey] = KeylessMode;
         if (withValue)
             settings[key] = KeylessEndpoint;
 
@@ -375,37 +406,40 @@ public sealed class ConfirmTokenStoreAuthenticationTests
 
         var thrown = act.Should().Throw<OptionsValidationException>().Which;
         thrown.Failures.Should().ContainSingle().Which.Should().Be(
-            key + " must be a single value, not a section with child keys. The configured value is not shown.");
+            key + StorageValidationMessages.SectionShapedSuffix);
         thrown.ToString().Should().NotContain(SyntheticTokenCredential.InertMarker).And.NotContain(KeylessAccount);
     }
 
+    private const string KeylessSetting =
+        $"{AuthenticationKey}={nameof(TableStorageAuthentication.SystemAssignedManagedIdentity)}";
+
     private const string KeylessInDevelopmentFailure =
-        $"{AiOptionsValidator.ConfirmStorageAuthenticationKey}={nameof(TableStorageAuthentication.SystemAssignedManagedIdentity)} " +
-        $"is not supported in Development; use {nameof(TableStorageAuthentication.ConnectionString)} (Azurite) locally.";
+        KeylessSetting +
+        $" is not supported in Development; use {nameof(TableStorageAuthentication.ConnectionString)} (Azurite) locally.";
 
     private const string InvalidEndpointFailure =
-        $"{AiOptionsValidator.ConfirmStorageTableServiceUriKey} {TableStorageEndpointRules.InvalidEndpointMessage}";
+        $"{TableServiceUriKey} {TableStorageEndpointRules.InvalidEndpointMessage}";
 
     private const string HalfAppliedSwitchFailure =
-        $"{AiOptionsValidator.ConfirmStorageTableServiceUriKey} must not be set unless " +
-        $"{AiOptionsValidator.ConfirmStorageAuthenticationKey}={nameof(TableStorageAuthentication.SystemAssignedManagedIdentity)} " +
-        "(prevents a half-applied switch). The configured value is not shown.";
+        $"{TableServiceUriKey} must not be set unless " +
+        KeylessSetting +
+        $" (prevents a {StorageValidationMessages.HalfAppliedSwitch}). {StorageValidationMessages.ValueNotShown}";
 
     [Theory]
     [InlineData(KeylessMode, null, new[] { KeylessInDevelopmentFailure, InvalidEndpointFailure })]
-    [InlineData("ConnectionString", KeylessEndpoint, new[] { HalfAppliedSwitchFailure })]
-    [InlineData("ConnectionString", "   ", new[] { HalfAppliedSwitchFailure })]
+    [InlineData(ConnectionStringMode, KeylessEndpoint, new[] { HalfAppliedSwitchFailure })]
+    [InlineData(ConnectionStringMode, WhiteSpaceValues.Spaces, new[] { HalfAppliedSwitchFailure })]
     public void InMemory_backend_still_rejects_a_keyless_or_half_applied_authentication_setting(
         string mode, string? endpoint, string[] expectedFailures)
     {
         using var provider = BuildProvider(
             new()
             {
-                ["Ai:Safety:Confirm:Storage:Type"] = nameof(AiConfirmTokenStorageType.InMemory),
-                ["Ai:Safety:Confirm:Storage:Authentication"] = mode,
-                ["Ai:Safety:Confirm:Storage:TableServiceUri"] = endpoint,
+                [StorageTypeKey] = nameof(AiConfirmTokenStorageType.InMemory),
+                [AuthenticationKey] = mode,
+                [TableServiceUriKey] = endpoint,
             },
-            environment: "Development");
+            environment: StubHostEnvironment.Development);
 
         var act = () => provider.GetRequiredService<IStartupValidator>().Validate();
 
@@ -414,26 +448,26 @@ public sealed class ConfirmTokenStoreAuthenticationTests
     }
 
     [Theory]
-    [InlineData(null, " ")]
-    [InlineData(null, "\t\r\n")]
-    [InlineData("ConnectionString", "   ")]
+    [InlineData(null, WhiteSpaceValues.Space)]
+    [InlineData(null, WhiteSpaceValues.TabAndLineBreaks)]
+    [InlineData(ConnectionStringMode, WhiteSpaceValues.Spaces)]
     public void White_space_only_endpoint_on_the_connection_string_path_fails_startup_validation(string? mode, string endpoint)
     {
         var settings = new Dictionary<string, string?>
         {
-            ["Ai:Safety:Confirm:Storage:ConnectionStringName"] = "AzureStorageConnection",
-            ["ConnectionStrings:AzureStorageConnection"] = SyntheticStorageConnection.LoopbackOnly,
-            [AiOptionsValidator.ConfirmStorageTableServiceUriKey] = endpoint,
+            [ConnectionStringNameKey] = SyntheticStorageConnection.DeployedConnectionName,
+            [StorageConfigurationKeys.ConnectionString(SyntheticStorageConnection.DeployedConnectionName)] = SyntheticStorageConnection.LoopbackOnly,
+            [TableServiceUriKey] = endpoint,
         };
         if (mode is not null)
-            settings[AiOptionsValidator.ConfirmStorageAuthenticationKey] = mode;
+            settings[AuthenticationKey] = mode;
         using var provider = BuildProvider(settings);
 
         var act = () => provider.GetRequiredService<IStartupValidator>().Validate();
 
         act.Should().Throw<OptionsValidationException>().Which.Failures
-            .Should().ContainSingle(f => f.StartsWith(AiOptionsValidator.ConfirmStorageTableServiceUriKey, StringComparison.Ordinal))
-            .Which.Should().Contain("half-applied switch");
+            .Should().ContainSingle(f => f.StartsWith(TableServiceUriKey, StringComparison.Ordinal))
+            .Which.Should().Contain(StorageValidationMessages.HalfAppliedSwitch);
     }
 
     [Theory]
@@ -441,22 +475,23 @@ public sealed class ConfirmTokenStoreAuthenticationTests
     [InlineData(false)]
     public void Each_store_uses_its_own_path_when_the_other_has_a_valid_connection_string(bool confirmKeyless)
     {
-        const string LegacyAccount = "examplelegacy01";
+        const string LegacyAccount = SyntheticStorageConnection.LoopbackOnlyAccount;
+        const string LegacyConnectionName = SyntheticStorageConnection.ExampleLegacyName;
         var settings = new Dictionary<string, string?>
         {
-            ["ConnectionStrings:ExampleLegacy"] = SyntheticStorageConnection.LoopbackOnly,
+            [StorageConfigurationKeys.ConnectionString(LegacyConnectionName)] = SyntheticStorageConnection.LoopbackOnly,
         };
         if (confirmKeyless)
         {
-            settings["Ai:Safety:Confirm:Storage:Authentication"] = KeylessMode;
-            settings["Ai:Safety:Confirm:Storage:TableServiceUri"] = KeylessEndpoint;
-            settings["RateLimit:StorageConnectionName"] = "ExampleLegacy";
+            settings[AuthenticationKey] = KeylessMode;
+            settings[TableServiceUriKey] = KeylessEndpoint;
+            settings[StorageConfigurationKeys.RateLimitConnectionName] = LegacyConnectionName;
         }
         else
         {
-            settings["Ai:Safety:Confirm:Storage:ConnectionStringName"] = "ExampleLegacy";
-            settings["RateLimit:StorageAuthentication"] = KeylessMode;
-            settings["RateLimit:StorageTableServiceUri"] = RateLimitKeylessEndpoint;
+            settings[ConnectionStringNameKey] = LegacyConnectionName;
+            settings[StorageConfigurationKeys.RateLimitAuthentication] = KeylessMode;
+            settings[StorageConfigurationKeys.RateLimitTableServiceUri] = RateLimitKeylessEndpoint;
         }
 
         var credentialResolutions = 0;
@@ -485,49 +520,29 @@ public sealed class ConfirmTokenStoreAuthenticationTests
     [Fact]
     public void Confirm_storage_authentication_rules_run_at_host_startup()
     {
-        using var provider = BuildProvider(new() { ["Ai:Safety:Confirm:Storage:Authentication"] = KeylessMode });
+        using var provider = BuildProvider(new() { [AuthenticationKey] = KeylessMode });
 
         var act = () => provider.GetRequiredService<IStartupValidator>().Validate();
 
         act.Should().Throw<OptionsValidationException>().Which.Failures
-            .Should().Contain(f => f.StartsWith(AiOptionsValidator.ConfirmStorageTableServiceUriKey, StringComparison.Ordinal));
+            .Should().Contain(f => f.StartsWith(TableServiceUriKey, StringComparison.Ordinal));
     }
 
-    private static Task IssueAsync(IConfirmationTokenStore store) => store.IssueAsync(
-        callerSubjectHash: "subject-hash",
-        toolScope: "test-scope",
-        toolName: "test-tool",
-        payloadHashSha256: new string('a', 64),
-        entityId: null,
-        ttl: TimeSpan.FromMinutes(5),
-        ct: CancellationToken.None);
 
     private static void AssertStoreUnavailable(Exception? thrown)
     {
         thrown.Should().BeOfType<InvalidOperationException>().Which.Message.Should().Be(StoreUnavailableMessage);
         var inner = thrown!.InnerException.Should().BeOfType<RequestFailedException>().Which;
+        inner.Status.Should().Be(SanitizedTokenFailure.UnauthorizedStatus);
         inner.ErrorCode.Should().Be(TableStorageCredential.TokenUnavailableErrorCode);
         inner.Message.Should().Be(TableStorageCredential.TokenUnavailableMessage);
+        inner.InnerException.Should().BeNull("the sanitized failure carries no original exception");
         thrown.ToString().Should().NotContain(SyntheticTokenCredential.InertMarker);
     }
 
-    private static void AssertSanitizedLogs(CapturingLoggerProvider logs) => AssertSanitizedLogs(logs.Entries);
+    private static string AccountOf(IConfirmationTokenStore store) =>
+        TableStoreProbe.ClientOf(store.Should().BeOfType<TableStorageConfirmationTokenStore>().Subject).AccountName;
 
-    private static void AssertSanitizedLogs(IReadOnlyCollection<string> entries)
-    {
-        entries.Should().Contain(entry => entry.Contains(TableStorageCredential.TokenUnavailableMessage));
-        entries.Should().NotContain(entry => entry.Contains(SyntheticTokenCredential.InertMarker));
-    }
-
-    private static string AccountOf(IConfirmationTokenStore store)
-    {
-        var field = typeof(TableStorageConfirmationTokenStore).GetField("_tableServiceClient", BindingFlags.Instance | BindingFlags.NonPublic)
-            ?? throw new InvalidOperationException("TableStorageConfirmationTokenStore._tableServiceClient field not found.");
-        return ((TableServiceClient)field.GetValue(store.Should().BeOfType<TableStorageConfirmationTokenStore>().Subject)!).AccountName;
-    }
-
-    private static string SyntheticConnectionString(string account) =>
-        $"DefaultEndpointsProtocol=https;AccountName={account};AccountKey={Convert.ToBase64String(new byte[32])};EndpointSuffix=core.windows.net";
 
     private const string FallbackConnectionName = "ExampleFallback";
 
@@ -540,8 +555,8 @@ public sealed class ConfirmTokenStoreAuthenticationTests
         var provider = BuildProvider(
             WithFallbackConnection(new()
             {
-                ["Ai:Safety:Confirm:Storage:Authentication"] = KeylessMode,
-                ["Ai:Safety:Confirm:Storage:TableServiceUri"] = KeylessEndpoint,
+                [AuthenticationKey] = KeylessMode,
+                [TableServiceUriKey] = KeylessEndpoint,
             }),
             configure: services =>
             {
@@ -554,15 +569,9 @@ public sealed class ConfirmTokenStoreAuthenticationTests
         return provider;
     }
 
-    // Loopback-only legacy connections under the default confirm name and a test-specific name.
-    private static Dictionary<string, string?> WithFallbackConnection(Dictionary<string, string?> settings)
-    {
-        settings["ConnectionStrings:AzureStorageConnection"] = SyntheticStorageConnection.LoopbackOnly;
-        settings["AzureStorageConnection"] = SyntheticStorageConnection.LoopbackOnly;
-        settings["ConnectionStrings:" + FallbackConnectionName] = SyntheticStorageConnection.LoopbackOnly;
-        settings[FallbackConnectionName] = SyntheticStorageConnection.LoopbackOnly;
-        return settings;
-    }
+    // Loopback-only legacy connections under a test-specific name, the deployed name and the rate-limit default.
+    private static Dictionary<string, string?> WithFallbackConnection(Dictionary<string, string?> settings) =>
+        SyntheticStorageConnection.WithLoopbackShadows(settings, FallbackConnectionName);
 
     // Startup rejects a connection name in identity mode, so after validating this gives the
     // validated options the store reads one: a fallback guarded by a configured name would then
@@ -575,33 +584,29 @@ public sealed class ConfirmTokenStoreAuthenticationTests
     }
 
     private static void AssertNoConnectionStringLookups(RecordingConfigurationSource reads) =>
-        reads.Keys.Should().Contain(AiOptionsValidator.ConfirmStorageTableServiceUriKey, "the spy must observe the keyless lookups")
-            .And.NotContain(key => key.EndsWith("AzureStorageConnection", StringComparison.OrdinalIgnoreCase)
-                    || key.EndsWith(FallbackConnectionName, StringComparison.OrdinalIgnoreCase),
-                "identity mode must never look up a connection string, even a configured and available one");
+        reads.AssertNoConnectionStringLookups(TableServiceUriKey, SyntheticStorageConnection.ShadowedNames(FallbackConnectionName));
 
     private static ServiceProvider BuildProvider(
         Dictionary<string, string?> settings,
         bool includeRateLimit = false,
         Action<IServiceCollection>? configure = null,
-        string environment = "Production",
+        string environment = StubHostEnvironment.Production,
+        Func<Dictionary<string, string?>, IConfigurationSource>? source = null) =>
+        BuildServices(settings, includeRateLimit, configure, environment, source).BuildServiceProvider();
+
+    private static ServiceCollection BuildServices(
+        Dictionary<string, string?> settings,
+        bool includeRateLimit = false,
+        Action<IServiceCollection>? configure = null,
+        string environment = StubHostEnvironment.Production,
         Func<Dictionary<string, string?>, IConfigurationSource>? source = null)
     {
-        var values = new Dictionary<string, string?>
+        var values = new Dictionary<string, string?>(RequiredRateLimitSettings.PremiumAiTierPolicy)
         {
-            ["Ai:DefaultProvider"] = "Anthropic",
-            ["Ai:Providers:Anthropic:Model"] = "claude-sonnet-4-5",
-            ["Ai:Providers:Anthropic:ApiKeyEnvVar"] = "ANTHROPIC_API_KEY",
-            ["Ai:ProviderCapabilities:Anthropic:0:Model"] = "claude-sonnet-4-5",
-            ["Ai:ProviderCapabilities:Anthropic:0:StructuredOutputMode"] =
-                nameof(AiStructuredOutputMode.SchemaBoundStructuredOutput),
-            ["AiTelemetryRedactor:MerchantHashSecret"] = new string('p', 32),
-            ["AiTelemetryRedactor:HmacPrefixLength"] = "12",
-            ["Ai:Telemetry:MerchantHashSecret"] = new string('q', 32),
-            ["Ai:Safety:Confirm:Storage:Type"] = nameof(AiConfirmTokenStorageType.Azure),
-            ["RateLimit:AiTierPolicies:Premium:RequestsPerMinute"] = "60",
-            ["RateLimit:AiTierPolicies:Premium:RequestsPerHour"] = "1000",
+            [StorageTypeKey] = nameof(AiConfirmTokenStorageType.Azure),
         };
+        foreach (var (key, value) in RequiredAiSettings.AnthropicProvider)
+            values[key] = value;
         foreach (var (key, value) in settings)
             values[key] = value;
 
@@ -621,7 +626,7 @@ public sealed class ConfirmTokenStoreAuthenticationTests
         if (includeRateLimit)
             services.AddRajFinancialRateLimit(configuration);
         TestCredentialRegistration.AssertStillWins(services, testCredential);
-        return services.BuildServiceProvider();
+        return services;
     }
 
     // The store only tags Activity.Current. A private Activity (not from any ActivitySource, so
@@ -631,16 +636,7 @@ public sealed class ConfirmTokenStoreAuthenticationTests
         using var activity = new Activity("AB674.ConfirmTokenStoreAuthenticationTests");
         activity.SetParentId(ActivityTraceId.CreateRandom(), ActivitySpanId.CreateRandom(), ActivityTraceFlags.Recorded);
         activity.Start();
-        Exception? thrown = null;
-        try
-        {
-            await action();
-        }
-        catch (Exception ex)
-        {
-            thrown = ex;
-        }
-
+        var thrown = await Record.ExceptionAsync(action);
         return (thrown, activity);
     }
 }

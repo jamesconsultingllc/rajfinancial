@@ -1,5 +1,4 @@
 using FluentAssertions;
-using Microsoft.Extensions.Hosting;
 using RajFinancial.Api.Services.Ai;
 using RajFinancial.Api.Tests.Services.Storage;
 using RajFinancial.Shared.Contracts.Ai;
@@ -14,8 +13,9 @@ namespace RajFinancial.Api.Tests.Services.Ai;
 /// </summary>
 public sealed class AiConfirmStorageAuthenticationValidatorTests
 {
-    private const string KeylessEndpoint = "https://examplecffake01.table.core.windows.net/";
-    private const string SasMarkerEndpoint = KeylessEndpoint + "?sv=2024-01-01&sig=" + SyntheticTokenCredential.InertMarker;
+    private const string KeylessEndpoint = SyntheticTableEndpoints.Confirm;
+    private const string SasMarkerEndpoint = KeylessEndpoint + SyntheticTableEndpoints.SasMarkerQuery;
+    private const string ModelName = RequiredAiSettings.Model;
 
     [Fact]
     public void Keyless_mode_with_a_valid_endpoint_and_no_connection_name_passes()
@@ -34,13 +34,13 @@ public sealed class AiConfirmStorageAuthenticationValidatorTests
         var result = Validate(AzureOptions(TableStorageAuthentication.SystemAssignedManagedIdentity));
 
         result.Failures.Should().Contain(f =>
-            f.StartsWith("Ai:Safety:Confirm:Storage:TableServiceUri", StringComparison.Ordinal));
+            f.StartsWith(StorageConfigurationKeys.ConfirmTableServiceUri, StringComparison.Ordinal));
     }
 
     [Theory]
-    [InlineData(TableStorageAuthentication.SystemAssignedManagedIdentity, "Production")]
-    [InlineData(TableStorageAuthentication.SystemAssignedManagedIdentity, "Development")]
-    [InlineData(TableStorageAuthentication.ConnectionString, "Production")]
+    [InlineData(TableStorageAuthentication.SystemAssignedManagedIdentity, StubHostEnvironment.Production)]
+    [InlineData(TableStorageAuthentication.SystemAssignedManagedIdentity, StubHostEnvironment.Development)]
+    [InlineData(TableStorageAuthentication.ConnectionString, StubHostEnvironment.Production)]
     public void Failures_never_echo_configured_endpoint_or_connection_name(
         TableStorageAuthentication authentication,
         string environment)
@@ -52,9 +52,9 @@ public sealed class AiConfirmStorageAuthenticationValidatorTests
         var result = Validate(options, environment);
 
         result.Failures.Should().Contain(f =>
-            f.StartsWith("Ai:Safety:Confirm:Storage:TableServiceUri", StringComparison.Ordinal));
+            f.StartsWith(StorageConfigurationKeys.ConfirmTableServiceUri, StringComparison.Ordinal));
         result.Failures.Should().NotContain(f =>
-            f.Contains(SyntheticTokenCredential.InertMarker) || f.Contains("sig=") || f.Contains("examplecffake01"));
+            f.Contains(SyntheticTokenCredential.InertMarker) || f.Contains(SyntheticTableEndpoints.SasSignatureParameter) || f.Contains(SyntheticTableEndpoints.ConfirmAccount));
     }
 
     [Fact]
@@ -62,12 +62,12 @@ public sealed class AiConfirmStorageAuthenticationValidatorTests
     {
         var options = AzureOptions(TableStorageAuthentication.SystemAssignedManagedIdentity);
         options.Safety.Confirm.Storage.TableServiceUri = KeylessEndpoint;
-        options.Safety.Confirm.Storage.ConnectionStringName = "AzureStorageConnection";
+        options.Safety.Confirm.Storage.ConnectionStringName = SyntheticStorageConnection.DeployedConnectionName;
 
         var result = Validate(options);
 
         result.Failures.Should().Contain(f =>
-            f.StartsWith("Ai:Safety:Confirm:Storage:ConnectionStringName", StringComparison.Ordinal)
+            f.StartsWith(StorageConfigurationKeys.ConfirmConnectionStringName, StringComparison.Ordinal)
             && f.Contains("must not be set"));
     }
 
@@ -77,37 +77,37 @@ public sealed class AiConfirmStorageAuthenticationValidatorTests
         var options = AzureOptions(TableStorageAuthentication.SystemAssignedManagedIdentity);
         options.Safety.Confirm.Storage.TableServiceUri = KeylessEndpoint;
 
-        var result = Validate(options, Environments.Development);
+        var result = Validate(options, StubHostEnvironment.Development);
 
         result.Failures.Should().Contain(f =>
-            f.StartsWith("Ai:Safety:Confirm:Storage:Authentication", StringComparison.Ordinal)
-            && f.Contains("Development"));
+            f.StartsWith(StorageConfigurationKeys.ConfirmAuthentication, StringComparison.Ordinal)
+            && f.Contains(StubHostEnvironment.Development));
     }
 
     [Fact]
     public void Connection_string_mode_with_an_endpoint_is_rejected_as_a_half_switch()
     {
         var options = AzureOptions(TableStorageAuthentication.ConnectionString);
-        options.Safety.Confirm.Storage.ConnectionStringName = "AzureStorageConnection";
+        options.Safety.Confirm.Storage.ConnectionStringName = SyntheticStorageConnection.DeployedConnectionName;
         options.Safety.Confirm.Storage.TableServiceUri = KeylessEndpoint;
 
         var result = Validate(options);
 
         result.Failures.Should().Contain(f =>
-            f.StartsWith("Ai:Safety:Confirm:Storage:TableServiceUri", StringComparison.Ordinal));
+            f.StartsWith(StorageConfigurationKeys.ConfirmTableServiceUri, StringComparison.Ordinal));
     }
 
     [Fact]
     public void Undefined_authentication_value_is_rejected_without_echoing_it()
     {
-        var options = AzureOptions((TableStorageAuthentication)7);
+        var options = AzureOptions((TableStorageAuthentication)StorageAuthenticationModes.UndefinedNumber);
         options.Safety.Confirm.Storage.TableServiceUri = KeylessEndpoint;
 
         var result = Validate(options);
 
         var failure = result.Failures.Should().ContainSingle(f =>
-            f.StartsWith("Ai:Safety:Confirm:Storage:Authentication", StringComparison.Ordinal)).Which;
-        failure.Should().Contain("not a defined value").And.NotContain("7");
+            f.StartsWith(StorageConfigurationKeys.ConfirmAuthentication, StringComparison.Ordinal)).Which;
+        failure.Should().Contain(StorageValidationMessages.NotADefinedValue).And.NotContain(StorageAuthenticationModes.UndefinedNumberText);
     }
 
     [Fact]
@@ -121,7 +121,7 @@ public sealed class AiConfirmStorageAuthenticationValidatorTests
 
     private static Microsoft.Extensions.Options.ValidateOptionsResult Validate(
         AiOptions options,
-        string environment = "Production") =>
+        string environment = StubHostEnvironment.Production) =>
         new AiOptionsValidator(new StubHostEnvironment(environment)).Validate(name: null, options);
 
     private static AiOptions AzureOptions(TableStorageAuthentication authentication) => new()
@@ -131,8 +131,8 @@ public sealed class AiConfirmStorageAuthenticationValidatorTests
         {
             [AiProviderId.Anthropic] = new()
             {
-                Model = "claude-sonnet-4-5",
-                ApiKeyEnvVar = "ANTHROPIC_API_KEY",
+                Model = ModelName,
+                ApiKeyEnvVar = RequiredAiSettings.ApiKeyEnvironmentVariable,
             },
         },
         ProviderCapabilities = new Dictionary<AiProviderId, List<AiProviderCapabilityRow>>
@@ -141,7 +141,7 @@ public sealed class AiConfirmStorageAuthenticationValidatorTests
             [
                 new AiProviderCapabilityRow
                 {
-                    Model = "claude-sonnet-4-5",
+                    Model = ModelName,
                     StructuredOutputMode = AiStructuredOutputMode.SchemaBoundStructuredOutput,
                 },
             ],

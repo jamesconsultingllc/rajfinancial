@@ -1,3 +1,4 @@
+using FluentAssertions;
 using Microsoft.Extensions.Configuration;
 using System.Collections.Concurrent;
 
@@ -14,6 +15,15 @@ internal sealed class RecordingConfigurationSource(Dictionary<string, string?> v
     public IReadOnlyCollection<string> Keys => keys;
 
     public IConfigurationProvider Build(IConfigurationBuilder builder) => new RecordingProvider(values, keys);
+
+    /// <summary>
+    /// Asserts that the keyless endpoint key was read, so the spy observed the identity path, and that
+    /// no key ending with any of <paramref name="connectionNames"/> was, so no connection string was looked up.
+    /// </summary>
+    public void AssertNoConnectionStringLookups(string endpointKey, params string[] connectionNames) =>
+        Keys.Should().Contain(endpointKey, "the spy must observe the keyless lookups")
+            .And.NotContain(key => connectionNames.Any(name => key.EndsWith(name, StringComparison.OrdinalIgnoreCase)),
+                "identity mode must never look up a connection string, even a configured and available one");
 
     private sealed class RecordingProvider : ConfigurationProvider
     {

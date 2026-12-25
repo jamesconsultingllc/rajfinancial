@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Net;
 using Azure;
 using Azure.Data.Tables;
 using FluentAssertions;
@@ -8,6 +9,7 @@ using Moq;
 using RajFinancial.Api.Services.RateLimit;
 using RajFinancial.Api.Services.RateLimit.Storage;
 using RajFinancial.Api.Services.Storage;
+using RajFinancial.Api.Tests.Services.Storage;
 
 namespace RajFinancial.Api.Tests.Services.RateLimit.Storage;
 
@@ -15,7 +17,9 @@ public sealed class TableStorageRateLimitStoreTests
 {
     private const string PiiExceptionMessage = "Account=foo123;PartitionKey=user-AAA";
     private const string TableInitFailedReason = "table_init_failed";
-    private const string CleanupTableInitFailedReason = "cleanup_table_init_failed";
+    private const string CleanupTableInitFailedReason = TableStoreFailures.CleanupTableInitFailedReason;
+    private const string UserHash = SyntheticStoreInputs.UserHash;
+    private const string SyntheticFailureMessage = "Synthetic storage failure.";
 
     [Fact]
     public async Task TryConsumeAsync_StoreFailure_RedactsActivityStatusButLogsException()
@@ -44,7 +48,7 @@ public sealed class TableStorageRateLimitStoreTests
             RateLimitFailureMode.FailClosed);
 
         var activity = await CaptureStoreActivityAsync(() =>
-            store.TryConsumeAsync("user-hash", policy, CancellationToken.None));
+            store.TryConsumeAsync(UserHash, policy, CancellationToken.None));
 
         activity.Should().NotBeNull();
         activity!.Status.Should().Be(ActivityStatusCode.Error);
@@ -67,7 +71,8 @@ public sealed class TableStorageRateLimitStoreTests
             .ReturnsAsync(noEntity.Object);
         tableClient
             .Setup(c => c.SubmitTransactionAsync(It.IsAny<IEnumerable<TableTransactionAction>>(), It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new RequestFailedException(404, "The table specified does not exist.", "TableNotFound", null));
+            .ThrowsAsync(new RequestFailedException(
+                (int)HttpStatusCode.NotFound, TableStoreFailures.TableNotFoundMessage, TableStoreFailures.TableNotFoundErrorCode, null));
 
         var tableServiceClient = new Mock<TableServiceClient>();
         tableServiceClient
@@ -80,13 +85,9 @@ public sealed class TableStorageRateLimitStoreTests
             new TestLogger<TableStorageRateLimitStore>(),
             TimeProvider.System,
             TableProvisioning.RequireExisting);
-        var policy = new RateLimitPolicy(
-            RateLimitPolicyKind.AiToolCalling,
-            RequestsPerMinute: 10,
-            RequestsPerHour: 100,
-            RateLimitFailureMode.FailClosed);
+        var policy = SyntheticRateLimitPolicies.FailClosed;
 
-        var decision = await store.TryConsumeAsync("user-hash", policy, CancellationToken.None);
+        var decision = await store.TryConsumeAsync(UserHash, policy, CancellationToken.None);
 
         decision.Allowed.Should().BeFalse();
         decision.StoreUnavailable.Should().BeTrue();
@@ -97,11 +98,11 @@ public sealed class TableStorageRateLimitStoreTests
     // failure while the other observes the caller's cancellation, cancellation wins over the policy,
     // including a transient failure on the last attempt with no jitter delay to observe the token.
     [Theory]
-    [InlineData(RateLimitFailureMode.FailOpen, true, 401)]
-    [InlineData(RateLimitFailureMode.FailClosed, true, 401)]
-    [InlineData(RateLimitFailureMode.FailOpen, false, 401)]
-    [InlineData(RateLimitFailureMode.FailOpen, true, 503)]
-    [InlineData(RateLimitFailureMode.FailClosed, false, 503)]
+    [InlineData(RateLimitFailureMode.FailOpen, true, (int)HttpStatusCode.Unauthorized)]
+    [InlineData(RateLimitFailureMode.FailClosed, true, (int)HttpStatusCode.Unauthorized)]
+    [InlineData(RateLimitFailureMode.FailOpen, false, (int)HttpStatusCode.Unauthorized)]
+    [InlineData(RateLimitFailureMode.FailOpen, true, (int)HttpStatusCode.ServiceUnavailable)]
+    [InlineData(RateLimitFailureMode.FailClosed, false, (int)HttpStatusCode.ServiceUnavailable)]
     public async Task TryConsumeAsync_storage_failure_beside_a_cancelled_read_reports_the_callers_cancellation(
         RateLimitFailureMode failureMode, bool requireExisting, int failureStatus)
     {
@@ -117,25 +118,85 @@ public sealed class TableStorageRateLimitStoreTests
                 {
                     caller.Cancel();
                     return Task.FromException<NullableResponse<RateLimitCounterEntity>>(
-                        new RequestFailedException(failureStatus, "Synthetic storage failure."));
+                        new RequestFailedException(failureStatus, SyntheticFailureMessage));
                 }
 
                 return Task.FromCanceled<NullableResponse<RateLimitCounterEntity>>(token);
             });
-        var tableServiceClient = new Mock<TableServiceClient>();
-        tableServiceClient.Setup(c => c.GetTableClient(It.IsAny<string>())).Returns(tableClient.Object);
-        var store = new TableStorageRateLimitStore(
-            tableServiceClient.Object,
-            new TestOptionsMonitor<RateLimitOptions>(new RateLimitOptions { RetryAttempts = 1, JitterMaxMs = 0 }),
-            new TestLogger<TableStorageRateLimitStore>(),
-            TimeProvider.System,
-            requireExisting ? TableProvisioning.RequireExisting : TableProvisioning.CreateIfMissing);
-        var policy = new RateLimitPolicy(RateLimitPolicyKind.AiToolCalling, RequestsPerMinute: 10, RequestsPerHour: 100, failureMode);
+        var store = CreateSingleAttemptStore(tableClient, requireExisting);
+        var policy = SyntheticRateLimitPolicies.For(failureMode);
 
-        var act = () => store.TryConsumeAsync("user-hash", policy, caller.Token);
+        using var errors = new RateLimitStoreErrorRecorder();
+        using var storeSpan = new StoreActivityCapture();
+        var act = () => store.TryConsumeAsync(UserHash, policy, caller.Token);
 
         (await act.Should().ThrowAsync<OperationCanceledException>()).Which.CancellationToken.Should().Be(caller.Token);
         reads.Should().Be(2);
+        errors.Measurements.Should().BeEmpty("a cancelled request records no store error");
+        storeSpan.Captured.Should().NotBeNull();
+        storeSpan.Captured!.Status.Should().NotBe(ActivityStatusCode.Error, "a cancelled request sets no error status");
+    }
+
+    // The counter write (one transaction for both windows) follows the reads. When it fails after the
+    // caller cancelled, cancellation wins over the policy: for a non-transient failure always, and for a
+    // transient failure or a 409/412 conflict on the last attempt when no jitter delay is left to observe
+    // the token.
+    [Theory]
+    [InlineData(RateLimitFailureMode.FailOpen, true, (int)HttpStatusCode.Forbidden)]
+    [InlineData(RateLimitFailureMode.FailClosed, false, (int)HttpStatusCode.Forbidden)]
+    [InlineData(RateLimitFailureMode.FailOpen, false, (int)HttpStatusCode.ServiceUnavailable)]
+    [InlineData(RateLimitFailureMode.FailClosed, true, (int)HttpStatusCode.Conflict)]
+    [InlineData(RateLimitFailureMode.FailOpen, true, (int)HttpStatusCode.PreconditionFailed)]
+    public async Task TryConsumeAsync_counter_write_failure_after_the_caller_cancelled_reports_the_callers_cancellation(
+        RateLimitFailureMode failureMode, bool requireExisting, int failureStatus)
+    {
+        using var caller = new CancellationTokenSource();
+        var noEntity = new Mock<NullableResponse<RateLimitCounterEntity>>();
+        noEntity.SetupGet(r => r.HasValue).Returns(false);
+        var tableClient = new Mock<TableClient>();
+        tableClient
+            .Setup(c => c.GetEntityIfExistsAsync<RateLimitCounterEntity>(
+                It.IsAny<string>(), It.IsAny<string>(), It.IsAny<IEnumerable<string>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(noEntity.Object);
+        tableClient
+            .Setup(c => c.SubmitTransactionAsync(It.IsAny<IEnumerable<TableTransactionAction>>(), It.IsAny<CancellationToken>()))
+            .Returns(() =>
+            {
+                caller.Cancel();
+                return Task.FromException<Response<IReadOnlyList<Response>>>(
+                    new RequestFailedException(failureStatus, SyntheticFailureMessage));
+            });
+        var store = CreateSingleAttemptStore(tableClient, requireExisting);
+        var policy = SyntheticRateLimitPolicies.For(failureMode);
+
+        using var errors = new RateLimitStoreErrorRecorder();
+        using var storeSpan = new StoreActivityCapture();
+        var act = () => store.TryConsumeAsync(UserHash, policy, caller.Token);
+
+        (await act.Should().ThrowAsync<OperationCanceledException>()).Which.CancellationToken.Should().Be(caller.Token);
+        tableClient.Verify(
+            c => c.SubmitTransactionAsync(It.IsAny<IEnumerable<TableTransactionAction>>(), It.IsAny<CancellationToken>()),
+            Times.Once);
+        errors.Measurements.Should().BeEmpty("a cancelled request records no store error");
+        storeSpan.Captured.Should().NotBeNull();
+        storeSpan.Captured!.Status.Should().NotBe(ActivityStatusCode.Error, "a cancelled request sets no error status");
+    }
+
+    // One attempt and no jitter delay, so the attempt's outcome ends the call.
+    private static TableStorageRateLimitStore CreateSingleAttemptStore(Mock<TableClient> tableClient, bool requireExisting)
+    {
+        var tableServiceClient = new Mock<TableServiceClient>();
+        tableServiceClient.Setup(c => c.GetTableClient(It.IsAny<string>())).Returns(tableClient.Object);
+        return new TableStorageRateLimitStore(
+            tableServiceClient.Object,
+            new TestOptionsMonitor<RateLimitOptions>(new RateLimitOptions
+            {
+                RetryAttempts = SyntheticRateLimitPolicies.SingleAttempt,
+                JitterMaxMs = SyntheticRateLimitPolicies.NoJitterMs,
+            }),
+            new TestLogger<TableStorageRateLimitStore>(),
+            TimeProvider.System,
+            requireExisting ? TableProvisioning.RequireExisting : TableProvisioning.CreateIfMissing);
     }
 
     [Theory]
@@ -146,7 +207,8 @@ public sealed class TableStorageRateLimitStoreTests
         bool requireExisting, bool failAfterFirstEntity, bool expectThrow)
     {
         var provisioning = requireExisting ? TableProvisioning.RequireExisting : TableProvisioning.CreateIfMissing;
-        var failure = new RequestFailedException(403, "This request is not authorized.", "AuthorizationPermissionMismatch", null);
+        var failure = new RequestFailedException(
+            (int)HttpStatusCode.Forbidden, SyntheticFailureMessage, TableStoreFailures.AuthorizationPermissionMismatchErrorCode, null);
         var tableClient = new Mock<TableClient>();
         tableClient
             .Setup(c => c.QueryAsync<RateLimitCounterEntity>(
@@ -202,7 +264,7 @@ public sealed class TableStorageRateLimitStoreTests
     private static IEnumerable<Page<RateLimitCounterEntity>> CancelThenFailPages(CancellationTokenSource caller)
     {
         caller.Cancel();
-        throw new RequestFailedException(503, "Synthetic storage failure.");
+        throw new RequestFailedException((int)HttpStatusCode.ServiceUnavailable, SyntheticFailureMessage);
 #pragma warning disable CS0162 // Unreachable: makes this an iterator, so the failure is raised during enumeration.
         yield break;
 #pragma warning restore CS0162
@@ -213,7 +275,7 @@ public sealed class TableStorageRateLimitStoreTests
         if (failAfterFirstEntity)
         {
             yield return Page<RateLimitCounterEntity>.FromValues(
-                [new RateLimitCounterEntity { PartitionKey = "user-hash", RowKey = "minute" }],
+                [new RateLimitCounterEntity { PartitionKey = UserHash, RowKey = "minute" }],
                 continuationToken: "next",
                 Mock.Of<Response>());
         }
@@ -221,30 +283,48 @@ public sealed class TableStorageRateLimitStoreTests
         throw failure;
     }
 
-    // Other tests emit spans with the same name concurrently, so only this call's own trace counts.
     private static async Task<Activity?> CaptureStoreActivityAsync(Func<Task<RateLimitDecision>> action)
     {
-        using var parent = new Activity(nameof(TableStorageRateLimitStoreTests))
-            .SetParentId(ActivityTraceId.CreateRandom(), ActivitySpanId.CreateRandom(), ActivityTraceFlags.Recorded)
-            .Start();
-        var traceId = parent.TraceId;
-        Activity? captured = null;
-        using var listener = new ActivityListener
-        {
-            ShouldListenTo = source => source.Name == RateLimitTelemetry.SourceName,
-            Sample = (ref ActivityCreationOptions<ActivityContext> options) => options.TraceId == traceId
-                ? ActivitySamplingResult.AllDataAndRecorded
-                : ActivitySamplingResult.None,
-            ActivityStopped = activity =>
-            {
-                if (activity.OperationName == RateLimitTelemetry.ActivityStoreTryConsume && activity.TraceId == traceId)
-                    captured = activity;
-            },
-        };
-        ActivitySource.AddActivityListener(listener);
-
+        using var storeSpan = new StoreActivityCapture();
         await action();
-        return captured;
+        return storeSpan.Captured;
+    }
+
+    // Captures the store span of calls made while it is alive. Other tests emit spans with the same name
+    // concurrently, so only its own trace counts: its parent activity stays current for the caller.
+    private sealed class StoreActivityCapture : IDisposable
+    {
+        private readonly Activity parent;
+        private readonly ActivityListener listener;
+
+        public StoreActivityCapture()
+        {
+            parent = new Activity(nameof(TableStorageRateLimitStoreTests))
+                .SetParentId(ActivityTraceId.CreateRandom(), ActivitySpanId.CreateRandom(), ActivityTraceFlags.Recorded)
+                .Start();
+            var traceId = parent.TraceId;
+            listener = new ActivityListener
+            {
+                ShouldListenTo = source => source.Name == RateLimitTelemetry.SourceName,
+                Sample = (ref ActivityCreationOptions<ActivityContext> options) => options.TraceId == traceId
+                    ? ActivitySamplingResult.AllDataAndRecorded
+                    : ActivitySamplingResult.None,
+                ActivityStopped = activity =>
+                {
+                    if (activity.OperationName == RateLimitTelemetry.ActivityStoreTryConsume && activity.TraceId == traceId)
+                        Captured = activity;
+                },
+            };
+            ActivitySource.AddActivityListener(listener);
+        }
+
+        public Activity? Captured { get; private set; }
+
+        public void Dispose()
+        {
+            listener.Dispose();
+            parent.Dispose();
+        }
     }
 
     private sealed class TestOptionsMonitor<TOptions>(TOptions currentValue) : IOptionsMonitor<TOptions>

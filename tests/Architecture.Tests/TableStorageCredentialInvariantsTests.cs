@@ -1,3 +1,4 @@
+using System.ClientModel.Primitives;
 using System.Text.RegularExpressions;
 using Mono.Cecil;
 using Mono.Cecil.Cil;
@@ -17,14 +18,16 @@ namespace RajFinancial.Architecture.Tests;
 // chains (DefaultAzureCredential and friends) could silently pick up an
 // environment secret, a developer login or a different identity; secret,
 // certificate, shared-key and SAS credentials reintroduce stored secrets; and a
-// user-assigned identity would change which principal holds the table roles.
+// user-assigned identity would change which principal the planned table-scoped
+// role assignments must name.
 // Source: AB#674 Implementation Plan (AC5) and AGENTS.md "Security" / "Secrets".
 // ============================================================================
 public class TableStorageCredentialInvariantsTests
 {
     private static readonly System.Reflection.Assembly ApiAssembly = typeof(IRateLimitStore).Assembly;
 
-    private const string CredentialTypeName = "RajFinancial.Api.Services.Storage.TableStorageCredential";
+    private const string CredentialSimpleName = "TableStorageCredential";
+    private const string CredentialTypeName = "RajFinancial.Api.Services.Storage." + CredentialSimpleName;
     private const string RateLimitRegistrationTypeName = "RajFinancial.Api.Services.RateLimit.RateLimitServiceCollectionExtensions";
     private const string AiRegistrationTypeName = "RajFinancial.Api.Services.Ai.AiServiceCollectionExtensions";
 
@@ -55,10 +58,14 @@ public class TableStorageCredentialInvariantsTests
     private static readonly string[] AllowedCredentialConsumers =
     [
         CredentialTypeName,
-        "RajFinancial.Api.Services.Storage.TableStorageClientFactory",
+        ClientFactoryTypeName,
         RateLimitRegistrationTypeName,
         AiRegistrationTypeName,
     ];
+
+    private const string TableSharedKeyCredentialTypeName = "Azure.Data.Tables.TableSharedKeyCredential";
+    private const string AzureNamedKeyCredentialTypeName = "Azure.AzureNamedKeyCredential";
+    private const string AzureSasCredentialTypeName = "Azure.AzureSasCredential";
 
     private static readonly string[] ForbiddenCredentialTypes =
     [
@@ -82,9 +89,9 @@ public class TableStorageCredentialInvariantsTests
         "Azure.Identity.AuthorizationCodeCredential",
         "Azure.Identity.WorkloadIdentityCredential",
         "Azure.Identity.AzurePipelinesCredential",
-        "Azure.Data.Tables.TableSharedKeyCredential",
-        "Azure.AzureNamedKeyCredential",
-        "Azure.AzureSasCredential",
+        TableSharedKeyCredentialTypeName,
+        AzureNamedKeyCredentialTypeName,
+        AzureSasCredentialTypeName,
     ];
 
     [Fact]
@@ -99,7 +106,7 @@ public class TableStorageCredentialInvariantsTests
                 CredentialTypeName,
                 AiRegistrationTypeName,
                 RateLimitRegistrationTypeName,
-                RateLimitRegistrationTypeName + "+RateLimitTableStorage",
+                RateLimitRegistrationTypeName + ReflectionNestedTypeSeparator + "RateLimitTableStorage",
                 "RajFinancial.Api.Services.Ai.Safety.ConfirmTokens.Storage.TableStorageConfirmationTokenStore",
             ],
             "the rule must actually select the Table Storage client construction code, including nested types");
@@ -118,7 +125,7 @@ public class TableStorageCredentialInvariantsTests
         result.IsSuccessful.Should().BeTrue(
             "Table Storage clients must authenticate with a connection string or the system-assigned "
             + "ManagedIdentityCredential only (AB#674 AC5). Offenders: "
-            + string.Join(", ", result.FailingTypeNames ?? Array.Empty<string>()));
+            + Offenders(result));
     }
 
     [Fact]
@@ -126,7 +133,7 @@ public class TableStorageCredentialInvariantsTests
     {
         Types.InAssembly(ApiAssembly)
             .That()
-            .HaveName("TableStorageCredential")
+            .HaveName(CredentialSimpleName)
             .GetTypes()
             .Select(t => t.FullName)
             .Should().Equal(
@@ -135,7 +142,7 @@ public class TableStorageCredentialInvariantsTests
 
         var result = Types.InAssembly(ApiAssembly).That().MeetCustomRule(TableStorageSelection)
             .And()
-            .DoNotHaveName("TableStorageCredential")
+            .DoNotHaveName(CredentialSimpleName)
             .Should()
             .NotHaveDependencyOn("Azure.Identity")
             .GetResult();
@@ -143,7 +150,7 @@ public class TableStorageCredentialInvariantsTests
         result.IsSuccessful.Should().BeTrue(
             "Azure.Identity is an allow-list of one: everything else in Table Storage code must go through "
             + "TableStorageCredential (AB#674 AC5). Offenders: "
-            + string.Join(", ", result.FailingTypeNames ?? Array.Empty<string>()));
+            + Offenders(result));
     }
 
     [Fact]
@@ -168,17 +175,17 @@ public class TableStorageCredentialInvariantsTests
         consumers.Should().BeSubsetOf(
             AllowedCredentialConsumers,
             "the managed-identity Table Storage credential must not be reused for other Azure clients "
-            + "(AB#674: its role assignments cover two tables only)");
+            + "(AB#674: its planned role assignments are scoped to two tables only)");
     }
 
     // ---- IL rules over actual construction sites, across the whole API assembly ----
 
     private const string ClientFactoryTypeName = "RajFinancial.Api.Services.Storage.TableStorageClientFactory";
-    private const string CreateSystemAssignedMethod = CredentialTypeName + "::CreateSystemAssigned";
+    private const string CreateSystemAssignedMethodName = "CreateSystemAssigned";
     private const string SystemAssignedIdentityFactory = "CreateSystemAssignedIdentity";
 
     [Fact]
-    public void TokenCredential_TableClients_ShouldOnlyBeBuiltByTheClientFactory_FromTableStorageCredential()
+    public void TokenCredential_TableClients_ShouldOnlyBeBuiltByTheClientFactory()
     {
         using var module = ReadModule(ApiAssembly);
         var types = module.GetTypes().ToList();
@@ -186,66 +193,195 @@ public class TableStorageCredentialInvariantsTests
         TokenCredentialTableClientSites(types).Should().NotBeEmpty("the rule must see the keyless client construction");
         TableClientsBuiltOutsideTheFactory(types).Should().BeEmpty(
             "keyless Table clients may only be built in TableStorageClientFactory (AB#674 AC4/AC5)");
+    }
+
+    [Fact]
+    public void TokenCredential_TableClients_ShouldUseTheTableStorageCredentialResolvedFromDi()
+    {
+        using var module = ReadModule(ApiAssembly);
+        var types = module.GetTypes().ToList();
+
+        TokenCredentialTableClientSites(types).Should().NotBeEmpty("the rule must see the keyless client construction");
         TableClientsWithoutTheResolvedCredential(types).Should().BeEmpty(
             "the credential argument of every keyless Table client must be the TableStorageCredential resolved from DI");
-        KeyOrSasTableClientSites(types).Should().BeEmpty(
+    }
+
+    [Fact]
+    public void TableClients_ShouldNotBeBuiltFromSharedKeyOrSasCredentials()
+    {
+        using var module = ReadModule(ApiAssembly);
+
+        KeyOrSasTableClientSites(module.GetTypes()).Should().BeEmpty(
             "Table clients must never be built from shared-key or SAS credentials, including a SAS in an endpoint-only URI");
-        MethodsReferencing(types, IsTableClientRegistration).Should().BeEmpty(
-            "the SDK's AddTableServiceClient registrations build clients from a connection string, a shared key or the "
-            + "client factory's default (implicit) credential, outside every rule above");
-        ConnectionStringTableClientSites(types).Should().BeEquivalentTo(
+    }
+
+    [Fact]
+    public void TableClients_ShouldNotBeRegisteredThroughTheSdkClientBuilder()
+    {
+        using var module = ReadModule(ApiAssembly);
+
+        MethodsReferencing(module.GetTypes(), IsTableClientRegistration).Should().BeEmpty(
+            "the SDK's AddTableServiceClient registrations build clients from a connection string (which may carry a key "
+            + "or SAS), a shared key, or a credential chosen by the client builder or configuration (DefaultAzureCredential "
+            + "unless overridden), outside the construction-site rules");
+    }
+
+    [Fact]
+    public void ConnectionString_TableClients_ShouldOnlyBeBuiltByTheTwoLegacyFactories()
+    {
+        using var module = ReadModule(ApiAssembly);
+
+        ConnectionStringTableClientSites(module.GetTypes()).Should().BeEquivalentTo(
             LegacyClientFactorySignatures,
             "connection-string Table clients are built only by the two existing legacy factories, so no key-based client can be added elsewhere, for example as an identity fallback");
     }
 
+    // AB#674 AC4 (no fallback): identity mode must never read the legacy connection. The Api.Tests read
+    // spies observe configuration lookups only, so direct environment-variable reads in the Table Storage
+    // code are allowed only in the two legacy factories (an allowlist: neither factory is required to read
+    // one). This rule does not check what those factories read first or when they run.
     [Fact]
-    public void TableStorageCredential_ShouldOnlyBeCreatedFromTheSystemAssignedIdentity()
+    public void TableStorageCode_ShouldReadEnvironmentVariablesOnlyInTheLegacyClientFactories()
     {
         using var module = ReadModule(ApiAssembly);
 
-        // The credential type plus its compiler-generated nested types (lambdas, async state machines).
-        var credentialTypes = module.GetTypes().Where(t => TopLevelName(t.FullName) == CredentialTypeName).ToList();
+        EnvironmentReadSites(module.GetTypes().Where(TableStorageSelection.MeetsRule))
+            .Except(LegacyClientFactorySignatures, StringComparer.Ordinal)
+            .Should().BeEmpty("only the two legacy connection-string factories may fall back to an environment variable");
+    }
+
+    [Fact]
+    public void TableStorageCredential_ShouldOnlyBeConstructedByCreateSystemAssigned()
+    {
+        using var module = ReadModule(ApiAssembly);
 
         CredentialConstructionSites(module.GetTypes()).Should().Equal(
-            [CreateSystemAssignedMethod],
+            [Site(CredentialTypeName, CreateSystemAssignedMethodName)],
             "TableStorageCredential is only constructed by its system-assigned factory; tests use their own assembly");
-        var credentialType = module.GetType(CredentialTypeName);
-        ManagedIdentityConstructionSites(credentialTypes).Should().Equal(
-            [$"{CredentialTypeName}::{SystemAssignedIdentityFactory}"],
+    }
+
+    [Fact]
+    public void TableStorageCredential_ShouldBuildItsManagedIdentityOnlyInTheIdentityFactory()
+    {
+        using var module = ReadModule(ApiAssembly);
+
+        ManagedIdentityConstructionSites(CredentialTypes(module)).Should().Equal(
+            [Site(CredentialTypeName, SystemAssignedIdentityFactory)],
             "the wrapped managed identity is created only by the private system-assigned identity factory");
-        ManagedIdentityViolations(credentialTypes.SelectMany(t => t.Methods)).Should().BeEmpty();
-        var identityFactory = credentialType.Methods.Single(m => m.Name == SystemAssignedIdentityFactory);
-        var createSystemAssigned = credentialType.Methods.Single(m => m.Name == "CreateSystemAssigned");
-        identityFactory.Body.Instructions.Count(IsManagedIdentityConstruction).Should().Be(1);
-        ReturnsTheConstructedIdentity(identityFactory).Should().BeTrue(
+    }
+
+    [Fact]
+    public void TableStorageCredential_IdentityFactory_ShouldBuildExactlyOneIdentity()
+    {
+        using var module = ReadModule(ApiAssembly);
+
+        IdentityConstructionCount(CredentialMethod(module, SystemAssignedIdentityFactory))
+            .Should().Be(1, "the identity factory builds exactly one identity");
+    }
+
+    [Fact]
+    public void TableStorageCredential_ShouldBuildOnlyTheSystemAssignedIdentity()
+    {
+        using var module = ReadModule(ApiAssembly);
+        var credentialTypes = CredentialTypes(module);
+
+        ManagedIdentityConstructionSites(credentialTypes).Should().NotBeEmpty("the rule must see the identity construction");
+        ManagedIdentityViolations(credentialTypes.SelectMany(t => t.Methods)).Should().BeEmpty(
+            "the identity is built from the system-assigned argument only, never a client, object or resource ID");
+    }
+
+    [Fact]
+    public void TableStorageCredential_IdentityFactory_ShouldReturnTheIdentityItBuilds()
+    {
+        using var module = ReadModule(ApiAssembly);
+
+        ReturnsTheConstructedIdentity(CredentialMethod(module, SystemAssignedIdentityFactory)).Should().BeTrue(
             "the identity factory returns exactly the system-assigned identity it builds");
-        var tokenMethods = TokenMethodOverrides(credentialType).ToList();
-        tokenMethods.Should().HaveCount(2, "the credential overrides GetToken and GetTokenAsync");
-        LazyValueReaders(credentialTypes).Should().BeEquivalentTo(
-            tokenMethods,
+    }
+
+    [Fact]
+    public void TableStorageCredential_CreateSystemAssigned_ShouldHandOverTheIdentityFactory()
+    {
+        using var module = ReadModule(ApiAssembly);
+
+        HandsOverExactly(
+                CredentialMethod(module, CreateSystemAssignedMethodName),
+                CredentialTypeName,
+                CredentialMethod(module, SystemAssignedIdentityFactory))
+            .Should().BeTrue("CreateSystemAssigned hands exactly the identity factory to the deferring constructor");
+    }
+
+    [Fact]
+    public void TableStorageCredential_CreateSystemAssigned_ShouldTakeNoOtherMethodsAddress()
+    {
+        using var module = ReadModule(ApiAssembly);
+
+        MethodPointers(CredentialMethod(module, CreateSystemAssignedMethodName)).Should().Equal(
+            [CredentialMethod(module, SystemAssignedIdentityFactory).FullName],
+            "CreateSystemAssigned defers to the identity factory and takes no other method's address");
+    }
+
+    [Fact]
+    public void TableStorageCredential_IdentityFactory_ShouldOnlyBeReferencedByCreateSystemAssigned()
+    {
+        using var module = ReadModule(ApiAssembly);
+
+        FactoryReferences(module.GetTypes(), SystemAssignedIdentityFactory).Should().Equal(
+            [CredentialMethod(module, CreateSystemAssignedMethodName).FullName],
+            "only CreateSystemAssigned, anywhere in the API, may reference the identity factory, not a same-named method elsewhere");
+    }
+
+    [Fact]
+    public void TableStorageCredential_ShouldKeepTheHandedOverFactoryInItsLazy()
+    {
+        using var module = ReadModule(ApiAssembly);
+
+        StoresTheFactoryInTheLazy(module.GetType(CredentialTypeName)).Should().BeTrue(
+            "the only constructor must make the handed-over factory the factory of the Lazy it keeps, in a readonly field that nothing else in the credential or its nested types writes");
+    }
+
+    [Fact]
+    public void TableStorageCredential_ShouldReadItsLazyIdentityOnlyInItsTokenMethods()
+    {
+        using var module = ReadModule(ApiAssembly);
+
+        LazyValueReaders(CredentialTypes(module)).Should().BeEquivalentTo(
+            CredentialTokenMethods(module),
             "only token requests may create the identity client, never construction or resolution");
+    }
+
+    [Fact]
+    public void TableStorageCredentialConsumers_ShouldRequestTokensOnlyThroughItsTokenMethods()
+    {
+        using var module = ReadModule(ApiAssembly);
+
         TokenRequestCallers(module.GetTypes().Where(t => AllowedCredentialConsumers.Contains(TopLevelName(t.FullName))))
             .Should().BeEquivalentTo(
-                tokenMethods,
+                CredentialTokenMethods(module),
                 "only the credential's own token methods request a token; constructing, resolving or registering it does no identity work");
-        createSystemAssigned.Body.Instructions
-            .Where(i => i.OpCode == OpCodes.Ldftn).Select(i => ((MethodReference)i.Operand).FullName)
-            .Should().Equal([identityFactory.FullName], "CreateSystemAssigned defers to that factory and no other");
-        credentialTypes.SelectMany(t => t.Methods).Where(m => References(m, SystemAssignedIdentityFactory))
-            .Select(m => m.Name).Should().Equal(
-                ["CreateSystemAssigned"], "only CreateSystemAssigned may reference the identity factory");
-        EagerIdentityCreation(credentialTypes.SelectMany(t => t.Methods), SystemAssignedIdentityFactory).Should().BeEmpty(
+    }
+
+    [Fact]
+    public void TableStorageCredential_ShouldNeverCreateTheIdentityEagerly()
+    {
+        using var module = ReadModule(ApiAssembly);
+        var identityFactory = CredentialMethod(module, SystemAssignedIdentityFactory);
+
+        EagerIdentityCreation(CredentialTypes(module).SelectMany(t => t.Methods), identityFactory.Name).Should().BeEmpty(
             "the identity is created only by Lazy<T> on the first token request, never while resolving the credential");
-        HandsOverExactly(createSystemAssigned, CredentialTypeName, identityFactory).Should().BeTrue(
-            "CreateSystemAssigned hands exactly the identity factory to the deferring constructor");
-        StoresTheFactoryInTheLazy(credentialType).Should().BeTrue(
-            "the only constructor must make the handed-over factory the factory of the Lazy it keeps");
+    }
+
+    [Fact]
+    public void TableStorageCode_ShouldNotReferenceAUserAssignedIdentity()
+    {
+        using var module = ReadModule(ApiAssembly);
         var tableStorageTypes = module.GetTypes().Where(TableStorageSelection.MeetsRule).ToList();
+
         tableStorageTypes.Select(t => t.FullName).Should().Contain(
             [CredentialTypeName, AiRegistrationTypeName, RateLimitRegistrationTypeName],
             "the user-assigned scan must cover the credential and both registrations");
         UserAssignedIdentityReferences(tableStorageTypes).Should().BeEmpty(
-            "a user-assigned identity would move the table roles to another principal");
+            "a user-assigned identity would need the planned table roles on another principal");
     }
 
     // Negative fixtures prove the IL rules above detect what they claim (they are never executed).
@@ -261,12 +397,28 @@ public class TableStorageCredentialInvariantsTests
         // A derived client reaches the SDK constructor through `call .ctor`, not `newobj`.
         TableClientsBuiltOutsideTheFactory([NestedFixture(fixtures, nameof(TableStorageRuleFixtures.DerivedKeylessClient))])
             .Should().Equal(ConstructorName);
+    }
+
+    [Fact]
+    public void Rules_DetectASharedKeyOrSasTableClient()
+    {
+        using var module = ReadModule(typeof(TableStorageRuleFixtures).Assembly);
+        var fixtures = module.GetType(typeof(TableStorageRuleFixtures).FullName);
+
         KeyOrSasTableClientSites([NestedFixture(fixtures, nameof(TableStorageRuleFixtures.DerivedSharedKeyClient))])
             .Should().ContainSingle();
         KeyOrSasTableClientSites([fixtures]).Select(m => m.Name).Should().BeEquivalentTo(
             nameof(TableStorageRuleFixtures.SharedKeyClient),
             nameof(TableStorageRuleFixtures.SasInUriServiceClient),
             nameof(TableStorageRuleFixtures.SasInUriTableClient));
+    }
+
+    [Fact]
+    public void Rules_DetectAConnectionStringTableClientOutsideTheLegacyFactories()
+    {
+        using var module = ReadModule(typeof(TableStorageRuleFixtures).Assembly);
+        var fixtures = module.GetType(typeof(TableStorageRuleFixtures).FullName);
+
         ConnectionStringTableClientSites([fixtures]).Should().BeEquivalentTo(
             fixtures.Methods
                 .Where(m => m.Name is nameof(TableStorageRuleFixtures.ConnectionStringClientOutsideTheLegacyFactories)
@@ -279,6 +431,29 @@ public class TableStorageCredentialInvariantsTests
         var sameNamedSites = ConnectionStringTableClientSites([sameNamed]).ToList();
         sameNamedSites.Should().HaveCount(2).And.BeEquivalentTo(sameNamed.Methods.Select(m => m.FullName));
         sameNamedSites.Should().NotIntersectWith(LegacyClientFactorySignatures);
+    }
+
+    [Fact]
+    public void Rules_DetectAnEnvironmentReadOutsideTheLegacyFactories()
+    {
+        using var module = ReadModule(typeof(TableStorageRuleFixtures).Assembly);
+        var fixtures = module.GetType(typeof(TableStorageRuleFixtures).FullName);
+        var reads = NestedFixture(fixtures, nameof(TableStorageRuleFixtures.ReadsTheEnvironment));
+        var lambda = reads.NestedTypes.SelectMany(t => t.Methods).Single(m =>
+            m.Name.StartsWith($"<{nameof(TableStorageRuleFixtures.ReadsTheEnvironment.InALambda)}>", StringComparison.Ordinal));
+
+        EnvironmentReadSites(WithNestedTypes(reads)).Should().BeEquivalentTo(
+            reads.Methods
+                .Where(m => m.Name is nameof(TableStorageRuleFixtures.ReadsTheEnvironment.Variable)
+                    or nameof(TableStorageRuleFixtures.ReadsTheEnvironment.ProcessVariable)
+                    or nameof(TableStorageRuleFixtures.ReadsTheEnvironment.AllVariables)
+                    or nameof(TableStorageRuleFixtures.ReadsTheEnvironment.AllProcessVariables)
+                    or nameof(TableStorageRuleFixtures.ReadsTheEnvironment.Expanded)
+                    or nameof(TableStorageRuleFixtures.ReadsTheEnvironment.AfterAnAwaitAsync))
+                .Select(m => m.FullName)
+                .Append(lambda.FullName),
+            "every reading method and overload is reported, a lambda as itself and a read after an await as its "
+            + "async method, while another Environment member is not a read");
     }
 
     [Fact]
@@ -317,7 +492,7 @@ public class TableStorageCredentialInvariantsTests
             .Should().NotHaveDependencyOnAny(ForbiddenCredentialTypes).GetResult();
 
         result.IsSuccessful.Should().BeFalse();
-        result.FailingTypeNames.Select(n => n.Replace('/', '+')).Should().Equal(nestedHelper);
+        result.FailingTypeNames.Select(AsReflectionName).Should().Equal(nestedHelper);
 
         // A type selected by exact top-level name (as AiServiceCollectionExtensions is) brings its
         // nested types too, while nothing else in its namespace is selected.
@@ -325,7 +500,7 @@ public class TableStorageCredentialInvariantsTests
         var byTypeResult = Types.InAssembly(fixtureAssembly).That().MeetCustomRule(byType)
             .Should().NotHaveDependencyOnAny(ForbiddenCredentialTypes).GetResult();
 
-        byTypeResult.FailingTypeNames.Select(n => n.Replace('/', '+')).Should().Equal(nestedHelper);
+        byTypeResult.FailingTypeNames.Select(AsReflectionName).Should().Equal(nestedHelper);
         Types.InAssembly(fixtureAssembly).That().MeetCustomRule(byType).GetTypes()
             .Should().OnlyContain(t => t.FullName!.StartsWith(typeof(RegistrationWithNestedHelper).FullName!, StringComparison.Ordinal));
     }
@@ -351,7 +526,7 @@ public class TableStorageCredentialInvariantsTests
         var fixtures = module.GetType(typeof(TableStorageRuleFixtures).FullName);
 
         ManagedIdentityConstructionSites([fixtures]).Should().Contain(
-            $"{fixtures.FullName}::{nameof(TableStorageRuleFixtures.Compliant)}",
+            Site(fixtures.FullName, nameof(TableStorageRuleFixtures.Compliant)),
             "a correctly shaped construction outside CreateSystemAssigned must still be reported");
     }
 
@@ -368,7 +543,7 @@ public class TableStorageCredentialInvariantsTests
     }
 
     [Fact]
-    public void Rules_DetectAFactoryThatIsNotTheOneDeferred()
+    public void Rules_DetectAFactoryThatIsNotTheOneHandedOver()
     {
         using var module = ReadModule(typeof(TableStorageRuleFixtures).Assembly);
         var fixtures = module.GetType(typeof(TableStorageRuleFixtures).FullName);
@@ -378,12 +553,29 @@ public class TableStorageCredentialInvariantsTests
             HandsOverExactly(fixtures.Methods.Single(m => m.Name == method), wrapper.FullName, factory);
 
         HandsOver(nameof(TableStorageRuleFixtures.HandsOverTheFactory)).Should().BeTrue();
-        HandsOver(nameof(TableStorageRuleFixtures.HandsOverAnotherFactory)).Should().BeFalse();
+        HandsOver(nameof(TableStorageRuleFixtures.HandsOverAnotherFactory)).Should().BeFalse(
+            "taking the factory's address is not handing it over");
+        MethodPointers(fixtures.Methods.Single(m => m.Name == nameof(TableStorageRuleFixtures.HandsOverAnotherFactory)))
+            .Should().Contain(factory.FullName, "the fixture takes the factory's address without handing it over");
         HandsOver(nameof(TableStorageRuleFixtures.HandsOverASameNamedFactory)).Should().BeFalse(
-            "a method of the same name on another type is not the factory");
+            "a method of the same name and signature on another type is not the factory");
         HandsOver(nameof(TableStorageRuleFixtures.HandsOverACachedDelegate)).Should().BeFalse(
             "a cached method-group delegate is not a straight-line hand-over, so the rule fails closed");
-        StoresTheFactoryInTheLazy(wrapper).Should().BeTrue();
+        // The fixture is what it claims: the impostor matches the factory in everything but its declaring type.
+        var impostor = NestedFixture(fixtures, nameof(TableStorageRuleFixtures.Impostor)).Methods.Single();
+        impostor.DeclaringType.FullName.Should().NotBe(factory.DeclaringType.FullName);
+        impostor.FullName.Should().Be(
+            factory.FullName.Replace(factory.DeclaringType.FullName, impostor.DeclaringType.FullName, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Rules_DetectAWrapperThatDoesNotKeepTheHandedOverFactory()
+    {
+        using var module = ReadModule(typeof(TableStorageRuleFixtures).Assembly);
+        var fixtures = module.GetType(typeof(TableStorageRuleFixtures).FullName);
+
+        // KeepsTheFactory is the compliant control.
+        StoresTheFactoryInTheLazy(NestedFixture(fixtures, nameof(TableStorageRuleFixtures.KeepsTheFactory))).Should().BeTrue();
         StoresTheFactoryInTheLazy(NestedFixture(fixtures, nameof(TableStorageRuleFixtures.SubstitutesTheFactory))).Should().BeFalse();
         StoresTheFactoryInTheLazy(NestedFixture(fixtures, nameof(TableStorageRuleFixtures.ReassignsTheFactory))).Should().BeFalse(
             "a parameter overwritten before the load no longer holds the factory handed over");
@@ -391,6 +583,117 @@ public class TableStorageCredentialInvariantsTests
             "a parameter whose address is taken can be overwritten through the reference");
         StoresTheFactoryInTheLazy(NestedFixture(fixtures, nameof(TableStorageRuleFixtures.AlsoAcceptsACredential))).Should().BeFalse(
             "a second constructor could build the wrapper around any ready-made credential");
+        StoresTheFactoryInTheLazy(NestedFixture(fixtures, nameof(TableStorageRuleFixtures.KeepsAWritableLazy))).Should().BeFalse(
+            "a Lazy field that isn't readonly could be replaced after construction");
+        StoresTheFactoryInTheLazy(NestedFixture(fixtures, nameof(TableStorageRuleFixtures.ReplacesTheLazyLater))).Should().BeFalse(
+            "a method that writes the field through a reference replaces the Lazy after construction");
+        StoresTheFactoryInTheLazy(NestedFixture(fixtures, nameof(TableStorageRuleFixtures.ReplacesTheLazyFromANestedType))).Should().BeFalse(
+            "a type nested in the wrapper, at any depth, that writes the field through a reference replaces the Lazy after construction");
+        // The fixtures are what they claim: each differs from the control only in the way it lets the Lazy be replaced.
+        var keepsWritable = NestedFixture(fixtures, nameof(TableStorageRuleFixtures.KeepsAWritableLazy));
+        keepsWritable.Fields.Single(f => f.Name == InnerFieldName).IsInitOnly.Should().BeFalse(
+            "the fixture's field is the one that isn't readonly");
+        AddressTakes(keepsWritable).Should().BeEmpty("the fixture writes its field only through the constructor store");
+        var replacesLater = NestedFixture(fixtures, nameof(TableStorageRuleFixtures.ReplacesTheLazyLater));
+        replacesLater.Fields.Single(f => f.Name == InnerFieldName).IsInitOnly.Should().BeTrue(
+            "the fixture's field is readonly, so only its Replace method lets the Lazy be replaced");
+        AddressTakes(replacesLater).Should().ContainSingle("the fixture replaces the Lazy through the field's address")
+            .Which.Method.Name.Should().Be(nameof(TableStorageRuleFixtures.ReplacesTheLazyLater.Replace));
+        var replacesNested = NestedFixture(fixtures, nameof(TableStorageRuleFixtures.ReplacesTheLazyFromANestedType));
+        replacesNested.Fields.Single(f => f.Name == InnerFieldName).IsInitOnly.Should().BeTrue(
+            "the fixture's field is readonly, so only the nested type's method lets the Lazy be replaced");
+        AddressTakes(replacesNested).Should().ContainSingle("the fixture replaces the Lazy through the field's address")
+            .Which.Method.DeclaringType.FullName.Should().Be(
+                replacesNested.FullName + "/" + nameof(TableStorageRuleFixtures.ReplacesTheLazyFromANestedType.Outer)
+                + "/" + nameof(TableStorageRuleFixtures.ReplacesTheLazyFromANestedType.Outer.Swapper),
+                "the write sits two nesting levels below the wrapper, so it needs the rule's traversal at any depth");
+    }
+
+    // Each instruction, in the fixture or in any type nested in it at any depth, that takes the address of the
+    // fixture's inner field, with its method. Walks the nesting itself rather than through WithAllNestedTypes, so
+    // the fixture checks don't rely on the traversal they help pin.
+    private static List<(MethodDefinition Method, Instruction Instruction)> AddressTakes(TypeDefinition fixture)
+    {
+        var types = new List<TypeDefinition>();
+        var pending = new Queue<TypeDefinition>();
+        pending.Enqueue(fixture);
+        while (pending.TryDequeue(out var type))
+        {
+            types.Add(type);
+            foreach (var nested in type.NestedTypes) pending.Enqueue(nested);
+        }
+
+        return types
+            .SelectMany(t => t.Methods)
+            .Where(m => m.HasBody)
+            .SelectMany(m => m.Body.Instructions.Select(i => (Method: m, Instruction: i)))
+            .Where(x => x.Instruction.OpCode.Code == Code.Ldflda && x.Instruction.Operand is FieldReference { Name: InnerFieldName })
+            .ToList();
+    }
+
+    [Fact]
+    public void Rules_DetectAHandOverThatAlsoTakesAnotherMethodsAddress()
+    {
+        using var module = ReadModule(typeof(TableStorageRuleFixtures).Assembly);
+        var fixtures = module.GetType(typeof(TableStorageRuleFixtures).FullName);
+        var wrapper = NestedFixture(fixtures, nameof(TableStorageRuleFixtures.KeepsTheFactory));
+        var factory = fixtures.Methods.Single(m => m.Name == nameof(TableStorageRuleFixtures.Compliant));
+        var other = fixtures.Methods.Single(m => m.Name == nameof(TableStorageRuleFixtures.OtherFactory));
+        var alsoTakes = fixtures.Methods.Single(m => m.Name == nameof(TableStorageRuleFixtures.AlsoTakesAnotherMethodsAddress));
+
+        // HandsOverTheFactory is the control: the factory is the only address it takes.
+        MethodPointers(fixtures.Methods.Single(m => m.Name == nameof(TableStorageRuleFixtures.HandsOverTheFactory)))
+            .Should().Equal(factory.FullName);
+        HandsOverExactly(alsoTakes, wrapper.FullName, factory).Should().BeTrue(
+            "its hand-over is compliant, so only the address rule reports the extra method");
+        MethodPointers(alsoTakes).Should().Equal(other.FullName, factory.FullName);
+    }
+
+    [Fact]
+    public void Rules_DetectTheIdentityFactoryReferencedOutsideTheHandOver()
+    {
+        using var module = ReadModule(typeof(TableStorageRuleFixtures).Assembly);
+        var fixtures = module.GetType(typeof(TableStorageRuleFixtures).FullName);
+        var twice = NestedFixture(fixtures, nameof(TableStorageRuleFixtures.ReferencesTheFactoryTwice));
+        var nested = NestedFixture(twice, nameof(TableStorageRuleFixtures.ReferencesTheFactoryTwice.Nested));
+        var create = twice.Methods.Single(m => m.Name == nameof(TableStorageRuleFixtures.ReferencesTheFactoryTwice.Create));
+        var nestedCreate = nested.Methods.Single(m => m.Name == nameof(TableStorageRuleFixtures.ReferencesTheFactoryTwice.Nested.Create));
+        var alsoHandsItOut = twice.Methods.Single(
+            m => m.Name == nameof(TableStorageRuleFixtures.ReferencesTheFactoryTwice.AlsoHandsItOut));
+        var fromAnotherType = NestedFixture(fixtures, nameof(TableStorageRuleFixtures.CallsTheFactoryFromAnotherType))
+            .Methods.Single(m => m.Name == nameof(TableStorageRuleFixtures.CallsTheFactoryFromAnotherType.CreateEagerly));
+
+        nestedCreate.Name.Should().Be(create.Name, "the nested method shares the allowed method's simple name");
+        FactoryReferences(module.GetTypes(), nameof(TableStorageRuleFixtures.ReferencesTheFactoryTwice.CreateIdentity))
+            .Should().BeEquivalentTo(
+                [create.FullName, alsoHandsItOut.FullName, nestedCreate.FullName, fromAnotherType.FullName],
+                "each referencing method in the whole assembly is reported by its exact signature, so neither a same-named one nor a caller in another type can pass as the allowed one");
+        EagerIdentityCreation(
+                [.. twice.Methods, .. nested.Methods], nameof(TableStorageRuleFixtures.ReferencesTheFactoryTwice.CreateIdentity))
+            .Should().BeEmpty("all three only take the factory's address, which the eager-creation rule allows");
+    }
+
+    [Fact]
+    public void Rules_DetectAFactoryThatBuildsMoreThanOneIdentity()
+    {
+        using var module = ReadModule(typeof(TableStorageRuleFixtures).Assembly);
+        var fixtures = module.GetType(typeof(TableStorageRuleFixtures).FullName);
+
+        // Compliant is the control: it builds one identity.
+        IdentityConstructionCount(fixtures.Methods.Single(m => m.Name == nameof(TableStorageRuleFixtures.Compliant)))
+            .Should().Be(1);
+        IdentityConstructionCount(fixtures.Methods.Single(m => m.Name == nameof(TableStorageRuleFixtures.BuildsTwoIdentities)))
+            .Should().Be(2);
+    }
+
+    [Fact]
+    public void Rules_DetectACredentialConstructedOutsideCreateSystemAssigned()
+    {
+        using var module = ReadModule(typeof(TableStorageRuleFixtures).Assembly);
+        var fixtures = module.GetType(typeof(TableStorageRuleFixtures).FullName);
+
+        CredentialConstructionSites([fixtures]).Should().Equal(
+            Site(fixtures.FullName, nameof(TableStorageRuleFixtures.CredentialOutsideCreateSystemAssigned)));
     }
 
     [Fact]
@@ -433,10 +736,51 @@ public class TableStorageCredentialInvariantsTests
         using var module = ReadModule(typeof(TableStorageRuleFixtures).Assembly);
         var fixtures = module.GetType(typeof(TableStorageRuleFixtures).FullName);
         var warmUp = NestedFixture(fixtures, nameof(TableStorageRuleFixtures.RequestsATokenWhenConstructed));
+        var tokenOptions = NestedFixture(fixtures, nameof(TableStorageRuleFixtures.WarmsUpThroughTokenOptions));
+        var asyncTokenOptions = NestedFixture(fixtures, nameof(TableStorageRuleFixtures.WarmsUpThroughAsyncTokenOptions));
+        var forwarding = NestedFixture(fixtures, nameof(TableStorageRuleFixtures.WarmsUpThroughAForwardingHelper));
+        var pointer = NestedFixture(fixtures, nameof(TableStorageRuleFixtures.WarmsUpThroughAMethodPointer));
+        var asyncPointer = NestedFixture(fixtures, nameof(TableStorageRuleFixtures.WarmsUpThroughAnAsyncMethodPointer));
+        var contextFree = NestedFixture(fixtures, nameof(TableStorageRuleFixtures.WarmsUpThroughAContextFreeHelper));
 
         TokenRequestCallers([warmUp]).Should().Equal(warmUp.Methods.Single(m => m.IsConstructor && !m.IsStatic).FullName);
         TokenRequestCallers([fixtures]).Should().Equal(
             fixtures.Methods.Single(m => m.Name == nameof(TableStorageRuleFixtures.WarmsUpTheCredential)).FullName);
+
+        // Whatever the overload's parameters or the kind of reference, for both token methods: Azure.Core's
+        // GetTokenOptions overloads, same-named helpers of another type whose context is a later parameter
+        // or is built inside them (only the call site is scanned), and the token method's address taken
+        // for a delegate.
+        TokenRequestCallers([tokenOptions]).Should().Equal(Register(tokenOptions).FullName);
+        TokenRequestCallers([asyncTokenOptions]).Should().Equal(Register(asyncTokenOptions).FullName);
+        TokenRequestCallers([forwarding]).Should().Equal(Register(forwarding).FullName);
+        TokenRequestCallers([pointer]).Should().Equal(Register(pointer).FullName);
+        TokenRequestCallers([asyncPointer]).Should().Equal(Register(asyncPointer).FullName);
+        TokenRequestCallers([contextFree]).Should().Equal(Register(contextFree).FullName);
+
+        // The fixtures are what they claim: the options overloads, a helper whose signature carries no
+        // token context, and addresses taken but never called.
+        const string AddressOnly = "the fixture takes the method's address and never calls it";
+        ReferencesTheOptionsOverload(Register(tokenOptions), GetTokenMethodName).Should().BeTrue();
+        Register(contextFree).Body.Instructions.Select(i => i.Operand).OfType<MethodReference>()
+            .Should().ContainSingle(called => called.Name == GetTokenAsyncMethodName)
+            .Which.Parameters.Select(p => p.ParameterType.FullName).Should().Equal(
+                [TokenCredentialTypeName], "the helper builds the token context itself, so only its name marks the request");
+        ReferencesTheOptionsOverload(Register(asyncTokenOptions), GetTokenAsyncMethodName).Should().BeTrue();
+        TokenMethodReferenceOpCodes(Register(pointer), GetTokenMethodName)
+            .Should().Equal([OpCodes.Ldvirtftn], AddressOnly);
+        TokenMethodReferenceOpCodes(Register(asyncPointer), GetTokenAsyncMethodName)
+            .Should().Equal([OpCodes.Ldvirtftn], AddressOnly);
+
+        static MethodDefinition Register(TypeDefinition fixture) =>
+            fixture.Methods.Single(m => m.Name == nameof(TableStorageRuleFixtures.WarmsUpThroughTokenOptions.Register));
+
+        static bool ReferencesTheOptionsOverload(MethodDefinition method, string name) =>
+            method.Body.Instructions.Any(i => i.Operand is MethodReference { Parameters: [var first, ..] } called
+                && called.Name == name && first.ParameterType.FullName == typeof(GetTokenOptions).FullName);
+
+        static IEnumerable<OpCode> TokenMethodReferenceOpCodes(MethodDefinition method, string name) =>
+            method.Body.Instructions.Where(i => i.Operand is MethodReference called && called.Name == name).Select(i => i.OpCode);
     }
 
     [Fact]
@@ -445,10 +789,20 @@ public class TableStorageCredentialInvariantsTests
         using var module = ReadModule(typeof(TableStorageRuleFixtures).Assembly);
         var fixtures = module.GetType(typeof(TableStorageRuleFixtures).FullName);
         var systemAssigned = NestedFixture(fixtures, nameof(TableStorageRuleFixtures.DerivedSystemAssignedIdentity));
-        var userAssigned = NestedFixture(fixtures, nameof(TableStorageRuleFixtures.DerivedUserAssignedIdentity));
 
         // A derived identity reaches the SDK constructor through `call .ctor`, not `newobj`.
-        ManagedIdentityConstructionSites([systemAssigned]).Should().Equal($"{systemAssigned.FullName}::{ConstructorName}");
+        ManagedIdentityConstructionSites([systemAssigned]).Should().Equal(Site(systemAssigned.FullName, ConstructorName));
+    }
+
+    [Fact]
+    public void Rules_DetectAUserAssignedIdentityBuiltThroughABaseConstructor()
+    {
+        using var module = ReadModule(typeof(TableStorageRuleFixtures).Assembly);
+        var fixtures = module.GetType(typeof(TableStorageRuleFixtures).FullName);
+        var systemAssigned = NestedFixture(fixtures, nameof(TableStorageRuleFixtures.DerivedSystemAssignedIdentity));
+        var userAssigned = NestedFixture(fixtures, nameof(TableStorageRuleFixtures.DerivedUserAssignedIdentity));
+
+        // The system-assigned base call is the compliant control.
         ManagedIdentityViolations(systemAssigned.Methods).Should().BeEmpty();
         ManagedIdentityViolations(userAssigned.Methods).Should().Equal(ConstructorName);
     }
@@ -491,13 +845,26 @@ public class TableStorageCredentialInvariantsTests
     ];
     private const string DelegateInvokeMethod = "Invoke";
     private const string FuncTypeNamePrefix = "System.Func`";
-    private static readonly char[] NestedTypeSeparators = ['/', '+'];
+    private const char CecilNestedTypeSeparator = '/';
+    private const char ReflectionNestedTypeSeparator = '+';
+    private static readonly char[] NestedTypeSeparators = [CecilNestedTypeSeparator, ReflectionNestedTypeSeparator];
     private static readonly string[] TableClientTypeNames = ["Azure.Data.Tables.TableServiceClient", "Azure.Data.Tables.TableClient"];
     private static readonly string[] KeyOrSasCredentialTypeNames =
-        ["Azure.Data.Tables.TableSharedKeyCredential", "Azure.AzureNamedKeyCredential", "Azure.AzureSasCredential"];
+        [TableSharedKeyCredentialTypeName, AzureNamedKeyCredentialTypeName, AzureSasCredentialTypeName];
 
+    // The coordinator-approved exception to this project's convention 6 ("No I/O", AB#674 AC4/AC5): a
+    // synchronous, read-only Mono.Cecil read of the IL of an already-loaded assembly identified by typeof
+    // (RajFinancial.Api or this test assembly's fixtures), from its Location, the same read NetArchTest.Rules'
+    // Types.InAssembly performs. No resolver, symbols or other paths; an unreadable file fails the test, and
+    // callers dispose the module.
     private static ModuleDefinition ReadModule(System.Reflection.Assembly assembly) =>
         ModuleDefinition.ReadModule(assembly.Location);
+
+    private static string Offenders(TestResult result) => string.Join(", ", result.FailingTypeNames ?? []);
+
+    // NetArchTest reports nested types with Cecil's separator; reflection names use '+'.
+    private static string AsReflectionName(string cecilName) =>
+        cecilName.Replace(CecilNestedTypeSeparator, ReflectionNestedTypeSeparator);
 
     private static IEnumerable<(MethodDefinition Method, Instruction Construction)> TableClientSites(
         IEnumerable<TypeDefinition> types) =>
@@ -580,8 +947,10 @@ public class TableStorageCredentialInvariantsTests
         return targets;
     }
 
-    // Shared-key or SAS credential overloads, plus endpoint-only overloads (a Uri and no credential
-    // parameter), whose only authorization is a SAS carried in the URI itself.
+    // Shared-key or SAS credential overloads, plus any other overload taking a Uri but no TokenCredential:
+    // an endpoint-only overload's only authorization is a SAS carried in the URI itself. Every current key
+    // or SAS overload also takes a Uri, so the second condition alone matches today's SDK; the first keeps
+    // the rule independent of that.
     private static IEnumerable<MethodDefinition> KeyOrSasTableClientSites(IEnumerable<TypeDefinition> types) =>
         TableClientSites(types)
             .Where(s => ConstructorParameters(s.Construction) is var parameters
@@ -609,16 +978,35 @@ public class TableStorageCredentialInvariantsTests
         && generic.ElementMethod.Parameters is [{ ParameterType.FullName: "System.IServiceProvider" }]
         && generic.GenericArguments is [{ FullName: CredentialTypeName }];
 
+    // The credential type plus its compiler-generated nested types (lambdas, async state machines).
+    private static List<TypeDefinition> CredentialTypes(ModuleDefinition module) =>
+        module.GetTypes().Where(t => TopLevelName(t.FullName) == CredentialTypeName).ToList();
+
+    private static MethodDefinition CredentialMethod(ModuleDefinition module, string name) =>
+        module.GetType(CredentialTypeName).Methods.Single(m => m.Name == name);
+
+    private static List<string> CredentialTokenMethods(ModuleDefinition module)
+    {
+        var tokenMethods = TokenMethodOverrides(module.GetType(CredentialTypeName)).ToList();
+        tokenMethods.Should().HaveCount(2, "the credential overrides GetToken and GetTokenAsync");
+        return tokenMethods;
+    }
+
     private static IEnumerable<string> CredentialConstructionSites(IEnumerable<TypeDefinition> types) =>
         types.SelectMany(t => t.Methods)
             .Where(m => m.HasBody && m.Body.Instructions.Any(i =>
                 i.OpCode == OpCodes.Newobj && i.Operand is MethodReference ctor && ctor.DeclaringType.FullName == CredentialTypeName))
-            .Select(m => $"{m.DeclaringType.FullName}::{m.Name}");
+            .Select(SiteOf);
 
     private static IEnumerable<string> ManagedIdentityConstructionSites(IEnumerable<TypeDefinition> types) =>
         types.SelectMany(t => t.Methods)
             .Where(m => m.HasBody && m.Body.Instructions.Any(IsManagedIdentityConstruction))
-            .Select(m => $"{m.DeclaringType.FullName}::{m.Name}");
+            .Select(SiteOf);
+
+    private static string SiteOf(MethodDefinition method) => Site(method.DeclaringType.FullName, method.Name);
+
+    // A method as Cecil's full names write it: Type::Method.
+    private static string Site(string typeName, string methodName) => $"{typeName}::{methodName}";
 
     // A construction is either newobj or a derived type's base-constructor call.
     private static bool IsManagedIdentityConstruction(Instruction instruction) =>
@@ -673,14 +1061,20 @@ public class TableStorageCredentialInvariantsTests
         DeferredFactories(method, wrapperTypeName).ToList() is [{ } handedOver] && handedOver.FullName == factory.FullName;
 
     // Whether the wrapper's only instance constructor takes a Func<TokenCredential> and stores that
-    // parameter, unmodified, as the factory of the Lazy<TokenCredential> in its inner field (its only
-    // store to that field) without chaining to another wrapper constructor. "Unmodified": the
-    // constructor never writes the parameter or takes its address, so the loaded value is the one
-    // handed over.
+    // parameter, unmodified, as the factory of the Lazy<TokenCredential> in its inner field without
+    // chaining to another wrapper constructor, and whether that store is the only write the field ever
+    // gets: the field is a readonly instance Lazy<TokenCredential>, and no other instruction in the
+    // wrapper or in any type nested in it, the constructor included, stores to it or takes its address.
+    // "Unmodified": the constructor never writes the parameter or takes its address, so the loaded value
+    // is the one handed over.
     private static bool StoresTheFactoryInTheLazy(TypeDefinition wrapper)
     {
         if (wrapper.Methods.Where(m => m.IsConstructor && !m.IsStatic).ToList()
             is not [{ Parameters: [{ ParameterType.FullName: FuncOfTokenCredentialTypeName }] } ctor])
+            return false;
+
+        if (wrapper.Fields.Where(f => f.Name == InnerFieldName).ToList()
+            is not [{ IsStatic: false, IsInitOnly: true, FieldType.FullName: LazyOfTokenCredentialTypeName } innerField])
             return false;
 
         var instructions = ctor.Body.Instructions;
@@ -691,10 +1085,28 @@ public class TableStorageCredentialInvariantsTests
         return !chains
                && !WritesOrAddressesParameter(ctor, 0)
                && stores is [{ Previous: { OpCode.Code: Code.Newobj, Operand: MethodReference { DeclaringType.FullName: LazyOfTokenCredentialTypeName } } lazy }]
+               && FieldWrites(wrapper, innerField).ToList() is [var onlyWrite] && onlyWrite == stores[0]
                && !BranchTargets(ctor).Contains(stores[0])
                && ArgumentPusher(ctor, lazy, 0) is { } factory
                && LoadsParameter(factory, ctor, 0);
     }
+
+    // Every instruction, in the type or in any type nested in it at any depth, that stores to the instance
+    // field or takes its address (stfld or ldflda; the static-field opcodes can't legally name an instance
+    // field). Matched by the field's name, declaring type and field type, without resolving any reference.
+    private static IEnumerable<Instruction> FieldWrites(TypeDefinition type, FieldDefinition field) =>
+        WithAllNestedTypes(type)
+            .SelectMany(t => t.Methods)
+            .Where(m => m.HasBody)
+            .SelectMany(m => m.Body.Instructions)
+            .Where(i => i.OpCode.Code is Code.Stfld or Code.Ldflda
+                        && i.Operand is FieldReference written
+                        && written.Name == field.Name
+                        && written.DeclaringType.FullName == field.DeclaringType.FullName
+                        && written.FieldType.FullName == field.FieldType.FullName);
+
+    private static IEnumerable<TypeDefinition> WithAllNestedTypes(TypeDefinition type) =>
+        [type, .. type.NestedTypes.SelectMany(WithAllNestedTypes)];
 
     private static bool WritesOrAddressesParameter(MethodDefinition method, int index) =>
         method.Body.Instructions.Any(i =>
@@ -732,13 +1144,15 @@ public class TableStorageCredentialInvariantsTests
             .Select(m => SourceMethod(m).FullName)
             .Distinct();
 
-    // The source methods (exact signatures) that request a token: any call to a GetToken or
-    // GetTokenAsync overload taking a TokenRequestContext, on any credential type.
+    // The source methods (exact signatures) that request a token: any reference (a call or a method
+    // pointer) to a method named GetToken or GetTokenAsync, whatever its declaring type or parameters.
+    // That covers the TokenRequestContext overloads, Azure.Core's GetTokenOptions overloads (inherited
+    // from System.ClientModel's AuthenticationTokenProvider) and same-named helpers, whether their
+    // context is a later parameter or is built inside them.
     private static IEnumerable<string> TokenRequestCallers(IEnumerable<TypeDefinition> types) =>
         types.SelectMany(t => t.Methods)
             .Where(m => m.HasBody && m.Body.Instructions.Any(i =>
-                i.Operand is MethodReference { Name: GetTokenMethodName or GetTokenAsyncMethodName, Parameters: [var context, ..] }
-                && context.ParameterType.FullName == TokenRequestContextTypeName))
+                i.Operand is MethodReference { Name: GetTokenMethodName or GetTokenAsyncMethodName }))
             .Select(m => SourceMethod(m).FullName)
             .Distinct();
 
@@ -765,8 +1179,22 @@ public class TableStorageCredentialInvariantsTests
 
     private static IEnumerable<TypeDefinition> WithNestedTypes(TypeDefinition type) => [type, .. type.NestedTypes];
 
-    private static bool References(MethodDefinition method, string targetName) =>
-        method.HasBody && method.Body.Instructions.Any(i => i.Operand is MethodReference target && target.Name == targetName);
+    // How many managed identities the method constructs.
+    private static int IdentityConstructionCount(MethodDefinition method) =>
+        method.Body.Instructions.Count(IsManagedIdentityConstruction);
+
+    // The exact signatures of the methods whose address the method takes (ldftn or ldvirtftn), in order.
+    private static IEnumerable<string> MethodPointers(MethodDefinition method) =>
+        method.Body.Instructions
+            .Where(i => i.OpCode == OpCodes.Ldftn || i.OpCode == OpCodes.Ldvirtftn)
+            .Select(i => ((MethodReference)i.Operand).FullName);
+
+    // The source methods (exact signatures) that reference a method of this name in any way: a call or
+    // a method pointer. The target matches by name alone, so any same-named method counts as the factory.
+    // Each referencing method is reported by its exact signature, so a same-named method elsewhere never
+    // passes as the allowed one.
+    private static IEnumerable<string> FactoryReferences(IEnumerable<TypeDefinition> types, string factoryName) =>
+        MethodsWithAReference(types, target => target.Name == factoryName).Select(m => SourceMethod(m).FullName).Distinct();
 
     // Methods that create the identity eagerly: calling the factory directly (anything but taking its
     // address for a delegate) or invoking a Func themselves instead of leaving that to Lazy<T>.
@@ -791,11 +1219,33 @@ public class TableStorageCredentialInvariantsTests
     private static bool IsTableClientRegistration(MethodReference target) =>
         target.DeclaringType.FullName == TableClientRegistrationTypeName;
 
-    // Methods with any instruction (call, newobj or method pointer) whose operand matches.
+    // The names of the methods with any instruction (call, newobj or method pointer) whose operand matches.
     private static IEnumerable<string> MethodsReferencing(IEnumerable<TypeDefinition> types, Func<MethodReference, bool> matches) =>
+        MethodsWithAReference(types, matches).Select(m => m.Name).Distinct();
+
+    private static IEnumerable<MethodDefinition> MethodsWithAReference(
+        IEnumerable<TypeDefinition> types, Func<MethodReference, bool> matches) =>
         types.SelectMany(t => t.Methods)
-            .Where(m => m.HasBody && m.Body.Instructions.Any(i => i.Operand is MethodReference target && matches(target)))
-            .Select(m => m.Name)
+            .Where(m => m.HasBody && m.Body.Instructions.Any(i => i.Operand is MethodReference target && matches(target)));
+
+    private static readonly string EnvironmentTypeName = typeof(Environment).FullName!;
+
+    private static readonly string[] EnvironmentVariableReaders =
+    [
+        nameof(Environment.GetEnvironmentVariable),
+        nameof(Environment.GetEnvironmentVariables),
+        nameof(Environment.ExpandEnvironmentVariables),
+    ];
+
+    // The source methods (exact signatures) that read environment variables directly through
+    // System.Environment, any overload; other Environment members read no variable.
+    private static IEnumerable<string> EnvironmentReadSites(IEnumerable<TypeDefinition> types) =>
+        types.SelectMany(t => t.Methods)
+            .Where(m => m.HasBody && m.Body.Instructions.Any(i =>
+                i.Operand is MethodReference target
+                && target.DeclaringType.FullName == EnvironmentTypeName
+                && EnvironmentVariableReaders.Contains(target.Name)))
+            .Select(m => SourceMethod(m).FullName)
             .Distinct();
 
     // NetArchTest reports a nested type's namespace as its declaring type's full name, so a

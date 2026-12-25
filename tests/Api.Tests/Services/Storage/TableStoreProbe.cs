@@ -11,6 +11,9 @@ namespace RajFinancial.Api.Tests.Services.Storage;
 /// </summary>
 internal static class TableStoreProbe
 {
+    /// <summary>Why the connection-string path keeps <see cref="TableProvisioning.CreateIfMissing"/>.</summary>
+    public const string LegacyCreatesMissingTable = "the legacy path still creates a missing table, as on a fresh Azurite instance";
+
     /// <summary>The <see cref="TableProvisioning"/> the store was constructed with.</summary>
     public static TableProvisioning ProvisioningOf(object store) => SingleField<TableProvisioning>(store);
 

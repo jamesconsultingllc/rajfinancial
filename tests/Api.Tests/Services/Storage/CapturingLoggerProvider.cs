@@ -4,23 +4,29 @@ using Microsoft.Extensions.Logging;
 namespace RajFinancial.Api.Tests.Services.Storage;
 
 /// <summary>
-/// Records every formatted log message and logged exception (including inner exceptions via
-/// <see cref="Exception.ToString"/>) so privacy tests can assert that inert markers never
-/// reach diagnostics.
+/// Records every formatted log message and logged exception for the AC8 privacy checks in
+/// <see cref="SanitizedTokenFailure"/>, the only place their contents are asserted: a coordinator-approved
+/// exception, bounded to those checks, to the tests/Api.Tests rule that unit tests don't assert log content.
+/// <see cref="Entries"/> holds the messages plus each exception's <see cref="Exception.ToString"/>, inner
+/// exceptions included, for the inert-marker leak check; <see cref="Exceptions"/> holds the logged exceptions
+/// for the structural shape check.
 /// </summary>
 internal sealed class CapturingLoggerProvider : ILoggerProvider
 {
     private readonly ConcurrentQueue<string> entries = new();
+    private readonly ConcurrentQueue<Exception> exceptions = new();
 
     public IReadOnlyCollection<string> Entries => entries;
 
-    public ILogger CreateLogger(string categoryName) => new CapturingLogger(entries);
+    public IReadOnlyCollection<Exception> Exceptions => exceptions;
+
+    public ILogger CreateLogger(string categoryName) => new CapturingLogger(entries, exceptions);
 
     public void Dispose()
     {
     }
 
-    private sealed class CapturingLogger(ConcurrentQueue<string> entries) : ILogger
+    private sealed class CapturingLogger(ConcurrentQueue<string> entries, ConcurrentQueue<Exception> exceptions) : ILogger
     {
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
 
@@ -34,8 +40,11 @@ internal sealed class CapturingLoggerProvider : ILoggerProvider
             Func<TState, Exception?, string> formatter)
         {
             entries.Enqueue(formatter(state, exception));
-            if (exception is not null)
-                entries.Enqueue(exception.ToString());
+            if (exception is null)
+                return;
+
+            entries.Enqueue(exception.ToString());
+            exceptions.Enqueue(exception);
         }
     }
 }
