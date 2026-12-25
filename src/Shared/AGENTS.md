@@ -39,7 +39,7 @@ The consuming application owns all configuration. The library provides the build
 | Package | Purpose |
 |---------|---------|
 | `xUnit` | Unit test framework |
-| `FluentAssertions` | Readable assertion syntax |
+| `AwesomeAssertions` | Readable assertion syntax |
 | `NSubstitute` | Mocking framework |
 | `Bogus` | Realistic test data generation |
 | `Reqnroll` + `Reqnroll.xUnit` | BDD / Gherkin `.feature` file runner |

@@ -24,7 +24,7 @@ HTTP, real auth, and the Functions host. **No `.feature` files in this project.*
 | Package | Purpose |
 |---------|---------|
 | `xunit` + `xunit.runner.visualstudio` | Test runner |
-| `FluentAssertions` | Assertion DSL — **always use this**, not `Assert.*` |
+| `AwesomeAssertions` | Assertion DSL — **always use this**, not `Assert.*` |
 | `Moq` | Mocking framework (project uses Moq today; do not introduce NSubstitute alongside) |
 | `Microsoft.EntityFrameworkCore.Sqlite` | In-memory relational fake for `DbContext` |
 | `Microsoft.Extensions.Options` | `Options.Create<T>(...)` for `IOptions<T>` test doubles |
@@ -60,7 +60,7 @@ Mirror the source tree: a service at `src/Api/Services/Foo/FooService.cs` gets t
 1. **One class per SUT.** `XxxTests` in a namespace mirroring the SUT.
 2. **AAA layout** with blank lines between Arrange / Act / Assert. No comments naming the
    sections.
-3. **FluentAssertions** for every assertion:
+3. **AwesomeAssertions** for every assertion:
    ```csharp
    result.Should().NotBeNull();
    result.Items.Should().HaveCount(3).And.BeInAscendingOrder(x => x.Name);

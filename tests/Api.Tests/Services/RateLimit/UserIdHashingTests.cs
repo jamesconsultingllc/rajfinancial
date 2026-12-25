@@ -1,4 +1,4 @@
-using FluentAssertions;
+using AwesomeAssertions;
 using RajFinancial.Api.Services.RateLimit;
 
 namespace RajFinancial.Api.Tests.Services.RateLimit;

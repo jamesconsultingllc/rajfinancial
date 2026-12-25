@@ -2,12 +2,13 @@ using System.Diagnostics;
 using System.Net;
 using System.Net.Mime;
 using System.Text.Json;
-using FluentAssertions;
+using AwesomeAssertions;
 using Microsoft.Azure.Functions.Worker;
 using Microsoft.Azure.Functions.Worker.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Net.Http.Headers;
@@ -85,6 +86,26 @@ public class ExceptionMiddlewarePipelineTests
         return AssertResponseAsync(new ConflictException(ERROR, REASON), HttpStatusCode.Conflict, ERROR, REASON);
     }
 
+    [Theory]
+    [InlineData(true, HttpStatusCode.PreconditionRequired)]
+    [InlineData(false, HttpStatusCode.PreconditionFailed)]
+    public Task Precondition_preserves_domain_error(bool isMissing, HttpStatusCode expected)
+    {
+        const string ERROR = "ITEM_VERSION";
+        const string REASON = "Item version problem";
+        return AssertResponseAsync(
+            new PreconditionException(ERROR, REASON) { IsMissing = isMissing }, expected, ERROR, REASON);
+    }
+
+    [Fact]
+    public Task Validation_failure_can_name_a_specific_code()
+    {
+        const string ERROR = "ITEM_VERSION_INVALID";
+        const string REASON = "Invalid version";
+        return AssertResponseAsync(
+            new ValidationException(REASON) { ErrorCode = ERROR }, HttpStatusCode.BadRequest, ERROR, REASON);
+    }
+
     [Fact]
     public Task Business_rule_preserves_domain_error()
     {
@@ -154,6 +175,7 @@ public class ExceptionMiddlewarePipelineTests
     {
         using var services = new ServiceCollection()
             .AddSingleton<IConfiguration>(new ConfigurationBuilder().Build())
+            .AddSingleton(TestHost.Named(Environments.Production))
             .AddSingleton<ILogger<SerializationFactory>>(NullLogger<SerializationFactory>.Instance)
             .AddSingleton<ISerializationFactory, SerializationFactory>()
             .AddSingleton<ILogger<ExceptionMiddleware>>(NullLogger<ExceptionMiddleware>.Instance)

@@ -1,4 +1,4 @@
-using FluentAssertions;
+using AwesomeAssertions;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -93,8 +93,8 @@ public class ChatClientFactoryToolsTests
         var fake = new FakeChatClient("default");
         var d = new AiToolDescriptor(
             AiToolScopes.Diagnostics,
-            "diag.ping",
-            _ => AIFunctionFactory.Create(() => "pong", name: "diag.ping"),
+            "diag_ping",
+            _ => AIFunctionFactory.Create(() => "pong", name: "diag_ping"),
             AiToolKind.Diagnostic,
             EntityScopeRequirement.None);
         var registry = new AiToolRegistry(

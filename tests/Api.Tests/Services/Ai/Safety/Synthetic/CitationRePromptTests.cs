@@ -1,4 +1,4 @@
-using FluentAssertions;
+using AwesomeAssertions;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -7,6 +7,7 @@ using RajFinancial.Api.Services.Ai.Citation;
 using RajFinancial.Api.Services.Ai.Safety;
 using RajFinancial.Api.Tests.Services.Ai.Safety.Synthetic.Fixtures;
 using RajFinancial.Shared.Contracts.Ai;
+using RajFinancial.Api.Tests.Observability;
 
 namespace RajFinancial.Api.Tests.Services.Ai.Safety.Synthetic;
 
@@ -178,6 +179,7 @@ public class CitationRePromptTests
     private sealed class MeterCapture : IDisposable
     {
         private readonly System.Diagnostics.Metrics.MeterListener _listener;
+        private readonly TelemetryTestScope _scope = new();
         private readonly List<(string Name, long Value)> _measurements = [];
         private readonly Lock _gate = new();
 
@@ -195,6 +197,7 @@ public class CitationRePromptTests
             };
             _listener.SetMeasurementEventCallback<long>((inst, val, _, _) =>
             {
+                if (!_scope.IsCurrent) return;
                 lock (_gate) _measurements.Add((inst.Name, val));
             });
             _listener.Start();

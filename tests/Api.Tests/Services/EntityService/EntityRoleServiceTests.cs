@@ -1,4 +1,4 @@
-using FluentAssertions;
+using AwesomeAssertions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Logging;
@@ -43,7 +43,7 @@ public sealed class EntityRoleServiceTests : IDisposable
             .Setup(c => c.EnsureOwnedByAsync(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
             .Returns(Task.CompletedTask);
 
-        service = new Api.Services.EntityService.EntityService(dbContext, authMock.Object, contactMock.Object, logger.Object);
+        service = new Api.Services.EntityService.EntityService(dbContext, authMock.Object, contactMock.Object, new Api.Services.EntityService.EntitySensitiveValues(new Api.Services.AssetService.Sensitive.UnencryptedSensitiveValueProtector()), logger.Object);
     }
 
     public void Dispose()
@@ -487,6 +487,7 @@ public sealed class EntityRoleServiceTests : IDisposable
             dbContext,
             deniedAuth.Object,
             contactResolver,
+            new Api.Services.EntityService.EntitySensitiveValues(new Api.Services.AssetService.Sensitive.UnencryptedSensitiveValueProtector()),
             Mock.Of<ILogger<Api.Services.EntityService.EntityService>>());
     }
 
@@ -631,6 +632,7 @@ public sealed class EntityRoleServiceTests : IDisposable
             dbContext,
             strangerAuthMock.Object,
             strictContactMock.Object,
+            new Api.Services.EntityService.EntitySensitiveValues(new Api.Services.AssetService.Sensitive.UnencryptedSensitiveValueProtector()),
             Mock.Of<ILogger<Api.Services.EntityService.EntityService>>());
 
         var entity = await SeedEntityAsync(EntityType.Business, "Acme LLC");

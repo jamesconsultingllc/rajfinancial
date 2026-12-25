@@ -20,13 +20,21 @@ namespace RajFinancial.IntegrationTests.Support;
 /// </remarks>
 internal static class EntityTestDataCleanup
 {
-    private const string LOCAL_CATALOG = "RajFinancial_Dev";
     private const string LOCAL_DB = "(localdb)";
     private const string ALLOWED_SQL_HOSTS = "INTEGRATION_TEST_ALLOWED_SQL_HOSTS";
+    /// <summary>The only catalog local cleanup accepts, as documented in the IntegrationTests README.</summary>
+    internal const string LocalCatalog = "RajFinancial_Dev";
     internal const string ConnectionName = "SqlConnectionString";
     internal const string ScratchHostKey = "ENTITY_CLEANUP_SQL_HOSTNAME";
     internal const int OwnershipConflict = 51000;
     internal const string ProductionSqlHost = "rajfinancial.database.windows.net";
+    /// <summary>The refusal ValidateTarget raises for a target that passes the host allowlist but is still invalid.</summary>
+    internal const string InvalidTargetMessage = "Refusing entity cleanup: invalid SQL target for the selected Functions host.";
+
+    /// <summary>
+    /// The tenant of every locally provisioned fixture profile: unsigned fixture tokens carry no <c>tid</c> claim.
+    /// </summary>
+    internal static readonly Guid LocalTenant = Guid.Empty;
     private static readonly HashSet<string> LocalHosts = new(StringComparer.OrdinalIgnoreCase)
     {
         LocalTestHost.Name, LocalTestHost.Address, "(local)", "."
@@ -53,6 +61,21 @@ internal static class EntityTestDataCleanup
         new { Id = TestClaimsBuilder.DeterministicUserId(email), Email = email, CanDelete = KnownTestEmails.Contains(email) }));
 
     /// <summary>Clean the selected fixture's entities and their cascading roles, never profiles.</summary>
+    /// <param name="fixture">
+    /// The Functions host fixture whose configuration selects the SQL target. A local fixture deletes only the
+    /// verified deterministic test identities in one serializable transaction; a deployed one keeps email-based cleanup.
+    /// </param>
+    /// <param name="seedsContacts">
+    /// <see langword="true"/> for role scenarios, which locally also check the contact administrator's identity for
+    /// conflicts without ever deleting its entities. A deployed fixture ignores it.
+    /// </param>
+    /// <exception cref="InvalidOperationException">
+    /// The connection string is missing, the SQL target is invalid for the selected host, the disposable-instance check
+    /// is requested for a deployed host, or the connected instance is not the expected disposable container.
+    /// </exception>
+    /// <exception cref="SqlException">
+    /// Error <see cref="OwnershipConflict"/> when a profile conflicts with a synthetic identity; nothing is deleted.
+    /// </exception>
     public static async Task CleanupAsync(FunctionsHostFixture fixture, bool seedsContacts)
     {
         var configuration = fixture.Configuration;
@@ -121,10 +144,10 @@ internal static class EntityTestDataCleanup
         if (!target.Success || local != isLocal ||
             (!local && LocalTestHost.IsLocalAlias(host)) || host.TrimEnd('.') == ProductionSqlHost ||
             (portGroup.Success && (!ushort.TryParse(portGroup.Value, out var port) || port == 0)) ||
-            (isLocal && !sql.InitialCatalog.Equals(LOCAL_CATALOG, StringComparison.OrdinalIgnoreCase)) ||
+            (isLocal && !sql.InitialCatalog.Equals(LocalCatalog, StringComparison.OrdinalIgnoreCase)) ||
             sql.FailoverPartner.Length != 0 || sql.AttachDBFilename.Length != 0)
         {
-            throw new InvalidOperationException("Refusing entity cleanup: invalid SQL target for the selected Functions host.");
+            throw new InvalidOperationException(InvalidTargetMessage);
         }
     }
 
@@ -139,7 +162,8 @@ internal static class EntityTestDataCleanup
     private static async Task CleanupLocalAsync(SqlConnection connection, string identities, string? scratchHost)
     {
         // Serializable holds both matched profiles and missing email ranges until the cascade commits.
-        // SQL equality finds collation-equivalent competitors; byte equality requires the exact fixture email.
+        // SQL equality finds collation-equivalent competitors; byte equality requires the exact fixture email,
+        // and any tenant other than the fixture's is a profile the fixture did not provision.
         const string sql = """
             DECLARE @owners TABLE (Id uniqueidentifier PRIMARY KEY, Email nvarchar(max) NOT NULL, CanDelete bit NOT NULL);
             INSERT @owners SELECT Id, Email, CanDelete FROM OPENJSON(@pairs)
@@ -148,13 +172,13 @@ internal static class EntityTestDataCleanup
             IF EXISTS (
                 SELECT 1 FROM dbo.UserProfiles p
                 JOIN @owners o ON p.Id = o.Id OR p.Email COLLATE Latin1_General_100_CI_AS = o.Email
-                WHERE p.Id <> o.Id OR p.Email IS NULL
+                WHERE p.Id <> o.Id OR p.TenantId <> @tenant OR p.Email IS NULL
                    OR CONVERT(varbinary(max), p.Email) <> CONVERT(varbinary(max), o.Email)
             )
-                THROW @ownershipConflict, 'Refusing entity cleanup: ambiguous synthetic ownership. Check UserProfiles for conflicting test IDs or emails.', 1;
+                THROW @ownershipConflict, 'Refusing entity cleanup: ambiguous synthetic ownership. Check UserProfiles for conflicting test IDs, emails or tenants.', 1;
 
             DELETE e FROM dbo.Entities e
-            JOIN dbo.UserProfiles p ON p.Id = e.UserId
+            JOIN dbo.UserProfiles p ON p.Id = e.UserId AND p.TenantId = @tenant
             JOIN @owners o ON o.Id = p.Id AND o.Email = p.Email AND o.CanDelete = 1;
             """;
         await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(IsolationLevel.Serializable);
@@ -163,6 +187,7 @@ internal static class EntityTestDataCleanup
 
         await using var command = new SqlCommand(sql, connection, transaction);
         command.Parameters.Add("@pairs", SqlDbType.NVarChar, -1).Value = identities;
+        command.Parameters.Add("@tenant", SqlDbType.UniqueIdentifier).Value = LocalTenant;
         command.Parameters.Add("@ownershipConflict", SqlDbType.Int).Value = OwnershipConflict;
         await command.ExecuteNonQueryAsync();
         await transaction.CommitAsync();

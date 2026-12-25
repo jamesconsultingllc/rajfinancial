@@ -4,7 +4,7 @@ using System.Net.Http.Json;
 using System.Net.Security;
 using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
-using FluentAssertions;
+using AwesomeAssertions;
 using MemoryPack;
 using RajFinancial.IntegrationTests.Support;
 using RajFinancial.Shared.Contracts.Entities;
@@ -122,7 +122,10 @@ public sealed class EntityRequiredTypesSteps(FunctionsHostFixture fixture, TestA
     {
         if (businessId is null) return;
 
-        using var response = await client.DeleteAsync(BusinessPath);
+        var current = await client.GetFromJsonAsync<JsonElement>(BusinessPath);
+        using var request = new HttpRequestMessage(HttpMethod.Delete, BusinessPath);
+        request.Headers.TryAddWithoutValidation("If-Match", $"\"{current.GetProperty("version").GetString()}\"").Should().BeTrue();
+        using var response = await client.SendAsync(request);
         response.EnsureSuccessStatusCode();
     }
 

@@ -1,6 +1,6 @@
 using System.Diagnostics;
 using System.Net.Mime;
-using FluentAssertions;
+using AwesomeAssertions;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -15,6 +15,7 @@ using RajFinancial.Api.Services.Ai.Ask;
 using RajFinancial.Api.Services.Ai.Safety;
 using RajFinancial.Api.Tests.Services.Ai.Fakes;
 using RajFinancial.Shared.Contracts.Ai;
+using RajFinancial.Api.Tests.Observability;
 
 namespace RajFinancial.Api.Tests.Services.Ai.Ask;
 
@@ -256,7 +257,7 @@ public class AiMultimodalAskServiceTests
         factory.Setup(f => f.GetClient(AiCapabilityProfile.Chat))
             .Callback(() =>
             {
-                using var activity = AiAskMultimodalTelemetry.ActivitySource.StartActivity("Test.ResolveClient");
+                using var activity = AiAskMultimodalTelemetry.ActivitySource!.StartActivity("Test.ResolveClient");
                 child = activity;
             })
             .Throws(new InvalidOperationException(marker));
@@ -277,8 +278,11 @@ public class AiMultimodalAskServiceTests
         span.GetTagItem(AiAskMultimodalTelemetry.TagFailureStage).Should().Be(AiAskMultimodalTelemetry.ClientResolution);
         span.StatusDescription.Should().Be(nameof(InvalidOperationException));
         var failure = span.Events.Should().ContainSingle(e => e.Name == ExceptionEventName).Which;
-        failure.Tags.Should().ContainSingle().Which.Should().BeEquivalentTo(
-            new KeyValuePair<string, object?>(MiddlewareTelemetry.ExceptionTypeTag, typeof(InvalidOperationException).FullName));
+        failure.Tags.Where(tag => tag.Key != "exception.stacktrace").Should().BeEquivalentTo(
+        [
+            new KeyValuePair<string, object?>(MiddlewareTelemetry.ExceptionTypeTag, typeof(InvalidOperationException).FullName),
+            new KeyValuePair<string, object?>("exception.message", typeof(InvalidOperationException).FullName),
+        ]);
         span.TagObjects.Concat(span.Events.SelectMany(e => e.Tags))
             .Should().NotContain(t => t.Value != null && t.Value.ToString()!.Contains(marker));
     }
@@ -304,13 +308,15 @@ public class AiMultimodalAskServiceTests
 
     private static ActivityListener CaptureAskSpans(List<Activity> captured)
     {
+        var scope = new TelemetryTestScope();
         var listener = new ActivityListener
         {
             ShouldListenTo = source => source.Name == ObservabilityDomains.Ai,
-            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllData,
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) =>
+                scope.IsCurrent ? ActivitySamplingResult.AllData : ActivitySamplingResult.None,
             ActivityStopped = activity =>
             {
-                if (activity.OperationName == AiAskMultimodalTelemetry.SpanName)
+                if (scope.IsCurrent && activity.OperationName == AiAskMultimodalTelemetry.SpanName)
                 {
                     captured.Add(activity);
                 }

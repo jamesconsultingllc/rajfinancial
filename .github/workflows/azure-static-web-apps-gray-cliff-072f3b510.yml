@@ -1,76 +1,244 @@
 name: Azure Static Web Apps CI/CD
 
+# Deploys the React client (src/Client) to the rajfinancial Static Web App (Standard plan) through the reusable
+# jamesconsultingllc/swa-workflows standard.yml entry point, deploying an artifact built and tested here:
+#
+# - Push to main: production, with func-rajfinancial-prod as its linked API.
+# - Push to develop: the "develop" preview, https://gray-cliff-072f3b510-develop.centralus.azurestaticapps.net
+# - Push to feature/**, bugfix/**, hotfix/** or release/**: a preview named after the branch (non-alphanumerics
+#   removed, lowercase, first 16 characters).
+# - Same-repository pull request to main, develop or release/** from a branch that doesn't deploy on push: a
+#   pull request preview.
+# - Closed pull request: its pull request preview is closed and, if it merged, its branch preview is deleted.
+#   develop is never deleted.
+#
+# Pushes deploy only when a path listed under on.push.paths changes. A manual run deploys the chosen branch's
+# preview; it is rejected on main, because only a push to main deploys production.
+#
+# develop links func-rajfinancial-dev. Branch previews link no backend, because a Function app can be linked to
+# only one Static Web App environment, and Static Web Apps can't link one to pull request previews; their /api
+# calls don't reach a Function app. Before a deploy that links a backend, the backend-auth job checks that the
+# Function app's App Service authentication lets direct calls through, because linking one without authentication
+# would block every direct call to it.
+#
+# Each preview deploy and each closed pull request also syncs the Entra SPA redirect URIs: the deployed preview is
+# added, and previews that were closed, deleted or evicted are removed.
+
 on:
-  workflow_dispatch:
   push:
     branches:
       - main
       - develop
+      - 'feature/**'
+      - 'bugfix/**'
+      - 'hotfix/**'
       - 'release/**'
     paths:
-      - 'src/**'
-      - 'tests/**'
-      - '*.sln'
-      - '.github/workflows/**'
+      - 'src/Client/**'
+      - 'src/Shared/**'
+      # The Shared build generates the client's MemoryPack DTOs.
+      - 'Directory.Build.props'
+      - '.editorconfig'
+      - '.github/workflows/azure-static-web-apps-gray-cliff-072f3b510.yml'
+      - '.github/scripts/preview-redirect-uris.cjs'
+      - '.github/scripts/preview-redirect-uris.tests.cjs'
   pull_request:
-    types: [ closed ]
+    # No paths filter: every closed pull request must run cleanup.
+    types: [opened, synchronize, reopened, closed]
     branches:
       - main
       - develop
       - 'release/**'
+  workflow_dispatch:
 
-permissions:
-  id-token: write
-  contents: read
-  # dorny/paths-filter calls GET /repos/{owner}/{repo}/pulls/{pr}/files on PR
-  # events. After the public→private repo flip, the default GITHUB_TOKEN no
-  # longer grants pull-requests:read implicitly, so this must be declared.
-  pull-requests: read
+permissions: {}
 
-# This workflow only fires on workflow_dispatch, pushes to protected branches
-# (main/develop/release/**), and pull_request closed events — there is no
-# "open/synchronize" PR trigger here, so there's nothing stale to cancel.
-# Group runs by event + ref/PR number for observability and pin
-# cancel-in-progress=false so deploys always run to completion (keeps Azure
-# state consistent).
+# Runs for the same branch wait in order and are never cancelled or replaced, so deploys finish in order and a
+# closed pull request's cleanup waits for that branch's deploys. Fork pull requests, which never deploy, get
+# their own group.
 concurrency:
-  group: swa-${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  group: >-
+    ${{ format('swa-{0}',
+        github.event_name != 'pull_request' && format('branch-{0}', github.ref_name) ||
+        github.event.pull_request.head.repo.full_name == github.repository && format('branch-{0}', github.head_ref) ||
+        format('fork-pull-request-{0}', github.event.pull_request.number)) }}
+  queue: max
   cancel-in-progress: false
 
+env:
+  # The swa job's inputs can't read the env context, so they reuse these values through YAML aliases.
+  STATIC_WEB_APP_NAME: &static-web-app-name rajfinancial
+  STATIC_WEB_APP_RESOURCE_GROUP: &static-web-app-resource-group rajfinancial
+  # Preview origins are https://<prefix><environment name><suffix>/
+  PREVIEW_HOST_PREFIX: gray-cliff-072f3b510-
+  PREVIEW_HOST_SUFFIX: .centralus.azurestaticapps.net
+  # Function app resource IDs: the swa job links them and the backend-auth job checks them. Set one to '' to stop
+  # linking that backend. Job outputs can't carry them: GitHub drops outputs that contain a secret's value, and
+  # the subscription ID is also the AZURE_SUBSCRIPTION_ID secret.
+  PRODUCTION_BACKEND_RESOURCE_ID: &production-backend-resource-id >-
+    /subscriptions/3f3156c6-94bc-4752-a9d7-0d43fe99c92a/resourceGroups/raj-financial-prod-rg/providers/Microsoft.Web/sites/func-rajfinancial-prod
+  # Only develop links a preview backend. A Function app can be linked to only one Static Web App environment:
+  # Azure refuses a second link with "Cannot link backend with a preexisting Azure Static Web Apps configuration".
+  # This is '' for every other branch, so branch previews link no backend.
+  PREVIEW_BACKEND_RESOURCE_ID: &preview-backend-resource-id >-
+    ${{ github.ref == 'refs/heads/develop' &&
+        '/subscriptions/3f3156c6-94bc-4752-a9d7-0d43fe99c92a/resourceGroups/raj-financial-dev-rg/providers/Microsoft.Web/sites/func-rajfinancial-dev'
+        || '' }}
+
 jobs:
-  detect_changes:
-    if: github.event_name != 'pull_request'
+  plan:
+    name: Plan
     runs-on: ubuntu-latest
-    name: Detect Changes
+    permissions: {}
     outputs:
-      src_changed: ${{ steps.filter.outputs.src }}
+      deploy: ${{ steps.plan.outputs.deploy }}
+      cleanup: ${{ steps.plan.outputs.cleanup }}
+      github-environment: ${{ steps.plan.outputs.github-environment }}
+      production: ${{ steps.plan.outputs.production }}
+      link-backend: ${{ steps.plan.outputs.link-backend }}
     steps:
-      - uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
+      - name: Decide what this run builds, deploys and cleans up
+        id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          ACTION: ${{ github.event.action }}
+          REF: ${{ github.ref }}
+          REF_TYPE: ${{ github.ref_type }}
+          ACTOR: ${{ github.actor }}
+          REPOSITORY: ${{ github.repository }}
+          HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+          HEAD_REF: ${{ github.head_ref }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          # Only whether each credential is set; the values never enter this job.
+          HAS_SWA_TOKEN: ${{ secrets.AZURE_STATIC_WEB_APPS_API_TOKEN_GRAY_CLIFF_072F3B510 != '' }}
+          HAS_AZURE_LOGIN: >-
+            ${{ secrets.AZURE_CLIENT_ID != '' && secrets.AZURE_TENANT_ID != '' && secrets.AZURE_SUBSCRIPTION_ID != '' }}
+          HAS_ENTRA_LOGIN: >-
+            ${{ secrets.ENTRA_CLIENT_ID != '' && secrets.ENTRA_DEV_TENANT_ID != '' &&
+                secrets.ENTRA_SPA_APP_OBJECT_ID != '' }}
+        run: |
+          set -euo pipefail
+          deploy=false
+          cleanup=false
+          # Fork and Dependabot pull requests run no deployment code with secrets. Dependabot is identified by
+          # its author and branch, because github.actor is whoever last acted on the pull request.
+          untrusted=false
+          if [[ "$EVENT" == pull_request &&
+                ( "$HEAD_REPOSITORY" != "$REPOSITORY" || "$PR_AUTHOR" == 'dependabot[bot]' ||
+                  "$ACTOR" == 'dependabot[bot]' || "$HEAD_REF" == dependabot/* ) ]]; then
+            untrusted=true
+          fi
+          case "$EVENT" in
+            push)
+              deploy=true
+              ;;
+            workflow_dispatch)
+              if [[ "$REF_TYPE" != branch ]]; then
+                echo "::error::Run this workflow from a branch."
+                exit 1
+              fi
+              # swa-workflows treats only a push to main as production; a manual run on main would deploy a
+              # preview named "main" instead.
+              if [[ "$REF" == refs/heads/main ]]; then
+                echo "::error::Production deploys only on a push to main. Re-run the latest push run on main instead."
+                exit 1
+              fi
+              deploy=true
+              ;;
+            pull_request)
+              if [[ "$untrusted" == true ]]; then
+                echo "No pull request preview or cleanup: fork and Dependabot pull requests never deploy."
+              elif [[ "$ACTION" == closed ]]; then
+                cleanup=true
+              else
+                case "$HEAD_REF" in
+                  main | develop | feature/* | bugfix/* | hotfix/* | release/*)
+                    echo "No pull request preview: this branch deploys its own preview on push."
+                    ;;
+                  *)
+                    deploy=true
+                    ;;
+                esac
+              fi
+              ;;
+            *)
+              echo "::error::Unexpected event."
+              exit 1
+              ;;
+          esac
 
-      - uses: dorny/paths-filter@fbd0ab8f3e69293af611ebaee6363fc25e6d187d # v4.0.1
-        id: filter
-        with:
-          base: ${{ github.event.before }}
-          ref: ${{ github.sha }}
-          filters: |
-            src:
-              - 'src/**'
+          # Must match the swa job's production-branch: swa-workflows deploys production only for a push to it.
+          production=false
+          if [[ "$EVENT" == push && "$REF" == refs/heads/main ]]; then
+            production=true
+            environment=production
+          elif [[ "$EVENT" != pull_request && "$REF" == refs/heads/develop ]]; then
+            environment=development
+          else
+            environment=preview
+          fi
 
-  unit_tests_job:
-    if: github.event_name != 'pull_request'
+          # Fail closed: without these, swa-workflows would skip backend linking and preview deletion with only
+          # a notice. A preview needs Entra too, for its sign-in redirect. Cleanup doesn't: Azure cleanup goes
+          # ahead, and the entra-redirects job fails instead.
+          missing=()
+          if [[ "$deploy" == true || "$cleanup" == true ]]; then
+            [[ "$HAS_SWA_TOKEN" == true ]] || missing+=(AZURE_STATIC_WEB_APPS_API_TOKEN_GRAY_CLIFF_072F3B510)
+            [[ "$HAS_AZURE_LOGIN" == true ]] || missing+=(AZURE_CLIENT_ID/AZURE_TENANT_ID/AZURE_SUBSCRIPTION_ID)
+          fi
+          if [[ "$deploy" == true && "$production" == false ]]; then
+            [[ "$HAS_ENTRA_LOGIN" == true ]] || missing+=(ENTRA_CLIENT_ID/ENTRA_DEV_TENANT_ID/ENTRA_SPA_APP_OBJECT_ID)
+          fi
+          if (( ${#missing[@]} > 0 )); then
+            echo "::error::Missing required repository secrets: ${missing[*]}"
+            exit 1
+          fi
+
+          # Which backend this run's deploy links: production, preview (only develop has a preview backend ID), or
+          # none for pull request previews, which can't link one, and when a resource ID above is ''. Only this name
+          # is output, never the resource ID.
+          link_backend=""
+          if [[ "$deploy" == true && "$production" == true ]]; then
+            [[ -z "${PRODUCTION_BACKEND_RESOURCE_ID:-}" ]] || link_backend=production
+          elif [[ "$deploy" == true && "$EVENT" != pull_request ]]; then
+            [[ -z "${PREVIEW_BACKEND_RESOURCE_ID:-}" ]] || link_backend=preview
+          fi
+
+          {
+            echo "deploy=$deploy"
+            echo "cleanup=$cleanup"
+            echo "github-environment=$environment"
+            echo "production=$production"
+            echo "link-backend=$link_backend"
+          } >> "$GITHUB_OUTPUT"
+          echo "Deploy: $deploy. Cleanup: $cleanup. Build settings from the $environment environment."
+          echo "Backend to link: ${link_backend:-none}."
+
+  build:
+    name: Build client
+    needs: plan
+    if: needs.plan.outputs.deploy == 'true'
     runs-on: ubuntu-latest
-    name: Unit Tests
+    # The environment supplies only the public MSAL build values, which end up in the bundle. deployment: false
+    # creates no GitHub deployment. This job gets no OIDC token and no deployment token.
+    environment:
+      name: ${{ needs.plan.outputs.github-environment }}
+      deployment: false
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: '22'
+          node-version: '^22.13.0'
           cache: 'npm'
           cache-dependency-path: src/Client/package-lock.json
 
-      - name: Setup .NET SDK
+      - name: Setup .NET SDK for MemoryPack DTO generation
         uses: actions/setup-dotnet@2016bd2012dba4e32de620c46fe006a3ac9f0602 # v5.0.1
         with:
           dotnet-version: '10.0.x'
@@ -79,83 +247,106 @@ jobs:
         run: npm ci
         working-directory: src/Client
 
-      - name: Run Client unit tests
-        run: npm test
+      - name: Generate MemoryPack TypeScript DTOs
+        run: npm run gen:dtos
         working-directory: src/Client
 
-  build_and_deploy_job:
-    # Deploy when src changed for main/develop/release branches
-    # Feature/hotfix branches are deployed manually via CLI
-    if: |
-      github.event_name != 'pull_request' &&
-      (github.event_name == 'workflow_dispatch' || needs.detect_changes.outputs.src_changed == 'true')
-    runs-on: ubuntu-latest
-    name: Build and Deploy Job
-    needs: [detect_changes, unit_tests_job]
-    environment: ${{ github.ref == 'refs/heads/main' && 'production' || github.ref == 'refs/heads/develop' && 'development' || 'preview' }}
-    steps:
-      - uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
-        with:
-          submodules: true
-          lfs: false
-          fetch-depth: 0
-
-      - name: Resolve Environment
-        id: resolve-env
-        uses: jamesconsultingllc/resolve-swa-environment-action@78b07725410b7bae9e35c6ff1aa57fcedecd84a4 # v1.0.1
-
-      - name: Azure Login with OIDC
-        uses: azure/login@532459ea530d8321f2fb9bb10d1e0bcf23869a43 # v3
-        with:
-          client-id: ${{ secrets.AZURE_CLIENT_ID }}
-          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
-          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
-
-      - name: Set MSAL environment variables
+      - name: Write MSAL build settings
         env:
           VITE_AZURE_AD_AUTHORITY: ${{ secrets.AZURE_AD_AUTHORITY }}
           VITE_AZURE_AD_CLIENT_ID: ${{ secrets.AZURE_AD_CLIENT_ID }}
           VITE_AZURE_AD_API_SCOPE: ${{ secrets.ENTRA_API_SCOPE }}
           VITE_MSAL_CACHE_LOCATION: ${{ vars.MSAL_CACHE_LOCATION }}
+          PRODUCTION: ${{ needs.plan.outputs.production }}
+          BUILD_ENVIRONMENT: ${{ needs.plan.outputs.github-environment }}
         run: |
-          # Only write non-empty values. Writing an empty string (e.g.
-          # "VITE_AZURE_AD_API_SCOPE=") would bypass the `??` dev fallback in
-          # authConfig.ts, because "" is neither null nor undefined.
-          : > src/Client/.env.local
-          [ -n "${VITE_AZURE_AD_AUTHORITY}" ] && echo "VITE_AZURE_AD_AUTHORITY=${VITE_AZURE_AD_AUTHORITY}" >> src/Client/.env.local
-          [ -n "${VITE_AZURE_AD_CLIENT_ID}" ] && echo "VITE_AZURE_AD_CLIENT_ID=${VITE_AZURE_AD_CLIENT_ID}" >> src/Client/.env.local
-          [ -n "${VITE_AZURE_AD_API_SCOPE}" ] && echo "VITE_AZURE_AD_API_SCOPE=${VITE_AZURE_AD_API_SCOPE}" >> src/Client/.env.local
-          [ -n "${VITE_MSAL_CACHE_LOCATION}" ] && echo "VITE_MSAL_CACHE_LOCATION=${VITE_MSAL_CACHE_LOCATION}" >> src/Client/.env.local
+          set -euo pipefail
+          env_file=src/Client/.env.local
+          : > "$env_file"
+          names=(VITE_AZURE_AD_AUTHORITY VITE_AZURE_AD_CLIENT_ID VITE_AZURE_AD_API_SCOPE VITE_MSAL_CACHE_LOCATION)
+          for name in "${names[@]}"; do
+            # Skip empty values: "" is neither null nor undefined, so it would bypass the ?? fallbacks in
+            # authConfig.ts.
+            if [[ -n "${!name}" ]]; then
+              printf '%s=%s\n' "$name" "${!name}" >> "$env_file"
+            fi
+          done
 
-          # Fail fast in production if required MSAL secrets are missing.
-          if [ "${{ steps.resolve-env.outputs.target-slot }}" = "production" ]; then
+          if [[ "$PRODUCTION" == true ]]; then
             missing=()
-            [ -z "${VITE_AZURE_AD_AUTHORITY}" ] && missing+=("AZURE_AD_AUTHORITY")
-            [ -z "${VITE_AZURE_AD_CLIENT_ID}" ] && missing+=("AZURE_AD_CLIENT_ID")
-            [ -z "${VITE_AZURE_AD_API_SCOPE}" ] && missing+=("ENTRA_API_SCOPE")
-            if [ ${#missing[@]} -gt 0 ]; then
+            [[ -n "$VITE_AZURE_AD_AUTHORITY" ]] || missing+=(AZURE_AD_AUTHORITY)
+            [[ -n "$VITE_AZURE_AD_CLIENT_ID" ]] || missing+=(AZURE_AD_CLIENT_ID)
+            [[ -n "$VITE_AZURE_AD_API_SCOPE" ]] || missing+=(ENTRA_API_SCOPE)
+            if (( ${#missing[@]} > 0 )); then
               echo "::error::Missing required production secrets: ${missing[*]}"
               exit 1
             fi
           fi
-          echo "Created .env.local for ${{ github.ref }} build"
+          echo "MSAL build settings from the $BUILD_ENVIRONMENT environment: $(cut -d= -f1 "$env_file" | paste -sd, -)"
 
-      # The SWA deploy action runs Oryx inside a Docker container that has
-      # Node but NOT the .NET SDK. Our `npm run build` triggers a `prebuild`
-      # hook that calls `dotnet build` to regenerate MemoryPack TS DTOs,
-      # which fails inside that container with `sh: 1: dotnet: not found`.
-      #
-      # Fix: pre-generate the TS DTOs here on the runner (where .NET IS
-      # available), then tell the SWA action to invoke Vite directly via
-      # `app_build_command` — bypassing the npm `prebuild` lifecycle hook.
+      - name: Build client
+        run: npx --no -- vite build
+        working-directory: src/Client
+
+      - name: Stage and inspect deployment output
+        run: |
+          set -euo pipefail
+          # Outside the checkout, and not a hidden directory, which upload-artifact would skip entirely.
+          stage="$RUNNER_TEMP/swa-deploy"
+          rm -rf "$stage"
+          mkdir -p "$stage/app"
+          cp -R src/Client/dist/. "$stage/app/"
+
+          # Fail closed: upload only the deploy-ready site, never credentials or local settings.
+          test -f "$stage/app/index.html"
+          test -f "$stage/app/staticwebapp.config.json"
+          hidden=$(find "$stage/app" -name '.*' -print)
+          if [[ -n "$hidden" ]]; then
+            echo "::error::The build output has hidden files, which the artifact upload would drop: $hidden"
+            exit 1
+          fi
+          sensitive=$(find "$stage/app" -type f \( -name 'local.settings.json' -o -name '*.pem' \
+            -o -name '*.pfx' -o -name '*.p12' -o -name '*.key' \) -print)
+          if [[ -n "$sensitive" ]]; then
+            echo "::error::The build output has credential or local settings files: $sensitive"
+            exit 1
+          fi
+          echo "Staged $(find "$stage/app" -type f | wc -l) files ($(du -sh "$stage/app" | cut -f1)):"
+          (cd "$stage/app" && find . -type f -printf '%P  %s bytes\n' | sort)
+
+      - name: Upload deployment output
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          # Must match the swa job's artifact-name. The artifact root holds app/, the swa job's app-location.
+          name: swa-app
+          path: ${{ runner.temp }}/swa-deploy/
+          include-hidden-files: false
+          if-no-files-found: error
+          # Long enough to re-run a failed deploy job without rebuilding.
+          retention-days: 7
+          # A re-run of this job replaces the earlier attempt's artifact.
+          overwrite: true
+
+  unit-tests:
+    name: Client unit tests
+    needs: plan
+    if: needs.plan.outputs.deploy == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
+        with:
+          persist-credentials: false
+
       - name: Setup Node.js
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: '22'
+          node-version: '^22.13.0'
           cache: 'npm'
           cache-dependency-path: src/Client/package-lock.json
 
-      - name: Setup .NET SDK
+      - name: Setup .NET SDK for MemoryPack DTO generation
         uses: actions/setup-dotnet@2016bd2012dba4e32de620c46fe006a3ac9f0602 # v5.0.1
         with:
           dotnet-version: '10.0.x'
@@ -164,236 +355,414 @@ jobs:
         run: npm ci
         working-directory: src/Client
 
-      - name: Pre-generate MemoryPack TypeScript DTOs
-        run: npm run gen:dtos
+      # The pretest script generates the MemoryPack DTOs.
+      - name: Run Client unit tests
+        run: npm test
         working-directory: src/Client
 
-      - name: Build And Deploy
-        id: builddeploy
-        uses: Azure/static-web-apps-deploy@1a947af9992250f3bc2e68ad0754c0b0c11566c9 # v1.0.0
-        with:
-          azure_static_web_apps_api_token: ${{ secrets.AZURE_STATIC_WEB_APPS_API_TOKEN_GRAY_CLIFF_072F3B510 }}
-          repo_token: ${{ secrets.GITHUB_TOKEN }}
-          action: upload
-          deployment_environment: ${{ steps.resolve-env.outputs.target-slot }}
-          app_location: "src/Client"
-          output_location: "dist"
-          production_branch: main
-          skip_app_build: false
-          skip_api_build: true
-          # Invoke Vite directly to bypass the `prebuild` hook (which needs
-          # the .NET SDK). DTOs are pre-generated on the runner above.
-          app_build_command: "npx vite build"
+      - name: Test the preview redirect URI planner
+        run: node --test .github/scripts/preview-redirect-uris.tests.cjs
 
-      - name: Copy Environment Variables from Source
-        if: steps.resolve-env.outputs.is-preview == 'true'
-        uses: jamesconsultingllc/sync-swa-settings-action@c01d1d9ac7c7ee1f77a7f54894f5ca15dbbd7fba # v1.1.0
-        with:
-          swa-name: rajfinancial
-          resource-group: rajfinancial
-          source-environment: ${{ steps.resolve-env.outputs.source-environment }}
-          target-environment: ${{ steps.resolve-env.outputs.target-environment }}
-          direction: one-way
-          overwrite: 'true'
-
-      - name: Azure Login with OIDC (Entra External ID)
-        if: steps.resolve-env.outputs.is-preview == 'true'
-        uses: azure/login@532459ea530d8321f2fb9bb10d1e0bcf23869a43 # v3
-        with:
-          client-id: ${{ secrets.ENTRA_CLIENT_ID }}
-          tenant-id: ${{ secrets.ENTRA_DEV_TENANT_ID }}
-          allow-no-subscriptions: true
-
-      - name: Add Entra Redirect URI for Preview Environment
-        if: steps.resolve-env.outputs.is-preview == 'true'
-        uses: ./.github/actions/manage-entra-redirect-uris
-        with:
-          action: add
-          app-object-id: ${{ secrets.ENTRA_SPA_APP_OBJECT_ID }}
-          origin: https://gray-cliff-072f3b510-${{ steps.resolve-env.outputs.target-slot }}.centralus.azurestaticapps.net/
-          callback-path: '/'
-          uri-type: 'spa'
-
-      # TODO: Add Storage CORS management when storage account is created
-      # - name: Add Storage CORS for Preview Environment
-      #   if: steps.resolve-env.outputs.is-preview == 'true'
-      #   uses: jamesconsultingllc/manage-storage-cors-action@9f8436b1ef7625f81e621a0ebe6546808f68c7be # v1.0.2
-      #   with:
-      #     action: add
-      #     storage-account: rajfinancialdevst
-      #     storage-account-key: ${{ secrets.STORAGE_ACCOUNT_KEY }}
-      #     origin: https://${{ steps.resolve-env.outputs.target-slot }}.gray-cliff-072f3b510.azurestaticapps.net
-    outputs:
-      deployed-url: ${{ steps.builddeploy.outputs.static_web_app_url }}
-      target-environment: ${{ steps.resolve-env.outputs.target-environment }}
-
-  # TODO: Re-enable once CIAM tenant secrets and test user credentials are stable
-  # e2e_tests_job:
-  #   if: |
-  #     github.event_name != 'pull_request' &&
-  #     (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop') &&
-  #     always() &&
-  #     needs.unit_tests_job.result == 'success' &&
-  #     (needs.build_and_deploy_job.result == 'success' || needs.build_and_deploy_job.result == 'skipped')
-  #   runs-on: ubuntu-latest
-  #   name: E2E Tests
-  #   needs: [detect_changes, unit_tests_job, build_and_deploy_job]
-  #   environment: ${{ github.ref == 'refs/heads/main' && 'production' || github.ref == 'refs/heads/develop' && 'development' || 'preview' }}
-  #   strategy:
-  #     fail-fast: false
-  #     matrix:
-  #       browser: [ chromium, firefox, webkit ]
-  #   steps:
-  #     - uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
-  #
-  #     - name: Resolve Environment
-  #       id: resolve-env
-  #       uses: jamesconsultingllc/resolve-swa-environment-action@78b07725410b7bae9e35c6ff1aa57fcedecd84a4 # v1.0.1
-  #
-  #     - name: Determine SWA URL
-  #       id: swa-url
-  #       run: |
-  #         if [[ "${{ needs.build_and_deploy_job.result }}" == "success" ]]; then
-  #           echo "url=${{ needs.build_and_deploy_job.outputs.deployed-url }}" >> $GITHUB_OUTPUT
-  #         else
-  #           # Construct URL from branch pattern
-  #           TARGET_SLOT="${{ steps.resolve-env.outputs.target-slot }}"
-  #           if [[ "$TARGET_SLOT" == "" || "$TARGET_SLOT" == "production" ]]; then
-  #             echo "url=https://gray-cliff-072f3b510.azurestaticapps.net" >> $GITHUB_OUTPUT
-  #           else
-  #             echo "url=https://gray-cliff-072f3b510-${TARGET_SLOT}.centralus.azurestaticapps.net" >> $GITHUB_OUTPUT
-  #           fi
-  #         fi
-  #         echo "Using URL: $(cat $GITHUB_OUTPUT | grep url | cut -d= -f2)"
-  #
-  #     - name: Mask sensitive environment variables
-  #       run: |
-  #         echo "::add-mask::${{ secrets.TEST_ADMINISTRATOR_PASSWORD }}"
-  #         echo "::add-mask::${{ secrets.TEST_ADVISOR_PASSWORD }}"
-  #         echo "::add-mask::${{ secrets.TEST_CLIENT_PASSWORD }}"
-  #         echo "::add-mask::${{ secrets.IMAP_PASSWORD }}"
-  #
-  #     - name: Setup Node.js
-  #       uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-  #       with:
-  #         node-version: 22
-  #         cache: npm
-  #         cache-dependency-path: tests/e2e/package-lock.json
-  #
-  #     - name: Install E2E dependencies
-  #       run: npm ci
-  #       working-directory: tests/e2e
-  #
-  #     - name: Install Playwright browser
-  #       run: npx playwright install --with-deps ${{ matrix.browser }}
-  #       working-directory: tests/e2e
-  #
-  #     - name: Run E2E tests (${{ matrix.browser }})
-  #       run: npm run test:${{ matrix.browser }}
-  #       working-directory: tests/e2e
-  #       env:
-  #         BASE_URL: ${{ steps.swa-url.outputs.url }}
-  #         BROWSER: ${{ matrix.browser }}
-  #         TEST_ADMINISTRATOR_PASSWORD: ${{ secrets.TEST_ADMINISTRATOR_PASSWORD }}
-  #         TEST_CLIENT_PASSWORD: ${{ secrets.TEST_CLIENT_PASSWORD }}
-  #         IMAP_HOST: ${{ secrets.IMAP_HOST }}
-  #         IMAP_USERNAME: ${{ secrets.IMAP_USERNAME }}
-  #         IMAP_PASSWORD: ${{ secrets.IMAP_PASSWORD }}
-  #
-  #     - name: Upload E2E test reports
-  #       uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-  #       if: always()
-  #       with:
-  #         name: e2e-reports-${{ matrix.browser }}
-  #         path: |
-  #           tests/e2e/reports/
-  #         retention-days: 14
-
-  close_pull_request_job:
-    if: |
-      github.event_name == 'pull_request' && 
-      github.event.action == 'closed' &&
-      github.event.pull_request.merged == true &&
-      (startsWith(github.event.pull_request.head.ref, 'feature/') || 
-       startsWith(github.event.pull_request.head.ref, 'hotfix/') ||
-       (startsWith(github.event.pull_request.head.ref, 'release/') && github.event.pull_request.base.ref == 'develop'))
+  # Linking a Function app that has no App Service authentication gives the Static Web App exclusive access to it,
+  # so direct calls, such as the Functions workflow's health checks, get 401. Before a deploy that links a backend,
+  # check that the backend's authentication lets unauthenticated requests through to the API's own token
+  # validation, and fail instead of locking it. Also fail, before anything is uploaded, when Azure would refuse
+  # the link. The check records its run attempt, and the swa job deploys only on this attempt's check.
+  backend-auth:
+    name: Check the API backend's authentication
+    needs: plan
+    if: needs.plan.outputs.link-backend != ''
     runs-on: ubuntu-latest
-    name: Close Preview Environment
+    outputs:
+      checked-attempt: ${{ steps.check.outputs.attempt }}
+    # The swa job's Azure sign-in environments, which the federated credentials name. deployment: false creates
+    # no GitHub deployment.
+    environment:
+      name: ${{ needs.plan.outputs.production == 'true' && 'production' || 'preview' }}
+      deployment: false
+    permissions:
+      id-token: write
     steps:
-      - name: Checkout
+      - name: Azure Login with OIDC
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Require App Service authentication that allows direct calls
+        id: check
+        env:
+          LINK_BACKEND: ${{ needs.plan.outputs.link-backend }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          shopt -s inherit_errexit
+          case "$LINK_BACKEND" in
+            production) backend="${PRODUCTION_BACKEND_RESOURCE_ID:-}" ;;
+            preview) backend="${PREVIEW_BACKEND_RESOURCE_ID:-}" ;;
+            *) backend="" ;;
+          esac
+          pattern='^/subscriptions/[^/]+/resourceGroups/[^/]+/providers/Microsoft\.Web/sites/[^/]+$'
+          if [[ ! "$backend" =~ $pattern ]]; then
+            echo "::error::The $LINK_BACKEND backend resource ID is missing or isn't a Function app's."
+            exit 1
+          fi
+          name="${backend##*/}"
+          query='properties.{enabled: platform.enabled, require: globalValidation.requireAuthentication,'
+          query+=' action: globalValidation.unauthenticatedClientAction,'
+          # shellcheck disable=SC2016 # a JMESPath literal, not a shell expansion
+          query+=' staticWebApps: identityProviders.azureStaticWebApps != `null`}'
+          # Read-only. Fail closed: a failed read stops here.
+          settings=$(az rest --method GET \
+            --uri "https://management.azure.com$backend/config/authsettingsV2?api-version=2023-12-01" \
+            --query "$query" -o json)
+          echo "$name authentication: $(jq -c . <<<"$settings")"
+          # Only explicit settings count: authentication on, and either not required or unauthenticated requests
+          # allowed through.
+          if ! jq -e '.enabled == true and (.require == false or .action == "AllowAnonymous")' <<<"$settings" \
+              > /dev/null; then
+            echo "::error::$name needs App Service authentication that lets unauthenticated requests through to" \
+              "the API, as func-rajfinancial-dev has. Without it, linking can block every direct call to it." \
+              "See the CI/CD section of docs/features/01-platform-infrastructure.md."
+            exit 1
+          fi
+          echo "$name lets direct calls through, and linking it keeps them working."
+
+          # Azure links a Function app to only one Static Web App environment, refuses a second link, and refuses
+          # a new link while the app keeps the identity provider of an earlier one. swa-workflows links only when
+          # this run's environment doesn't already link this backend.
+          if [[ "$LINK_BACKEND" == production ]]; then
+            environment=default
+          else
+            # swa-workflows' preview name: the branch name's letters and digits, lowercase, first 16.
+            environment=$(tr -cd '[:alnum:]' <<<"$REF_NAME" | tr '[:upper:]' '[:lower:]' | cut -c1-16)
+          fi
+          errors="$RUNNER_TEMP/backends.err"
+          if ! linked=$(az staticwebapp backends show --name "$STATIC_WEB_APP_NAME" \
+              --resource-group "$STATIC_WEB_APP_RESOURCE_GROUP" --environment-name "$environment" \
+              --query "[].backendResourceId" -o json 2> "$errors"); then
+            # Before its first deploy, the environment doesn't exist, so it links nothing.
+            if ! grep -q "Cannot find Environment" "$errors"; then
+              cat "$errors" >&2
+              echo "::error::Couldn't read the $environment environment's linked backend."
+              exit 1
+            fi
+            linked='[]'
+          fi
+          if jq -e --arg b "$backend" 'any(.[]; (. // "" | ascii_downcase) == ($b | ascii_downcase))' \
+              <<<"$linked" > /dev/null; then
+            echo "$name is already linked to the $environment environment."
+          elif ! jq -e 'length == 0' <<<"$linked" > /dev/null; then
+            echo "::error::The $environment environment links another backend. Unlink it, and remove the Azure" \
+              "Static Web Apps (Linked) identity provider that unlinking leaves on that app, before linking $name."
+            exit 1
+          elif ! jq -e '.staticWebApps == false' <<<"$settings" > /dev/null; then
+            echo "::error::$name is linked to another Static Web App environment, or keeps the Azure Static Web" \
+              "Apps (Linked) identity provider of an earlier link. Unlink it and remove that provider first."
+            exit 1
+          else
+            echo "$name can be linked to the $environment environment."
+          fi
+          echo "attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+
+  swa:
+    name: Static Web App
+    needs: [plan, build, unit-tests, backend-auth]
+    # Deploy only after a successful build, tests and backend check; deploys that link no backend skip the check.
+    # "Re-run failed jobs" keeps an earlier attempt's backend check, so deploy only on this attempt's. Clean up
+    # every closed same-repository pull request, when build is skipped. Never run after cancellation.
+    if: >-
+      ${{ !cancelled() &&
+          (needs.plan.outputs.cleanup == 'true' ||
+           (needs.build.result == 'success' && needs.unit-tests.result == 'success' &&
+            ((needs.backend-auth.result == 'success' &&
+              needs.backend-auth.outputs.checked-attempt == github.run_attempt) ||
+             needs.backend-auth.result == 'skipped'))) }}
+    # One lock for every run's Azure changes: deploys, preview eviction, cleanup and redirect URI updates never
+    # overlap, so they can't evict or delete each other's previews mid-change.
+    concurrency:
+      group: swa-rajfinancial-azure
+      queue: max
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      pull-requests: write # pull request preview comments
+      id-token: write # Azure OIDC login
+    uses: jamesconsultingllc/swa-workflows/.github/workflows/standard.yml@1fe008c93fdecbfd1c2bc20a735e6c7530b621f2 # v2.0.0
+    with:
+      artifact-name: swa-app
+      app-location: app
+      # The API is the separately deployed Function app linked below, not managed Functions.
+      api-location: ''
+      # Must match the plan job's production test.
+      production-branch: main
+      # Aliases of STATIC_WEB_APP_NAME and STATIC_WEB_APP_RESOURCE_GROUP.
+      static-web-app-name: *static-web-app-name
+      resource-group: *static-web-app-resource-group
+      # The Standard plan allows 10 preview environments, and a branch preview is deleted only when its pull
+      # request merges. When all are in use, delete the least recently updated preview instead of failing. The
+      # entra-redirects job removes an evicted preview's redirect URI on its next run.
+      preview-limit-policy: delete-oldest
+      protected-environments: develop
+      # Aliases of PRODUCTION_BACKEND_RESOURCE_ID and PREVIEW_BACKEND_RESOURCE_ID, which the backend-auth job
+      # checks. Linking is skipped when the backend is already linked.
+      production-backend-resource-id: *production-backend-resource-id
+      preview-backend-resource-id: *preview-backend-resource-id
+      backend-region: centralus
+      # Not used:
+      # - promote-settings: no develop setting should be copied to production.
+      # - preview-key-vault-settings: the client needs no Static Web Apps app settings (no managed API, and
+      #   staticwebapp.config.json has no auth section).
+      # - storage-account: add it when the upload storage account exists, to manage preview CORS origins.
+    secrets:
+      static-web-apps-token: ${{ secrets.AZURE_STATIC_WEB_APPS_API_TOKEN_GRAY_CLIFF_072F3B510 }}
+      azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
+      azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+      azure-subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+  # Re-running failed jobs, or the swa job alone, re-runs this job too but keeps an earlier attempt's backend check,
+  # so the swa job skips the deploy. Fail the run, so the skipped deploy isn't mistaken for success.
+  backend-auth-current:
+    name: Require this attempt's backend check
+    needs: [plan, backend-auth, swa]
+    if: >-
+      ${{ !cancelled() && needs.plan.outputs.deploy == 'true' && needs.backend-auth.result == 'success' &&
+          needs.backend-auth.outputs.checked-attempt != github.run_attempt }}
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Fail for an earlier attempt's backend check
+        run: |
+          echo "::error::The API backend check passed in an earlier attempt, so this attempt didn't deploy." \
+            "Use Re-run all jobs to check the backend again and deploy."
+          exit 1
+
+  entra-redirects:
+    name: Sync preview sign-in redirects
+    needs: [plan, swa]
+    # After every preview deploy that reached the swa job, even a failed one: it may have evicted another preview
+    # before failing, so remove redirect URIs of previews that no longer exist. Register the deployed preview
+    # whenever its upload produced a URL, even if a later swa step, such as backend linking, failed. For a closed
+    # pull request, remove its preview's redirect URI even if the swa job failed. Production deploys don't change
+    # redirect URIs.
+    if: >-
+      ${{ !cancelled() &&
+          (needs.plan.outputs.cleanup == 'true' ||
+           (needs.plan.outputs.deploy == 'true' && needs.plan.outputs.production != 'true' &&
+            (needs.swa.result == 'success' || needs.swa.result == 'failure'))) }}
+    runs-on: ubuntu-latest
+    # Matches the federated credential subject repo:jamesconsultingllc/rajfinancial:environment:preview in both
+    # the Azure and the Entra External ID tenants.
+    environment: preview
+    # The same lock as the swa job: the redirect URI list is read, changed and written back as a whole.
+    concurrency:
+      group: swa-rajfinancial-azure
+      queue: max
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      # Previews whose redirect URIs are never removed. Must match the swa job's protected-environments.
+      PROTECTED_ENVIRONMENTS: develop
+    steps:
+      - name: Check the Entra credentials
+        env:
+          # Only whether each credential is set; the values never enter this step.
+          HAS_ENTRA_LOGIN: >-
+            ${{ secrets.ENTRA_CLIENT_ID != '' && secrets.ENTRA_DEV_TENANT_ID != '' &&
+                secrets.ENTRA_SPA_APP_OBJECT_ID != '' }}
+        run: |
+          if [[ "$HAS_ENTRA_LOGIN" != true ]]; then
+            echo "::error::Missing required repository secrets: ENTRA_CLIENT_ID/ENTRA_DEV_TENANT_ID/ENTRA_SPA_APP_OBJECT_ID"
+            exit 1
+          fi
+
+      - name: Choose the previews to add and remove
+        id: targets
+        env:
+          CLEANUP: ${{ needs.plan.outputs.cleanup }}
+          SITE_URL: ${{ needs.swa.outputs.url }}
+          SWA_RESULT: ${{ needs.swa.result }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          add=""
+          remove=""
+          missing_url=false
+          if [[ "$CLEANUP" == true ]]; then
+            # swa-workflows closes the pull request preview whether or not the pull request merged; closing
+            # finishes in the background, so remove its redirect URI explicitly. A merged branch's preview loses
+            # its redirect URI only once Azure no longer lists it, so a failed deletion keeps sign-in working.
+            remove="$PR_NUMBER"
+            if [[ ! "$remove" =~ ^[0-9]{1,16}$ ]]; then
+              echo "::error::Unexpected pull request number."
+              exit 1
+            fi
+          elif [[ -z "$SITE_URL" ]]; then
+            # Still remove redirect URIs of previews that no longer exist; the job fails at the end if the deploy
+            # succeeded without a URL.
+            if [[ "${SWA_RESULT:-}" != failure ]]; then
+              missing_url=true
+              echo "::error::The deploy succeeded but reported no URL."
+            fi
+            echo "::warning::No preview URL; only removing redirect URIs of previews that no longer exist."
+          else
+            # Register only this Static Web App's preview hostnames.
+            url="${SITE_URL%/}"
+            add="${url#"https://$PREVIEW_HOST_PREFIX"}"
+            add="${add%"$PREVIEW_HOST_SUFFIX"}"
+            expected="https://$PREVIEW_HOST_PREFIX$add$PREVIEW_HOST_SUFFIX"
+            if [[ ! "$add" =~ ^[a-z0-9]{1,16}$ || "$url" != "$expected" ]]; then
+              echo "::error::The deployed URL isn't a preview of this Static Web App, so it won't be registered."
+              exit 1
+            fi
+          fi
+          {
+            echo "add=$add"
+            echo "remove=$remove"
+            echo "missing-url=$missing_url"
+          } >> "$GITHUB_OUTPUT"
+          echo "Add: ${add:-none}. Remove: ${remove:-none}."
+
+      # Use the planner from this run's commit. For a pull request, that is its merge commit, which the pull request
+      # already controls along with this workflow file. If a closed pull request's merge commit is gone, use the
+      # base branch's copy. No other revision is fetched.
+      - name: Check out the redirect URI planner
+        continue-on-error: ${{ needs.plan.outputs.cleanup == 'true' }}
         uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
-
-      - name: Resolve Source Environment (PR head branch)
-        id: source-env
-        uses: jamesconsultingllc/resolve-swa-environment-action@78b07725410b7bae9e35c6ff1aa57fcedecd84a4 # v1.0.1
         with:
-          branch: ${{ github.event.pull_request.head.ref }}
+          ref: ${{ needs.plan.outputs.cleanup == 'true' && github.sha || '' }}
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+          sparse-checkout-cone-mode: false
 
-      - name: Resolve Target Environment (PR base branch)
-        id: target-env
-        uses: jamesconsultingllc/resolve-swa-environment-action@78b07725410b7bae9e35c6ff1aa57fcedecd84a4 # v1.0.1
+      - name: Check out the redirect URI planner from the base branch
+        if: needs.plan.outputs.cleanup == 'true' && hashFiles('.github/scripts/preview-redirect-uris.cjs') == ''
+        continue-on-error: true
+        uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
         with:
-          branch: ${{ github.event.pull_request.base.ref }}
-          detect-source: 'false'
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+          sparse-checkout-cone-mode: false
+
+
+      - name: Find the redirect URI planner
+        env:
+          REMOVE_ENVIRONMENTS: ${{ steps.targets.outputs.remove }}
+        run: |
+          if [[ ! -f .github/scripts/preview-redirect-uris.cjs ]]; then
+            echo "::error::The redirect URI planner couldn't be checked out."
+            if [[ -n "$REMOVE_ENVIRONMENTS" ]]; then
+              echo "::error::Pull request preview $REMOVE_ENVIRONMENTS keeps its redirect URI until the next preview" \
+                "deploy removes it."
+            fi
+            exit 1
+          fi
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
 
       - name: Azure Login with OIDC
-        uses: azure/login@532459ea530d8321f2fb9bb10d1e0bcf23869a43 # v3
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
         with:
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
-      - name: Sync New Settings to Target
-        uses: jamesconsultingllc/sync-swa-settings-action@c01d1d9ac7c7ee1f77a7f54894f5ca15dbbd7fba # v1.1.0
-        with:
-          swa-name: rajfinancial
-          resource-group: rajfinancial
-          source-environment: ${{ steps.source-env.outputs.sanitized-branch }}
-          target-environment: ${{ steps.target-env.outputs.target-environment }}
-
+      # Previews that no longer exist, such as evicted ones, lose their redirect URIs too. A preview is treated
+      # as gone only if two listings, 10 seconds apart, both miss it; a just-deployed preview is waited for.
+      - name: List the Static Web App environments
+        id: environments
+        env:
+          ADD_ENVIRONMENT: ${{ steps.targets.outputs.add }}
+        run: |
+          set -euo pipefail
+          shopt -s inherit_errexit
+          list() {
+            az staticwebapp environment list --name "$STATIC_WEB_APP_NAME" \
+              --resource-group "$STATIC_WEB_APP_RESOURCE_GROUP" --query "[].name" -o json
+          }
+          listed() {
+            [[ -z "$ADD_ENVIRONMENT" ]] || jq -e --arg n "$ADD_ENVIRONMENT" 'index($n) != null' <<<"$1" > /dev/null
+          }
+          first=$(list)
+          for attempt in 1 2 3 4 5 6; do
+            if listed "$first"; then
+              break
+            fi
+            echo "Waiting for the $ADD_ENVIRONMENT preview to be listed ($attempt of 6)."
+            sleep 10
+            first=$(list)
+          done
+          sleep 10
+          second=$(list)
+          names=$(jq -cn --argjson a "$first" --argjson b "$second" '$a + $b | unique')
+          echo "names=$names" >> "$GITHUB_OUTPUT"
+          echo "Environments: $names"
 
       - name: Azure Login with OIDC (Entra External ID)
-        uses: azure/login@532459ea530d8321f2fb9bb10d1e0bcf23869a43 # v3
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
         with:
           client-id: ${{ secrets.ENTRA_CLIENT_ID }}
           tenant-id: ${{ secrets.ENTRA_DEV_TENANT_ID }}
           allow-no-subscriptions: true
 
-      - name: Remove Entra Redirect URI for Preview Environment
-        uses: ./.github/actions/manage-entra-redirect-uris
-        with:
-          action: remove
-          app-object-id: ${{ secrets.ENTRA_SPA_APP_OBJECT_ID }}
-          origin: https://gray-cliff-072f3b510-${{ steps.source-env.outputs.sanitized-branch }}.centralus.azurestaticapps.net/
-          callback-path: '/'
-          uri-type: 'spa'
-
-      # TODO: Add Storage CORS cleanup when storage account is created
-      # - name: Remove Storage CORS for Preview Environment
-      #   if: steps.find-slot.outputs.found == 'true'
-      #   uses: jamesconsultingllc/manage-storage-cors-action@v1
-      #   with:
-      #     action: remove
-      #     storage-account: rajfinancialdevst
-      #     storage-account-key: ${{ secrets.STORAGE_ACCOUNT_KEY }}
-      #     origin: ${{ steps.find-slot.outputs.origin }}
-
-      - name: Azure Login with OIDC (for SWA delete)
-        uses: azure/login@532459ea530d8321f2fb9bb10d1e0bcf23869a43 # v3
-        with:
-          client-id: ${{ secrets.AZURE_CLIENT_ID }}
-          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
-          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
-
-      - name: Close Preview Environment
+      - name: Update the SPA redirect URIs
+        env:
+          APP_OBJECT_ID: ${{ secrets.ENTRA_SPA_APP_OBJECT_ID }}
+          LIVE_ENVIRONMENTS: ${{ steps.environments.outputs.names }}
+          ADD_ENVIRONMENT: ${{ steps.targets.outputs.add }}
+          REMOVE_ENVIRONMENTS: ${{ steps.targets.outputs.remove }}
         run: |
-          ENV_NAME="${{ steps.source-env.outputs.sanitized-branch }}"
-          echo "Closing SWA environment: $ENV_NAME"
-          
-          # Delete the preview environment using Azure CLI
-          az staticwebapp environment delete \
-            --name rajfinancial \
-            --resource-group rajfinancial \
-            --environment-name "$ENV_NAME" \
-            --yes || echo "Environment $ENV_NAME may not exist or already deleted"
+          set -euo pipefail
+          # Command substitutions stop at the first failure too.
+          shopt -s inherit_errexit
+          planner=.github/scripts/preview-redirect-uris.cjs
+          # Fail closed: a failed read stops here instead of being treated as an empty list.
+          plan_uris() {
+            local current
+            current=$(az ad app show --id "$APP_OBJECT_ID" --query "spa.redirectUris" -o json)
+            CURRENT_URIS="$current" node "$planner"
+          }
 
+          plan=$(plan_uris)
+          jq -r '.added[] | "Adding \(.)"' <<<"$plan"
+          jq -r '.removed[] | "Removing \(.)"' <<<"$plan"
+          # A preview missing from the environment list was deleted after its deploy, normally evicted by
+          # another run's deploy.
+          jq -r '(.skipped // [])[] | "::warning::Not adding \(.): its preview no longer exists."' <<<"$plan"
+          if [[ $(jq -r .changed <<<"$plan") != true ]]; then
+            echo "The SPA redirect URIs are already up to date."
+            exit 0
+          fi
+
+          body="$RUNNER_TEMP/spa-redirect-uris.json"
+          jq '{spa: {redirectUris: .uris}}' <<<"$plan" > "$body"
+          az rest --method PATCH --uri "https://graph.microsoft.com/v1.0/applications/$APP_OBJECT_ID" \
+            --headers Content-Type=application/json --body "@$body" > /dev/null
+
+          # Microsoft Graph is eventually consistent; confirm the change is visible before finishing.
+          for attempt in 1 2 3 4 5 6; do
+            if [[ $(plan_uris | jq -r .changed) == false ]]; then
+              echo "The SPA redirect URIs are up to date."
+              exit 0
+            fi
+            echo "Waiting for the redirect URI change to be visible ($attempt of 6)."
+            sleep 10
+          done
+          echo "::error::The SPA redirect URIs still differ from the plan. Re-run this job."
+          exit 1
+
+      - name: Fail for a successful deploy without a URL
+        if: steps.targets.outputs.missing-url == 'true'
+        run: |
+          echo "::error::The deploy succeeded but reported no URL, so its preview's redirect URI wasn't added."
+          exit 1
+
+# Post-deploy E2E tests (tests/e2e) were drafted, commented out, in this file before AB#1225. They stay disabled
+# until the CIAM test credentials are stable.

@@ -19,7 +19,7 @@
 using System.Collections.Immutable;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using FluentAssertions;
+using AwesomeAssertions;
 using FluentValidation;
 using FluentValidation.Results;
 using MemoryPack;
@@ -34,6 +34,7 @@ using RajFinancial.Api.Functions.Assets;
 using RajFinancial.Api.Middleware;
 using RajFinancial.Api.Middleware.Content;
 using RajFinancial.Api.Services.AssetService;
+using RajFinancial.Api.Tests.Contracts;
 using RajFinancial.Api.Tests.Middleware;
 using RajFinancial.Shared.Contracts.Assets;
 using RajFinancial.Shared.Contracts.Assets.Metadata;
@@ -57,7 +58,7 @@ public sealed class AssetMemoryPackValidationPipelineTests : IDisposable
     private const string NEGATIVE_CURRENT_VALUE_MESSAGE = "Current value must be greater than or equal to zero";
     private const string USEFUL_LIFE_REQUIRED_MESSAGE = "Useful life is required when a depreciation method is specified";
 
-    private const string SYNTHETIC_VIN = "SYNTHETIC00000483";
+    private const string SYNTHETIC_VIN = "TESTV1N0000000483";
     private const string SYNTHETIC_LICENSE_PLATE = "SYN-483";
     private const string CREATE_ACCOUNT_NUMBER = "SYN-0483";
     private const string UPDATE_ACCOUNT_NUMBER = "SYN-0483-U";
@@ -76,6 +77,7 @@ public sealed class AssetMemoryPackValidationPipelineTests : IDisposable
     private const string SYNTHETIC_VEHICLE_MAKE = "Synthetic Motors";
     private const string SYNTHETIC_VEHICLE_MODEL = "Test Model";
     private const string SYNTHETIC_VEHICLE_COLOR = "Grey";
+    private const string VERSION = "00000000000007d1";
     private const string MISSING_ASSET_NAME = "";
     private const double NEGATIVE_CURRENT_VALUE = -1d;
     private const double VALID_CURRENT_VALUE = 1_000d;
@@ -128,7 +130,7 @@ public sealed class AssetMemoryPackValidationPipelineTests : IDisposable
 
     // Request deserialization does not depend on the hosting environment, so the factory keeps its defaults.
     private static readonly SerializationFactory Serialization = new(
-        new ConfigurationBuilder().Build(), NullLogger<SerializationFactory>.Instance);
+        new ConfigurationBuilder().Build(), TestHost.Named("Production"), NullLogger<SerializationFactory>.Instance);
 
     private readonly Mock<IAssetService> assetService = new();
     private readonly List<RecordedValidation> validations = [];
@@ -274,8 +276,8 @@ public sealed class AssetMemoryPackValidationPipelineTests : IDisposable
         var original = FullyPopulatedUpdateRequest();
         UpdateAssetRequest? received = null;
         assetService
-            .Setup(s => s.UpdateAssetAsync(TestUserId, TestAssetId, It.IsAny<UpdateAssetRequest>()))
-            .Callback<Guid, Guid, UpdateAssetRequest>((_, _, request) => received = request)
+            .Setup(s => s.UpdateAssetAsync(TestUserId, TestAssetId, It.IsAny<UpdateAssetRequest>(), VERSION))
+            .Callback<Guid, Guid, UpdateAssetRequest, string>((_, _, request, _) => received = request)
             .ReturnsAsync(SyntheticAssetDto(original.Name));
         var (context, request) = CreatePipelineContext(
             MemoryPackSerializer.Serialize(original), SerializationFactory.MemoryPackContentType);
@@ -284,7 +286,7 @@ public sealed class AssetMemoryPackValidationPipelineTests : IDisposable
 
         var validated = AssertRegisteredValidatorAccepted(original);
         received.Should().BeSameAs(validated, "the service must get the instance the validator approved");
-        assetService.Verify(s => s.UpdateAssetAsync(TestUserId, TestAssetId, It.IsAny<UpdateAssetRequest>()), Times.Once);
+        assetService.Verify(s => s.UpdateAssetAsync(TestUserId, TestAssetId, It.IsAny<UpdateAssetRequest>(), VERSION), Times.Once);
         assetService.VerifyNoOtherCalls();
         received!.Metadata.Should().BeOfType<VehicleMetadata>().Which.Should().Be(original.Metadata);
         AssertUtcDates(received.PurchaseDate, received.InServiceDate, received.LastValuationDate);
@@ -334,6 +336,118 @@ public sealed class AssetMemoryPackValidationPipelineTests : IDisposable
             .WithMessage(BODY_REQUIRED_MESSAGE);
         validations.Should().BeEmpty("a missing body is rejected before validation");
         AssertServiceNeverCalled();
+    }
+
+    // =========================================================================
+    // Metadata and protected values in JSON bodies
+    // =========================================================================
+
+    public static TheoryData<string, string> MalformedTypeDetails => new()
+    {
+        { "unknown discriminator", """ "metadata":{"type":"Spaceship","make":"Test"} """ },
+        { "missing discriminator", """ "metadata":{"make":"Test","model":"Test","year":2024} """ },
+        { "discriminator of the wrong kind", """ "metadata":{"type":7} """ },
+        { "missing required member", """ "metadata":{"type":"Vehicle","make":"Test"} """ },
+        { "wrong member type", """ "metadata":{"type":"Vehicle","make":"Test","model":"Test","year":"soon"} """ },
+        { "metadata is not an object", """ "metadata":"Vehicle" """ },
+        { "VIN in metadata", """ "metadata":{"type":"Vehicle","make":"Test","model":"Test","year":2024,"vin":"TESTV1N0000000483"} """ },
+        { "unknown operation", """ "sensitive":{"vin":{"op":"erase"}} """ },
+        { "plain text instead of an operation", """ "sensitive":{"vin":"TESTV1N0000000483"} """ },
+        { "infinite number", """ "metadata":{"type":"BankAccount","bankAccountType":"Checking","apy":1e400} """ }
+    };
+
+    [Theory]
+    [MemberData(nameof(MalformedTypeDetails))]
+    public async Task Malformed_type_details_are_rejected_before_the_service(string name, string member)
+    {
+        var body = System.Text.Encoding.UTF8.GetBytes($$"""{"name":"Synthetic","type":"Vehicle","currentValue":1,{{member}}}""");
+        var (context, request) = CreatePipelineContext(body, SerializationFactory.JsonContentType);
+
+        var act = () => RunPipelineAsync(context, (sut, ctx) => sut.CreateAsset(request, ctx));
+
+        var rejection = (await act.Should().ThrowAsync<ValidationException>(name)).Which;
+        rejection.Errors.Should().NotBeEmpty();
+        rejection.Message.Should().NotContain(SYNTHETIC_VIN);
+        AssertServiceNeverCalled();
+    }
+
+    private const string RETIRED = "TEST-0000-4830";
+
+    [Fact]
+    public async Task MemoryPack_dates_that_cannot_be_stored_are_rejected()
+    {
+        var body = Serialize(new CreateAssetRequest
+        {
+            Name = "Synthetic", Type = AssetType.BankAccount, CurrentValue = 1, PurchaseDate = UnstorableDates.AfterMaxValue,
+            Metadata = new BankAccountMetadata { BankAccountType = BankAccountType.Cd, MaturityDate = UnstorableDates.AfterMaxValue }
+        }, SerializationFactory.MemoryPackContentType);
+        var (context, request) = CreatePipelineContext(body, SerializationFactory.MemoryPackContentType);
+
+        var act = () => RunPipelineAsync(context, (sut, ctx) => sut.CreateAsset(request, ctx));
+
+        var rejection = (await act.Should().ThrowAsync<ValidationException>()).Which;
+        rejection.Errors!.Keys.Should().BeEquivalentTo("PurchaseDate", "Metadata.MaturityDate");
+        AssertServiceNeverCalled();
+    }
+
+    [Theory]
+    [InlineData("accountNumber", "AccountNumber", "sensitive.accountNumber")]
+    [InlineData("AccountNumber", "AccountNumber", "sensitive.accountNumber")]
+    [InlineData("policyNumber", "PolicyNumber", "sensitive.accountNumber")]
+    [InlineData("routingNumber", "RoutingNumber", "sensitive.routingNumber")]
+    [InlineData("ein", "Ein", "sensitive.ein")]
+    [InlineData("vin", "Vin", "sensitive.vin")]
+    public async Task Protected_value_outside_the_sensitive_block_is_rejected(string member, string field, string advice) =>
+        await AssertUpdateRejectedAsync($$""" "{{member}}":"{{RETIRED}}" """, field, advice);
+
+    [Theory]
+    [InlineData(""" "sensitive":{"policyNumber":{"op":"replace","value":"TEST-0000-4830"}} """, "Sensitive")]
+    [InlineData(""" "sensitive":{"accountNumber":{"operation":"replace","value":null,"new":"TEST-0000-4830"}} """, "Sensitive.AccountNumber")]
+    public async Task Unknown_member_of_the_sensitive_block_is_rejected(string member, string field) =>
+        await AssertUpdateRejectedAsync(member, field, "accepts only");
+
+    private async Task AssertUpdateRejectedAsync(string member, string field, string advice)
+    {
+        var body = System.Text.Encoding.UTF8.GetBytes($$"""{"name":"Synthetic","type":"BankAccount","currentValue":1,{{member}}}""");
+        var (context, request) = CreatePipelineContext(body, SerializationFactory.JsonContentType);
+
+        var act = () => RunPipelineAsync(context, (sut, ctx) => sut.UpdateAsset(request, ctx, TestAssetId.ToString()));
+
+        var rejection = (await act.Should().ThrowAsync<ValidationException>()).Which;
+        rejection.Errors!.Keys.Should().Equal(field);
+        rejection.Message.Should().Contain(advice);
+        rejection.ToString().Should().NotContain(RETIRED);
+        AssertServiceNeverCalled();
+    }
+
+    [Fact]
+    public async Task Response_can_be_sent_back_as_an_update()
+    {
+        assetService.Setup(s => s.UpdateAssetAsync(TestUserId, TestAssetId, It.IsAny<UpdateAssetRequest>(), VERSION)).ReturnsAsync(SyntheticAssetDto("Synthetic"));
+        var response = SyntheticAssetDto("Synthetic") with
+        {
+            Sensitive = new AssetSensitiveDto { AccountNumber = new SensitiveValueDto { HasValue = true, Masked = "••••4830" } }
+        };
+        var body = await Serialization.SerializeAsync(response, SerializationFactory.JsonContentType);
+        var (context, request) = CreatePipelineContext(body, SerializationFactory.JsonContentType);
+
+        await RunPipelineAsync(context, (sut, ctx) => sut.UpdateAsset(request, ctx, TestAssetId.ToString()));
+
+        assetService.Verify(s => s.UpdateAssetAsync(TestUserId, TestAssetId, It.Is<UpdateAssetRequest>(
+            r => r.Sensitive!.AccountNumber!.Op == SensitiveFieldOperation.Keep), VERSION), Times.Once);
+    }
+
+    [Fact]
+    public async Task Discriminator_may_follow_the_other_members()
+    {
+        assetService.Setup(s => s.CreateAssetAsync(TestUserId, It.IsAny<CreateAssetRequest>())).ReturnsAsync(SyntheticAssetDto("Synthetic"));
+        var body = """{"name":"Synthetic","type":"Vehicle","currentValue":1,"metadata":{"make":"Test","model":"Test","year":2024,"type":"Vehicle"}}"""u8.ToArray();
+        var (context, request) = CreatePipelineContext(body, SerializationFactory.JsonContentType);
+
+        await RunPipelineAsync(context, (sut, ctx) => sut.CreateAsset(request, ctx));
+
+        assetService.Verify(s => s.CreateAssetAsync(
+            TestUserId, It.Is<CreateAssetRequest>(r => ((VehicleMetadata)r.Metadata!).Year == 2024)), Times.Once);
     }
 
     // =========================================================================
@@ -400,7 +514,11 @@ public sealed class AssetMemoryPackValidationPipelineTests : IDisposable
             .WithServices(invocationScope.ServiceProvider);
 
         var request = context.CreateMockHttpRequest();
-        request.SetupGet(r => r.Headers).Returns(new HttpHeadersCollection { { HttpHeaderNames.ContentType, contentType } });
+        request.SetupGet(r => r.Headers).Returns(new HttpHeadersCollection
+        {
+            { HttpHeaderNames.ContentType, contentType },
+            { HttpHeaderNames.IfMatch, $"\"{VERSION}\"" }
+        });
         requestBody = new MemoryStream(body);
         request.SetupGet(r => r.Body).Returns(requestBody);
 
@@ -469,7 +587,7 @@ public sealed class AssetMemoryPackValidationPipelineTests : IDisposable
         PurchaseDate = SyntheticPurchaseDate,
         Description = CREATE_DESCRIPTION,
         Location = CREATE_LOCATION,
-        AccountNumber = CREATE_ACCOUNT_NUMBER,
+        Sensitive = SyntheticSensitiveChanges(CREATE_ACCOUNT_NUMBER),
         InstitutionName = SYNTHETIC_INSTITUTION_NAME,
         DepreciationMethod = DepreciationMethod.StraightLine,
         SalvageValue = CREATE_SALVAGE_VALUE,
@@ -489,7 +607,7 @@ public sealed class AssetMemoryPackValidationPipelineTests : IDisposable
         PurchaseDate = SyntheticPurchaseDate,
         Description = UPDATE_DESCRIPTION,
         Location = UPDATE_LOCATION,
-        AccountNumber = UPDATE_ACCOUNT_NUMBER,
+        Sensitive = SyntheticSensitiveChanges(UPDATE_ACCOUNT_NUMBER),
         InstitutionName = SYNTHETIC_INSTITUTION_NAME,
         DepreciationMethod = DepreciationMethod.DecliningBalance,
         SalvageValue = UPDATE_SALVAGE_VALUE,
@@ -500,9 +618,14 @@ public sealed class AssetMemoryPackValidationPipelineTests : IDisposable
         Metadata = SyntheticVehicleMetadata()
     };
 
+    private static AssetSensitiveChanges SyntheticSensitiveChanges(string accountNumber) => new()
+    {
+        AccountNumber = new SensitiveFieldChange { Op = SensitiveFieldOperation.Replace, Value = accountNumber },
+        Vin = new SensitiveFieldChange { Op = SensitiveFieldOperation.Replace, Value = SYNTHETIC_VIN }
+    };
+
     private static VehicleMetadata SyntheticVehicleMetadata() => new()
     {
-        Vin = SYNTHETIC_VIN,
         Make = SYNTHETIC_VEHICLE_MAKE,
         Model = SYNTHETIC_VEHICLE_MODEL,
         Year = SYNTHETIC_VEHICLE_YEAR,
@@ -520,6 +643,7 @@ public sealed class AssetMemoryPackValidationPipelineTests : IDisposable
         IsDepreciable = true,
         IsDisposed = false,
         HasBeneficiaries = false,
+        Version = VERSION,
         CreatedAt = SyntheticCreatedAt
     };
 

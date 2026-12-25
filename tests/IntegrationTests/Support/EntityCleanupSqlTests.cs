@@ -1,8 +1,11 @@
 using System.Data;
+using System.Globalization;
 using System.Text.RegularExpressions;
-using FluentAssertions;
+using AwesomeAssertions;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Configuration;
+using RajFinancial.Shared.Entities;
+using RajFinancial.Shared.Entities.Users;
 
 namespace RajFinancial.IntegrationTests.Support;
 
@@ -10,12 +13,14 @@ namespace RajFinancial.IntegrationTests.Support;
 [Trait("Category", "localJwtOnly")]
 public sealed class EntityCleanupSqlTests
 {
-    private const int LOCK_TIMEOUT = 1222;
+    private const int LOCK_TIMEOUT_ERROR = 1222;
+    private const int LOCK_TIMEOUT_MS = 1200;
     private const int EMAIL_LENGTH = 256;
-    private const int DEFAULT_SQL_PORT = 1433;
-    private const int DEFAULT_FUNCTIONS_PORT = 7071;
+    private const int NOT_EMPTY_CONTAINER_ERROR = 51001;
+    private static readonly int DefaultSqlPort = int.Parse(LocalTestHost.SqlPort, CultureInfo.InvariantCulture);
+    private static readonly int DefaultFunctionsPort = int.Parse(LocalTestHost.FunctionsPort, CultureInfo.InvariantCulture);
     private const string CONFLICT = "UPDATE dbo.UserProfiles SET Email = @email WHERE Id = @outsider AND TenantId = @tenant;";
-    private const string BOUNDED_CONFLICT = "SET LOCK_TIMEOUT 1200; " + CONFLICT;
+    private static readonly string BoundedConflict = $"SET LOCK_TIMEOUT {LOCK_TIMEOUT_MS}; {CONFLICT}";
     private static readonly TimeSpan BlockDeadline = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(50);
     private static readonly string OwnerEmail = EntityTestDataCleanup.KnownTestEmails[0];
@@ -40,13 +45,13 @@ public sealed class EntityCleanupSqlTests
         using var client = fixture.Client;
         var target = config.GetConnectionString(EntityTestDataCleanup.ConnectionName);
         if (!fixture.IsLocal || client.BaseAddress is not { IsDefaultPort: false } origin || origin.Scheme != Uri.UriSchemeHttps ||
-            origin.Port == DEFAULT_FUNCTIONS_PORT || string.IsNullOrWhiteSpace(target))
+            origin.Port == DefaultFunctionsPort || string.IsNullOrWhiteSpace(target))
             throw new InvalidOperationException("Explicit local HTTPS and scratch SQL ports are required.");
         EntityTestDataCleanup.ValidateTarget(target, isLocal: true);
         // Never transparently reconnect a verified writer to a replacement listener.
         var sql = new SqlConnectionStringBuilder(target) { ConnectRetryCount = 0 };
         var source = sql.DataSource.Split(',');
-        if (source.Length != 2 || !int.TryParse(source[1], out var port) || port == DEFAULT_SQL_PORT)
+        if (source.Length != 2 || !int.TryParse(source[1], out var port) || port == DefaultSqlPort)
             throw new InvalidOperationException("A separate scratch SQL port is required.");
         await fixture.EnsureHostIsRunningAsync();
 
@@ -76,11 +81,20 @@ public sealed class EntityCleanupSqlTests
             await AssertConflictAsync(db, cleanup);
             await ExecuteAsync(db, "UPDATE dbo.UserProfiles SET Email = @outsideEmail WHERE Id = @outsider AND TenantId = @tenant;");
 
+            // The exact fixture pair in another tenant was not provisioned by the fixture's tenant-less tokens.
+            await ExecuteAsync(db, "UPDATE dbo.UserProfiles SET TenantId = @tenant WHERE Id = @owner AND TenantId = @localTenant;");
+            await AssertConflictAsync(db, cleanup);
+            await ExecuteAsync(db, "UPDATE dbo.UserProfiles SET TenantId = @localTenant WHERE Id = @owner AND TenantId = @tenant;");
+
             if (tag == EntityTestHooks.RoleTag)
             {
-                await ExecuteAsync(db, "UPDATE dbo.UserProfiles SET Email = @outsideEmail WHERE Id = @admin AND TenantId = @tenant;");
+                await ExecuteAsync(db, "UPDATE dbo.UserProfiles SET Email = @outsideEmail WHERE Id = @admin AND TenantId = @localTenant;");
                 await AssertConflictAsync(db, cleanup);
-                await ExecuteAsync(db, "UPDATE dbo.UserProfiles SET Email = @adminEmail WHERE Id = @admin AND TenantId = @tenant;");
+                await ExecuteAsync(db, "UPDATE dbo.UserProfiles SET Email = @adminEmail WHERE Id = @admin AND TenantId = @localTenant;");
+
+                await ExecuteAsync(db, "UPDATE dbo.UserProfiles SET TenantId = @tenant WHERE Id = @admin AND TenantId = @localTenant;");
+                await AssertConflictAsync(db, cleanup);
+                await ExecuteAsync(db, "UPDATE dbo.UserProfiles SET TenantId = @localTenant WHERE Id = @admin AND TenantId = @tenant;");
             }
 
             var expected = seeded.Select(row => row.User == Owner || row.User == Other
@@ -96,8 +110,8 @@ public sealed class EntityCleanupSqlTests
                 SET XACT_ABORT ON;
                 BEGIN TRANSACTION;
                 DELETE e FROM dbo.Entities e JOIN dbo.UserProfiles p ON p.Id = e.UserId
-                WHERE p.TenantId = @tenant AND p.Id IN (@owner, @other, @admin, @outsider);
-                DELETE dbo.UserProfiles WHERE TenantId = @tenant AND Id IN (@owner, @other, @admin, @outsider);
+                WHERE p.TenantId IN (@tenant, @localTenant) AND p.Id IN (@owner, @other, @admin, @outsider);
+                DELETE dbo.UserProfiles WHERE TenantId IN (@tenant, @localTenant) AND Id IN (@owner, @other, @admin, @outsider);
                 COMMIT;
                 """);
         }
@@ -111,18 +125,24 @@ public sealed class EntityCleanupSqlTests
             IF EXISTS (SELECT 1 FROM dbo.UserProfiles WITH (TABLOCKX))
                 OR EXISTS (SELECT 1 FROM dbo.Entities)
                 OR EXISTS (SELECT 1 FROM dbo.EntityRoles)
-                THROW 51001, 'Expected the new, empty SQL container for this run.', 1;
+                THROW @notEmptyContainer, 'Expected the new, empty SQL container for this run.', 1;
             INSERT dbo.UserProfiles (Id, Email, DisplayName, FirstName, LastName, Role, TenantId,
                                      IsProfileComplete, IsActive, CreatedAt)
-            SELECT Id, Email, 'Fixture', 'Fixture', 'Fixture', 'Client', @tenant, 0, 1, SYSDATETIMEOFFSET()
-            FROM (VALUES (@owner, @email), (@other, @otherEmail), (@admin, @adminEmail), (@outsider, @outsideEmail)) p(Id, Email);
+            SELECT Id, Email, 'Fixture', 'Fixture', 'Fixture', @userRole, TenantId, 0, 1, SYSDATETIMEOFFSET()
+            FROM (VALUES (@owner, @email, @localTenant), (@other, @otherEmail, @localTenant), (@admin, @adminEmail, @localTenant),
+                         (@outsider, @outsideEmail, @tenant)) p(Id, Email, TenantId);
             INSERT dbo.Entities (Id, UserId, Type, Name, Slug, IsActive, CreatedAt)
-            SELECT NEWID(), Id, 'Business', 'Fixture', 'fixture', 1, SYSDATETIMEOFFSET()
-            FROM dbo.UserProfiles WHERE TenantId = @tenant;
+            SELECT NEWID(), Id, @entityType, 'Fixture', 'fixture', 1, SYSDATETIMEOFFSET()
+            FROM dbo.UserProfiles WHERE Id IN (@owner, @other, @admin, @outsider);
             INSERT dbo.EntityRoles (Id, EntityId, ContactId, RoleType, IsSignatory, IsPrimary, SortOrder)
-            SELECT NEWID(), Id, NEWID(), 'Owner', 0, 0, 0 FROM dbo.Entities WHERE UserId IN (@owner, @other, @admin, @outsider);
+            SELECT NEWID(), Id, NEWID(), @roleType, 0, 0, 0 FROM dbo.Entities WHERE UserId IN (@owner, @other, @admin, @outsider);
             COMMIT;
             """);
+        // EF persists these enums by name (HasConversion<string>), so the seed binds the names, not literals.
+        seed.Parameters.Add("@notEmptyContainer", SqlDbType.Int).Value = NOT_EMPTY_CONTAINER_ERROR;
+        seed.Parameters.Add("@userRole", SqlDbType.NVarChar).Value = nameof(UserRole.Client);
+        seed.Parameters.Add("@entityType", SqlDbType.NVarChar).Value = nameof(EntityType.Business);
+        seed.Parameters.Add("@roleType", SqlDbType.NVarChar).Value = nameof(EntityRoleType.Owner);
         await seed.ExecuteNonQueryAsync();
     }
 
@@ -146,8 +166,8 @@ public sealed class EntityCleanupSqlTests
                 await Task.Delay(PollInterval, deadline.Token);
             }
 
-            Func<Task> change = () => ExecuteAsync(writer, BOUNDED_CONFLICT);
-            (await change.Should().ThrowAsync<SqlException>()).Which.Number.Should().Be(LOCK_TIMEOUT);
+            Func<Task> change = () => ExecuteAsync(writer, BoundedConflict);
+            (await change.Should().ThrowAsync<SqlException>()).Which.Number.Should().Be(LOCK_TIMEOUT_ERROR);
         }
         finally
         {
@@ -195,6 +215,7 @@ public sealed class EntityCleanupSqlTests
         command.Parameters.Add("@admin", SqlDbType.UniqueIdentifier).Value = Admin;
         command.Parameters.Add("@outsider", SqlDbType.UniqueIdentifier).Value = outsider;
         command.Parameters.Add("@tenant", SqlDbType.UniqueIdentifier).Value = tenant;
+        command.Parameters.Add("@localTenant", SqlDbType.UniqueIdentifier).Value = EntityTestDataCleanup.LocalTenant;
         command.Parameters.Add("@email", SqlDbType.NVarChar, EMAIL_LENGTH).Value = OwnerEmail;
         command.Parameters.Add("@otherEmail", SqlDbType.NVarChar, EMAIL_LENGTH).Value = OtherEmail;
         command.Parameters.Add("@adminEmail", SqlDbType.NVarChar, EMAIL_LENGTH).Value = TestAuthHelper.LocalAdminEmail;

@@ -1,4 +1,4 @@
-using FluentAssertions;
+using AwesomeAssertions;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -46,8 +46,8 @@ public class AiToolRegistryCompositionTests
     public void Read_tool_is_wrapped_raw_SafetyAIFunction_TelemetryAIFunction()
     {
         var d = new AiToolDescriptor(
-            AiToolScopes.Diagnostics, "read.x",
-            _ => Tool("read.x"),
+            AiToolScopes.Diagnostics, "read_x",
+            _ => Tool("read_x"),
             AiToolKind.Read, EntityScopeRequirement.RequiresHouseholdClaim);
 
         var registry = BuildRegistry(d);
@@ -61,18 +61,18 @@ public class AiToolRegistryCompositionTests
     public void WritePreview_tool_is_wrapped_raw_SafetyAIFunction_TelemetryAIFunction()
     {
         var preview = new AiToolDescriptor(
-            AiToolScopes.Diagnostics, "preview.x",
-            _ => Tool("preview.x"),
+            AiToolScopes.Diagnostics, "preview_x",
+            _ => Tool("preview_x"),
             AiToolKind.WritePreview, EntityScopeRequirement.RequiresEntityClaim,
-            ConfirmToolName: "confirm.x",
+            ConfirmToolName: "confirm_x",
             PreviewPayloadType: typeof(SamplePayload));
         var confirm = new AiToolDescriptor(
-            AiToolScopes.Diagnostics, "confirm.x",
-            _ => Tool("confirm.x"),
+            AiToolScopes.Diagnostics, "confirm_x",
+            _ => Tool("confirm_x"),
             AiToolKind.Confirm, EntityScopeRequirement.RequiresEntityClaim);
 
         var registry = BuildRegistry(preview, confirm);
-        var previewWrap = (TelemetryAIFunction)registry.GetAll().Single(f => f.Name == "preview.x");
+        var previewWrap = (TelemetryAIFunction)registry.GetAll().Single(f => f.Name == "preview_x");
         previewWrap.Inner.Should().BeOfType<SafetyAIFunction>();
     }
 
@@ -80,18 +80,18 @@ public class AiToolRegistryCompositionTests
     public void Confirm_tool_is_wrapped_raw_AiConfirmFunction_TelemetryAIFunction_not_SafetyAIFunction()
     {
         var preview = new AiToolDescriptor(
-            AiToolScopes.Diagnostics, "preview.x",
-            _ => Tool("preview.x"),
+            AiToolScopes.Diagnostics, "preview_x",
+            _ => Tool("preview_x"),
             AiToolKind.WritePreview, EntityScopeRequirement.RequiresEntityClaim,
-            ConfirmToolName: "confirm.x",
+            ConfirmToolName: "confirm_x",
             PreviewPayloadType: typeof(SamplePayload));
         var confirm = new AiToolDescriptor(
-            AiToolScopes.Diagnostics, "confirm.x",
-            _ => Tool("confirm.x"),
+            AiToolScopes.Diagnostics, "confirm_x",
+            _ => Tool("confirm_x"),
             AiToolKind.Confirm, EntityScopeRequirement.RequiresEntityClaim);
 
         var registry = BuildRegistry(preview, confirm);
-        var confirmWrap = (TelemetryAIFunction)registry.GetAll().Single(f => f.Name == "confirm.x");
+        var confirmWrap = (TelemetryAIFunction)registry.GetAll().Single(f => f.Name == "confirm_x");
 
         confirmWrap.Inner.Should().BeOfType<AiConfirmFunction>();
         confirmWrap.Inner.Should().NotBeOfType<SafetyAIFunction>();

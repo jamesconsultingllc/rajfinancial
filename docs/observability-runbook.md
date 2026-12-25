@@ -11,7 +11,7 @@
 When a symptom is reported, go in this order. **Stop at the first step that gives you the answer.**
 
 1. **Application Insights — Failures & Performance blades.** Application Map shows which component is slow/erroring. KQL + sample traces usually resolve it.
-2. **Live Metrics (App Insights).** Real-time CPU, memory, dependency calls, failures. Useful when lag between event and KQL ingestion hurts.
+2. **Not Live Metrics.** It is off for the worker, because its stream does not follow our rules for error text (see [ADR 0003](adr/0003-layered-exception-recording.md)). Do not turn it back on during an incident. Use alerts and KQL, which lag by a few minutes, or go on with the next steps, which are immediate.
 3. **`/api/health/ready`** on the affected instance — returns 503 with a JSON payload showing the overall status (per-check detail is Development-only; Production returns overall status + duration only to avoid leaking internal dependency names).
 4. **`dotnet-counters`** — 10-second attach, see runtime counters (CPU, GC, thread pool, our domain counters). No redeploy.
 5. **`dotnet-trace`** — 30-second attach, capture EventPipe trace for deep analysis in PerfView / Speedscope. No redeploy.
@@ -62,7 +62,7 @@ All emit to Application Insights via OpenTelemetry (`Azure.Monitor.OpenTelemetry
 | `GET /api/health/ready` | App can serve traffic: DB reachable + config loaded + dependencies up. | Azure Front Door / load balancer probe | 200 `{"status":"healthy","totalDuration":…}`; **503** `{"status":"unhealthy","totalDuration":…}` if any check fails |
 
 **On 503 from `/api/health/ready`:**
-- The response body is intentionally minimal in Production — only `status` and `totalDuration`. Per-check detail (`checks[]` with each check's name, status, description, duration) is included **only when `ASPNETCORE_ENVIRONMENT=Development`** (see `src/Api/Functions/HealthCheckFunction.cs`). In Production, the `RajFinancial.Health.Readiness` warning (EventId 9901) logs the overall status only — **it does not name the failing check**. To identify the failing check use the per-check logs: `Database health check failed` (EventId 9900) and `Configuration validation failed` (EventId 9902) in Application Insights `traces`.
+- The response body is intentionally minimal in Production — only `status` and `totalDuration`. Per-check detail (`checks[]` with each check's name, status, description, duration) is included **only when the host environment is `Development`** (see `src/Api/Functions/HealthCheckFunction.cs`; `ASPNETCORE_ENVIRONMENT` is ignored). In Production, the `RajFinancial.Health.Readiness` warning (EventId 9901) logs the overall status only — **it does not name the failing check**. To identify the failing check use the per-check logs: `Database health check failed` (EventId 9900) and `Configuration validation failed` (EventId 9902) in Application Insights `traces`.
 - `database` failure → Azure SQL connection broken (check firewall, connection string, SQL server health).
 - `config` failure → `EntraExternalId` or `AppRoles` section missing/placeholder, or `APPLICATIONINSIGHTS_CONNECTION_STRING` unset outside Development.
 
@@ -183,7 +183,7 @@ traces
 | Logger category | Old EventId | New EventId | Where to look |
 |---|---|---|---|
 | `RajFinancial.Api.Middleware.UserProfileProvisioningMiddleware` | 5100 | 5200 | `exceptions` (the log carries an exception) |
-| `RajFinancial.Api.Middleware.Content.SerializationFactory` | 5101 | 5511 | JSON is the default in `Development`, even for MemoryPack requests. An unset `AZURE_FUNCTIONS_ENVIRONMENT` always selects JSON. Look for `Development environment: using JSON serialization` in local `logs/` on a Development worker, otherwise in `traces` if Debug is exported. |
+| `RajFinancial.Api.Middleware.Content.SerializationFactory` | 5101 | 5511 | JSON is the default in `Development`, even for MemoryPack requests. Every other environment, including an unset one, defaults to MemoryPack and does not emit 5511. Look for `Development environment: using JSON serialization` in local `logs/` on a Development worker, otherwise in `traces` if Debug is exported. |
 | `RajFinancial.Api.Middleware.Content.SerializationFactory` | 5102–5105 | 5512–5515 (same order) | Serialization and deserialization: local `logs/` in `Development`, otherwise `traces` if Debug is exported. |
 | `RajFinancial.Api.Middleware.Content.SerializationFactory` | 5106 | 5516 | MemoryPack selection requires explicit `Development`, `Serialization:PreferMemoryPackInDevelopment` set to `true`, no App Service site name and a request for MemoryPack without JSON. Check local `logs/` on a Development worker, otherwise `traces` if Debug is exported. |
 
@@ -191,7 +191,7 @@ The lookup uses `Azure.Monitor.OpenTelemetry.Exporter` 1.4.0 (`src/Api/RajFinanc
 
 A `Development` worker writes to the checkout's `logs/` directory instead of registering the Azure Monitor exporter. This refers to the worker environment, not the deployed dev app or the Functions host's own telemetry. Staging and Production filters admit Warning events 5100 and 5200 but suppress Debug by default. Check for overrides such as `Logging__LogLevel__RajFinancial`.
 
-With `AZURE_FUNCTIONS_ENVIRONMENT` explicitly set to `Staging` or `Production`, the serializer emits neither 5511 nor 5516. If unset, the serializer selects JSON (5511) without changing the worker's log filters.
+Outside `Development` (deployed `Dev`, `Production`, unset or any other value), the serializer emits neither 5511 nor 5516.
 
 Rate-limit EventIds (5100–5104, 5110–5112, 5150–5152) did not change. The following query shows requests rejected for exceeding the quota (5100). It excludes requests rejected because the store was unavailable (5101):
 ```kql

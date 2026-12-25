@@ -29,6 +29,7 @@ public static class ValidationExtensions
     {
         PropertyNameCaseInsensitive = true,
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        AllowOutOfOrderMetadataProperties = true,
         Converters = { new JsonStringEnumConverter() }
     };
 
@@ -101,7 +102,13 @@ public static class ValidationExtensions
                 // callers see `{ field: [message] }` rather than the generic "Request body
                 // is required" that GetValidatedBodyAsync would produce if we returned null.
                 // Uses JsonException.Path (e.g. "$.name") to attribute the error to a field.
-                throw ToValidationException(ex);
+                throw ToValidationException<T>(ex);
+            }
+            catch (NotSupportedException)
+            {
+                // System.Text.Json reports a polymorphic value without its type discriminator this
+                // way instead of with a JsonException. It carries no path to attribute to a field.
+                throw ToValidationException(null, BODY_FIELD);
             }
         }
 
@@ -151,26 +158,37 @@ public static class ValidationExtensions
         catch (JsonException ex)
         {
             // Other non-JSON content types fall back to JSON deserialization.
-            throw ToValidationException(ex);
+            throw ToValidationException<T>(ex);
+        }
+        catch (NotSupportedException)
+        {
+            throw ToValidationException(null, BODY_FIELD);
         }
     }
 
-    private static ValidationException ToValidationException(JsonException ex) =>
-        ToValidationException(ex, ExtractFieldFromJsonPath(ex.Path) ?? BODY_FIELD);
+    // The cause is logged and recorded on the span. A JSON parser's message and path can repeat what the
+    // caller sent, so only its type and position are kept.
+    private static ValidationException ToValidationException<T>(JsonException ex) =>
+        ToValidationException(
+            new JsonException("The parser's message is left out.", path: null, ex.LineNumber, ex.BytePositionInLine),
+            ExtractFieldFromJsonPath<T>(ex.Path) ?? BODY_FIELD);
 
-    private static ValidationException ToValidationException(System.Exception ex, string field)
+    // Serializer messages name CLR types and byte positions, so the client gets a fixed message.
+    private static ValidationException ToValidationException(System.Exception? cause, string field)
     {
-        // Serializer messages name CLR types and byte positions, so the client gets a fixed
-        // message; the serializer's exception travels as the inner exception and is logged.
         var message = ClientErrorMessages.InvalidRequestBody;
         var errors = new Dictionary<string, object>
         {
             [field] = new List<string> { message }
         };
-        return new ValidationException(message, errors, ex);
+        return cause is null
+            ? new ValidationException(message, errors)
+            : new ValidationException(message, errors, cause);
     }
 
-    private static string? ExtractFieldFromJsonPath(string? path)
+    // The path names whatever the caller typed, so a segment is used only when the request type has a
+    // property of that name: it goes to the response and, through the field names, to the log.
+    private static string? ExtractFieldFromJsonPath<T>(string? path)
     {
         if (string.IsNullOrWhiteSpace(path) || path == "$")
             return null;
@@ -178,7 +196,10 @@ public static class ValidationExtensions
         // System.Text.Json paths look like "$.name" or "$.items[0].id". Pull the top-level segment.
         var stripped = path.StartsWith("$.", StringComparison.Ordinal) ? path[2..] : path;
         var end = stripped.IndexOfAny(['.', '[']);
-        return end < 0 ? stripped : stripped[..end];
+        var field = end < 0 ? stripped : stripped[..end];
+        return typeof(T).GetProperties().Any(p => p.Name.Equals(field, StringComparison.OrdinalIgnoreCase))
+            ? field
+            : null;
     }
 
     /// <summary>

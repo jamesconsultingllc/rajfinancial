@@ -41,4 +41,14 @@ internal enum EntityScopeRequirement
     /// by the tool. Permits aggregation across multiple owned entities.
     /// </summary>
     RequiresHouseholdClaim = 3,
+
+    /// <summary>
+    /// The tool only ever acts on records owned by the signed-in caller. The
+    /// caller must be authenticated with exactly one valid object id that
+    /// matches the request's caller hash. The tool takes the owner from
+    /// <see cref="VerifiedCaller"/> only, never from the model. Build it with
+    /// <see cref="CallerOwnedTool"/>. As defense in depth, arguments that are named
+    /// like an owner, are not declared, or cannot be checked are rejected.
+    /// </summary>
+    CallerOwned = 4,
 }

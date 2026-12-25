@@ -1,10 +1,11 @@
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
-using FluentAssertions;
+using AwesomeAssertions;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Options;
 using RajFinancial.Api.Services.Ai.Telemetry;
 using RajFinancial.Api.Services.Ai.Tools;
+using RajFinancial.Api.Tests.Observability;
 
 namespace RajFinancial.Api.Tests.Services.Ai.Telemetry;
 
@@ -18,29 +19,25 @@ public class TelemetryAIFunctionTests
             HmacPrefixLength = 12,
         }));
 
-    /// <summary>Marks the async flow of the test that owns a listener.</summary>
-    private static readonly AsyncLocal<object?> CurrentTest = new();
-
     private sealed class CapturingActivityListener : IDisposable
     {
-        private readonly object _marker = new();
+        private readonly TelemetryTestScope _scope = new();
         private readonly ActivityListener _listener;
         public List<Activity> Activities { get; } = [];
 
         public CapturingActivityListener()
         {
-            CurrentTest.Value = _marker;
             _listener = new ActivityListener
             {
                 ShouldListenTo = src => src.Name == "RajFinancial.Api.Ai",
                 // Only this test's own activities: other tests running in parallel also start
                 // spans on the Ai source, and recording them made Single() flaky.
-                Sample = (ref ActivityCreationOptions<ActivityContext> _) => ReferenceEquals(CurrentTest.Value, _marker)
+                Sample = (ref ActivityCreationOptions<ActivityContext> _) => _scope.IsCurrent
                     ? ActivitySamplingResult.AllDataAndRecorded
                     : ActivitySamplingResult.None,
                 ActivityStarted = a =>
                 {
-                    if (ReferenceEquals(CurrentTest.Value, _marker))
+                    if (_scope.IsCurrent)
                         Activities.Add(a);
                 },
             };
@@ -50,13 +47,13 @@ public class TelemetryAIFunctionTests
         public void Dispose()
         {
             _listener.Dispose();
-            CurrentTest.Value = null;
         }
     }
 
     private sealed class CapturingMeterListener : IDisposable
     {
         private readonly MeterListener _listener;
+        private readonly TelemetryTestScope _scope = new();
         public List<(string Name, long Value, KeyValuePair<string, object?>[] Tags)> Counters { get; } = [];
         public List<(string Name, double Value, KeyValuePair<string, object?>[] Tags)> Histograms { get; } = [];
 
@@ -73,9 +70,15 @@ public class TelemetryAIFunctionTests
                 },
             };
             _listener.SetMeasurementEventCallback<long>((inst, val, tags, _) =>
-                Counters.Add((inst.Name, val, tags.ToArray())));
+            {
+                if (_scope.IsCurrent)
+                    Counters.Add((inst.Name, val, tags.ToArray()));
+            });
             _listener.SetMeasurementEventCallback<double>((inst, val, tags, _) =>
-                Histograms.Add((inst.Name, val, tags.ToArray())));
+            {
+                if (_scope.IsCurrent)
+                    Histograms.Add((inst.Name, val, tags.ToArray()));
+            });
             _listener.Start();
         }
 
@@ -88,7 +91,7 @@ public class TelemetryAIFunctionTests
         using var activities = new CapturingActivityListener();
         using var meters = new CapturingMeterListener();
 
-        var inner = AIFunctionFactory.Create((int x) => x + 1, name: "diag.add");
+        var inner = AIFunctionFactory.Create((int x) => x + 1, name: "diag_add");
         var subject = new TelemetryAIFunction(inner, Redactor(), AiToolScopes.Diagnostics);
 
         var args = new AIFunctionArguments { ["x"] = 41 };
@@ -98,7 +101,7 @@ public class TelemetryAIFunctionTests
 
         var act = activities.Activities.Single();
         act.OperationName.Should().Be("Ai.ToolCall");
-        act.GetTagItem("tool.name").Should().Be("diag.add");
+        act.GetTagItem("tool.name").Should().Be("diag_add");
         act.GetTagItem("tool.scope").Should().Be(AiToolScopes.Diagnostics);
         act.GetTagItem("tool.outcome").Should().Be("success");
 
@@ -114,7 +117,7 @@ public class TelemetryAIFunctionTests
         using var activities = new CapturingActivityListener();
         using var meters = new CapturingMeterListener();
 
-        var inner = AIFunctionFactory.Create(new Func<int, int>(x => throw new InvalidOperationException("boom")), name: "diag.fail");
+        var inner = AIFunctionFactory.Create(new Func<int, int>(x => throw new InvalidOperationException("boom")), name: "diag_fail");
         var subject = new TelemetryAIFunction(inner, Redactor(), AiToolScopes.Diagnostics);
 
         var args = new AIFunctionArguments { ["x"] = 1 };
@@ -156,7 +159,7 @@ public class TelemetryAIFunctionTests
                 await Task.Delay(Timeout.Infinite, ct);
                 return 0;
             }),
-            name: "diag.wait");
+            name: "diag_wait");
         var subject = new TelemetryAIFunction(inner, Redactor(), AiToolScopes.Diagnostics);
 
         using var cts = new CancellationTokenSource();
@@ -175,7 +178,7 @@ public class TelemetryAIFunctionTests
     {
         using var activities = new CapturingActivityListener();
 
-        var inner = AIFunctionFactory.Create((string merchantName, int pageNumber) => "ok", name: "txn.find");
+        var inner = AIFunctionFactory.Create((string merchantName, int pageNumber) => "ok", name: "txn_find");
         var subject = new TelemetryAIFunction(inner, Redactor(), AiToolScopes.Diagnostics);
 
         var args = new AIFunctionArguments
@@ -192,9 +195,29 @@ public class TelemetryAIFunctionTests
     }
 
     [Fact]
+    public async Task Argument_names_the_tool_does_not_declare_are_counted_not_recorded()
+    {
+        using var activities = new CapturingActivityListener();
+
+        var inner = AIFunctionFactory.Create((int pageNumber) => "ok", name: "txn.page");
+        var subject = new TelemetryAIFunction(inner, Redactor(), AiToolScopes.Diagnostics);
+
+        await subject.InvokeAsync(new AIFunctionArguments
+        {
+            ["pageNumber"] = 1,
+            ["synthetic model text"] = "synthetic value",
+            [" "] = "synthetic value",
+        });
+
+        var ev = activities.Activities.Single().Events.Single(e => e.Name == "tool.arguments.redacted");
+        ev.Tags.ToDictionary(t => t.Key, t => t.Value).Should().BeEquivalentTo(
+            new Dictionary<string, object?> { ["pageNumber"] = "1", ["tool.arguments.undeclared_count"] = 2 });
+    }
+
+    [Fact]
     public void Forwards_metadata_to_inner_unchanged()
     {
-        var inner = AIFunctionFactory.Create((int x) => x, name: "diag.identity", description: "d");
+        var inner = AIFunctionFactory.Create((int x) => x, name: "diag_identity", description: "d");
         var subject = new TelemetryAIFunction(inner, Redactor(), AiToolScopes.Diagnostics);
 
         subject.Name.Should().Be(inner.Name);

@@ -20,7 +20,7 @@ Install once per machine. Versions are minimums; newer is generally fine.
 | --------------------------------- | ----------- | -------------------------------------- | ---------------------------------- | ----------------------------------------------------------- |
 | **Docker Desktop**                | 24.0        | `winget install Docker.DockerDesktop`  | `brew install --cask docker`       | follow [docs.docker.com](https://docs.docker.com/engine/install/) |
 | **.NET SDK**                      | 10.0        | `winget install Microsoft.DotNet.SDK.10` | `brew install --cask dotnet-sdk`   | `apt install dotnet-sdk-10.0`                               |
-| **Node.js**                       | 22.x        | `winget install OpenJS.NodeJS.LTS`     | `brew install node@22`             | `nvm install 22`                                            |
+| **Node.js**                       | 22.13+ or 24+ (not 23 or prereleases) | `winget install OpenJS.NodeJS.LTS`     | `brew install node@22`             | `nvm install 22`                                            |
 | **Azure Functions Core Tools v4** _(auto-installed by `dev-up.ps1`)_ | 4.0.5413 | `winget install Microsoft.Azure.FunctionsCoreTools` | `brew tap azure/functions && brew install azure-functions-core-tools@4` | `npm i -g azure-functions-core-tools@4` |
 | **PowerShell 7+**                 | 7.4         | `winget install Microsoft.PowerShell` (Windows ships PowerShell 5.1; this script requires `pwsh`) | `brew install --cask powershell` | follow [aka.ms/powershell](https://aka.ms/powershell)       |
 | **EF Core CLI** _(auto-installed by `dev-up.ps1`)_ | 10.0 | `dotnet tool install -g dotnet-ef` | same                               | same                                                        |
@@ -242,9 +242,8 @@ in the `Values` of `src/Api/local.settings.json`, then restart the host.
 With the switch on, a request gets MemoryPack only when its `Accept`
 header contains `application/x-memorypack` and doesn't contain
 `application/json`. Every other request, including one with no `Accept`
-header or `*/*`, still gets JSON. The switch is ignored unless
-`AZURE_FUNCTIONS_ENVIRONMENT` is explicitly `Development` (an unset
-value doesn't count) and the host isn't Azure App Service
+header or `*/*`, still gets JSON. The switch is ignored unless the
+environment is `Development` and the host isn't Azure App Service
 (`WEBSITE_SITE_NAME` unset), so it never changes a deployed app.
 
 Error responses are always JSON, with their `code` and `message`,
@@ -254,6 +253,19 @@ The React client sends `Accept: application/x-memorypack` on every call,
 so while the switch is on its successful responses become MemoryPack too.
 The client decodes them, but browser devtools show binary bodies, so turn
 the switch off when you want to read responses there.
+
+### Environment names
+
+Only `Development` (any letter case) turns on Development behaviour. An
+unset or unrecognised `AZURE_FUNCTIONS_ENVIRONMENT` behaves as
+`Production`. Bicep sets it on every deployed Function App through the
+`functionsEnvironment` parameter, which allows `Production` and `Dev`
+only. `Dev` is the deployed development app: it behaves like Production,
+except that contact test seeding is allowed there.
+
+`DOTNET_ENVIRONMENT` overrides `AZURE_FUNCTIONS_ENVIRONMENT`, so don't set
+it on a deployed app. The API refuses to start if the environment is
+`Development` on Azure App Service (`WEBSITE_SITE_NAME` set).
 
 ---
 
@@ -313,7 +325,7 @@ The provisioning is one-time, and the existing PowerShell scripts in
 
 - `scripts/setup-entra-oidc.ps1` — high-level orchestration.
 - `scripts/configure-user-flows.ps1` — user-flow configuration.
-- `scripts/configure-entra-app-roles.ps1` — app-role assignment.
+- `scripts/infra/register-entra-apps.ps1` — app registrations and app roles.
 - `scripts/check-user-flows.ps1` — verify a tenant is wired up correctly.
 - `scripts/README-ENTRA-OIDC.md` — narrative walkthrough of the above.
 

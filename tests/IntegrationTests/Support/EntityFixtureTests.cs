@@ -1,36 +1,49 @@
 using System.Net;
 using System.Net.Sockets;
+using System.Reflection;
 using System.Text;
-using FluentAssertions;
+using AwesomeAssertions;
 using Microsoft.Extensions.Configuration;
 using RajFinancial.Shared.HealthContract;
+using Reqnroll;
 
 namespace RajFinancial.IntegrationTests.Support;
 
 public sealed class EntityFixtureTests
 {
-    private const string SQL_PORT = "1433";
-    private const string FUNCTIONS_PORT = "7071";
+    private const string SQL_PORT = LocalTestHost.SqlPort;
+    private const string FUNCTIONS_PORT = LocalTestHost.FunctionsPort;
     private const string HTTP_PREFIX = "http://";
     private const string HTTPS_PREFIX = "https://";
     private const string BEARER_PREFIX = "Authorization: Bearer ";
     private const string LOCAL_SERVER = LocalTestHost.Name + "," + SQL_PORT;
-    private const string LOCAL_DATABASE = "Database=RajFinancial_Dev";
+    private const string LOCAL_HOST_SERVER = "Server=" + LocalTestHost.Name;
+    private const string CUSTOM_SQL_PORT = "52001";
+    private const string LOCAL_DATABASE = "Database=" + EntityTestDataCleanup.LocalCatalog;
     private const string DEV_HOST = "rajfinancial-dev.database.windows.net";
     private const string DEV_CONNECTION_STRING = $"Server=tcp:{DEV_HOST},{SQL_PORT};Database=dev";
     private const string PROD_LIKE_HOST = "prod.example.test";
     private const string ALTERNATE_LOOPBACK = "127.0.0.2";
-    private const string ABSOLUTE_LOCALHOST = "localhost.";
-    private const string LOCAL_SUBDOMAIN = "fixture.localhost";
+    private const string ANY_ADDRESS = "0.0.0.0";
+    private const string IPV4_MAPPED_PREFIX = "[::ffff:";
+    private const string ABSOLUTE_LOCALHOST = LocalTestHost.Name + ".";
+    private const string LOCAL_SUBDOMAIN = "fixture." + LocalTestHost.Name;
     private const string EXPLICIT_ALLOWLIST = DEV_HOST + ";" + EntityTestDataCleanup.ProductionSqlHost + ";" + PROD_LIKE_HOST;
     private const string PRIVATE_BODY = "private-health-sentinel";
     private const string AUTH_CHECK = $"\"{FunctionsHostFixture.NameProperty}\":\"{HealthCheckContract.AuthValidatorCheckName}\"";
     private const int EPHEMERAL_PORT = 0;
+    // Feature-file tags, deliberately independent of the hook constants they verify.
+    private const string ENTITIES_FEATURE_TAG = "entities";
+    private const string ENTITY_ROLES_FEATURE_TAG = "entity-roles";
+    // Documented local origins (appsettings.json and the README, and the HTTPS launcher), deliberately independent
+    // of LocalTestHost, so a changed constant fails here instead of silently moving every derived row.
+    private const string DOCUMENTED_LOCAL_ORIGIN = "https://localhost:7071";
+    private const string DOCUMENTED_LAUNCHER_ORIGIN = "https://127.0.0.1:7071";
     private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(5);
 
     [Theory]
     [InlineData(LOCAL_SERVER)]
-    [InlineData("tcp:127.0.0.1,52001")]
+    [InlineData("tcp:" + LocalTestHost.Address + "," + CUSTOM_SQL_PORT)]
     public void DocumentedLocalTargetsAreAccepted(string server)
     {
         var validate = () => EntityTestDataCleanup.ValidateTarget($"Server={server};{LOCAL_DATABASE}", isLocal: true);
@@ -38,21 +51,22 @@ public sealed class EntityFixtureTests
     }
 
     [Theory]
-    [InlineData("Server=localhost")]
-    [InlineData("Server=localhost;Database=master")]
-    [InlineData("Server=localhost,65536;" + LOCAL_DATABASE)]
+    [InlineData(LOCAL_HOST_SERVER)]
+    [InlineData(LOCAL_HOST_SERVER + ";Database=master")]
+    [InlineData(LOCAL_HOST_SERVER + ",65536;" + LOCAL_DATABASE)]
     [InlineData("Server=" + LOCAL_SERVER + ",other;" + LOCAL_DATABASE)]
     [InlineData("Server=(localdb)other;" + LOCAL_DATABASE)]
     [InlineData(@"Server=(localdb)\MSSQLLocalDB;" + LOCAL_DATABASE)]
     [InlineData("Server=(local);" + LOCAL_DATABASE)]
     [InlineData("Server=.;" + LOCAL_DATABASE)]
-    [InlineData("Server=localhost;Failover Partner=elsewhere;" + LOCAL_DATABASE)]
-    [InlineData("Server=localhost;AttachDbFilename=other.mdf;" + LOCAL_DATABASE)]
+    [InlineData(LOCAL_HOST_SERVER + ";Failover Partner=elsewhere;" + LOCAL_DATABASE)]
+    [InlineData(LOCAL_HOST_SERVER + ";AttachDbFilename=other.mdf;" + LOCAL_DATABASE)]
     [InlineData("Server=" + DEV_HOST + ";" + LOCAL_DATABASE)]
     public void LocalModeRejectsInvalidTargetsBeforeConnecting(string connectionString)
     {
         var validate = () => EntityTestDataCleanup.ValidateTarget(connectionString, isLocal: true, EXPLICIT_ALLOWLIST);
-        validate.Should().Throw<InvalidOperationException>();
+        // Each row passes the host allowlist and is refused for its own defect, never for an unapproved host.
+        validate.Should().Throw<InvalidOperationException>().WithMessage(EntityTestDataCleanup.InvalidTargetMessage);
     }
 
     [Theory]
@@ -71,7 +85,7 @@ public sealed class EntityFixtureTests
     [InlineData(ABSOLUTE_LOCALHOST)]
     [InlineData(LOCAL_SUBDOMAIN)]
     [InlineData("127.1")]
-    [InlineData("0.0.0.0")]
+    [InlineData(ANY_ADDRESS)]
     [InlineData(EntityTestDataCleanup.ProductionSqlHost + ".")]
     public void ExplicitAllowlistingCannotTurnALocalOrProductionSqlTargetIntoDev(string host)
     {
@@ -97,8 +111,8 @@ public sealed class EntityFixtureTests
     }
 
     [Theory]
-    [InlineData(HTTPS_PREFIX + LocalTestHost.Name + ":" + FUNCTIONS_PORT, true)]
-    [InlineData(HTTPS_PREFIX + LocalTestHost.Address + ":" + FUNCTIONS_PORT, true)]
+    [InlineData(DOCUMENTED_LOCAL_ORIGIN, true)]
+    [InlineData(DOCUMENTED_LAUNCHER_ORIGIN, true)]
     [InlineData(HTTPS_PREFIX + "func-rajfinancial-dev.azurewebsites.net", false)]
     public void StartupRetainsAuthenticationMode(string url, bool local)
     {
@@ -109,7 +123,9 @@ public sealed class EntityFixtureTests
 
     [Theory]
     [InlineData("[::1]")]
-    [InlineData("[::ffff:127.0.0.1]")]
+    [InlineData(IPV4_MAPPED_PREFIX + LocalTestHost.Address + "]")]
+    [InlineData(IPV4_MAPPED_PREFIX + ALTERNATE_LOOPBACK + "]")]
+    [InlineData(IPV4_MAPPED_PREFIX + ANY_ADDRESS + "]")]
     [InlineData(ALTERNATE_LOOPBACK)]
     [InlineData(ABSOLUTE_LOCALHOST)]
     [InlineData(LOCAL_SUBDOMAIN)]
@@ -121,7 +137,7 @@ public sealed class EntityFixtureTests
 
     [Theory]
     [InlineData("not-an-origin")]
-    [InlineData("ftp://localhost")]
+    [InlineData("ftp://" + LocalTestHost.Name)]
     [InlineData(HTTP_PREFIX + LocalTestHost.Name + ":0")]
     [InlineData(HTTP_PREFIX + LocalTestHost.Name + "/path")]
     [InlineData(HTTPS_PREFIX + "user@" + LocalTestHost.Name)]
@@ -137,13 +153,38 @@ public sealed class EntityFixtureTests
         using var server = new TcpListener(IPAddress.Loopback, EPHEMERAL_PORT);
         server.Start();
         var port = ((IPEndPoint)server.LocalEndpoint).Port;
-        using var client = Fixture($"{HTTP_PREFIX}{LocalTestHost.Address}:{port}").Client;
-        client.Timeout = RequestTimeout;
-        foreach (var url in new[] { $"{HTTPS_PREFIX}{LocalTestHost.Address}:{port}", $"{HTTP_PREFIX}{LocalTestHost.Name}:{port}", $"{HTTP_PREFIX}{LocalTestHost.Address}:0" })
+        var fixture = Fixture($"{HTTP_PREFIX}{LocalTestHost.Address}:{port}");
+        using var client = fixture.Client;
+        // Entity scenarios read JSON through their per-scenario copy, which must keep the same origin guard.
+        var scenario = fixture.ForEntityScenario();
+        scenario.Client.Should().BeSameAs(fixture.Client);
+        using var json = scenario.JsonClient;
+        json.Should().BeSameAs(fixture.JsonClient);
+        foreach (var http in new[] { client, json })
         {
-            var send = () => client.GetAsync(url);
-            await send.Should().ThrowAsync<InvalidOperationException>();
+            http.Timeout = RequestTimeout;
+            foreach (var url in new[] { $"{HTTPS_PREFIX}{LocalTestHost.Address}:{port}", $"{HTTP_PREFIX}{LocalTestHost.Name}:{port}", $"{HTTP_PREFIX}{LocalTestHost.Address}:0" })
+            {
+                var send = () => http.GetAsync(url);
+                await send.Should().ThrowExactlyAsync<InvalidOperationException>();
+            }
         }
+        server.Pending().Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task ScenarioJsonClientReturnsLocalRedirectsWithoutFollowing()
+    {
+        using var server = new TcpListener(IPAddress.Loopback, EPHEMERAL_PORT);
+        server.Start();
+        var fixture = Fixture($"{HTTP_PREFIX}{server.LocalEndpoint}");
+        using var client = fixture.Client;
+        using var json = fixture.ForEntityScenario().JsonClient;
+        using var timeout = new CancellationTokenSource(RequestTimeout);
+        var request = json.GetAsync(FunctionsHostFixture.LivePath, timeout.Token);
+        await RespondAsync(server, $"GET {FunctionsHostFixture.LivePath}", HttpStatusCode.TemporaryRedirect, "", timeout.Token);
+        using var response = await request.WaitAsync(timeout.Token);
+        response.StatusCode.Should().Be(HttpStatusCode.TemporaryRedirect);
         server.Pending().Should().BeFalse();
     }
 
@@ -291,6 +332,28 @@ public sealed class EntityFixtureTests
         else
             (await finish.Should().ThrowAsync<InvalidOperationException>()).Which.ToString().Should().NotContain(PRIVATE_BODY);
         server.Pending().Should().BeFalse();
+    }
+
+    [Fact]
+    public void EntityHooksCleanEveryEntityScenarioBeforeResettingRoleContacts()
+    {
+        typeof(EntityTestHooks).GetCustomAttribute<BindingAttribute>().Should().NotBeNull();
+        typeof(EntityTestHooks).GetCustomAttributes<ScopeAttribute>().Should().BeEmpty();
+        var cleanup = Hook(nameof(EntityTestHooks.CleanupBeforeEntityScenarioAsync));
+        var reset = Hook(nameof(EntityTestHooks.ResetSeededContactsAsync));
+        cleanup.Tags.Should().BeEquivalentTo(ENTITIES_FEATURE_TAG, ENTITY_ROLES_FEATURE_TAG);
+        reset.Tags.Should().BeEquivalentTo(ENTITY_ROLES_FEATURE_TAG);
+        cleanup.Order.Should().BeLessThan(reset.Order);
+    }
+
+    private static (int Order, string[] Tags) Hook(string name)
+    {
+        var method = typeof(EntityTestHooks).GetMethod(name)!;
+        var hook = method.GetCustomAttribute<BeforeScenarioAttribute>()!;
+        hook.Tags.Should().BeNullOrEmpty();
+        var scopes = method.GetCustomAttributes<ScopeAttribute>().ToArray();
+        scopes.Should().OnlyContain(scope => scope.Feature == null && scope.Scenario == null);
+        return (hook.Order, scopes.Select(scope => scope.Tag).ToArray());
     }
 
     private static FunctionsHostFixture Fixture(string url) => new(new ConfigurationBuilder()

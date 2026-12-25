@@ -1,5 +1,5 @@
 using System.Net.Http.Headers;
-using FluentAssertions;
+using AwesomeAssertions;
 using RajFinancial.IntegrationTests.Support;
 using Reqnroll;
 
@@ -115,6 +115,14 @@ public class ApiAuthenticationSteps
     {
         responseBody.Should().NotBeNull("response body should have been read");
         responseBody.Should().Contain(expected);
+    }
+
+    [Then("the readiness response should not disclose migration identifiers")]
+    public void ThenReadinessHidesMigrationIdentifiers()
+    {
+        responseBody.Should().NotBeNull();
+        responseBody.Should().NotMatchRegex(@"\d{14}_\w+")
+            .And.NotContain("__EFMigrationsHistory");
     }
 
     private string TruncateBody()

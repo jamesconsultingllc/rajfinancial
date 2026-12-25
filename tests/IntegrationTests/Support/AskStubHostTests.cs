@@ -1,5 +1,5 @@
 using System.Net;
-using FluentAssertions;
+using AwesomeAssertions;
 using Microsoft.Extensions.Configuration;
 
 namespace RajFinancial.IntegrationTests.Support;
@@ -7,7 +7,7 @@ namespace RajFinancial.IntegrationTests.Support;
 public class AskStubHostTests
 {
     private const string StubPort = "18080";
-    private const string DefaultPort = "7071";
+    private const string DefaultPort = LocalTestHost.FunctionsPort;
     private const string CustomPort = "17071";
     private const string LocalOrigin = $"https://localhost:{CustomPort}";
     private const string LauncherOrigin = $"https://127.0.0.1:{CustomPort}";

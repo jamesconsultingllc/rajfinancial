@@ -17,5 +17,8 @@ public class UpdateEntityRequestValidator : AbstractValidator<UpdateEntityReques
             .MaximumLength(200)
             .WithErrorCode(EntityErrorCodes.NameMaxLength)
             .WithMessage("Entity name must not exceed 200 characters");
+
+        this.AddEntitySensitiveRules(x => x.Business, x => x.Trust, x => x.Sensitive,
+            x => x.UnrecognizedMembers, isCreate: false);
     }
 }

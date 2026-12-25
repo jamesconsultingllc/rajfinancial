@@ -86,3 +86,40 @@ Feature: UserProfile JIT Provisioning
         When I send an authenticated request to "/api/profile/me" with updated name "New Name"
         Then the HTTP response status should be 200
         And the UserProfile display name should be "New Name"
+
+    # ==========================================================================
+    # The user's own edit of the display name wins over the token claim
+    # ==========================================================================
+
+    @devOnly
+    Scenario: A saved display name survives the next authenticated request
+        Given a UserProfile exists for a user with display name "Token Name"
+        When the user saves the display name "My Own Name"
+        And I send an authenticated request to "/api/auth/me" with updated name "Token Name"
+        Then the HTTP response status should be 200
+        And the UserProfile display name should be "My Own Name"
+
+    @devOnly
+    Scenario: Saved preferences are returned by the next authenticated request
+        Given a UserProfile exists for a user with display name "Preference Name"
+        When the user saves the currency "EUR" and time zone "Europe/Paris"
+        And I send an authenticated request to "/api/auth/me" with updated name "Preference Name"
+        Then the HTTP response status should be 200
+        And the response should have currency "EUR" and time zone "Europe/Paris"
+
+    @devOnly
+    Scenario: A token without a name keeps the stored display name
+        Given a UserProfile exists for a user with display name "Kept Name"
+        When I send an authenticated request to "/api/profile/me" with updated name ""
+        Then the HTTP response status should be 200
+        And the UserProfile display name should be "Kept Name"
+
+    @devOnly
+    Scenario: Saving one preference leaves the name and the other preferences alone
+        Given a UserProfile exists for a user with display name "Partial Name"
+        When the user saves the currency "EUR" and time zone "Europe/Paris"
+        And the user saves only the currency "GBP"
+        And I send an authenticated request to "/api/auth/me" with updated name "Renamed Later"
+        Then the HTTP response status should be 200
+        And the UserProfile display name should be "Renamed Later"
+        And the response should have currency "GBP" and time zone "Europe/Paris"

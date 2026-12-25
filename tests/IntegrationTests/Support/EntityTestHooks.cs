@@ -13,6 +13,13 @@ public static class EntityTestHooks
     internal const string EntityTag = "entities";
     internal const string RoleTag = "entity-roles";
 
+    /// <summary>
+    /// Runs before every <c>@entities</c> or <c>@entity-roles</c> scenario. Locally it registers a per-scenario fixture
+    /// copy, so the Background's probes and requests share its guarded clients; in every mode it then cleans the
+    /// synthetic test data.
+    /// </summary>
+    /// <param name="feature">The feature context that holds the shared Functions host fixture.</param>
+    /// <param name="scenario">The scenario whose container receives the per-scenario fixture and whose tags select cleanup.</param>
     [BeforeScenario(Order = 10)]
     [Scope(Tag = EntityTag)]
     [Scope(Tag = RoleTag)]
@@ -37,10 +44,13 @@ public static class EntityTestHooks
         var seedsContacts = tags.Contains(RoleTag, StringComparer.OrdinalIgnoreCase);
         // The transaction ends before authenticated reset/seed requests can sync profiles.
         // No other writer may reuse these identities: exclusive disposable SQL locally,
-        // dedicated accounts and per-ref workflow serialization in deployed dev.
+        // dedicated accounts and per-environment workflow serialization in deployed dev.
         await EntityTestDataCleanup.CleanupAsync(fixture, seedsContacts);
     }
 
+    /// <summary>Clears the process-scoped seeded contacts before each <c>@entity-roles</c> scenario.</summary>
+    /// <param name="fixture">The scenario's Functions host fixture; its client, origin-guarded locally, sends the reset.</param>
+    /// <param name="authHelper">Provides the administrator token the reset endpoint requires.</param>
     [BeforeScenario(Order = 11)]
     [Scope(Tag = RoleTag)]
     public static async Task ResetSeededContactsAsync(FunctionsHostFixture fixture, TestAuthHelper authHelper)

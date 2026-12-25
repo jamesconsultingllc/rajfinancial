@@ -1,5 +1,7 @@
 using System.Globalization;
 using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Mime;
 using System.Net.Sockets;
 using System.Text.Json;
 using Microsoft.Extensions.Configuration;
@@ -49,7 +51,7 @@ public class FunctionsHostFixture
     internal FunctionsHostFixture(IConfiguration configuration, HttpMessageHandler? handler = null)
     {
         Configuration = configuration;
-        BaseUrl = Configuration[BaseUrlSetting] ?? "http://localhost:7071";
+        BaseUrl = Configuration[BaseUrlSetting] ?? $"http://{LocalTestHost.Name}:{LocalTestHost.FunctionsPort}";
         if (!Uri.TryCreate(BaseUrl, UriKind.Absolute, out var origin) ||
             (origin.Scheme != Uri.UriSchemeHttp && origin.Scheme != Uri.UriSchemeHttps) ||
             origin.Port == 0 || origin.UserInfo.Length != 0 ||
@@ -61,7 +63,7 @@ public class FunctionsHostFixture
         // Unsupported loopback forms must not enable unsigned auth or select deployed-dev cleanup.
         if (!IsLocal && (origin.IsLoopback || LocalTestHost.IsLocalAlias(origin.Host)))
         {
-            throw new InvalidOperationException("Unsupported loopback origin. Use localhost or 127.0.0.1 for local tests.");
+            throw new InvalidOperationException($"Unsupported loopback origin. Use {LocalTestHost.Name} or {LocalTestHost.Address} for local tests.");
         }
 
         if (Configuration[AskStubHost.PortSetting] is not null && IsLocalHttps(origin))
@@ -70,9 +72,15 @@ public class FunctionsHostFixture
             origin = new UriBuilder(origin) { Host = IPAddress.Loopback.ToString() }.Uri;
         }
 
-        // The origin guard wraps injected handlers too, so local requests stay pinned to the target.
+        // The origin guard wraps injected handlers too, and both clients share it, so local requests stay pinned to the target.
         var inner = handler ?? CreateHandler();
-        Client = new HttpClient(IsLocal ? new LocalOriginHandler(origin, inner) : inner) { BaseAddress = origin };
+        HttpMessageHandler sharedHandler = IsLocal ? new LocalOriginHandler(origin, inner) : inner;
+        Client = new HttpClient(sharedHandler) { BaseAddress = origin };
+        JsonClient = new HttpClient(sharedHandler, disposeHandler: false)
+        {
+            BaseAddress = origin,
+            DefaultRequestHeaders = { Accept = { new MediaTypeWithQualityHeaderValue(MediaTypeNames.Application.Json) } },
+        };
     }
 
     private HttpClientHandler CreateHandler()
@@ -96,6 +104,7 @@ public class FunctionsHostFixture
         Configuration = shared.Configuration;
         BaseUrl = shared.BaseUrl;
         Client = shared.Client;
+        JsonClient = shared.JsonClient;
         IsLocal = shared.IsLocal;
         scenarioReadiness = new Lazy<Task>(shared.EnsureHostIsRunningAsync);
     }
@@ -103,9 +112,15 @@ public class FunctionsHostFixture
     internal FunctionsHostFixture ForEntityScenario() => new(this);
 
     /// <summary>
-    /// Pre-configured HttpClient pointing at the Functions host.
+    /// Pre-configured HttpClient pointing at the Functions host. Sends no <c>Accept</c> header, so a
+    /// deployed host answers in MemoryPack. Use <see cref="JsonClient"/> to read responses as JSON.
     /// </summary>
     public HttpClient Client { get; }
+
+    /// <summary>
+    /// Same host as <see cref="Client"/>, but asks for JSON on every request.
+    /// </summary>
+    public HttpClient JsonClient { get; }
 
     /// <summary>
     /// Application configuration (appsettings.json + environment).
@@ -379,12 +394,21 @@ internal static class LocalTestHost
 {
     internal const string Name = "localhost";
     internal const string Address = "127.0.0.1";
+    /// <summary>The documented local SQL Server port, which isolated test stacks must not reuse.</summary>
+    internal const string SqlPort = "1433";
+    /// <summary>The documented local Functions host port, which isolated test stacks must not reuse.</summary>
+    internal const string FunctionsPort = "7071";
 
     internal static bool IsLocalAlias(string host)
     {
         var name = host.TrimEnd('.');
         if (IPAddress.TryParse(name, out var ip))
+        {
+            // .NET treats only ::ffff:127.0.0.1 among IPv4-mapped addresses as loopback.
+            if (ip.IsIPv4MappedToIPv6)
+                ip = ip.MapToIPv4();
             return IPAddress.IsLoopback(ip) || ip.Equals(IPAddress.Any) || ip.Equals(IPAddress.IPv6Any);
+        }
 
         return name.Length == 0 || name.Equals(Name, StringComparison.OrdinalIgnoreCase) ||
                name.EndsWith("." + Name, StringComparison.OrdinalIgnoreCase);

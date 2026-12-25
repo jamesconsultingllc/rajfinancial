@@ -13,7 +13,8 @@ namespace RajFinancial.Api.Middleware.Exception;
 ///     </para>
 ///     <para>
 ///         The messages of <see cref="NotFoundException" />, <see cref="ValidationException" />,
-///         <see cref="ConflictException" />, <see cref="BusinessRuleException" /> and
+///         <see cref="ConflictException" />, <see cref="BusinessRuleException" />,
+    ///         <see cref="PreconditionException" /> and
 ///         <see cref="RateLimitedException" /> are client-facing by contract: they are written for
 ///         the caller and may only interpolate values the caller supplied.
 ///     </para>

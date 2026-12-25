@@ -18,7 +18,10 @@ public class DesignTimeDbContextFactory : IDesignTimeDbContextFactory<Applicatio
     /// <inheritdoc/>
     public ApplicationDbContext CreateDbContext(string[] args)
     {
-        // Determine environment (default to Development for design-time)
+        // Picks the appsettings.{environment}.json to load. `dotnet ef` sets ASPNETCORE_ENVIRONMENT before
+        // calling this factory (from DOTNET_ENVIRONMENT, or Development when both are unset), so
+        // AZURE_FUNCTIONS_ENVIRONMENT and the fallback below apply only to direct callers. This differs
+        // from the running host, where an unset environment means Production.
         var environment = Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT")
             ?? Environment.GetEnvironmentVariable("AZURE_FUNCTIONS_ENVIRONMENT")
             ?? "Development";

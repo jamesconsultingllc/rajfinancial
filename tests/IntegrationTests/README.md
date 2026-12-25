@@ -8,11 +8,11 @@ Reqnroll-driven BDD integration tests against a running Azure Functions host (lo
 
 Use a disposable SQL Server instance, Azurite and a matching local Functions host. Keep exclusive use of this stack and its synthetic identities until the run ends. The usual local ports work for the ordinary suite only when reserved for your run. Never point the tests at a shared database. A loopback address or database name alone does not prove that the data is disposable.
 
-Set `FunctionsHost__BaseUrl` to the local origin, for example `https://localhost:7071`. Point both the host and the tests at the same `RajFinancial_Dev` database on `localhost` or `127.0.0.1`. The fixture checks readiness and the unsigned local validator before cleanup. It refuses redirects and conflicting profile IDs or emails. If ownership is ambiguous, stop and recreate the disposable stack rather than deleting conflicting profiles.
+Set `FunctionsHost__BaseUrl` to the local origin, for example `https://localhost:7071`. Point both the host and the tests at the same `RajFinancial_Dev` database on `localhost` or `127.0.0.1`. The fixture does not verify that they share it, so check this yourself. The fixture checks readiness and the unsigned local validator before cleanup. It refuses redirects and conflicting profile IDs, emails or tenants. If ownership is ambiguous, stop and recreate the disposable stack rather than deleting conflicting profiles.
 
 Cleanup commits before authenticated requests reset or seed contacts. Those requests can update profile claims by ID, so no other writer may use the same identity after cleanup. Reserve exclusive use of the entire stack for the run (the test lease). The fixture cannot enforce exclusivity outside its transaction.
 
-In deployed dev, the [Functions workflow](../../.github/workflows/azure-functions.yml) uses dedicated test accounts, an explicit `INTEGRATION_TEST_ALLOWED_SQL_HOSTS` list, the `Category!=localJwtOnly` filter and a concurrency group per ref. Different refs are not serialized with each other; do not run them against the same identities concurrently.
+In deployed dev, the [Functions workflow](../../.github/workflows/azure-functions.yml) uses dedicated test accounts, an explicit `INTEGRATION_TEST_ALLOWED_SQL_HOSTS` list, the `Category!=localJwtOnly` filter and one concurrency group per target environment, so its dev runs from different refs wait for each other. Runs outside that workflow are not serialized with it; do not run them against the same identities concurrently.
 
 ### Run the disposable SQL cleanup regression
 
@@ -42,7 +42,7 @@ try {
 }
 ```
 
-Each tag must reject a competing email without partial cleanup, block an ownership change while the delete is pending, preserve unrelated entities and roles, and tolerate a repeated cleanup. The ordinary suite skips this theory without the opt-in variable. Run that suite separately and discard the stack afterwards.
+Each tag must reject a competing email or tenant without partial cleanup, block an ownership change while the delete is pending, preserve unrelated entities and roles, and tolerate a repeated cleanup. The ordinary suite skips this theory without the opt-in variable. Run that suite separately and discard the stack afterwards.
 
 ### Configure and run the suite
 
@@ -96,6 +96,42 @@ not the role named in the scenario. A 403 is not a successful attachment-gate ch
 
 Keep the malformed UTF-8 text-only scenario local until the strict parser is confirmed
 deployed. An older parser could forward that synthetic question to a live model.
+
+## MCP endpoint scenarios
+
+`Features/McpEndpoint.feature` covers both states of the endpoint, which is off unless the host
+runs with `Mcp:Enabled=true`. The tests read the same setting, so `Mcp__Enabled` in the test
+terminal must match the host. Scenarios for the other state are reported as skipped, which is not a
+pass for them. CI runs against Dev, where the endpoint is off, so the switched-on scenarios run only
+locally (`@localJwtOnly`).
+
+To run them, set these in the launcher terminal (the values are placeholders; no token is issued or
+checked), with `Mcp__ResourceUrl` and `Mcp__AllowedHosts__0` on the port the launcher uses:
+
+```powershell
+$env:Mcp__Enabled = 'true'
+$env:Mcp__ResourceUrl = 'https://localhost:7071/api/mcp'
+$env:Mcp__AllowedHosts__0 = '127.0.0.1:7071'
+$env:Mcp__AuthorizationServer = 'https://issuer.invalid/oauth'
+$env:Mcp__Issuer = 'https://issuer.invalid/v2.0'
+$env:Mcp__MetadataAddress = 'https://issuer.invalid/v2.0/.well-known/openid-configuration'
+$env:Mcp__Audience = 'mcp-local-audience'
+$env:Mcp__AllowedClientIds__0 = 'mcp-local-client'
+$env:Ai__Tools__Assets__Enabled = 'true'
+$env:EntraExternalId__TenantId = '11111111-1111-1111-1111-111111111111'
+```
+
+Then set `$env:Mcp__Enabled = 'true'` in the test terminal and run
+`dotnet test tests/IntegrationTests --filter "Category=mcp"`.
+
+## Binary format of a disposal
+
+A local host answers in JSON unless it runs with `Serialization__PreferMemoryPackInDevelopment=true`
+(in `src/Api/local.settings.json` or the launcher terminal). The disposal scenario reads the same
+setting, as `Serialization__PreferMemoryPackInDevelopment` in the test terminal or as
+`Serialization:PreferMemoryPackInDevelopment` in `appsettings.local.json`, so its value there must
+match the host, or the scenario fails and names the setting. A deployed host ignores the setting and
+must answer in MemoryPack.
 
 ## Living Documentation report (Expressium LivingDoc)
 

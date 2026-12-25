@@ -11,11 +11,17 @@ internal static class MoneyConversion
     private const int MONEY_DECIMAL_PLACES = 2;
 
     /// <summary>
+    ///     Rounds a money value to cents, halves away from zero.
+    /// </summary>
+    public static decimal ToCents(this decimal value) =>
+        Math.Round(value, MONEY_DECIMAL_PLACES, MidpointRounding.AwayFromZero);
+
+    /// <summary>
     ///     Converts a <see cref="double"/> money value to <see cref="decimal"/>,
     ///     rounded to 2 decimal places.
     /// </summary>
     public static decimal ToMoney(this double value) =>
-        Math.Round((decimal)value, MONEY_DECIMAL_PLACES, MidpointRounding.AwayFromZero);
+        ((decimal)value).ToCents();
 
     /// <inheritdoc cref="ToMoney(double)"/>
     public static decimal? ToMoney(this double? value) =>
@@ -26,7 +32,7 @@ internal static class MoneyConversion
     ///     rounded to 2 decimal places.
     /// </summary>
     public static double FromMoney(this decimal value) =>
-        (double)Math.Round(value, MONEY_DECIMAL_PLACES, MidpointRounding.AwayFromZero);
+        (double)value.ToCents();
 
     /// <inheritdoc cref="FromMoney(decimal)"/>
     public static double? FromMoney(this decimal? value) =>

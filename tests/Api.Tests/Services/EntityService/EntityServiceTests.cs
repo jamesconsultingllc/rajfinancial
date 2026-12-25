@@ -1,8 +1,9 @@
-using FluentAssertions;
+using AwesomeAssertions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Logging;
 using Moq;
+using RajFinancial.Api.Tests.Data;
 using RajFinancial.Api.Data;
 using RajFinancial.Api.Middleware.Exception;
 using RajFinancial.Api.Services.Authorization;
@@ -23,6 +24,7 @@ public sealed class EntityServiceTests : IDisposable
 {
     private readonly ApplicationDbContext dbContext;
     private readonly Mock<IAuthorizationService> authMock;
+    private readonly Mock<ILogger<Api.Services.EntityService.EntityService>> logger = new();
     private readonly Api.Services.EntityService.EntityService service;
 
     private static readonly Guid OwnerId = Guid.Parse("aaaa0000-0000-0000-0000-000000000001");
@@ -37,7 +39,7 @@ public sealed class EntityServiceTests : IDisposable
 
         dbContext = new ApplicationDbContext(options);
         authMock = new Mock<IAuthorizationService>();
-        var logger = new Mock<ILogger<Api.Services.EntityService.EntityService>>();
+        logger.Setup(l => l.IsEnabled(It.IsAny<LogLevel>())).Returns(true);
 
         authMock.Setup(a => a.CheckAccessAsync(OwnerId, OwnerId, DataCategories.Entities, It.IsAny<AccessType>()))
             .ReturnsAsync(AccessDecision.Grant(AccessDecisionReason.ResourceOwner, AccessType.Owner));
@@ -50,7 +52,7 @@ public sealed class EntityServiceTests : IDisposable
             .Setup(c => c.EnsureOwnedByAsync(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
             .Returns(Task.CompletedTask);
 
-        service = new Api.Services.EntityService.EntityService(dbContext, authMock.Object, contactMock.Object, logger.Object);
+        service = new Api.Services.EntityService.EntityService(dbContext, authMock.Object, contactMock.Object, new Api.Services.EntityService.EntitySensitiveValues(new Api.Services.AssetService.Sensitive.UnencryptedSensitiveValueProtector()), logger.Object);
     }
 
     public void Dispose()
@@ -72,7 +74,7 @@ public sealed class EntityServiceTests : IDisposable
             Business = new BusinessEntityMetadata
             {
                 EntityFormationType = BusinessFormationType.SingleMemberLlc,
-                Ein = "12-3456789"
+                Industry = "Technology"
             }
         };
 
@@ -83,9 +85,25 @@ public sealed class EntityServiceTests : IDisposable
         result.Type.Should().Be(EntityType.Business);
         result.Name.Should().Be("Acme LLC");
         result.Business.Should().NotBeNull();
-        result.Business!.Ein.Should().Be("12-3456789");
+        result.Business!.Industry.Should().Be("Technology");
         result.IsActive.Should().BeTrue();
         result.CreatedAt.Should().BeCloseTo(DateTime.UtcNow, TimeSpan.FromSeconds(5));
+    }
+
+    [Fact]
+    public async Task CreateEntity_LogsTheIdAndTypeAndNotTheName()
+    {
+        var result = await service.CreateEntityAsync(OwnerId, new CreateEntityRequest
+        {
+            Name = "qzmk Holdings",
+            Type = EntityType.Business,
+            Business = new BusinessEntityMetadata { EntityFormationType = BusinessFormationType.SingleMemberLlc }
+        });
+
+        var logged = logger.Invocations.Where(i => i.Method.Name == nameof(ILogger.Log))
+            .Select(i => i.Arguments[2]!.ToString()).ToList();
+        logged.Should().NotContain(line => line!.Contains("qzmk", StringComparison.OrdinalIgnoreCase));
+        logged.Should().Contain($"Entity {result.Id} (Business) created for user {OwnerId}");
     }
 
     [Fact]
@@ -249,14 +267,14 @@ public sealed class EntityServiceTests : IDisposable
             Business = new BusinessEntityMetadata
             {
                 EntityFormationType = BusinessFormationType.SingleMemberLlc,
-                Ein = "99-8877665"
+                Industry = "Holdings"
             }
         };
 
-        var result = await service.UpdateEntityAsync(OwnerId, entity.Id, request);
+        var result = await service.UpdateEntityAsync(OwnerId, entity.Id, request, dbContext.EntityVersion(entity.Id));
 
         result.Name.Should().Be("Acme Holdings LLC");
-        result.Business!.Ein.Should().Be("99-8877665");
+        result.Business!.Industry.Should().Be("Holdings");
         result.UpdatedAt.Should().NotBeNull();
     }
 
@@ -271,7 +289,7 @@ public sealed class EntityServiceTests : IDisposable
             IsActive = true
         };
 
-        var act = () => service.UpdateEntityAsync(OwnerId, personal.Id, request);
+        var act = () => service.UpdateEntityAsync(OwnerId, personal.Id, request, dbContext.EntityVersion(personal.Id));
 
         var ex = await act.Should().ThrowAsync<BusinessRuleException>();
         ex.Which.ErrorCode.Should().Be(EntityErrorCodes.PersonalNameImmutable);
@@ -288,7 +306,7 @@ public sealed class EntityServiceTests : IDisposable
             IsActive = true
         };
 
-        var act = () => service.UpdateEntityAsync(StrangerId, entity.Id, request);
+        var act = () => service.UpdateEntityAsync(StrangerId, entity.Id, request, dbContext.EntityVersion(entity.Id));
 
         // IDOR prevention (ADR 0001): cross-user update deny must produce the
         // same ErrorCode/Message as Update against a missing id.
@@ -307,7 +325,7 @@ public sealed class EntityServiceTests : IDisposable
     {
         var entity = await SeedEntityAsync(OwnerId, "Acme LLC", EntityType.Business);
 
-        await service.DeleteEntityAsync(OwnerId, entity.Id);
+        await service.DeleteEntityAsync(OwnerId, entity.Id, dbContext.EntityVersion(entity.Id));
 
         var inDb = await dbContext.Entities.FindAsync(entity.Id);
         inDb.Should().BeNull();
@@ -318,7 +336,7 @@ public sealed class EntityServiceTests : IDisposable
     {
         var personal = await SeedEntityAsync(OwnerId, "Personal", EntityType.Personal);
 
-        var act = () => service.DeleteEntityAsync(OwnerId, personal.Id);
+        var act = () => service.DeleteEntityAsync(OwnerId, personal.Id, dbContext.EntityVersion(personal.Id));
 
         var ex = await act.Should().ThrowAsync<BusinessRuleException>();
         ex.Which.ErrorCode.Should().Be(EntityErrorCodes.PersonalCannotDelete);
@@ -329,7 +347,7 @@ public sealed class EntityServiceTests : IDisposable
     {
         var entity = await SeedEntityAsync(OwnerId, "Acme LLC", EntityType.Business);
 
-        var act = () => service.DeleteEntityAsync(StrangerId, entity.Id);
+        var act = () => service.DeleteEntityAsync(StrangerId, entity.Id, dbContext.EntityVersion(entity.Id));
 
         // IDOR prevention (ADR 0001): cross-user delete deny must produce the
         // same ErrorCode/Message as Delete against a missing id.

@@ -1,4 +1,4 @@
-using FluentAssertions;
+using AwesomeAssertions;
 using RajFinancial.Api.Middleware.Exception;
 using RajFinancial.Api.Services.Contacts;
 using RajFinancial.Shared.Contracts.Entities;

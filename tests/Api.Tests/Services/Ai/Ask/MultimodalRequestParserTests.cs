@@ -1,7 +1,7 @@
 using System.Net;
 using System.Net.Mime;
 using System.Text;
-using FluentAssertions;
+using AwesomeAssertions;
 using Microsoft.Azure.Functions.Worker;
 using Microsoft.Azure.Functions.Worker.Http;
 using Microsoft.Extensions.Options;

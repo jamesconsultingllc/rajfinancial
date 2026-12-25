@@ -1,7 +1,7 @@
 using System.Globalization;
 using System.Net;
 using System.Text.Json;
-using FluentAssertions;
+using AwesomeAssertions;
 using Microsoft.Azure.Functions.Worker;
 using Microsoft.Azure.Functions.Worker.Http;
 using Microsoft.EntityFrameworkCore;
@@ -12,6 +12,8 @@ using RajFinancial.Api.Middleware.Content;
 using RajFinancial.Api.Middleware.Exception;
 using RajFinancial.Api.Services.RateLimit;
 using static RajFinancial.Api.Tests.Middleware.ExceptionMiddlewareTestHost;
+using RajFinancial.Api.Services.Ai.Safety;
+using RajFinancial.Shared.Contracts.Ai;
 
 namespace RajFinancial.Api.Tests.Middleware;
 
@@ -172,6 +174,9 @@ public class ExceptionMiddlewareResponseTests
         ["BusinessRule"] = new(
             () => new BusinessRuleException("ENTITY_PERSONAL_CANNOT_DELETE", "Personal entities cannot be deleted."),
             HttpStatusCode.UnprocessableEntity, "ENTITY_PERSONAL_CANNOT_DELETE", FixedMessage: null),
+        ["CallerOwnedScope"] = new(
+            () => AiSafetyInvariantViolationException.ForCallerOwnedRejection(AiSafetyTelemetry.ErrorTypeCallerOwnedArgumentUndeclared),
+            HttpStatusCode.UnprocessableEntity, AiSafetyErrorCodes.EntityScopeViolation, AiSafetyClientMessages.EntityScopeViolation),
         ["RateLimited"] = new(
             () => new RateLimitedException(TimeSpan.FromSeconds(RETRY_AFTER_SECONDS), storeUnavailable: false, RateLimitWindow.Minute),
             HttpStatusCode.TooManyRequests, MiddlewareErrorCodes.RateLimited, FixedMessage: null),

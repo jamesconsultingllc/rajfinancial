@@ -108,6 +108,9 @@ internal sealed partial class SafetyAIFunction : AIFunction
             case EntityScopeRequirement.RequiresHouseholdClaim:
                 EnforceHouseholdClaim(principal, ctx.CallerSubjectHash);
                 break;
+            case EntityScopeRequirement.CallerOwned:
+                EnforceCallerOwned(arguments, principal, ctx.CallerSubjectHash);
+                break;
             case EntityScopeRequirement.None:
             case EntityScopeRequirement.Unknown:
             default:
@@ -142,13 +145,29 @@ internal sealed partial class SafetyAIFunction : AIFunction
         }
     }
 
+    private void EnforceCallerOwned(AIFunctionArguments arguments, ClaimsPrincipal principal, string callerSubjectHash)
+    {
+        // Identity first: the caller must be authenticated with exactly one
+        // valid object id that matches the request's caller hash. Then no
+        // argument, at any nesting level, may name another target or differ
+        // from the declared schema. On success the verified caller is published
+        // on the arguments for the tool to use as the owner. Each check
+        // returns a fixed reason code; argument names and values are never
+        // logged.
+        var reason = EntityClaimMatcher.CallerOwnedInvocationViolation(principal, callerSubjectHash, arguments, JsonSchema);
+        if (reason is not null)
+        {
+            RejectScope(callerSubjectHash, reason);
+        }
+    }
+
     private void RejectScope(string callerSubjectHash, string reason)
     {
         EmitBypassTelemetry(reason);
         LogEntityScopeViolation(_inner.Name, _descriptor.Scope, _descriptor.EntityScope.ToString(), callerSubjectHash, reason);
-        throw new AiSafetyInvariantViolationException(
-            AiSafetyErrorCodes.EntityScopeViolation,
-            $"Tool '{_inner.Name}' rejected: {reason}.");
+        throw _descriptor.EntityScope == EntityScopeRequirement.CallerOwned
+            ? AiSafetyInvariantViolationException.ForCallerOwnedRejection(reason)
+            : AiSafetyInvariantViolationException.ForCode(AiSafetyErrorCodes.EntityScopeViolation);
     }
 
     private void EmitBypassTelemetry(string reason)
@@ -160,8 +179,8 @@ internal sealed partial class SafetyAIFunction : AIFunction
             { AiSafetyTelemetry.TagToolScope, _descriptor.Scope },
             { AiSafetyTelemetry.TagErrorType, reason },
         };
-        AiSafetyTelemetry.EntityScopeBlocked.Add(1, tags);
-        AiSafetyTelemetry.BypassAttempt.Add(1, tags);
+        AiSafetyTelemetry.Count(_logger, AiSafetyTelemetry.EntityScopeBlocked, tags);
+        AiSafetyTelemetry.Count(_logger, AiSafetyTelemetry.BypassAttempt, tags);
     }
 
     private AiRequestContext ResolveRequestContext(AIFunctionArguments arguments) =>

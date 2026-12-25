@@ -1,4 +1,6 @@
 using System.Security.Claims;
+using System.Text.Json;
+using Microsoft.Extensions.AI;
 
 namespace RajFinancial.Api.Services.Ai.Safety;
 
@@ -57,5 +59,59 @@ internal static class EntityClaimMatcher
         return principal
             .FindAll(AiSafetyClaimTypes.HouseholdId)
             .Any(c => !string.IsNullOrWhiteSpace(c.Value));
+    }
+
+    /// <summary>
+    /// <see cref="EntityScopeRequirement.CallerOwned"/> invocation check shared
+    /// by <c>SafetyAIFunction</c> and <c>AiConfirmFunction</c>: the caller must
+    /// pass <see cref="VerifiedCaller.Verify"/>, no argument may name
+    /// another target (<see cref="CallerOwnedArgumentInspector.InspectArguments"/>),
+    /// and the arguments must match the tool's schema
+    /// (<see cref="CallerOwnedArgumentMatcher.Match"/>). When allowed, publishes the
+    /// <see cref="VerifiedCaller"/> for the tool and returns <c>null</c>; otherwise
+    /// returns a fixed reason code.
+    /// </summary>
+    internal static string? CallerOwnedInvocationViolation(
+        ClaimsPrincipal? principal,
+        string? callerSubjectHash,
+        AIFunctionArguments arguments,
+        JsonElement schema)
+    {
+        var reason = VerifiedCaller.Verify(principal, callerSubjectHash, out var caller)
+            ?? CallerOwnedArgumentInspector.InspectArguments(arguments)
+            ?? CallerOwnedArgumentMatcher.Match(arguments, schema);
+        if (reason is null)
+        {
+            caller!.PublishTo(arguments);
+        }
+
+        return reason;
+    }
+
+    /// <summary>
+    /// <see cref="EntityScopeRequirement.CallerOwned"/> confirm-time check: the
+    /// confirming caller must still pass <see cref="VerifiedCaller.Verify"/>,
+    /// the token must have been issued to the same caller hash, and no entity
+    /// may be bound to it. Returns <c>null</c> when allowed, otherwise a fixed
+    /// reason code.
+    /// </summary>
+    internal static string? CallerOwnedTokenViolation(
+        ClaimsPrincipal? principal,
+        string? callerSubjectHash,
+        string? tokenCallerSubjectHash,
+        string? boundEntityId)
+    {
+        var reason = VerifiedCaller.Verify(principal, callerSubjectHash, out _);
+        if (reason is not null)
+        {
+            return reason;
+        }
+
+        if (!string.Equals(tokenCallerSubjectHash, callerSubjectHash, StringComparison.Ordinal))
+        {
+            return AiSafetyTelemetry.ErrorTypeCallerSubjectMismatch;
+        }
+
+        return string.IsNullOrEmpty(boundEntityId) ? null : AiSafetyTelemetry.ErrorTypeCallerOwnedEntityBound;
     }
 }

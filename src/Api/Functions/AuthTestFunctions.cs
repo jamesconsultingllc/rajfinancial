@@ -52,12 +52,13 @@ public partial class AuthTestFunctions(
         using var activity = AuthTelemetry.StartActivity(AuthTelemetry.ActivityStatus);
 
         var userId = context.GetUserId();
+        var userGuid = context.GetUserIdAsGuid();
         var email = context.GetUserEmail();
         var name = context.GetUserName();
         var roles = context.GetUserRoles();
 
         AuthTelemetry.RecordSuccess(new TagList { { AuthTelemetry.EndpointTag, AuthTelemetry.RouteAuthStatus } });
-        LogAuthStatusAccessed(userId);
+        LogAuthStatusAccessed(userGuid);
 
         var response = req.CreateResponse(HttpStatusCode.OK);
         response.Headers.Add(HttpHeaderNames.ContentType, FunctionHelpers.JsonContentType);
@@ -91,8 +92,9 @@ public partial class AuthTestFunctions(
         using var activity = AuthTelemetry.StartActivity(AuthTelemetry.ActivityClient);
 
         var userId = context.GetUserId();
+        var userGuid = context.GetUserIdAsGuid();
         AuthTelemetry.RecordSuccess(new TagList { { AuthTelemetry.EndpointTag, AuthTelemetry.RouteAuthClient } });
-        LogClientEndpointAccessed(userId);
+        LogClientEndpointAccessed(userGuid);
 
         var response = req.CreateResponse(HttpStatusCode.OK);
         response.Headers.Add(HttpHeaderNames.ContentType, FunctionHelpers.JsonContentType);
@@ -124,8 +126,9 @@ public partial class AuthTestFunctions(
         using var activity = AuthTelemetry.StartActivity(AuthTelemetry.ActivityAdmin);
 
         var adminUserId = context.GetUserId();
+        var userGuid = context.GetUserIdAsGuid();
         AuthTelemetry.RecordSuccess(new TagList { { AuthTelemetry.EndpointTag, AuthTelemetry.RouteAuthAdmin } });
-        LogAdminEndpointAccessed(adminUserId);
+        LogAdminEndpointAccessed(userGuid);
 
         var response = req.CreateResponse(HttpStatusCode.OK);
         response.Headers.Add(HttpHeaderNames.ContentType, FunctionHelpers.JsonContentType);
@@ -180,13 +183,13 @@ public partial class AuthTestFunctions(
     }
 
     [LoggerMessage(EventId = 9001, Level = LogLevel.Information, Message = "User {UserId} accessed /api/auth/status")]
-    private partial void LogAuthStatusAccessed(string? userId);
+    private partial void LogAuthStatusAccessed(Guid? userId);
 
     [LoggerMessage(EventId = 9002, Level = LogLevel.Information, Message = "Client {UserId} accessed /api/auth/client")]
-    private partial void LogClientEndpointAccessed(string? userId);
+    private partial void LogClientEndpointAccessed(Guid? userId);
 
     [LoggerMessage(EventId = 9003, Level = LogLevel.Information, Message = "Administrator {UserId} accessed /api/auth/admin")]
-    private partial void LogAdminEndpointAccessed(string? userId);
+    private partial void LogAdminEndpointAccessed(Guid? userId);
 
     [LoggerMessage(EventId = 9004, Level = LogLevel.Information, Message = "Public endpoint accessed. Authenticated: {IsAuthenticated}")]
     private partial void LogPublicEndpointAccessed(bool isAuthenticated);

@@ -1,23 +1,18 @@
 using System.Diagnostics;
 using Azure;
 using Azure.Data.Tables;
-using FluentAssertions;
+using AwesomeAssertions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Moq;
 using RajFinancial.Api.Services.RateLimit;
 using RajFinancial.Api.Services.RateLimit.Storage;
+using RajFinancial.Api.Tests.Observability;
 
 namespace RajFinancial.Api.Tests.Services.RateLimit.Storage;
 
 public sealed class TableStorageRateLimitStoreTests
 {
-    /// <summary>
-    /// Marks the async flow of the capture in progress. Tests run in parallel and activity
-    /// listeners are global, so a listener samples and keeps only the activities of its own flow.
-    /// </summary>
-    private static readonly AsyncLocal<object?> CurrentCapture = new();
-
     private const string PiiExceptionMessage = "Account=foo123;PartitionKey=user-AAA";
     private const string TableInitFailedReason = "table_init_failed";
 
@@ -61,19 +56,18 @@ public sealed class TableStorageRateLimitStoreTests
 
     private static async Task<Activity?> CaptureStoreActivityAsync(Func<Task<RateLimitDecision>> action)
     {
-        var marker = new object();
-        CurrentCapture.Value = marker;
+        var scope = new TelemetryTestScope();
         Activity? captured = null;
         using var listener = new ActivityListener
         {
             ShouldListenTo = source => source.Name == RateLimitTelemetry.SourceName,
             Sample = (ref ActivityCreationOptions<ActivityContext> _) =>
-                ReferenceEquals(CurrentCapture.Value, marker)
+                scope.IsCurrent
                     ? ActivitySamplingResult.AllDataAndRecorded
                     : ActivitySamplingResult.None,
             ActivityStopped = activity =>
             {
-                if (ReferenceEquals(CurrentCapture.Value, marker)
+                if (scope.IsCurrent
                     && activity.OperationName == RateLimitTelemetry.ActivityStoreTryConsume)
                     captured = activity;
             },

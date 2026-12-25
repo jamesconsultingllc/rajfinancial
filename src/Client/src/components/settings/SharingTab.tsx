@@ -83,7 +83,7 @@ export function SharingTab() {
   return (
     <div className="space-y-6">
       <Card className="bg-card border-border/50">
-        <CardHeader className="flex flex-row items-center justify-between">
+        <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
           <CardTitle className="text-lg flex items-center gap-2">
             <Share2 className="w-5 h-5" /> {t("sharing.title")}
           </CardTitle>

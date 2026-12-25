@@ -2,7 +2,7 @@ using System.Net;
 using System.Reflection;
 using System.Text;
 using System.Text.Json;
-using FluentAssertions;
+using AwesomeAssertions;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Azure.Functions.Worker;
 using Microsoft.Azure.Functions.Worker.Http;
@@ -51,12 +51,11 @@ internal static class ExceptionMiddlewareTestHost
         var configuration = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
             {
-                { ConfigurationKeys.AzureFunctionsEnvironment, Environments.Development },
                 { ConfigurationKeys.SerializationPreferMemoryPackInDevelopment, "true" }
             })
             .Build();
 
-        return new SerializationFactory(configuration, new Mock<ILogger<SerializationFactory>>().Object);
+        return new SerializationFactory(configuration, TestHost.Named(Environments.Development), new Mock<ILogger<SerializationFactory>>().Object);
     }
 
     /// <summary>

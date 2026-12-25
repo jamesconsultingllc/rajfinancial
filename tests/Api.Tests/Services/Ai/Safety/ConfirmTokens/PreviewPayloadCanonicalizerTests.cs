@@ -1,6 +1,6 @@
 using System.Text;
 using System.Text.Json;
-using FluentAssertions;
+using AwesomeAssertions;
 using RajFinancial.Api.Services.Ai.Safety.ConfirmTokens;
 
 namespace RajFinancial.Api.Tests.Services.Ai.Safety.ConfirmTokens;

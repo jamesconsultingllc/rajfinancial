@@ -1,6 +1,6 @@
 using System.Text;
 using System.Text.Json;
-using FluentAssertions;
+using AwesomeAssertions;
 using MemoryPack;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -203,6 +203,20 @@ public class ValidationExtensionsTests
         exception.Message.Should().Be(ClientErrorMessages.InvalidRequestBody);
     }
 
+    [Theory]
+    [InlineData("""{"name":"Test","callerTypedName":tfalse}""")]
+    [InlineData("""{"callerTypedName":{"a":}}""")]
+    public async Task GetValidatedBodyAsync_WhenAnUnknownMemberCannotBeRead_DoesNotNameIt(string body)
+    {
+        var context = new TestFunctionContext();
+        context.Items[FunctionContextKeys.RequestBody] = body;
+
+        var act = () => context.GetValidatedBodyAsync<TestRequest>();
+
+        var exception = (await act.Should().ThrowAsync<ValidationException>()).Which;
+        exception.Errors.Should().ContainSingle().Which.Key.Should().Be(BODY_FIELD);
+    }
+
     // =========================================================================
     // Binary (MemoryPack) bodies
     // =========================================================================
@@ -212,7 +226,8 @@ public class ValidationExtensionsTests
     private static TestFunctionContext CreateBinaryBodyContext(byte[] body, string contentType)
     {
         var configuration = new ConfigurationBuilder().Build();
-        var factory = new SerializationFactory(configuration, new Mock<ILogger<SerializationFactory>>().Object);
+        var factory = new SerializationFactory(
+            configuration, TestHost.Named("Production"), new Mock<ILogger<SerializationFactory>>().Object);
         var context = new TestFunctionContext()
             .WithServices(services => services.AddSingleton<ISerializationFactory>(factory));
         context.Items[FunctionContextKeys.RequestBodyBytes] = body;

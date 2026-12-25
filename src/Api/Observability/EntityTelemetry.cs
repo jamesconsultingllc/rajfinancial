@@ -22,7 +22,6 @@ internal static class EntityTelemetry
     // Tag keys.
     internal const string EntityIdTag = "entity.id";
     internal const string EntityTypeTag = "entity.type";
-    internal const string EntitySlugTag = "entity.slug";
     internal const string EntityOwnerIdTag = "entity.owner.id";
     internal const string EntityRoleIdTag = "entity.role.id";
     internal const string EntityRoleTypeTag = "entity.role.type";

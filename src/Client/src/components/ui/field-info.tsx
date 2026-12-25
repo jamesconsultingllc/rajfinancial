@@ -1,31 +1,30 @@
 /**
- * Contextual help tooltip for form fields.
+ * Contextual help for form fields.
  *
- * @description Renders a small HelpCircle icon that shows explanatory text
- * in a tooltip on hover/focus. Designed to sit inline next to a form label.
+ * @description Renders a small HelpCircle button that opens explanatory text
+ * on click, tap or Enter. A popover rather than a tooltip, so that it works on
+ * touch screens. Sits beside a form label, not inside it.
  *
  * Uses i18next to resolve the help text from translation keys.
- * Accessible: keyboard-focusable button with aria-label, 44x44 min touch target.
+ * Accessible: button and popover share a name, 44x44 min touch target.
  *
  * @example
  * <FieldInfo textKey="help.Vehicle.vin" ns="assets" />
  */
 import { useTranslation } from "react-i18next";
 import { HelpCircle } from "lucide-react";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 
 interface FieldInfoProps {
   /** Translation key for the help text (e.g., "help.Vehicle.vin") */
   textKey: string;
   /** i18next namespace (defaults to "assets") */
   ns?: string;
+  /** Accessible name; say which field the help is about */
+  label?: string;
 }
 
-export function FieldInfo({ textKey, ns = "assets" }: FieldInfoProps) {
+export function FieldInfo({ textKey, ns = "assets", label = "More info" }: FieldInfoProps) {
   const { t } = useTranslation(ns);
   const text = t(textKey);
 
@@ -35,22 +34,22 @@ export function FieldInfo({ textKey, ns = "assets" }: FieldInfoProps) {
   }
 
   return (
-    <Tooltip>
-      <TooltipTrigger asChild>
+    <Popover>
+      <PopoverTrigger asChild>
         <button
           type="button"
-          className="inline-flex items-center justify-center p-2 -m-2 min-w-[44px] min-h-[44px] rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          aria-label="More info"
+          className="group inline-flex items-center justify-center -m-2.5 min-w-[44px] min-h-[44px] shrink-0 rounded-full focus:outline-none"
+          aria-label={label}
         >
-          <HelpCircle
-            className="h-3.5 w-3.5 text-muted-foreground"
-            aria-hidden="true"
-          />
+          {/* The ring is on the icon so that nothing around the button covers it. */}
+          <span className="inline-flex h-6 w-6 items-center justify-center rounded-full group-focus-visible:ring-2 group-focus-visible:ring-gold-dark dark:group-focus-visible:ring-ring">
+            <HelpCircle className="h-4 w-4 text-foreground" aria-hidden="true" />
+          </span>
         </button>
-      </TooltipTrigger>
-      <TooltipContent side="top" className="max-w-xs text-sm">
+      </PopoverTrigger>
+      <PopoverContent side="top" aria-label={label} className="w-auto max-w-xs text-sm">
         {text}
-      </TooltipContent>
-    </Tooltip>
+      </PopoverContent>
+    </Popover>
   );
 }

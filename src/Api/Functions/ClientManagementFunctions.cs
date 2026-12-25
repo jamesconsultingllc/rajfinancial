@@ -257,7 +257,7 @@ public partial class ClientManagementFunctions(
 
         if (!Guid.TryParse(id, out var grantId))
         {
-            LogRemoveClientInvalidGuid(id);
+            LogRemoveClientInvalidGuid();
             return await FunctionHelpers.WriteErrorResponse(req, HttpStatusCode.BadRequest,
                 MiddlewareErrorCodes.ValidationFailed, "Invalid grant ID format");
         }
@@ -336,8 +336,8 @@ public partial class ClientManagementFunctions(
     [LoggerMessage(EventId = 6108, Level = LogLevel.Warning, Message = "RemoveClient forbidden for user {UserId} — missing Advisor/Administrator role")]
     private partial void LogRemoveClientForbidden(Guid userId);
 
-    [LoggerMessage(EventId = 6109, Level = LogLevel.Warning, Message = "RemoveClient received invalid GUID: {Id}")]
-    private partial void LogRemoveClientInvalidGuid(string id);
+    [LoggerMessage(EventId = 6109, Level = LogLevel.Warning, Message = "RemoveClient received an ID that is not a GUID")]
+    private partial void LogRemoveClientInvalidGuid();
 
     [LoggerMessage(EventId = 6110, Level = LogLevel.Warning,
         Message = "RemoveClient ownership denied: user {UserId} attempted to remove grant {GrantId} owned by {GrantorId}")]

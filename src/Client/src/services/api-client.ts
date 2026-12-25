@@ -20,9 +20,10 @@ const MEMORYPACK_CONTENT_TYPE = "application/x-memorypack";
 /**
  * Acquires a bearer token silently via MSAL.
  * Falls back to interactive redirect if silent acquisition fails
- * (e.g., expired refresh token, consent required).
+ * (e.g., expired refresh token, consent required), unless `redirect` is false
+ * because leaving the page would lose what the person typed.
  */
-async function acquireToken(): Promise<string> {
+async function acquireToken(redirect: boolean): Promise<string> {
   const account = msalInstance.getActiveAccount();
   if (!account) {
     throw new ApiError("AUTH_NO_ACCOUNT", "No active account. Please sign in.", 401);
@@ -38,6 +39,9 @@ async function acquireToken(): Promise<string> {
     return response.accessToken;
   } catch (error) {
     if (error instanceof InteractionRequiredAuthError) {
+      if (!redirect) {
+        throw new ApiError("AUTH_REQUIRED", "Sign in again.", 401);
+      }
       await msalInstance.acquireTokenRedirect(request);
       // Redirect will navigate away — this line is not reached
       throw new ApiError("AUTH_REDIRECT", "Redirecting to sign in.", 401);
@@ -54,12 +58,16 @@ export interface ApiClientOptions<T> extends Omit<RequestInit, "body"> {
   body?: Uint8Array | string;
   /** MemoryPack deserializer for the response. When provided, responses are deserialized from binary. Falls back to JSON when server responds with JSON (dev mode). */
   deserialize?: (buffer: ArrayBuffer) => T | null;
+  /** Ask for JSON instead of MemoryPack, for endpoints without a MemoryPack client. */
+  json?: boolean;
+  /** `false` fails with a 401 instead of leaving the page to sign in. */
+  redirectToSignIn?: boolean;
 }
 
 /**
  * Makes authenticated API calls to the Azure Functions backend using MemoryPack.
  *
- * @description Always requests MemoryPack via Accept header. The server's
+ * @description Requests MemoryPack via the Accept header unless `json` is set. The server's
  * ContentNegotiationMiddleware responds with MemoryPack in production and
  * JSON in development. When a `deserialize` function is provided, binary
  * responses are deserialized with it; otherwise falls back to JSON.parse.
@@ -98,10 +106,9 @@ export async function apiClient<T>(
   endpoint: string,
   options: ApiClientOptions<T> = {},
 ): Promise<T> {
-  const accessToken = await acquireToken();
+  const { body, deserialize, json, redirectToSignIn = true, ...fetchOptions } = options;
+  const accessToken = await acquireToken(redirectToSignIn);
   const url = `${API_BASE_URL}${endpoint}`;
-
-  const { body, deserialize, ...fetchOptions } = options;
 
   // Determine content type and fetch body based on body type
   const isBinaryBody = body instanceof Uint8Array;
@@ -112,7 +119,7 @@ export async function apiClient<T>(
 
   // Only set Content-Type when a request body is present (avoids unnecessary CORS preflights on GET)
   const headers: Record<string, string> = {
-    Accept: MEMORYPACK_CONTENT_TYPE,
+    Accept: json ? "application/json" : MEMORYPACK_CONTENT_TYPE,
     Authorization: `Bearer ${accessToken}`,
   };
   if (body != null) {
@@ -144,16 +151,18 @@ export async function apiClient<T>(
   if (!response.ok) {
     let code = "UNKNOWN_ERROR";
     let message = `Request failed with status ${response.status}`;
+    let details: Record<string, string[]> | undefined;
 
     try {
       const errorBody = await response.json();
       if (errorBody.code) code = errorBody.code;
       if (errorBody.message) message = errorBody.message;
+      if (errorBody.details) details = errorBody.details;
     } catch {
       // Response body is not JSON — use defaults
     }
 
-    throw new ApiError(code, message, response.status);
+    throw new ApiError(code, message, response.status, details);
   }
 
   // Deserialize response based on Content-Type and available deserializer

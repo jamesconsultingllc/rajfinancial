@@ -1,4 +1,4 @@
-using FluentAssertions;
+using AwesomeAssertions;
 using RajFinancial.Api.Validators;
 using RajFinancial.Shared.Contracts.Auth;
 
@@ -28,6 +28,18 @@ public class UpdateProfileRequestValidatorTests
     {
         var result = validator.Validate(CreateValidRequest());
         result.IsValid.Should().BeTrue();
+    }
+
+    [Fact]
+    public void OmittedFields_Pass()
+    {
+        // A field left out of the request is left unchanged.
+        var request = new UpdateProfileRequest
+        {
+            DisplayName = null, Locale = null, Timezone = null, Currency = null
+        };
+
+        validator.Validate(request).IsValid.Should().BeTrue();
     }
 
     // =========================================================================

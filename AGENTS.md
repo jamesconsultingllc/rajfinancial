@@ -217,8 +217,31 @@ Write failing test -> Write minimum code to pass -> Refactor
 - **90% minimum** code coverage for all new code
 - Unit tests for ALL business logic
 - Integration tests for ALL API endpoints
+- E2E tests for ALL user flows
 - Security tests for EVERY endpoint
 - Accessibility tests for EVERY UI component
+
+---
+
+## Integration and E2E tests
+
+Unit tests alone don't make a feature complete here. Which suites a change needs:
+
+| Suite | Required when | How to run | Where it runs |
+|---|---|---|---|
+| API integration (`tests/IntegrationTests/`) | Any new or changed endpoint, authorization rule, validation, error response, middleware, migration or storage access | Local Functions host: `dotnet test tests/IntegrationTests`. Dev: add `--filter "Category!=localJwtOnly"`, which leaves out the scenarios that only a local host can run, so run those locally too. Setup is in `tests/IntegrationTests/README.md` | CI, against Dev after every successful dev deployment |
+| E2E (`tests/e2e/`) | Any new or changed page, navigation, sign-in or other user flow. Each flow needs its happy path, its main error, and an `@accessibility` scenario | `cd tests/e2e && npm test`, with the app running | By hand. The CI job is switched off until the test sign-in accounts are stable |
+
+### When work is Done
+
+- A work item is Done only when every suite its change needs, from the table above, has run and passed
+  on the final code. Link the run, or paste the result, in the work item.
+- A skipped, cancelled or missing run is not a pass. Check that the job really ran.
+- If a suite can't run yet, leave the work item open, say why in it, and link the work item that
+  will fix the suite. Only the owner can accept the gap, and that decision is recorded in the item.
+- Never skip, weaken or delete a scenario to get a green run. A flaky scenario gets its own work item.
+- A change that doesn't alter behavior, such as docs or a refactor, needs no new scenarios, but the
+  existing suites must still pass.
 
 ---
 
@@ -247,60 +270,60 @@ For every feature, follow this exact sequence:
 | Component | Technology | Version |
 |-----------|-----------|---------|
 | **API Runtime** | .NET (Isolated Worker) | net10.0 |
-| **Client Runtime** | React + TypeScript + Vite | React 18.3, Vite 5.4 |
+| **Client Runtime** | React + TypeScript + Vite | React 18.3, Vite 6.4 |
 | **Shared Library** | .NET Class Library | net9.0 / net10.0 (multi-target) |
 | **Hosting** | Azure Static Web Apps | v4 Functions |
-| **Database** | SQL Server via EF Core | 10.0.2 |
-| **Auth (API)** | Azure AD / MSAL | Azure.Identity 1.17.1 |
+| **Database** | SQL Server via EF Core | 10.0.16 |
+| **Auth (API)** | Azure AD / MSAL | Azure.Identity 1.21.0 |
 | **Auth (Client)** | MSAL React | @azure/msal-react 2.x |
-| **Identity** | Microsoft Graph | 5.101.0 |
+| **Identity** | Microsoft Graph | 5.105.0 |
 
 ### Key NuGet Packages
 
 **API (`src/Api`):**
-- `Microsoft.Azure.Functions.Worker` 2.51.0 - Isolated worker model
-- `Microsoft.Azure.Functions.Worker.Extensions.Http.AspNetCore` 2.1.0 - HTTP triggers with ASP.NET Core integration
-- `Microsoft.EntityFrameworkCore.SqlServer` 10.0.2 - SQL Server provider
-- `Microsoft.EntityFrameworkCore.InMemory` 10.0.2 - In-memory provider (testing)
-- `FluentValidation` 12.1.1 - Request validation
-- `MemoryPack` 1.21.4 - High-performance binary serialization
-- `Azure.Identity` 1.17.1 - Azure AD authentication
-- `Microsoft.Graph` 5.101.0 - Microsoft Graph API
+- `Microsoft.Azure.Functions.Worker` 2.52.0 - Isolated worker model
+- `Microsoft.Azure.Functions.Worker.Extensions.Http.AspNetCore` 2.1.1 - HTTP triggers with ASP.NET Core integration
+- `Microsoft.EntityFrameworkCore.SqlServer` 10.0.16 - SQL Server provider
+- `Microsoft.EntityFrameworkCore.InMemory` 10.0.16 - In-memory provider (testing)
+- `FluentValidation` 12.2.0 - Request validation
+- `MemoryPack` 1.22.0 - High-performance binary serialization
+- `Azure.Identity` 1.21.0 - Azure AD authentication
+- `Microsoft.Graph` 5.105.0 - Microsoft Graph API
 - `Microsoft.ApplicationInsights.WorkerService` 3.0.0 - Telemetry
 
 **Client (`src/Client` - React/TypeScript):**
 - `react` 18.3.1 + `react-dom` - React framework
-- `vite` 5.4.19 - Build tool and dev server
-- `typescript` 5.8.3 - Type safety
+- `vite` 6.4.6 - Build tool and dev server
+- `typescript` 5.9.3 - Type safety
 - `@azure/msal-react` 2.x + `@azure/msal-browser` 3.x - Azure AD authentication
-- `@tanstack/react-query` 5.83.0 - Server state management
-- `react-router-dom` 6.30.1 - Client-side routing
-- `tailwindcss` 3.4.17 - Utility-first CSS
+- `@tanstack/react-query` 5.108.9 - Server state management
+- `react-router-dom` 7.18.8 - Client-side routing
+- `tailwindcss` 3.4.19 - Utility-first CSS
 - Radix UI primitives - Accessible UI components
-- `react-hook-form` 7.61.1 + `zod` 3.25.76 - Form handling and validation
+- `react-hook-form` 7.94.0 + `zod` 4.6.7 - Form handling and validation
 - `recharts` 2.15.4 - Data visualization
 - `lucide-react` 0.462.0 - Icons
 - `date-fns` 3.6.0 - Date utilities
 
 **Client Testing:**
-- `vitest` 3.2.4 - Test runner (Vite-native)
-- `@testing-library/react` 16.3.0 - React component testing
-- `@testing-library/jest-dom` 6.6.3 - DOM matchers
-- `@testing-library/user-event` 14.6.1 - User interaction simulation
-- `jsdom` 26.1.0 - DOM environment for tests
+- `vitest` 4.1.12 - Test runner (Vite-native)
+- `@testing-library/react` 16.3.3 - React component testing
+- `@testing-library/jest-dom` 6.9.1 - DOM matchers
+- `@testing-library/user-event` 14.6.15 - User interaction simulation
+- `jsdom` 27.4.0 - DOM environment for tests
 - `jest-axe` 11.0.0 - axe accessibility assertions on rendered components (dev-only)
 
 **Testing (.NET — `tests/Api.Tests/` + `tests/IntegrationTests/`):**
 - `xunit` 2.9.3 + `xunit.runner.visualstudio` - Unit test framework
-- `Reqnroll` 3.3.0 + `Reqnroll.xUnit` - BDD/Gherkin API integration tests
-- `FluentAssertions` 8.8.0 - Assertion library
+- `Reqnroll` 3.3.4 + `Reqnroll.xUnit` - BDD/Gherkin API integration tests
+- `AwesomeAssertions` 9.6.0 - Assertion library
 - `Moq` 4.20.72 - Mocking framework
 - `coverlet.collector` 6.0.4 - Code coverage
 - `MailKit` 4.14.1 - Email testing
 
 **Testing (E2E — `tests/e2e/`):**
-- `@cucumber/cucumber` 11.2.0 - Cucumber.js BDD framework (Gherkin features)
-- `@playwright/test` 1.52.0 - Browser automation (Chromium, Firefox, WebKit)
+- `@cucumber/cucumber` 11.3.0 - Cucumber.js BDD framework (Gherkin features)
+- `@playwright/test` 1.58.2 - Browser automation (Chromium, Firefox, WebKit)
 - TypeScript step definitions with `ts-node`
 - Pre-authenticated storage states for Entra login (avoids per-scenario login)
 - Screenshot on failure, HTML + JSON reports
@@ -550,7 +573,7 @@ src/
 │   ├── Entities/           # Domain entities (MemoryPackable, EF-mapped)
 │   └── Contracts/          # DTOs, request models, error codes (by feature)
 tests/
-├── Api.Tests/              # Unit tests (xUnit + FluentAssertions + InMemoryDb)
+├── Api.Tests/              # Unit tests (xUnit + AwesomeAssertions + InMemoryDb)
 ├── IntegrationTests/       # BDD API integration tests (Reqnroll + Gherkin .feature)
 └── e2e/                    # BDD E2E acceptance tests (Cucumber.js + Playwright + Gherkin .feature)
 docs/
@@ -604,7 +627,7 @@ src/Client/public/images/brand/
 
 | Layer | Location | Framework | Purpose |
 |-------|----------|-----------|---------|
-| **Unit Tests** | `tests/Api.Tests/` | xUnit + FluentAssertions + InMemoryDb + Moq | Service logic, validators, middleware |
+| **Unit Tests** | `tests/Api.Tests/` | xUnit + AwesomeAssertions + InMemoryDb + Moq | Service logic, validators, middleware |
 | **API Integration (BDD)** | `tests/IntegrationTests/` | Reqnroll + Gherkin `.feature` (C#) | HTTP endpoints against live Functions host |
 | **E2E Acceptance (BDD)** | `tests/e2e/` | Cucumber.js + Playwright + Gherkin `.feature` (TypeScript) | Full browser flows, navigation, a11y |
 | **Component Tests** | `src/Client/src/**/__tests__/` | Vitest + Testing Library + jsdom | React component behavior |
@@ -841,7 +864,9 @@ Standard codes: `AUTH_REQUIRED`, `AUTH_FORBIDDEN`, `RESOURCE_NOT_FOUND`, `VALIDA
 | `403` | Authenticated but insufficient permissions |
 | `404` | Resource not found |
 | `409` | Conflict (duplicate, concurrent modification) |
+| `412` | `If-Match` names a version that is no longer current |
 | `422` | Business logic validation failure |
+| `428` | A change without the required `If-Match` header |
 | `429` | Rate limited |
 | `500` | Unexpected server error |
 
@@ -879,7 +904,7 @@ Standard codes: `AUTH_REQUIRED`, `AUTH_FORBIDDEN`, `RESOURCE_NOT_FOUND`, `VALIDA
 **OpenTelemetry is the instrumentation API. Application Insights is the backend.** They are **not alternatives**; we use both.
 
 - **Instrument with OpenTelemetry** (`OpenTelemetry.Extensions.Hosting`, `OpenTelemetry.Instrumentation.*`). Vendor-neutral, standard semantic conventions, auto-instruments EF Core / HttpClient / Azure SDK.
-- **Export to Application Insights** via `Azure.Monitor.OpenTelemetry.Exporter` paired with `Microsoft.Azure.Functions.Worker.OpenTelemetry` (the Functions isolated worker correlation package). Do **not** use `Azure.Monitor.OpenTelemetry.AspNetCore` — the isolated worker doesn't run an ASP.NET Core server, and the AspNetCore meta-package adds instrumentation that never fires. Gives us KQL, Application Map, Live Metrics, alerting.
+- **Export to Application Insights** via `Azure.Monitor.OpenTelemetry.Exporter` paired with `Microsoft.Azure.Functions.Worker.OpenTelemetry` (the Functions isolated worker correlation package). Do **not** use `Azure.Monitor.OpenTelemetry.AspNetCore` — the isolated worker doesn't run an ASP.NET Core server, and the AspNetCore meta-package adds instrumentation that never fires. Gives us KQL, Application Map, alerting. Live Metrics is off for the worker (ADR 0003).
 - **Set `"telemetryMode": "OpenTelemetry"` in `host.json`.** Without this, the Functions host emits telemetry through the legacy Application Insights pipeline and host↔worker correlation breaks. The `logging.applicationInsights` block is ignored in this mode and should be removed.
 - **Never use the classic `TelemetryClient` / `TrackDependency()` API** — it's maintenance mode. Microsoft's direction is OpenTelemetry-first.
 
@@ -1045,7 +1070,7 @@ Reviewers **MUST** block PRs that:
 | Context | Format | Library |
 |---------|--------|---------|
 | Public APIs (browser clients) | JSON | System.Text.Json |
-| Internal APIs (React client) | MemoryPack | MemoryPack 1.21.4 |
+| Internal APIs (React client) | MemoryPack | MemoryPack 1.22.0 |
 | Content negotiation | `Accept` header | `ContentNegotiationMiddleware` |
 
 - **MemoryPack is the primary serialization format** — JSON exists only for development convenience and browser compatibility

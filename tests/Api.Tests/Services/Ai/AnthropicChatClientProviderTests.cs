@@ -1,11 +1,12 @@
 using System.Diagnostics;
-using FluentAssertions;
+using AwesomeAssertions;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using RajFinancial.Api.Configuration;
 using RajFinancial.Api.Services.Ai.Providers;
 using RajFinancial.Shared.Contracts.Ai;
+using RajFinancial.Api.Tests.Observability;
 
 namespace RajFinancial.Api.Tests.Services.Ai;
 
@@ -20,12 +21,6 @@ namespace RajFinancial.Api.Tests.Services.Ai;
 [Collection("AnthropicEnv")]
 public class AnthropicChatClientProviderTests
 {
-    /// <summary>
-    /// Marks the async flow of the capture in progress. Tests run in parallel and activity
-    /// listeners are global, so a listener samples and keeps only the activities of its own flow.
-    /// </summary>
-    private static readonly AsyncLocal<object?> CurrentCapture = new();
-
     private const string TestEnvVar = "RAJFIN_TEST_ANTHROPIC_KEY";
 
     private static AnthropicChatClientProvider CreateSut() =>
@@ -248,17 +243,16 @@ public class AnthropicChatClientProviderTests
             capturing,
             new AiProviderOptions { Model = "claude-sonnet-4-5", ApiKeyEnvVar = TestEnvVar });
 
-        var marker = new object();
-        CurrentCapture.Value = marker;
+        var scope = new TelemetryTestScope();
         var captured = new List<Activity>();
         using var listener = new ActivityListener
         {
             ShouldListenTo = src => src.Name == ObservabilityDomains.Ai,
             Sample = (ref ActivityCreationOptions<ActivityContext> _) =>
-                ReferenceEquals(CurrentCapture.Value, marker) ? ActivitySamplingResult.AllData : ActivitySamplingResult.None,
+                scope.IsCurrent ? ActivitySamplingResult.AllData : ActivitySamplingResult.None,
             ActivityStopped = activity =>
             {
-                if (ReferenceEquals(CurrentCapture.Value, marker))
+                if (scope.IsCurrent)
                     captured.Add(activity);
             },
         };

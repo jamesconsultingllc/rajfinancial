@@ -6,8 +6,9 @@
     "objectId": "6d4e9651-d2ad-41ac-95c6-2088935acc2b",
     "identifierUri": "api://rajfinancial-api",
     "roles": {
-      "Client": "d4e5f6a7-b8c9-4d5e-a6b7-c8d9e0f1a2b3",
-      "Administrator": "1a2b3c4d-5e6f-4a5b-8c9d-0e1f2a3b4c5d"
+      "Client": "45b703ca-e11c-43b5-bb49-3d8843775793",
+      "Administrator": "073dcf8c-01ab-497e-9cf0-7c4422830793",
+      "Advisor": "fb5b3be7-e8b3-40df-8160-9ac5099b947b"
     },
     "displayName": "rajfinancial-api",
     "appId": "8914457b-06ae-447b-bbc1-f2fba572bc99"
