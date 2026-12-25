@@ -123,6 +123,30 @@ Evidence: `src/Api/Services/Ai/Tools/Assets/`;
 
 ---
 
+### 2.3 MCP endpoint (off by default)
+
+`POST /api/mcp` exports `assets_list` and `assets_summary` to approved MCP
+clients. It exists only when `Mcp:Enabled` is `true`; it is off by default, and
+moving the MCP C# SDK to 2.5.x is a condition for turning it on. The
+contract is in [05-assets-portfolio.md](../features/05-assets-portfolio.md#mcp-endpoint-off-by-default).
+
+| Control | Implementation |
+|---------|----------------|
+| Own authentication policy | Its own issuer, audience, `Assets.Read` scope and client allow-list; signed-in users only. An incomplete configuration stops the host. |
+| Identity bound to one directory | The token's `tid` must equal `EntraExternalId:TenantId`, and the discovery document must name the configured issuer; otherwise nothing runs. |
+| Object and function authorization (API1, API5) | The two tools are `CallerOwned`; the principal passed to them holds only the caller's `oid`. Tools are exported by name, never by registration. |
+| Data minimization (LLM02) | The projection of section 2.2. |
+| No excessive agency (LLM06) | Read only. |
+| Resource limits (API4, LLM10) | Rate limit per user and client that fails closed, body cap, time limit, one message per request. |
+| Browser and host checks (API8) | `Origin` and host allow-lists; no CORS. |
+| Token handling | Read by the admission step only and removed from the request before the protocol layer. |
+| Audit, no content | Tool, outcome, duration, caller hash, client ID, protocol date. Never arguments, results or tokens; the protocol library's logging is switched off. Written at Information; the production settings keep that one category at Information. Its arrival in Application Insights is not yet checked. |
+| Refusals on record (API8, OWASP A09) | Each has a fixed reason code, with one of its own for a token check that stopped on an unexpected failure. One Warning per refusal once the token's signature is verified; before that (a time-out before the call is admitted included), counted in `mcp.refusals.anonymous.count` and at most one Warning per reason, per minute and instance (those requests are not rate limited). Caller hash and client ID only after the signature is verified; no request text. Rate-limit counters under `McpToolCalling`. |
+| Errors that leak nothing (OWASP A10) | A message that cannot be read is an empty 400, and only the exception's type is logged. A failure inside a tool stays the tool's error. |
+
+Evidence: `src/Api/Services/Mcp/`; `tests/Api.Tests/Services/Mcp/McpEndpointTests.cs`;
+`tests/Architecture.Tests/McpInvariantsTests.cs`.
+
 ## 3. NIST AI RMF + GenAI Profile — control matrix
 
 The full RMF spans Govern / Map / Measure / Manage; this table covers the GenAI

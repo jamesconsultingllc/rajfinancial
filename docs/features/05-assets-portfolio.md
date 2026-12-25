@@ -644,6 +644,153 @@ are `null` when no schedule can be calculated.
 
 ---
 
+## MCP Endpoint (off by default)
+
+`POST /api/mcp` lets an approved MCP client read the signed-in user's assets through the
+official MCP C# SDK (Streamable HTTP, stateless). It is off unless `Mcp:Enabled` is `true`,
+and no environment turns it on. While off, both routes answer 404.
+
+### Routes
+
+| Method | Route | Description |
+|--------|-------|-------------|
+| `POST` | `/api/mcp` | One JSON-RPC message; no batches. Answers as `text/event-stream`. |
+| `GET` | `/api/mcp/.well-known/oauth-protected-resource` | Protected resource metadata (RFC 9728), public |
+
+### Tools
+
+Exactly `assets_list` (`assetType`, `page`) and `assets_summary`, the same registry tools
+and the same caller-owned rule as Ask. Results hold an opaque reference, type, value, dates
+and counts: no names and no free text. Both only read.
+
+### Who may call
+
+A token from the configured issuer, for the MCP audience (never an API audience), signed
+with RS256 and not expired, for a signed-in user, with the `Assets.Read` scope, from a
+client on the allow-list. App-only tokens are refused. Data-access grants and roles widen
+nothing. The API's unsigned development validator does not apply here.
+
+The token must also be of the directory that owns the user IDs: exactly one `tid`, equal to
+`EntraExternalId:TenantId`. The signing keys are used only if the discovery document names
+`Mcp:Issuer`, character for character, as its issuer.
+
+### Status codes
+
+| Status | When |
+|--------|------|
+| 200 | An answer, including a tool's own error and a JSON-RPC error such as an unknown method or tool |
+| 202 | A notification |
+| 400 | Not a single JSON object; a message that cannot be read, such as a charset other than UTF-8, a repeated member or nesting over 64 levels (empty body); or one the protocol layer refuses, such as a session ID or a bad JSON-RPC envelope (the SDK's own error body) |
+| 401 | No token, or one that is not a signed-in user's valid token for this endpoint, another directory's included. `WWW-Authenticate` names the resource metadata. A token that cannot be read gets it without the signing keys being asked for. |
+| 403 | Missing scope (`error="insufficient_scope"`), unknown client, or an `Origin` or host that is not allowed |
+| 404 | The endpoint is off |
+| 405 | `GET` or `DELETE` on `/api/mcp` |
+| 413 | Body over the limit (64 KiB by default) |
+| 415 | Not `application/json` |
+| 429 | Over the rate limit (30 a minute and 300 an hour per user and client by default), with `Retry-After` |
+| 500 | A fault of the server |
+| 503 | The rate-limit store or the signing keys are unavailable, or the discovery document names another issuer (it is then asked for again); nothing runs. Until the document has loaded, all requests wait for one load of it. A load calls for the discovery document and for the keys, and may repeat a call; each call is given ten seconds. After a first load of the document fails, no request fetches it for five seconds. |
+| 504 | The call passed the time limit (30 seconds by default, 40 at most) |
+
+### Settings
+
+| Setting | Meaning |
+|---------|---------|
+| `Mcp:Enabled` | `true` turns the endpoint on. Also needs `Ai:Tools:Assets:Enabled`. |
+| `Mcp:ResourceUrl` | Public https URL of the endpoint, ending in `/api/mcp` |
+| `Mcp:AuthorizationServer` | Issuer URL that clients sign in with |
+| `Mcp:Issuer` | Expected `iss` of a token |
+| `Mcp:MetadataAddress` | https discovery document holding the signing keys |
+| `EntraExternalId:TenantId` | The API's own setting. A token's `tid` must equal it. |
+| `Mcp:Audience` | Expected `aud`, matched as written; must differ from the API's audiences by more than a trailing slash |
+| `Mcp:AllowedClientIds:n` | Client applications that may call (`azp`) |
+| `Mcp:AllowedOrigins:n` | Browser origins that may call; empty refuses every `Origin` |
+| `Mcp:AllowedHosts:n` | Further host names the function sees, for example behind a proxy. The resource URL's host is always allowed. |
+| `Mcp:RequestsPerMinute`, `Mcp:RequestsPerHour`, `Mcp:TimeoutSeconds`, `Mcp:MaxRequestBodyBytes` | Optional limits |
+
+Turning it on with a required setting missing or unusable stops the host at startup.
+
+### What is recorded
+
+Each tool call writes its tool, outcome, duration, caller hash, client ID and protocol date
+at Information. `appsettings.Production.json` keeps the API's logs at Warning, with this one
+category at Information so that the line is kept: the one exception to the production log
+level in `AGENTS.md`.
+
+A refusal has one of these fixed reasons:
+`host_not_allowed`, `origin_not_allowed`, `method_not_allowed`, `no_token`,
+`invalid_token`, `token_expired`, `token_check_failed`, `signing_keys_unavailable`,
+`issuer_mismatch`, `not_a_user`, `wrong_tenant`, `unknown_client`, `missing_scope`, `rate_limited`,
+`rate_limit_unavailable`, `unsupported_media_type`, `body_too_large`, `not_one_message`,
+`unreadable_message`, `protocol_refused`, `protocol_error`, `unknown_tool` or `timed_out`.
+
+`token_check_failed` means that the check of a token stopped on an unexpected failure, whose
+type is in `errorType`: a token the library cannot cope with, or a fault on the server. It
+answers 401 as a bad token does. A fault that the library catches itself while it checks a
+signature still shows as `invalid_token`.
+
+Once the token's signature is verified, each refusal writes one Warning. The first nine
+reasons come before that, and so can `timed_out`, when the time runs out before the call is
+admitted (token check and rate limit). Anyone can cause these. Each such refusal is counted in
+`mcp.refusals.anonymous.count`, tagged with its reason, and each instance writes at most one
+Warning per reason per minute. Its `notLogged` says how many of that reason wrote no line
+since the one before, so it appears only when a later refusal writes. A fault of the server
+while a message is handled writes an Error with the exception's type.
+
+In the endpoint's audit and refusal lines, the caller hash and client ID are written only
+after the token's signature was verified, and the client ID only if it is a listed one or a
+GUID. Those lines hold nothing else from a request: not the token, a tool name or an
+exception's message, only the exception's type. The rate-limit counters count these calls
+under the `McpToolCalling` policy, with the subscription tier `unknown`.
+
+That covers the audit and refusal lines only. The services behind a tool keep their own telemetry, the same
+as for an API call, and it names the user by ID, not by hash: traces carry it in
+`owner.user.id` (asset reads) and `resource.owner.id` (authorization checks), and the
+authorization check also logs it at Debug.
+
+### Before it is turned on
+
+- The MCP C# SDK must be at 2.5.x. The endpoint is built and tested on 2.4.1.
+- The two switched-on scenarios of `McpEndpoint.feature` must pass on a real Functions host
+  at the commit being turned on; CI runs with the endpoint off and skips them (see the
+  integration test README). Last result: 2026-12-24 at `245bdf62`, 2 of 2 passed on a local
+  Functions host with Azurite and LocalDB. They cover a call without a token (401 with the
+  challenge) and the public metadata. Neither sends a token. **Run again after the SDK
+  update and any later change.**
+- A preview check with real Entra tokens through the website's proxy. Not done. A listed
+  client's call succeeds; a token with another audience, directory, scope or client is
+  refused; and the proxy passes what is listed under Website below.
+- The tool call audit line and `mcp.refusals.anonymous.count` must be seen to arrive in
+  Application Insights. Not checked.
+- Alerts for the refusal reasons `token_check_failed`, `signing_keys_unavailable` and
+  `issuer_mismatch`, which can mean that the server or its settings are at fault. Not set up.
+  Each is counted in `mcp.refusals.anonymous.count`, tagged with its reason.
+- Decide about requests refused before a token is verified. Open: they are not rate
+  limited. Only their log lines are bounded, per instance, so a limit would have to sit in
+  front of the API.
+- Accepted for now: refusals of a verified token have no line limit. A caller with one validly
+  signed token for this endpoint but the wrong scope or client, or a caller over the rate
+  limit, can write one Warning per request. Each line carries a caller hash when the token has
+  a valid object ID, so the caller can be traced and blocked. If it matters in practice,
+  limit the lines per caller and reason with a bounded cache.
+
+### Website, for when it is turned on
+
+Not added yet, because a static file is served whether or not the endpoint is on.
+
+- A static copy of the resource metadata at
+  `/.well-known/oauth-protected-resource/api/mcp` on the website, with the same content as
+  the metadata route.
+- `"/.well-known/*"` in `navigationFallback.exclude` of `staticwebapp.config.json`, so the
+  file is not rewritten to `index.html`.
+
+To be checked on a preview: that the website's proxy passes `Authorization`,
+`WWW-Authenticate`, `Origin`, the `MCP-*` headers and the event stream unchanged, and which
+host name the function sees. Browser clients also need preflight (`OPTIONS`) support, which
+is not built.
+
+---
+
 ## Service Interface
 
 ```csharp

@@ -20,6 +20,8 @@ internal static class MiddlewareTelemetry
     private const string DurationInstrument = "middleware.duration.ms";
     private const string DroppedSpansInstrument = "telemetry.spans.dropped.count";
     private const string ActivitySourceTag = "activity_source";
+    private const string McpRefusalsInstrument = "mcp.refusals.anonymous.count";
+    private const string ReasonTag = "reason";
 
     // Tag keys — centralized so middleware classes never inline meaningful strings.
     internal const string MiddlewareTag = "middleware";
@@ -53,6 +55,9 @@ internal static class MiddlewareTelemetry
 
     private static readonly Counter<long> DroppedSpans =
         Meter.CreateCounter<long>(DroppedSpansInstrument);
+
+    private static readonly Counter<long> McpRefusals =
+        Meter.CreateCounter<long>(McpRefusalsInstrument);
 
     internal static Activity? StartActivity(string name) => ActivitySource.StartActivity(name);
 
@@ -99,6 +104,10 @@ internal static class MiddlewareTelemetry
     /// <summary>Counts a span that was held back from export.</summary>
     internal static void RecordDroppedSpan(string activitySource) =>
         DroppedSpans.Add(1, new TagList { { ActivitySourceTag, activitySource } });
+
+    /// <summary>Counts an MCP request refused before its token was verified, by its fixed reason.</summary>
+    internal static void RecordAnonymousMcpRefusal(string reason) =>
+        McpRefusals.Add(1, new TagList { { ReasonTag, reason } });
 
     internal static void RecordDuration(string middlewareName, double elapsedMs)
     {
