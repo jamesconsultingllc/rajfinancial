@@ -151,6 +151,8 @@ export interface AccessibilityScanSummary {
   readonly nonBlocking: readonly AccessibilityFinding[];
   /** Incomplete results that need manual review: not counted as passed. */
   readonly needsReview: readonly AccessibilityFinding[];
+  /** Entries of the known findings list that found another number of elements: a failure. */
+  readonly knownMismatches?: readonly string[];
 }
 
 interface SettleResult {
@@ -165,6 +167,156 @@ interface SettleResult {
 interface FrameWatch {
   readonly changed: () => boolean;
   readonly stop: () => void;
+}
+
+// ============================================================================
+// Accessibility findings that are known and waiting on a decision (AB#1427)
+// ============================================================================
+// The gold accent and the light theme fail text contrast (for example Save at
+// 2.76:1 and the active Settings tab at 2.43:1). New colors are the owner's
+// decision, open on AB#1427. Until then, exactly the color-contrast rule is
+// skipped on exactly the elements below, and only in the light theme. Each entry
+// names its Settings tab and how many elements it must find: more (a new failure
+// behind an old selector) and fewer (a stale entry) both fail the step. Delete
+// this section with the color change. (Kept in this file: the self-test's load
+// guard allows no other helper.)
+// ============================================================================
+
+// An exception to a default axe rule: docs/adr/0006-e2e-skip-open-color-contrast-findings.md.
+export const KNOWN_RULE_ID = "color-contrast";
+
+/** World flag set for scenarios tagged `@ab1427-open-colors`. */
+export const SKIP_KNOWN_FINDINGS_KEY = "SkipKnownAccessibilityFindings";
+
+export const SETTINGS_TABS = [
+  "profile",
+  "subscription",
+  "sharing",
+  "notifications",
+  "appearance",
+  "export",
+  "delete",
+] as const;
+
+export type SettingsTab = (typeof SETTINGS_TABS)[number];
+
+export interface KnownElement {
+  readonly tab: SettingsTab;
+  readonly selector: string;
+  readonly count: number;
+}
+
+const SIDE_TAB = 'nav[aria-label="Settings"] > button';
+const GOLD_BUTTON = "button.hover\\:shadow-gold-sm";
+const GOLD_BADGE = "div.bg-primary.text-primary-foreground";
+
+/** The heading's subtitle and the side list, on every tab. */
+function onEveryTab(tab: SettingsTab): KnownElement[] {
+  const onDelete = tab === "delete";
+  return [
+    { tab, selector: "h1 + p.text-muted-foreground", count: 1 },
+    { tab, selector: `${SIDE_TAB}[aria-current="page"]`, count: 1 },
+    { tab, selector: `${SIDE_TAB}.text-muted-foreground`, count: onDelete ? 6 : 5 },
+    // The "Delete Account" tab, while another tab is open.
+    ...(onDelete ? [] : [{ tab, selector: `${SIDE_TAB}.text-destructive`, count: 1 }]),
+  ];
+}
+
+export const KNOWN_ELEMENTS: readonly KnownElement[] = [
+  ...SETTINGS_TABS.flatMap(onEveryTab),
+  // The gold initials on the Profile card, and Save Changes.
+  { tab: "profile", selector: "span.bg-primary\\/20.text-primary.text-xl", count: 1 },
+  { tab: "profile", selector: GOLD_BUTTON, count: 1 },
+  // The plan badge and the five usage figures.
+  { tab: "subscription", selector: GOLD_BADGE, count: 1 },
+  { tab: "subscription", selector: "div.justify-between > span.text-muted-foreground", count: 5 },
+  // Invite, the "Full" badge, each advisor's email and expiry, the category chips
+  // and the two Revoke Access buttons.
+  { tab: "sharing", selector: GOLD_BUTTON, count: 1 },
+  { tab: "sharing", selector: GOLD_BADGE, count: 1 },
+  { tab: "sharing", selector: "div.space-y-1 > p.text-xs.text-muted-foreground", count: 4 },
+  { tab: "sharing", selector: "span.rounded-full.bg-muted.text-muted-foreground", count: 7 },
+  { tab: "sharing", selector: "button.text-destructive.border-destructive\\/30", count: 2 },
+  { tab: "notifications", selector: GOLD_BUTTON, count: 1 },
+  // The description on the System theme card.
+  { tab: "appearance", selector: '[role="radiogroup"] label > span.text-xs.text-muted-foreground', count: 1 },
+  { tab: "export", selector: GOLD_BUTTON, count: 1 },
+];
+
+/**
+ * Drops the known findings from raw axe results. A node is only considered
+ * when its target is a single selector in the top document.
+ *
+ * @param results - Raw results from axe; returned as they are if malformed.
+ * @param entryFor - The index of the list entry the element at a selector
+ *   belongs to, or undefined if it is not a known one.
+ * @returns The filtered results and the entry index of each element dropped.
+ */
+export async function withoutKnownFindings(
+  results: unknown,
+  entryFor: (target: string) => Promise<number | undefined>
+): Promise<{ results: unknown; excluded: number[] }> {
+  const all = results as
+    | { violations?: unknown; inapplicable?: unknown; passes?: { id?: unknown }[]; incomplete?: { id?: unknown }[] }
+    | null;
+  if (!all || !Array.isArray(all.violations) || !Array.isArray(all.inapplicable)) {
+    return { results, excluded: [] };
+  }
+
+  const excluded: number[] = [];
+  const violations: unknown[] = [];
+  const emptied: unknown[] = [];
+  for (const violation of all.violations as { id?: unknown; nodes?: unknown }[]) {
+    if (violation?.id !== KNOWN_RULE_ID || !Array.isArray(violation.nodes)) {
+      violations.push(violation);
+      continue;
+    }
+    const left: unknown[] = [];
+    for (const node of violation.nodes as { target?: unknown }[]) {
+      const target = Array.isArray(node?.target) && node.target.length === 1 ? node.target[0] : undefined;
+      const entry = typeof target === "string" ? await entryFor(target) : undefined;
+      if (entry === undefined) left.push(node);
+      else excluded.push(entry);
+    }
+    if (left.length > 0) violations.push({ ...violation, nodes: left });
+    // The scan requires every default rule to be reported, and never as both run and inapplicable.
+    else if (![...(all.passes ?? []), ...(all.incomplete ?? [])].some((rule) => rule?.id === violation.id)) {
+      emptied.push({ ...violation, nodes: [] });
+    }
+  }
+
+  return { results: { ...all, violations, inapplicable: [...all.inapplicable, ...emptied] }, excluded };
+}
+
+/**
+ * The entries that did not find exactly their number of elements. The text holds
+ * only this file's own tab names, selectors and counts.
+ *
+ * @param entries - The entries that apply to the page.
+ * @param matched - The entry index of each element dropped.
+ */
+export function knownMismatches(entries: readonly KnownElement[], matched: readonly number[]): string[] {
+  return entries.flatMap(({ tab, selector, count }, index) => {
+    const found = matched.filter((entry) => entry === index).length;
+    return found === count ? [] : [`${tab} ${selector}: expected ${count}, found ${found}`];
+  });
+}
+
+/** The list entries for the page as it is: none outside Settings or in the dark theme. */
+async function knownElementsFor(page: Page): Promise<readonly KnownElement[]> {
+  const route = /^\/settings(?:\/([a-z]+))?\/?$/.exec(new URL(page.url()).pathname);
+  if (!route || (await page.evaluate(() => document.documentElement.classList.contains("dark")))) {
+    return [];
+  }
+  const tab = route[1] ?? "profile";
+  return KNOWN_ELEMENTS.filter((entry) => entry.tab === tab);
+}
+
+export interface ScanOptions {
+  /** Skip the findings in the list above (AB#1427). */
+  skipKnownFindings?: boolean;
+  /** Told how many elements were skipped, so that the report can say so. */
+  onSkipped?: (count: number) => void;
 }
 
 /**
@@ -193,7 +345,10 @@ interface FrameWatch {
  *   it opens to merge results) until it finishes or the browser context
  *   closes.
  */
-export async function runAccessibilityScan(page: Page): Promise<AccessibilityScanSummary> {
+export async function runAccessibilityScan(
+  page: Page,
+  { skipKnownFindings = false, onSkipped }: ScanOptions = {}
+): Promise<AccessibilityScanSummary> {
   if (typeof page?.isClosed !== "function" || page.isClosed()) {
     throw new Error(CLOSED_PAGE_MESSAGE);
   }
@@ -222,7 +377,28 @@ export async function runAccessibilityScan(page: Page): Promise<AccessibilitySca
     // checked, even if it won the race, and so does one whose checks end
     // there, valid or not.
     stopIfExpired(expired);
-    const summary = summarizeAxeResults(results);
+    let checked: unknown = results;
+    let mismatches: string[] = [];
+    if (skipKnownFindings) {
+      const entries = await knownElementsFor(page);
+      const filtered = await withoutKnownFindings(results, async (target) => {
+        const index = await page.evaluate(
+          ([selector, known]) => {
+            const element = document.querySelector(selector);
+            return element ? known.findIndex((entry) => element.matches(entry)) : -1;
+          },
+          [target, entries.map((entry) => entry.selector)] as const
+        );
+        return index < 0 ? undefined : index;
+      });
+      onSkipped?.(filtered.excluded.length);
+      checked = filtered.results;
+      mismatches = knownMismatches(entries, filtered.excluded);
+    }
+    const summary = {
+      ...summarizeAxeResults(checked),
+      ...(mismatches.length > 0 && { knownMismatches: mismatches }),
+    };
     stopIfExpired(expired);
     return summary;
   } catch (error) {
@@ -944,7 +1120,8 @@ export function hasBlockingFindings(summary: AccessibilityScanSummary): boolean 
   return (
     summary.blocking.length > 0 ||
     summary.untestedFrames.length > 0 ||
-    summary.erroredRules.length > 0
+    summary.erroredRules.length > 0 ||
+    (summary.knownMismatches?.length ?? 0) > 0
   );
 }
 
@@ -989,6 +1166,9 @@ export function formatAccessibilityScanReport(summary: AccessibilityScanSummary)
       "Needs manual review (incomplete results; unverified, not counted as passed)",
       summary.needsReview
     ),
+    ...(summary.knownMismatches
+      ? ["Known findings that changed (update the list):", ...summary.knownMismatches.map((line) => `  - ${line}`)]
+      : []),
     DISCLAIMER,
   ].join("\n");
 }

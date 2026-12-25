@@ -173,6 +173,18 @@ describe("ProfileTab", () => {
     onlineManager.setOnline(true);
   });
 
+  it.each([
+    ["Locale", "Español (MX)"],
+    ["Timezone", "Europe/Paris"],
+    ["Currency", "EUR"],
+  ])("names the combobox by its visible %s label, not its value", async (name, value) => {
+    renderTab();
+    await nameField();
+    const trigger = picker(name);
+    expect(screen.getByLabelText(name)).toBe(trigger);
+    expect(trigger).toHaveTextContent(value);
+  });
+
   describe("loading", () => {
     it("announces that it is busy, keeps Save disabled and shows no default values", async () => {
       mockApiClient.mockImplementation(() => new Promise(() => {}));
