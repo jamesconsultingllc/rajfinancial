@@ -12,6 +12,10 @@ internal static class AssetAiToolsRegistration
 {
     internal const string EnabledKey = "Ai:Tools:Assets:Enabled";
 
+    internal const string ListToolName = "assets_list";
+
+    internal const string SummaryToolName = "assets_summary";
+
     /// <summary>Anything but a plain "true" leaves the tools off, including a section in its place.</summary>
     internal static bool IsEnabled(IConfiguration configuration)
     {
@@ -26,12 +30,12 @@ internal static class AssetAiToolsRegistration
             return services;
         }
 
-        Add(services, "assets_list", AssetReadTools.ListAsync,
+        Add(services, ListToolName, AssetReadTools.ListAsync,
             "Lists the signed-in user's own assets, largest value first, 25 per page: reference, type, value and dates. "
-            + "Optionally filtered by assetType. For totals use assets_summary; never add up pages.");
-        Add(services, "assets_summary", AssetReadTools.SummaryAsync,
+            + $"Optionally filtered by assetType. For totals use {SummaryToolName}; never add up pages.");
+        Add(services, SummaryToolName, AssetReadTools.SummaryAsync,
             "Totals of the signed-in user's own assets: count and value, overall and by type. "
-            + "Use this for totals; never add up the pages of assets_list.");
+            + $"Use this for totals; never add up the pages of {ListToolName}.");
         return services;
     }
 

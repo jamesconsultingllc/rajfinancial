@@ -38,8 +38,8 @@ public class AssetAiToolsArchitectureTests
         [
             "internal static IServiceCollection AddAssetAiTools(this IServiceCollection services, IConfiguration configuration)",
             "return services;",
-            "Add(services, \"assets_list\", AssetReadTools.ListAsync,",
-            "Add(services, \"assets_summary\", AssetReadTools.SummaryAsync,",
+            "Add(services, ListToolName, AssetReadTools.ListAsync,",
+            "Add(services, SummaryToolName, AssetReadTools.SummaryAsync,",
             "return services;",
             "private static void Add(IServiceCollection services, string name, Delegate method, string description) =>",
             "services.AddAiTool(",
