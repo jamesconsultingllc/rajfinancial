@@ -190,10 +190,25 @@ public sealed class AssetServiceTests : IDisposable
         await SeedAssetAsync(OwnerId, "Checking", assetType: AssetType.BankAccount);
         await SeedAssetAsync(OwnerId, "Car", assetType: AssetType.Vehicle);
 
-        var results = (await service.GetAssetsAsync(OwnerId, OwnerId, new AssetListQuery { Type = AssetType.Vehicle })).Items;
+        var results = (await service.GetAssetsAsync(OwnerId, OwnerId, new AssetListQuery { Types = AssetTypeFilter.Of(AssetType.Vehicle) })).Items;
 
         results.Should().HaveCount(1);
         results[0].Name.Should().Be("Car");
+    }
+
+    [Fact]
+    public async Task GetAssets_FiltersBySeveralTypes()
+    {
+        await SeedAssetAsync(OwnerId, "Checking", assetType: AssetType.BankAccount);
+        await SeedAssetAsync(OwnerId, "Car", assetType: AssetType.Vehicle);
+        await SeedAssetAsync(OwnerId, "Coin", assetType: AssetType.Collectible);
+
+        var page = await service.GetAssetsAsync(OwnerId, OwnerId, new AssetListQuery
+        {
+            Types = AssetTypeFilter.Of(AssetType.Vehicle, AssetType.BankAccount)
+        });
+
+        page.Items.Select(a => a.Name).Should().Equal("Car", "Checking");
     }
 
     [Fact]

@@ -153,6 +153,8 @@ Feature: Asset CRUD Operations
             | ?limit=2&disposed=all               | Alpha, Gone, Same, Same, Zulu  |
             | ?limit=2&disposed=true              | Gone                           |
             | ?limit=2&disposed=false&type=Vehicle | Alpha, Same, Zulu             |
+            | ?limit=2&type=RealEstate,Vehicle     | Alpha, Same, Same, Zulu       |
+            | ?limit=2&type=RealEstate,RealEstate  | Same                          |
 
     @localJwtOnly
     Scenario: A cursor cannot be used after its asset has changed
@@ -191,6 +193,7 @@ Feature: Asset CRUD Operations
             | ?includeDisposed=true | ASSET_QUERY_PARAMETER_UNKNOWN |
             | ?disposed=maybe       | ASSET_QUERY_VALUE_INVALID     |
             | ?type=Spaceship       | ASSET_QUERY_VALUE_INVALID     |
+            | ?type=Vehicle,        | ASSET_QUERY_VALUE_INVALID     |
             | ?sort=currentValue    | ASSET_QUERY_VALUE_INVALID     |
             | ?limit=0              | ASSET_QUERY_VALUE_INVALID     |
             | ?limit=201            | ASSET_QUERY_VALUE_INVALID     |

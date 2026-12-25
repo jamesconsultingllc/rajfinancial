@@ -441,7 +441,7 @@ All query parameters are optional:
 | Parameter | Values | Default |
 |-----------|--------|---------|
 | `ownerUserId` | A user ID | The caller |
-| `type` | Name or number of an `AssetType` | All types |
+| `type` | Names or numbers of `AssetType`s, separated by commas, for example `Vehicle,RealEstate` | All types |
 | `disposed` | `false` (active assets), `true` (disposed assets) or `all` | `false` |
 | `sort` | `name`, `value` (current value) or `purchaseDate`; `-` in front for descending, as in `-value` | `name` |
 | `limit` | 1 to 200 | 50 |
@@ -452,10 +452,13 @@ purchase date come last in both `purchaseDate` and `-purchaseDate`. `value` comp
 have two decimal places.
 
 A parameter that is unknown, repeated or empty, or has another value, is refused with `400` and never
-ignored. Assets that are added, changed or removed between two pages do not make a page repeat or skip any
-other asset. An asset that is itself changed between two pages can move in the order, so it can appear twice
-or not at all. If the last asset of a page has changed or been deleted, its cursor is refused with
-`400` `ASSET_CURSOR_INVALID`, and so is a cursor sent with another sort: start again from the first page.
+ignored. Several types go in one `type`: an asset of any of them is returned, the order makes no difference,
+a type given twice counts once, and more values than there are types are refused. Assets that are added,
+changed or removed between two pages do not make a page repeat or skip any other asset. An asset that is
+itself changed between two pages can move in the order, so it can appear twice or not at all. If the last
+asset of a page has changed or been deleted, its cursor is refused with `400` `ASSET_CURSOR_INVALID`, and
+so is a cursor sent with another sort: start again from the first page. A cursor used with other filters is
+not refused; assets that sort before it are left out.
 
 The cursor is opaque. It holds the sort and the ID and version of the last asset, never its name, value or
 date, because URLs are logged.
@@ -503,6 +506,10 @@ saves the change, so of several changes sent at once with the same version only 
 
 A change between depreciable and other assets updates the row in place. The ID, the creation time, the
 disposal details and the protected values stay; the depreciation details are filled in or emptied.
+
+The website offers depreciation for Vehicle, RealEstate, PersonalProperty, IntellectualProperty and Other.
+Stored depreciation is always shown: an asset of any type that already has a method, useful life, salvage
+value or in-service date shows them, and they stay through a change of type until the person clears them.
 
 A `412` does not prove that an own change failed. When a change was saved but its answer was lost, sending
 it again also gives `412`. Reload the asset and compare it instead of assuming that nothing was saved.

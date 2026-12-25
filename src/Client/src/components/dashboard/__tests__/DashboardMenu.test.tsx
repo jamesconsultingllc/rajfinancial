@@ -71,6 +71,8 @@ describe("client menu", () => {
   it("follows the reading order with the keyboard", async () => {
     const menu = renderMenu();
     const user = userEvent.setup();
+    await user.tab();
+    expect(screen.getByRole("link", { name: "Skip to main content" })).toHaveFocus();
     for (const [name] of expectedLinks) {
       await user.tab();
       expect(menu.getByRole("link", { name })).toHaveFocus();

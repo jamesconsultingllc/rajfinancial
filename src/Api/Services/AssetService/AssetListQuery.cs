@@ -1,5 +1,3 @@
-using RajFinancial.Shared.Entities.Assets;
-
 namespace RajFinancial.Api.Services.AssetService;
 
 /// <summary>Which assets a list returns by their disposal state.</summary>
@@ -23,8 +21,8 @@ public sealed record AssetListQuery
     public const int DEFAULT_LIMIT = 50;
     public const int MAX_LIMIT = 200;
 
-    /// <summary>Only assets of this type, or null for every type.</summary>
-    public AssetType? Type { get; init; }
+    /// <summary>Only assets of these types.</summary>
+    public AssetTypeFilter Types { get; init; } = AssetTypeFilter.All;
 
     public AssetDisposedFilter Disposed { get; init; } = AssetDisposedFilter.Active;
 

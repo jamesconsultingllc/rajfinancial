@@ -61,7 +61,7 @@ public partial class AssetFunctions(
     ///         value is a <c>400</c>.
     ///         <list type="bullet">
     ///             <item><c>ownerUserId</c> — The user whose assets to retrieve. Defaults to the authenticated user.</item>
-    ///             <item><c>type</c> — Name or number of an <see cref="AssetType"/>.</item>
+    ///             <item><c>type</c> — Names or numbers of <see cref="AssetType"/>s, separated by commas.</item>
     ///             <item><c>disposed</c> — <c>false</c> (default, active assets), <c>true</c> or <c>all</c>.</item>
     ///             <item><c>sort</c> — <c>name</c> (default), <c>value</c> or <c>purchaseDate</c>; <c>-</c> in front for descending.</item>
     ///             <item><c>limit</c> — 1 to 200. Defaults to 50.</item>
@@ -86,12 +86,12 @@ public partial class AssetFunctions(
         var ownerUserId = requestedOwnerId ?? userId;
 
         using var activity = AssetsTelemetry.ActivitySource.StartActivity(AssetsTelemetry.ActivityGetList);
-        if (query.Type.HasValue)
-            activity?.SetTag(AssetsTelemetry.TagAssetType, query.Type.Value.ToString());
+        if (!query.Types.IsAll)
+            activity?.SetTag(AssetsTelemetry.TagAssetType, query.Types.ToString());
 
         try
         {
-            LogFetchingAssets(ownerUserId, userId, query.Type, query.Disposed);
+            LogFetchingAssets(ownerUserId, userId, query.Types, query.Disposed);
 
             var page = await assetService.GetAssetsAsync(userId, ownerUserId, query);
 
@@ -436,7 +436,7 @@ public partial class AssetFunctions(
 
     [LoggerMessage(EventId = 2001, Level = LogLevel.Information,
         Message = "Fetching assets for owner {OwnerUserId} (requested by {UserId}, type={FilterType}, disposed={Disposed})")]
-    private partial void LogFetchingAssets(Guid ownerUserId, Guid userId, AssetType? filterType, AssetDisposedFilter disposed);
+    private partial void LogFetchingAssets(Guid ownerUserId, Guid userId, AssetTypeFilter filterType, AssetDisposedFilter disposed);
 
     [LoggerMessage(EventId = 2002, Level = LogLevel.Information, Message = "Returned {Count} assets for owner {OwnerUserId}")]
     private partial void LogAssetsReturned(int count, Guid ownerUserId);

@@ -27,8 +27,11 @@ internal static class AssetQueries
         var owned = db.Assets.AsNoTracking().Where(a => a.UserId == ownerUserId);
 
         var assets = owned;
-        if (query.Type is { } type)
-            assets = assets.Where(a => a.Type == type);
+        if (!query.Types.IsAll)
+        {
+            var types = query.Types.Types.ToList();
+            assets = assets.Where(a => types.Contains(a.Type));
+        }
         if (query.Disposed != AssetDisposedFilter.All)
         {
             var isDisposed = query.Disposed == AssetDisposedFilter.Disposed;
