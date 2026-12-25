@@ -730,11 +730,16 @@ Warning per reason per minute. Its `notLogged` says how many of that reason wrot
 since the one before, so it appears only when a later refusal writes. A fault of the server
 while a message is handled writes an Error with the exception's type.
 
-The caller hash and client ID are written only after the token's signature was verified,
-and the client ID only if it is a listed one or a GUID. Nothing else from a request is
-written: not the token, a tool name or an exception's message, only the exception's type.
-The rate-limit counters count these calls under the `McpToolCalling` policy, with the
-subscription tier `unknown`.
+In the endpoint's audit and refusal lines, the caller hash and client ID are written only
+after the token's signature was verified, and the client ID only if it is a listed one or a
+GUID. Those lines hold nothing else from a request: not the token, a tool name or an
+exception's message, only the exception's type. The rate-limit counters count these calls
+under the `McpToolCalling` policy, with the subscription tier `unknown`.
+
+That covers the audit and refusal lines only. The services behind a tool keep their own telemetry, the same
+as for an API call, and it names the user by ID, not by hash: traces carry it in
+`owner.user.id` (asset reads) and `resource.owner.id` (authorization checks), and the
+authorization check also logs it at Debug.
 
 ### Before it is turned on
 
