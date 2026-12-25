@@ -80,6 +80,14 @@ internal sealed class McpTokenValidator(
 
     private async Task<Verification> VerifyAsync(string token, CancellationToken cancellationToken)
     {
+        // The form alone, before any key is asked for: a token that cannot be read is refused also
+        // while the keys cannot be loaded. Nothing that it says is used here.
+        var form = TokenLibrary.Read(() => handler.ReadJwtToken(token));
+        if (form.FailureType is not null)
+        {
+            return new Verification(FailureType: form.FailureType);
+        }
+
         var configuration = await signingKeys.GetAsync(cancellationToken);
         if (!VerifyIssuer(configuration))
         {

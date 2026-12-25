@@ -1299,6 +1299,56 @@ public class McpEndpointTests
             .And.Contain($"ClientId={McpTestHost.ClientId} ");
     }
 
+    public static TheoryData<string, string> UnreadableTokens()
+    {
+        static string Part(string text) => Base64UrlEncoder.Encode(text);
+        return new TheoryData<string, string>
+        {
+            { "one part", "nonsense" },
+            { "two parts", "nonsense.nonsense" },
+            { "characters outside the alphabet", "!!!.???.###" },
+            { "parts that are not JSON", $"{Part("nonsense")}.{Part("nonsense")}.sig" },
+            { "a header that is not an object", $"{Part("[1]")}.{Part("{}")}.sig" },
+            { "a payload that is not an object", $"{Part("{}")}.{Part("[1]")}.sig" },
+            { "too long", new string('a', 17_000) + ".a.a" },
+        };
+    }
+
+    [Theory]
+    [MemberData(nameof(UnreadableTokens))]
+    public async Task A_token_that_cannot_be_read_is_401_without_loading_the_keys(string why, string token)
+    {
+        var documents = new UnreadableDocuments("marker");
+        await using var host = await McpTestHost.StartAsync(replace: services =>
+            services.AddKeyedSingleton(McpServiceCollectionExtensions.SigningKeysKey, Keys(documents)));
+
+        var response = await host.PostAsync(token);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Unauthorized, why);
+        response.Headers.WwwAuthenticate.Single().Parameter.Should().Contain("error=\"invalid_token\"");
+        Refusals(host).Should().ContainSingle().Which.Should().Contain(" Reason=invalid_token ");
+        documents.Fetches.Should().Be(0);
+
+        var readable = await host.PostAsync(McpTestHost.Token());
+
+        readable.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        documents.Fetches.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task A_token_that_cannot_be_read_does_not_wait_for_slow_keys()
+    {
+        var documents = new SlowDocuments();
+        await using var host = await McpTestHost.StartAsync(
+            settings => settings["Mcp:TimeoutSeconds"] = "1",
+            services => services.AddKeyedSingleton(McpServiceCollectionExtensions.SigningKeysKey, Keys(documents)));
+
+        var response = await host.PostAsync("nonsense").WaitAsync(Patience);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        documents.Fetches.Should().Be(0);
+    }
+
     private static string WithHeaderMember(string token, string member, JsonNode value)
     {
         var parts = token.Split('.');

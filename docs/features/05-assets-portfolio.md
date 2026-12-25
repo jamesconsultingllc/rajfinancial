@@ -674,7 +674,7 @@ The token must also be of the directory that owns the user IDs: exactly one `tid
 | 200 | An answer, including a tool's own error and a JSON-RPC error such as an unknown method or tool |
 | 202 | A notification |
 | 400 | Not a single JSON object; a message that cannot be read, such as a charset other than UTF-8, a repeated member or nesting over 64 levels (empty body); or one the protocol layer refuses, such as a session ID or a bad JSON-RPC envelope (the SDK's own error body) |
-| 401 | No token, or one that is not a signed-in user's valid token for this endpoint, another directory's included. `WWW-Authenticate` names the resource metadata. |
+| 401 | No token, or one that is not a signed-in user's valid token for this endpoint, another directory's included. `WWW-Authenticate` names the resource metadata. A token that cannot be read gets it without the signing keys being asked for. |
 | 403 | Missing scope (`error="insufficient_scope"`), unknown client, or an `Origin` or host that is not allowed |
 | 404 | The endpoint is off |
 | 405 | `GET` or `DELETE` on `/api/mcp` |
