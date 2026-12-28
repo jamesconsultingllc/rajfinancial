@@ -1,0 +1,158 @@
+{
+  "AssetType": [
+    "RealEstate",
+    "Vehicle",
+    "Investment",
+    "Retirement",
+    "BankAccount",
+    "Insurance",
+    "Business",
+    "PersonalProperty",
+    "Collectible",
+    "Cryptocurrency",
+    "IntellectualProperty",
+    "Other"
+  ],
+  "BankAccountType": [
+    "Checking",
+    "Savings",
+    "MoneyMarket",
+    "Cd",
+    "Hysa",
+    "Other"
+  ],
+  "BusinessEntityType": [
+    "SoleProprietorship",
+    "Partnership",
+    "Llc",
+    "Corporation",
+    "SCorp",
+    "Other"
+  ],
+  "CollectibleCategory": [
+    "Coins",
+    "Stamps",
+    "Wine",
+    "Art",
+    "Antiques",
+    "SportsMemorabilia",
+    "Comics",
+    "TradingCards",
+    "Toys",
+    "Other"
+  ],
+  "CryptoWalletType": [
+    "Exchange",
+    "HardwareWallet",
+    "SoftwareWallet",
+    "CustodialAccount",
+    "Other"
+  ],
+  "DepreciationMethod": [
+    "None",
+    "StraightLine",
+    "DecliningBalance",
+    "Macrs"
+  ],
+  "DividendOption": [
+    "PaidUpAdditions",
+    "CashPayment",
+    "PremiumReduction",
+    "AccumulateAtInterest",
+    "Other"
+  ],
+  "HoldingType": [
+    "Stocks",
+    "Bonds",
+    "MutualFunds",
+    "Etf",
+    "Options",
+    "Other"
+  ],
+  "InsurancePolicyType": [
+    "WholeLife",
+    "UniversalLife",
+    "TermLife",
+    "Annuity",
+    "Other"
+  ],
+  "InvestmentAccountType": [
+    "Individual",
+    "Joint",
+    "Custodial",
+    "Trust",
+    "Rsu",
+    "Other"
+  ],
+  "IpStatus": [
+    "Pending",
+    "Active",
+    "Expired",
+    "Abandoned"
+  ],
+  "IpType": [
+    "Patent",
+    "Trademark",
+    "Copyright",
+    "TradeSecret",
+    "Other"
+  ],
+  "ItemCondition": [
+    "Mint",
+    "Excellent",
+    "Good",
+    "Fair",
+    "Poor"
+  ],
+  "PersonalPropertyCategory": [
+    "Jewelry",
+    "Furniture",
+    "Electronics",
+    "MusicalInstrument",
+    "Firearm",
+    "Clothing",
+    "Appliance",
+    "Tool",
+    "SportingGoods",
+    "Other"
+  ],
+  "PolicyRiderType": [
+    "PaidUpAdditions",
+    "AccidentalDeath",
+    "WaiverOfPremium",
+    "ChildTerm",
+    "LongTermCare",
+    "ChronicIllness",
+    "GuaranteedInsurability",
+    "Other"
+  ],
+  "PremiumFrequency": [
+    "Monthly",
+    "Quarterly",
+    "SemiAnnually",
+    "Annually"
+  ],
+  "PropertyType": [
+    "SingleFamily",
+    "Condo",
+    "Townhouse",
+    "MultiFamily",
+    "Land",
+    "Commercial",
+    "Other"
+  ],
+  "RetirementAccountType": [
+    "401k",
+    "Ira",
+    "RothIra",
+    "sep_ira",
+    "Pension",
+    "403b",
+    "Other"
+  ],
+  "SensitiveFieldOperation": [
+    "keep",
+    "replace",
+    "clear"
+  ]
+}

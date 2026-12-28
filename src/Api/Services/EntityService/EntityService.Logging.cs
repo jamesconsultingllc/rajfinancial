@@ -11,8 +11,8 @@ public partial class EntityService
     [LoggerMessage(
         EventId = 3001,
         Level = LogLevel.Information,
-        Message = "Entity {EntityId} ({EntityType} '{EntityName}') created for user {UserId}")]
-    private partial void LogEntityCreated(Guid entityId, EntityType entityType, string entityName, Guid userId);
+        Message = "Entity {EntityId} ({EntityType}) created for user {UserId}")]
+    private partial void LogEntityCreated(Guid entityId, EntityType entityType, Guid userId);
 
     [LoggerMessage(
         EventId = 3002,

@@ -1,4 +1,4 @@
-using FluentAssertions;
+using AwesomeAssertions;
 using RajFinancial.Api.Configuration;
 
 namespace RajFinancial.Api.Tests.Configuration;

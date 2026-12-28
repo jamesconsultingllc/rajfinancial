@@ -1,6 +1,6 @@
 using System.Collections.Immutable;
 using System.Diagnostics;
-using FluentAssertions;
+using AwesomeAssertions;
 using Microsoft.Azure.Functions.Worker;
 using Microsoft.Azure.Functions.Worker.Middleware;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -10,6 +10,7 @@ using RajFinancial.Api.Middleware.Exception;
 using RajFinancial.Api.Middleware.RateLimit;
 using RajFinancial.Api.Services.RateLimit;
 using RajFinancial.Shared.Entities.Users;
+using RajFinancial.Api.Tests.Observability;
 
 namespace RajFinancial.Api.Tests.Middleware.RateLimit;
 
@@ -153,14 +154,18 @@ public sealed class RateLimitMiddlewareTierTests
     private static async Task<string?> CaptureTierTagAsync(Func<Task> action)
     {
         using var parent = new Activity(nameof(CaptureTierTagAsync)).Start();
+        var scope = new TelemetryTestScope();
         string? captured = null;
         using var listener = new ActivityListener
         {
             ShouldListenTo = src => src.Name == RateLimitTelemetry.SourceName,
-            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllData,
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) =>
+                scope.IsCurrent ? ActivitySamplingResult.AllData : ActivitySamplingResult.None,
             ActivityStopped = a =>
             {
-                if (a.OperationName != RateLimitTelemetry.ActivityCheck || !ReferenceEquals(a.Parent, parent)) return;
+                if (!scope.IsCurrent
+                    || a.OperationName != RateLimitTelemetry.ActivityCheck
+                    || !ReferenceEquals(a.Parent, parent)) return;
                 captured = a.GetTagItem(RateLimitTelemetry.SubscriptionTierTag) as string;
             },
         };

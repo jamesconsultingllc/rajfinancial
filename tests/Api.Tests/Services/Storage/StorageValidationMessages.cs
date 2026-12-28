@@ -9,4 +9,9 @@ internal static class StorageValidationMessages
 
     /// <summary>The message for a key configured as a section, after the key itself.</summary>
     public const string SectionShapedSuffix = " must be a single value, not a section with child keys. " + ValueNotShown;
+
+    /// <summary>The keyless table-name rules, after the setting's key and a space.</summary>
+    public const string KeylessTableNameRule =
+        "must be 3-63 characters, start with a letter, contain only letters and digits, and not be the reserved name \"" +
+        SyntheticTableNames.Reserved + "\" in any letter case (Azure table naming rules). " + ValueNotShown;
 }

@@ -5,7 +5,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.43.8.12551",
-      "templateHash": "1421406838142725951"
+      "templateHash": "13169694317451253062"
     }
   },
   "parameters": {
@@ -148,6 +148,17 @@
       "defaultValue": false,
       "metadata": {
         "description": "Enable the /api/testing/seed-contact endpoint. Set true in dev so integration tests can seed contacts via the API; must stay false in prod."
+      }
+    },
+    "functionsEnvironment": {
+      "type": "string",
+      "defaultValue": "Production",
+      "allowedValues": [
+        "Production",
+        "Dev"
+      ],
+      "metadata": {
+        "description": "AZURE_FUNCTIONS_ENVIRONMENT of the Function App: Production, or Dev for the deployed development app. Never Development."
       }
     },
     "tags": {
@@ -927,6 +938,9 @@
           "enableContactTestSeeding": {
             "value": "[parameters('enableContactTestSeeding')]"
           },
+          "functionsEnvironment": {
+            "value": "[parameters('functionsEnvironment')]"
+          },
           "tags": {
             "value": "[parameters('tags')]"
           }
@@ -938,7 +952,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.43.8.12551",
-              "templateHash": "5037399920970524629"
+              "templateHash": "10226717774858422183"
             }
           },
           "parameters": {
@@ -1059,7 +1073,18 @@
               "type": "bool",
               "defaultValue": false,
               "metadata": {
-                "description": "Enable the /api/testing/seed-contact endpoint (dev only). Required by integration tests that seed contacts via the API. Must remain false in production — the API itself fails closed in IsProduction(), but defense in depth lives here too."
+                "description": "Enable the /api/testing/seed-contact endpoint (dev only). Required by integration tests that seed contacts via the API. Must remain false in production — the API itself refuses it outside Development and Dev, but defense in depth lives here too."
+              }
+            },
+            "functionsEnvironment": {
+              "type": "string",
+              "defaultValue": "Production",
+              "allowedValues": [
+                "Production",
+                "Dev"
+              ],
+              "metadata": {
+                "description": "AZURE_FUNCTIONS_ENVIRONMENT of the Function App. Dev is the deployed development app: it behaves as non-Development and allows contact test seeding. Development is deliberately not allowed: it is for local hosts only."
               }
             },
             "tags": {
@@ -1126,7 +1151,7 @@
                     ],
                     "supportCredentials": true
                   },
-                  "appSettings": "[concat(createArray(createObject('name', 'AzureWebJobsStorage__accountName', 'value', parameters('storageAccountName')), createObject('name', 'AzureStorageConnection', 'value', format('DefaultEndpointsProtocol=https;AccountName={0};AccountKey={1};EndpointSuffix=core.windows.net', parameters('storageAccountName'), listKeys(resourceId('Microsoft.Storage/storageAccounts', parameters('storageAccountName')), '2023-01-01').keys[0].value)), createObject('name', 'FUNCTIONS_EXTENSION_VERSION', 'value', '~4'), createObject('name', 'FUNCTIONS_WORKER_RUNTIME', 'value', 'dotnet-isolated'), createObject('name', 'WEBSITE_RUN_FROM_PACKAGE', 'value', '1'), createObject('name', 'Ai__Safety__Confirm__Storage__Type', 'value', 'Azure'), createObject('name', 'Ai__Safety__Confirm__Storage__ConnectionStringName', 'value', 'AzureStorageConnection'), createObject('name', 'Ai__Safety__Confirm__Storage__TableName', 'value', 'AiConfirmTokens'), createObject('name', 'Ai__Telemetry__MerchantHashSecret', 'value', parameters('aiTelemetryMerchantHashSecret')), createObject('name', 'Ai__Providers__Foundry__BaseUrl', 'value', parameters('foundryEndpoint')), createObject('name', 'Ai__Providers__Foundry__Model', 'value', parameters('foundryChatModelDeploymentName')), createObject('name', 'RateLimit__StorageConnectionName', 'value', 'AzureStorageConnection'), createObject('name', 'APPLICATIONINSIGHTS_CONNECTION_STRING', 'value', parameters('appInsightsConnectionString')), createObject('name', 'APPINSIGHTS_INSTRUMENTATIONKEY', 'value', parameters('appInsightsInstrumentationKey')), createObject('name', 'SqlConnectionString', 'value', format('Server=tcp:{0},1433;Initial Catalog={1};Encrypt=True;TrustServerCertificate=False;Connection Timeout=30;Authentication=Active Directory Default', parameters('sqlServerFqdn'), parameters('sqlDatabaseName'))), createObject('name', 'EntraExternalId__TenantId', 'value', parameters('entraExternalIdTenantId')), createObject('name', 'EntraExternalId__ClientId', 'value', parameters('entraExternalIdClientId')), createObject('name', 'EntraExternalId__Instance', 'value', parameters('entraExternalIdInstance')), createObject('name', 'EntraExternalId__ServicePrincipalId', 'value', parameters('entraServicePrincipalId')), createObject('name', 'AppRoles__Client', 'value', parameters('appRoleClient')), createObject('name', 'AppRoles__Administrator', 'value', parameters('appRoleAdministrator')), createObject('name', 'AppRoles__Advisor', 'value', parameters('appRoleAdvisor'))), variables('validAudiencesAppSettings'), if(parameters('enableContactTestSeeding'), createArray(createObject('name', 'ENABLE_CONTACT_TEST_SEEDING', 'value', 'true')), createArray()))]"
+                  "appSettings": "[concat(createArray(createObject('name', 'AzureWebJobsStorage__accountName', 'value', parameters('storageAccountName')), createObject('name', 'AzureStorageConnection', 'value', format('DefaultEndpointsProtocol=https;AccountName={0};AccountKey={1};EndpointSuffix=core.windows.net', parameters('storageAccountName'), listKeys(resourceId('Microsoft.Storage/storageAccounts', parameters('storageAccountName')), '2023-01-01').keys[0].value)), createObject('name', 'FUNCTIONS_EXTENSION_VERSION', 'value', '~4'), createObject('name', 'FUNCTIONS_WORKER_RUNTIME', 'value', 'dotnet-isolated'), createObject('name', 'AZURE_FUNCTIONS_ENVIRONMENT', 'value', parameters('functionsEnvironment')), createObject('name', 'WEBSITE_RUN_FROM_PACKAGE', 'value', '1'), createObject('name', 'Ai__Safety__Confirm__Storage__Type', 'value', 'Azure'), createObject('name', 'Ai__Safety__Confirm__Storage__ConnectionStringName', 'value', 'AzureStorageConnection'), createObject('name', 'Ai__Safety__Confirm__Storage__TableName', 'value', 'AiConfirmTokens'), createObject('name', 'Ai__Telemetry__MerchantHashSecret', 'value', parameters('aiTelemetryMerchantHashSecret')), createObject('name', 'Ai__Providers__Foundry__BaseUrl', 'value', parameters('foundryEndpoint')), createObject('name', 'Ai__Providers__Foundry__Model', 'value', parameters('foundryChatModelDeploymentName')), createObject('name', 'RateLimit__StorageConnectionName', 'value', 'AzureStorageConnection'), createObject('name', 'APPLICATIONINSIGHTS_CONNECTION_STRING', 'value', parameters('appInsightsConnectionString')), createObject('name', 'APPINSIGHTS_INSTRUMENTATIONKEY', 'value', parameters('appInsightsInstrumentationKey')), createObject('name', 'SqlConnectionString', 'value', format('Server=tcp:{0},1433;Initial Catalog={1};Encrypt=True;TrustServerCertificate=False;Connection Timeout=30;Authentication=Active Directory Default', parameters('sqlServerFqdn'), parameters('sqlDatabaseName'))), createObject('name', 'EntraExternalId__TenantId', 'value', parameters('entraExternalIdTenantId')), createObject('name', 'EntraExternalId__ClientId', 'value', parameters('entraExternalIdClientId')), createObject('name', 'EntraExternalId__Instance', 'value', parameters('entraExternalIdInstance')), createObject('name', 'EntraExternalId__ServicePrincipalId', 'value', parameters('entraServicePrincipalId')), createObject('name', 'AppRoles__Client', 'value', parameters('appRoleClient')), createObject('name', 'AppRoles__Administrator', 'value', parameters('appRoleAdministrator')), createObject('name', 'AppRoles__Advisor', 'value', parameters('appRoleAdvisor'))), variables('validAudiencesAppSettings'), if(parameters('enableContactTestSeeding'), createArray(createObject('name', 'ENABLE_CONTACT_TEST_SEEDING', 'value', 'true')), createArray()))]"
                 }
               },
               "dependsOn": [

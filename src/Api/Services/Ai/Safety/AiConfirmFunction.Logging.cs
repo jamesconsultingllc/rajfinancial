@@ -87,4 +87,15 @@ internal sealed partial class AiConfirmFunction
         Level = LogLevel.Warning,
         Message = "Confirm tool {ToolName} rejected: model-presented payload_hash does not match server-recomputed hash (presentedLength={PresentedHashLength}, computedLength={ComputedHashLength})")]
     private partial void LogPayloadHashRecomputeMismatch(string toolName, int presentedHashLength, int computedHashLength);
+
+    [LoggerMessage(
+        EventId = 8133,
+        Level = LogLevel.Warning,
+        Message = "Confirm tool {ToolName} (scope={ToolScope}, requirement={EntityScope}) rejected before claim for caller {CallerSubjectHash}: {Reason}")]
+    private partial void LogCallerOwnedPreClaimRejected(
+        string toolName,
+        string toolScope,
+        string entityScope,
+        string callerSubjectHash,
+        string reason);
 }

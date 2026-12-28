@@ -1,5 +1,5 @@
 using System.Diagnostics;
-using FluentAssertions;
+using AwesomeAssertions;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -59,6 +59,24 @@ public class ChatClientFactoryProfileTests
             new AiRequestContextAccessor(),
             NullLoggerFactory.Instance,
             NullLogger<ChatClientFactory>.Instance);
+    }
+
+    [Fact]
+    public void A_failed_client_build_is_not_cached()
+    {
+        var built = new RecordingChatClient();
+        var provider = new Moq.Mock<IChatClientProvider>();
+        provider.SetupGet(p => p.Id).Returns(AiProviderId.Foundry);
+        provider.SetupSequence(p => p.CreateClient(Moq.It.IsAny<AiProviderOptions>()))
+            .Throws(new InvalidOperationException("synthetic construction failure"))
+            .Returns(built);
+        using var factory = CreateFactory(OptionsWithFoundry(), provider.Object);
+
+        var first = () => factory.GetClient(AiProviderId.Foundry, AiCapabilityProfile.Chat);
+
+        first.Should().Throw<InvalidOperationException>();
+        var client = factory.GetClient(AiProviderId.Foundry, AiCapabilityProfile.Chat);
+        client.Should().BeSameAs(factory.GetClient(AiProviderId.Foundry, AiCapabilityProfile.Chat));
     }
 
     private sealed class TestOptionsMonitor(AiOptions value) : IOptionsMonitor<AiOptions>

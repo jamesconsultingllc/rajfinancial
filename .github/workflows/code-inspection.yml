@@ -6,8 +6,8 @@ on:
       - main
       - develop
     paths:
-      - 'src/**/*.cs'
-      - 'tests/**/*.cs'
+      - 'src/**/*.[cC][sS]'
+      - 'tests/**/*.[cC][sS]'
       - 'src/RajFinancial.sln'
       - '.editorconfig'
       - '.github/workflows/code-inspection.yml'
@@ -32,12 +32,13 @@ env:
 jobs:
   inspect:
     name: JetBrains InspectCode
-    runs-on: [self-hosted, Linux, X64]
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Setup .NET
         uses: actions/setup-dotnet@2016bd2012dba4e32de620c46fe006a3ac9f0602 # v5.0.1
@@ -56,53 +57,194 @@ jobs:
         run: dotnet restore ${{ env.SOLUTION }}
 
       - name: Install JetBrains InspectCode
-        # Self-hosted runners keep global tools between runs: update if present, install otherwise.
         shell: bash
         run: |
           dotnet tool update -g JetBrains.ReSharper.GlobalTools || dotnet tool install -g JetBrains.ReSharper.GlobalTools
           echo "$HOME/.dotnet/tools" >> "$GITHUB_PATH"
 
-      - name: Determine changed .cs files
-        id: changed
+      - name: Select inspection targets
+        id: targets
         shell: bash
         run: |
-          set -e
+          set -eo pipefail
           base="${{ github.event.pull_request.base.sha }}"
           head="${{ github.event.pull_request.head.sha }}"
-          files=$(git diff --name-only --diff-filter=ACMR "$base" "$head" | grep -E '\.cs$' | grep -v '^\.github/' || true)
-          # .github/ scripts (such as report-inspectcode.cs) are not in the solution,
-          # and InspectCode fails with "No files to inspect" when only they change.
-          if [ -z "$files" ]; then
-            echo "No .cs files changed — skipping inspection."
-            echo "count=0" >> "$GITHUB_OUTPUT"
-            exit 0
+          smoke_sample=src/Shared/DtoDateTime.cs
+          # Only the PR's own changes determine smoke eligibility, not changes on the base branch.
+          workflow=$(git diff --name-only --diff-filter=ACMR "$base...$head" -- .github/workflows/code-inspection.yml) || {
+            echo "::error::git diff failed for $base...$head (workflow)."
+            exit 1
+          }
+          cs_paths=(':(icase)*.cs' ':(exclude).github/**')
+          pr_cs=$(git diff --name-only --diff-filter=ACMR "$base...$head" -- "${cs_paths[@]}") || {
+            echo "::error::git diff failed for $base...$head (C# files)."
+            exit 1
+          }
+          sln_dir=$(dirname "$SOLUTION")
+          # Temp copy of the base solution. 'dotnet sln list' prints the stored relative paths, which
+          # are resolved against $sln_dir below, so the copy can live anywhere.
+          base_sln=$(mktemp --suffix=".${SOLUTION##*.}") || {
+            echo "::error::Could not create a temp file for the base solution."
+            exit 1
+          }
+          diff_nul=$(mktemp)
+          physical_pwd=$(pwd -P)
+          trap 'rm -f "$diff_nul" "$base_sln"' EXIT
+          use_smoke=false
+          if [ -n "$workflow" ] && [ -z "$pr_cs" ]; then
+            use_smoke=true
+          else
+            # Preserve the normal comparison and exclude .github scripts outside the solution.
+            # NUL-delimited so quoted, non-ASCII or unusual names cannot be mangled or silently dropped.
+            files=""
+            git -c core.quotePath=false diff -z --name-only --diff-filter=ACMR "$base" "$head" > "$diff_nul" || {
+              echo "::error::git diff failed for $base..$head."
+              exit 1
+            }
+            while IFS= read -r -d '' f; do
+              case "$f" in
+                *[[:cntrl:]]*) echo "::error::A changed file name contains a control character; refusing to select inspection targets."; exit 1 ;;
+              esac
+              [[ "${f,,}" == *.cs && "$f" != .github/* ]] || continue
+              files+="$f"$'\n'
+            done < "$diff_nul"
+            files=${files%$'\n'}
+            if [ -z "$files" ]; then
+              # git diff --quiet exits 1 when there are differences and >1 on error.
+              quiet_rc=0
+              git diff --quiet --diff-filter=ACMR "$base" "$head" -- "${cs_paths[@]}" || quiet_rc=$?
+              if [ "$quiet_rc" -gt 1 ]; then
+                echo "::error::git diff failed for $base..$head (C# check)."
+                exit 1
+              fi
+              if [ "$quiet_rc" -eq 1 ]; then
+                echo "::error::Cannot confirm an empty C# diff; no inspection targets were selected."
+                exit 1
+              fi
+              echo "No .cs files changed — skipping inspection."
+              echo "count=0" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            # InspectCode only sees files that belong to a project in the solution, and exits 3 with
+            # "No files to inspect were found." otherwise (for example opt-in, out-of-solution spikes).
+            # Membership is by project directory: files linked into a project from outside its
+            # directory are not covered.
+            # The base solution is trusted, not the PR's. If the PR edits the solution itself, do not
+            # filter: inspect every changed .cs file.
+            sln_changed=$(git diff --name-only "$base" "$head" -- "$SOLUTION") || {
+              echo "::error::git diff failed for $SOLUTION."
+              exit 1
+            }
+            if [ -n "$sln_changed" ]; then
+              echo "::warning::$SOLUTION changed in this PR; inspecting all changed C# files without solution filtering."
+            else
+              git show "$base:$SOLUTION" > "$base_sln" || {
+                echo "::error::Could not read $SOLUTION at the base commit."
+                exit 1
+              }
+              if ! sln_projects=$(dotnet sln "$base_sln" list) || [ -z "$sln_projects" ]; then
+                echo "::error::Could not read the project list of $SOLUTION."
+                exit 1
+              fi
+              project_dirs=()
+              while IFS= read -r line; do
+                line=${line%"${line##*[![:space:]]}"}
+                case "${line,,}" in *proj) ;; *) continue ;; esac
+                # 'dotnet sln list' prints paths relative to the solution directory, possibly with backslashes.
+                proj_path=${line//\\//}
+                proj_dir=.
+                if [[ "$proj_path" == */* ]]; then proj_dir=${proj_path%/*}; fi
+                dir=$(realpath -m -s --relative-to="$physical_pwd" "$sln_dir/$proj_dir") || {
+                  echo "::error::Could not resolve the project directory for '$line'."
+                  exit 1
+                }
+                if [ -z "$dir" ]; then
+                  echo "::error::Empty project directory for '$line'."
+                  exit 1
+                fi
+                project_dirs+=("$dir")
+              done <<< "$sln_projects"
+              if [ "${#project_dirs[@]}" -eq 0 ]; then
+                echo "::error::No projects found in $SOLUTION; refusing to skip inspection."
+                exit 1
+              fi
+              in_solution=""
+              while IFS= read -r file; do
+                [ -n "$file" ] || continue
+                for dir in "${project_dirs[@]}"; do
+                  if [ "$dir" = . ] || [[ "$file" == "$dir"/* ]]; then
+                    in_solution+="$file"$'\n'
+                    break
+                  fi
+                done
+              done <<< "$files"
+              files=${in_solution%$'\n'}
+              if [ -z "$files" ]; then
+                if [ -n "$workflow" ]; then
+                  # The workflow changed but no changed C# is inspectable: still exercise it.
+                  use_smoke=true
+                else
+                  message="Changed C# files are outside the solution $SOLUTION — skipping inspection."
+                  echo "$message"
+                  echo "$message" >> "$GITHUB_STEP_SUMMARY"
+                  echo "count=0" >> "$GITHUB_OUTPUT"
+                  exit 0
+                fi
+              fi
+            fi
+            file_list=.changed-files.txt
           fi
+          if [ "$use_smoke" = true ]; then
+            files=$smoke_sample
+            file_list=.smoke-files.txt
+            if [ ! -s "$files" ]; then
+              echo "::error::InspectCode smoke sample $files is missing or empty."
+              exit 1
+            fi
+            message="Workflow smoke test: inspecting unchanged $files, not a C# change."
+            echo "::notice::$message"
+            echo "$message" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          # The ';'-separated InspectCode mask cannot express these characters in a file name.
+          leaf_names=$(printf '%s\n' "$files" | xargs -d '\n' basename -a --)
+          case "$leaf_names" in
+            *[\;\*\?\[]*) echo "::error::A selected C# file name contains ; * ? or [, which the InspectCode mask cannot express; refusing."; exit 1 ;;
+          esac
           count=$(printf '%s\n' "$files" | wc -l | tr -d ' ')
           echo "count=$count" >> "$GITHUB_OUTPUT"
           # Build include mask from file leafs, joined with ';'
-          mask=$(printf '%s\n' "$files" | xargs -n1 basename | sort -u | sed 's#^#**/#' | paste -sd ';' -)
+          mask=$(printf '%s\n' "$files" | xargs -d '\n' basename -a -- | sort -u | sed 's#^#**/#' | paste -sd ';' -)
           echo "mask=$mask" >> "$GITHUB_OUTPUT"
-          # Persist the full staged file list for the reporter step
-          printf '%s\n' "$files" > .changed-files.txt
+          printf '%s\n' "$files" > "$file_list"
+          echo "file_list=$file_list" >> "$GITHUB_OUTPUT"
 
       - name: Run InspectCode
-        if: steps.changed.outputs.count != '0'
+        if: steps.targets.outputs.count != '0'
+        env:
+          INCLUDE_MASK: ${{ steps.targets.outputs.mask }}
         run: |
           jb inspectcode "${{ env.SOLUTION }}" \
             --output=inspectcode.sarif \
-            --include="${{ steps.changed.outputs.mask }}" \
+            --include="$INCLUDE_MASK" \
             --no-build \
             --verbosity=WARN
 
       - name: Report issues
-        if: steps.changed.outputs.count != '0'
-        # A .NET file-based app, so the job needs nothing beyond the .NET SDK
-        # (the self-hosted Linux runner has no PowerShell).
+        if: steps.targets.outputs.count != '0'
         shell: bash
-        run: dotnet run .github/scripts/report-inspectcode.cs -- inspectcode.sarif .changed-files.txt "${{ env.IGNORED_RULES }}"
+        env:
+          FILE_LIST: ${{ steps.targets.outputs.file_list }}
+        run: |
+          if [ "$FILE_LIST" = .smoke-files.txt ]; then
+            jq -e '.runs[0].tool.driver.name | strings | length > 0' inspectcode.sarif > /dev/null || {
+              echo "::error::InspectCode smoke test produced no SARIF tool run."
+              exit 1
+            }
+          fi
+          dotnet run .github/scripts/report-inspectcode.cs -- inspectcode.sarif "$FILE_LIST" "${{ env.IGNORED_RULES }}"
 
       - name: Upload SARIF report
-        if: always() && steps.changed.outputs.count != '0'
+        if: always() && steps.targets.outputs.count != '0'
         # Diagnostic report only; don't fail the check if artifact storage is full.
         continue-on-error: true
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

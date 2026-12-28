@@ -1,6 +1,6 @@
 using Azure;
 using Azure.Data.Tables;
-using FluentAssertions;
+using AwesomeAssertions;
 using Moq;
 using RajFinancial.Api.Services.Ai.Safety.ConfirmTokens.Storage;
 

@@ -22,6 +22,8 @@ internal sealed class RateLimitStorageAuthenticationValidator(IHostEnvironment e
     internal const string StorageTableServiceUriKey =
         RateLimitOptions.SectionName + ":" + nameof(RateLimitOptions.StorageTableServiceUri);
 
+    private readonly TableStorageTokenExchangeStartupCheck tokenExchange = new();
+
     /// <inheritdoc />
     public ValidateOptionsResult Validate(string? name, RateLimitOptions options)
     {
@@ -34,6 +36,7 @@ internal sealed class RateLimitStorageAuthenticationValidator(IHostEnvironment e
             StorageAuthenticationKey,
             StorageTableServiceUriKey,
             environment,
+            tokenExchange,
             failures);
 
         return failures.Count == 0

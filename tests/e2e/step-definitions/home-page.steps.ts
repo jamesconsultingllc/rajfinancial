@@ -8,12 +8,15 @@
 import { Given, Then } from "@cucumber/cucumber";
 import { expect } from "@playwright/test";
 import { CustomWorld } from "../support/world";
-import { config } from "../support/config";
+import { openApp } from "../support/helpers/app-navigation";
+import { withSafeFailure } from "../support/helpers/safe-diagnostics";
 
 Given("I am on the home page", async function (this: CustomWorld) {
-  await this.page.goto(config.baseUrl, { waitUntil: "networkidle" });
+  await openApp(this.page, { waitUntil: "networkidle" });
   // Wait for React to render
-  await this.page.waitForTimeout(1000);
+  await withSafeFailure("Waiting for the app to render", () =>
+    this.page.waitForTimeout(1000)
+  );
 });
 
 Then(

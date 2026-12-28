@@ -33,9 +33,9 @@ internal static class SyntheticTools
     /// <summary>The shared scope for every synthetic tool.</summary>
     internal const string Scope = AiToolScopes.Diagnostics;
 
-    internal const string ListHouseholdAssetsName = "synthetic.list_household_assets";
-    internal const string PreviewUpdateAssetName = "synthetic.preview_update_asset";
-    internal const string ConfirmUpdateAssetName = "synthetic.confirm_update_asset";
+    internal const string ListHouseholdAssetsName = "synthetic_list_household_assets";
+    internal const string PreviewUpdateAssetName = "synthetic_preview_update_asset";
+    internal const string ConfirmUpdateAssetName = "synthetic_confirm_update_asset";
 
     /// <summary>
     /// Number of times <see cref="BuildListHouseholdAssetsFunction"/>'s inner
@@ -115,7 +115,7 @@ internal static class SyntheticTools
 }
 
 /// <summary>
-/// Structured payload returned by <c>synthetic.preview_update_asset</c> for
+/// Structured payload returned by <c>synthetic_preview_update_asset</c> for
 /// the issuer's canonicalize → hash → persist flow. Public surface is plain
 /// POCO — no MemoryPack attributes (the issuer serializes via
 /// <see cref="JsonSerializer"/>).

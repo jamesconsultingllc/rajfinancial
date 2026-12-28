@@ -1,7 +1,6 @@
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
 using OllamaSharp;
-using RajFinancial.Api.Configuration;
 using RajFinancial.Api.Services.Ai.Abstractions;
 using RajFinancial.Shared.Contracts.Ai;
 
@@ -71,7 +70,7 @@ internal sealed partial class OllamaChatClientProvider(
         // Spike caveat: OllamaApiClient implements IChatClient AND IEmbeddingGenerator;
         // typing the local as IChatClient avoids .AsBuilder() ambiguity downstream.
         IChatClient ollamaClient = new OllamaApiClient(endpoint, options.Model);
-        var instrumented = BuildPipeline(ollamaClient, options);
+        var instrumented = BuildPipeline(ollamaClient, options, logger);
 
 #pragma warning disable CA1873 // LogProviderInitialized fires once per provider per app start; RedactBaseUrlForLog cost is negligible.
         LogProviderInitialized(options.Model, RedactBaseUrlForLog(baseUrl));
@@ -114,11 +113,10 @@ internal sealed partial class OllamaChatClientProvider(
     /// NOT added here — <see cref="ChatClientFactory"/> installs it centrally with the
     /// scope-forwarding FunctionInvoker.
     /// </summary>
-    internal static IChatClient BuildPipeline(IChatClient inner, AiProviderOptions options) =>
+    internal static IChatClient BuildPipeline(
+        IChatClient inner, AiProviderOptions options, ILogger? logger = null) =>
         new ChatClientBuilder(inner)
-            .UseOpenTelemetry(
-                loggerFactory: null,
-                sourceName: ObservabilityDomains.Ai)
+            .UseProviderTelemetry(options.Model, logger)
             .ConfigureOptions(o => o.ModelId ??= options.Model)
-            .Build();
+            .BuildOrDispose(inner);
 }

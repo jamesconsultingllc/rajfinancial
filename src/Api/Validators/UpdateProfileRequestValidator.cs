@@ -26,13 +26,15 @@ public class UpdateProfileRequestValidator : AbstractValidator<UpdateProfileRequ
 
     public UpdateProfileRequestValidator()
     {
+        // A null field is left unchanged; one that is sent has to be valid.
         RuleFor(x => x.DisplayName)
             .NotEmpty()
             .WithErrorCode("DISPLAY_NAME_REQUIRED")
             .WithMessage("Display name is required")
             .MaximumLength(200)
             .WithErrorCode("DISPLAY_NAME_MAX_LENGTH")
-            .WithMessage("Display name must not exceed 200 characters");
+            .WithMessage("Display name must not exceed 200 characters")
+            .When(x => x.DisplayName is not null);
 
         RuleFor(x => x.Locale)
             .NotEmpty()
@@ -40,7 +42,8 @@ public class UpdateProfileRequestValidator : AbstractValidator<UpdateProfileRequ
             .WithMessage("Locale is required")
             .Must(locale => ValidLocales.Contains(locale))
             .WithErrorCode("LOCALE_INVALID")
-            .WithMessage("Locale must be one of: " + string.Join(", ", ValidLocales));
+            .WithMessage("Locale must be one of: " + string.Join(", ", ValidLocales))
+            .When(x => x.Locale is not null);
 
         RuleFor(x => x.Timezone)
             .NotEmpty()
@@ -48,7 +51,8 @@ public class UpdateProfileRequestValidator : AbstractValidator<UpdateProfileRequ
             .WithMessage("Timezone is required")
             .Must(tz => ValidTimezones.Contains(tz))
             .WithErrorCode("TIMEZONE_INVALID")
-            .WithMessage("Timezone must be a valid IANA timezone");
+            .WithMessage("Timezone must be a valid IANA timezone")
+            .When(x => x.Timezone is not null);
 
         RuleFor(x => x.Currency)
             .NotEmpty()
@@ -56,6 +60,7 @@ public class UpdateProfileRequestValidator : AbstractValidator<UpdateProfileRequ
             .WithMessage("Currency is required")
             .Must(c => ValidCurrencies.Contains(c))
             .WithErrorCode("CURRENCY_INVALID")
-            .WithMessage("Currency must be one of: " + string.Join(", ", ValidCurrencies));
+            .WithMessage("Currency must be one of: " + string.Join(", ", ValidCurrencies))
+            .When(x => x.Currency is not null);
     }
 }

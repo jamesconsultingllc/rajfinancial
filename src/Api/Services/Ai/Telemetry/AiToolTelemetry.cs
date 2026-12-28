@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
-using RajFinancial.Api.Configuration;
 
 namespace RajFinancial.Api.Services.Ai.Telemetry;
 
@@ -10,11 +9,15 @@ namespace RajFinancial.Api.Services.Ai.Telemetry;
 /// <remarks>
 /// <para>
 /// Per AGENTS.md "Centralized Interceptor Only": there is exactly one
-/// <see cref="ActivitySource"/> + <see cref="Meter"/> for AI domain telemetry; per-tool
+/// <see cref="ActivitySource"/> + <see cref="Meter"/> for AI domain telemetry, held by
+/// <see cref="AiTelemetrySources"/>; per-tool
 /// metric counters are NOT scattered across services. Cardinality is kept low —
 /// metric tags are limited to <c>tool.name</c>, <c>tool.scope</c>, <c>tool.outcome</c>.
 /// Schema fragments and redacted argument previews are emitted as structured
 /// activity events, never as metric labels.
+/// </para>
+/// <para>
+/// An instrument is null when publishing it failed; it stays so until the process restarts.
 /// </para>
 /// <para>
 /// Activity span name is the stable string <c>Ai.ToolCall</c> with tags — never
@@ -37,12 +40,16 @@ internal static class AiToolTelemetry
     internal const string EventArgsRedacted = "tool.arguments.redacted";
     internal const string EventToolException = "tool.exception";
 
-    internal static readonly ActivitySource ActivitySource = new(ObservabilityDomains.Ai);
-    internal static readonly Meter Meter = new(ObservabilityDomains.Ai);
+    internal static ActivitySource? ActivitySource => AiTelemetrySources.ActivitySource;
+    internal static readonly Meter Meter = AiTelemetrySources.Meter;
 
-    internal static readonly Counter<long> ToolInvocations =
-        Meter.CreateCounter<long>("ai.tool.invocations.count", description: "AI tool invocations.");
+    internal static Counter<long>? ToolInvocations => ToolInvocationsDeferred.Value;
 
-    internal static readonly Histogram<double> ToolDurationMs =
-        Meter.CreateHistogram<double>("ai.tool.duration.ms", unit: "ms", description: "AI tool invocation duration.");
+    private static readonly Deferred<Counter<long>> ToolInvocationsDeferred = new("ai.tool.invocations.count", () =>
+        Meter.CreateCounter<long>("ai.tool.invocations.count", description: "AI tool invocations."));
+
+    internal static Histogram<double>? ToolDurationMs => ToolDurationMsDeferred.Value;
+
+    private static readonly Deferred<Histogram<double>> ToolDurationMsDeferred = new("ai.tool.duration.ms", () =>
+        Meter.CreateHistogram<double>("ai.tool.duration.ms", unit: "ms", description: "AI tool invocation duration."));
 }

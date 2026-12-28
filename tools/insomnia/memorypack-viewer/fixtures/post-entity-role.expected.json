@@ -1,0 +1,16 @@
+{
+  "$type": "EntityRoleDto",
+  "id": "44444444-4444-4444-4444-444444444444",
+  "entityId": "22222222-2222-2222-2222-222222222222",
+  "contactId": "33333333-3333-3333-3333-333333333333",
+  "roleType": 11,
+  "title": null,
+  "ownershipPercent": 25.5,
+  "beneficialInterestPercent": null,
+  "isSignatory": true,
+  "isPrimary": true,
+  "sortOrder": 1,
+  "effectiveDate": "2026-05-04T10:30:00.000Z",
+  "endDate": null,
+  "notes": null
+}

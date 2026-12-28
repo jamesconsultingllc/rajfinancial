@@ -90,13 +90,14 @@ public partial class AuthFunctions(
             tenantId: context.GetTenantId(),
             cancellationToken: context.CancellationToken);
 
+        var preferences = UserPreferencesJson.Read(profile.PreferencesJson);
         var responseDto = new UserProfileResponse
         {
             UserId = profile.Id.ToString(),
             DisplayName = profile.DisplayName,
-            Locale = "en-US",
-            Timezone = "America/New_York",
-            Currency = "USD",
+            Locale = preferences.Locale,
+            Timezone = preferences.Timezone,
+            Currency = preferences.Currency,
             CreatedAt = profile.CreatedAt,  // Implicit DateTimeOffset → DtoDateTime
         };
 

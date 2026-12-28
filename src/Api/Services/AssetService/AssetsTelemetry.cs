@@ -33,17 +33,26 @@ internal static class AssetsTelemetry
 {
     // Activity names (function layer — Assets.<Op>)
     internal const string ActivityGetList = "Assets.GetList";
+    internal const string ActivityGetSummary = "Assets.GetSummary";
     internal const string ActivityGetById = "Assets.GetById";
     internal const string ActivityCreate = "Assets.Create";
     internal const string ActivityUpdate = "Assets.Update";
     internal const string ActivityDelete = "Assets.Delete";
+    internal const string ActivityDispose = "Assets.Dispose";
+    internal const string ActivityRestore = "Assets.Restore";
 
     // Activity names (service layer — Assets.<Op>.Service)
     internal const string ActivityGetListService = "Assets.GetList.Service";
+    internal const string ActivityGetSummaryService = "Assets.GetSummary.Service";
     internal const string ActivityGetByIdService = "Assets.GetById.Service";
+    internal const string ActivityGetDepreciation = "Assets.GetDepreciation";
+    internal const string ActivityGetDepreciationService = "Assets.GetDepreciation.Service";
+    internal const string ActivityGetValuePageService = "Assets.GetValuePage.Service";
     internal const string ActivityCreateService = "Assets.Create.Service";
     internal const string ActivityUpdateService = "Assets.Update.Service";
     internal const string ActivityDeleteService = "Assets.Delete.Service";
+    internal const string ActivityDisposeService = "Assets.Dispose.Service";
+    internal const string ActivityRestoreService = "Assets.Restore.Service";
 
     // Tag keys
     internal const string TagOwnerUserId = "owner.user.id";

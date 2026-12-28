@@ -19,6 +19,8 @@ namespace RajFinancial.Api.Services.UserProfile;
 /// by <c>UserProfileProvisioningMiddleware</c> on every authenticated request.
 /// On first login it creates the local record; on subsequent requests it syncs
 /// mutable claim data (email, display name, roles) and stamps <c>LastLoginAt</c>.
+/// The display name claim stops applying once the user changes their display name,
+/// and a blank claim never replaces a stored name.
 /// </para>
 /// </remarks>
 public interface IUserProfileService
@@ -67,6 +69,7 @@ public interface IUserProfileService
 
     /// <summary>
     /// Updates user-editable profile fields (display name, locale, timezone, currency).
+    /// A field that is null in the request is left unchanged.
     /// </summary>
     /// <param name="userId">The Entra Object ID of the user to update.</param>
     /// <param name="request">The update request containing new field values.</param>

@@ -2,7 +2,7 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
 using System.Text.Json;
-using FluentAssertions;
+using AwesomeAssertions;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -12,6 +12,7 @@ using RajFinancial.Api.Services.Ai.Abstractions;
 using RajFinancial.Api.Services.Ai.Citation;
 using RajFinancial.Api.Services.Ai.Safety;
 using RajFinancial.Shared.Contracts.Ai;
+using RajFinancial.Api.Tests.Observability;
 
 namespace RajFinancial.Api.Tests.Services.Ai.Citation;
 
@@ -115,6 +116,7 @@ public class CitationValidatingChatClientRetryTests
     private sealed class CapturingMeterListener : IDisposable
     {
         private readonly MeterListener _listener;
+        private readonly TelemetryTestScope _scope = new();
         public ConcurrentQueue<(string Name, long Value)> Counters { get; } = new();
 
         public CapturingMeterListener()
@@ -130,7 +132,10 @@ public class CitationValidatingChatClientRetryTests
                 },
             };
             _listener.SetMeasurementEventCallback<long>((inst, val, _, _) =>
-                Counters.Enqueue((inst.Name, val)));
+            {
+                if (_scope.IsCurrent)
+                    Counters.Enqueue((inst.Name, val));
+            });
             _listener.Start();
         }
 
@@ -143,6 +148,7 @@ public class CitationValidatingChatClientRetryTests
     private sealed class CapturingActivityListener : IDisposable
     {
         private readonly ActivityListener _listener;
+        private readonly TelemetryTestScope _scope = new();
         public List<Activity> Activities { get; } = [];
 
         public CapturingActivityListener()
@@ -150,8 +156,13 @@ public class CitationValidatingChatClientRetryTests
             _listener = new ActivityListener
             {
                 ShouldListenTo = src => src.Name == "RajFinancial.Api.Ai",
-                Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllData,
-                ActivityStopped = a => Activities.Add(a),
+                Sample = (ref ActivityCreationOptions<ActivityContext> _) =>
+                    _scope.IsCurrent ? ActivitySamplingResult.AllData : ActivitySamplingResult.None,
+                ActivityStopped = a =>
+                {
+                    if (_scope.IsCurrent)
+                        Activities.Add(a);
+                },
             };
             ActivitySource.AddActivityListener(_listener);
         }

@@ -28,7 +28,7 @@ internal static partial class AiServiceCollectionExtensions
     /// and both register the same factory) and a test double can be registered before either.
     /// </summary>
     private static void AddConfirmTokenTableStorageCredential(IServiceCollection services) =>
-        services.TryAddSingleton<TableStorageCredential>(TableStorageCredential.CreateSystemAssigned);
+        services.TryAddSingleton(TableStorageCredential.CreateSystemAssigned);
 
     /// <summary>
     /// Runs before binding (AB#674): a section-shaped confirm-storage endpoint would otherwise make
@@ -54,26 +54,23 @@ internal static partial class AiServiceCollectionExtensions
 
     private static TableStorageConfirmationTokenStore CreateAzureStore(
         IServiceProvider sp,
-        AiConfirmStorageOptions storageOptions)
-    {
-        // Client and provisioning policy both come from one read of the authentication mode, so
-        // the client's authentication and the create-table decision can never disagree.
-        var authentication = storageOptions.Authentication;
-        var tableServiceClient = authentication switch
+        AiConfirmStorageOptions storageOptions) =>
+        // One read of the options chooses the client, whether the store may create its table and, on the keyless
+        // path, the table name read with the client, so none of them can disagree. The connection-string path reads
+        // the current table name at first use, as before.
+        storageOptions.Authentication switch
         {
-            TableStorageAuthentication.ConnectionString => CreateConnectionStringClient(sp, storageOptions),
-            TableStorageAuthentication.SystemAssignedManagedIdentity => TableStorageClientFactory.CreateKeyless(
-                sp, storageOptions.TableServiceUri, AiOptionsValidator.ConfirmStorageTableServiceUriKey),
+            TableStorageAuthentication.ConnectionString => TableStoreActivator.Create<TableStorageConfirmationTokenStore>(
+                sp, CreateConnectionStringClient(sp, storageOptions), TableProvisioning.CreateIfMissing, tableName: null),
+            TableStorageAuthentication.SystemAssignedManagedIdentity => TableStoreActivator.Create<TableStorageConfirmationTokenStore>(
+                sp,
+                TableStorageClientFactory.CreateKeyless(sp, storageOptions.TableServiceUri, AiOptionsValidator.ConfirmStorageTableServiceUriKey),
+                TableProvisioning.RequireExisting,
+                storageOptions.TableName),
             _ => throw new InvalidOperationException(
-                $"Unhandled {AiOptionsValidator.ConfirmStorageAuthenticationKey} value (not shown). " +
+                $"Unhandled {AiOptionsValidator.ConfirmStorageAuthenticationKey} value. {TableStorageAuthenticationRules.ValueNotShown} " +
                 "AiOptionsValidator should have rejected this at startup."),
         };
-
-        return ActivatorUtilities.CreateInstance<TableStorageConfirmationTokenStore>(
-            sp,
-            tableServiceClient,
-            TableStorageClientFactory.ProvisioningFor(authentication));
-    }
 
     private static TableServiceClient CreateConnectionStringClient(
         IServiceProvider sp,

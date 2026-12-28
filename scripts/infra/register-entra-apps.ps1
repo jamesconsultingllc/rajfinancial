@@ -4,6 +4,23 @@
 # This script registers the SPA (Blazor WASM) and API (Azure Functions) 
 # applications in Microsoft Entra External ID.
 #
+# The script merges. It keeps what is already registered, adds what is missing and
+# updates only the roles and scopes it defines. It never removes or disables anything,
+# and lists what is live but not in its config. A role or scope that matches by value
+# or by ID but not both stops it before any change. Any failed call stops it.
+#
+# An app is only ever found by its recorded client ID: the API app's from the parameter file,
+# the SPA app's from -SpaClientId or entra-config-<env>.json. It stops if the ID and the
+# name point to different apps, if an app has the name but no ID is recorded, or if another
+# app holds the API identifier URI. -CreateRecordedApps allows creating a missing app.
+#
+# Do not edit these apps in the Entra portal while the script runs. It reads each app again
+# just before changing it, but Graph has no conditional update: a change made between that
+# read and the write is overwritten.
+#
+# Production is a dry run (reads only) unless -Apply is given. -WhatIf makes any run
+# a dry run. -VerifyDelaySeconds sets the pause between read-back attempts.
+#
 # Prerequisites:
 #   - Azure CLI installed (az --version)
 #   - Microsoft Graph CLI extension (az extension add --name microsoft-graph)
@@ -11,56 +28,56 @@
 #
 # Usage:
 #   .\register-entra-apps.ps1 -Environment dev
-#   .\register-entra-apps.ps1 -Environment prod
+#   .\register-entra-apps.ps1 -Environment prod          # dry run
+#   .\register-entra-apps.ps1 -Environment prod -Apply   # make the changes
 #
 # Role Model:
 #   - Client: Standard user who owns their data and can grant access to others
 #   - Administrator: Platform staff with system-wide access
+#   - Advisor: Financial advisors who manage client accounts
 #
 # Fine-grained access control (spouses, attorneys, CPAs viewing client data)
 # is handled through DataAccessGrant entities, NOT through app roles.
 # ============================================================================
 
-[CmdletBinding()]
+[CmdletBinding(SupportsShouldProcess = $true)]
 param(
     [Parameter(Mandatory = $true)]
     [ValidateSet('dev', 'prod')]
     [string]$Environment,
 
     [Parameter(Mandatory = $false)]
-    [string]$KeyVaultName,
+    [ValidatePattern('^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$')]
+    [string]$SpaClientId,
 
     [Parameter(Mandatory = $false)]
-    [string]$AzureSubscriptionId,
+    [switch]$CreateRecordedApps,
 
     [Parameter(Mandatory = $false)]
     [switch]$UpdateBicepParams,
 
     [Parameter(Mandatory = $false)]
-    [switch]$SkipKeyVault
+    [switch]$Apply,
+
+    [Parameter(Mandatory = $false)]
+    [int]$VerifyDelaySeconds = 5
 )
+
+$ErrorActionPreference = 'Stop'
+$applying = ($Environment -eq 'dev' -or $Apply) -and -not $WhatIfPreference
 
 # ============================================================================
 # Configuration
 # ============================================================================
 
-# Role GUIDs - these MUST match the values in appsettings.json / local.settings.json
-# Dev and Prod use different GUIDs for complete environment isolation
-$roleGuids = @{
-    dev = @{
-        Client = "bc34bd6c-38b8-46a6-9d4c-d338afeea81f"
-        Administrator = "2202014c-e4b9-4ab9-9e6a-4cc53e13598f"
-    }
-    prod = @{
-        # Production GUIDs - stable values for production environment
-        Client = "d4e5f6a7-b8c9-4d5e-a6b7-c8d9e0f1a2b3"
-        Administrator = "1a2b3c4d-5e6f-4a5b-8c9d-0e1f2a3b4c5d"
-    }
-}
+# Tenant and app role identifiers come from the Bicep parameter files.
+. (Join-Path $PSScriptRoot "entra-environment.ps1")
+. (Join-Path $PSScriptRoot "entra-merge.ps1")
+$entra = Get-EntraEnvironment -Environment $Environment
 
 $config = @{
     dev = @{
-        TenantId = "496527a2-41f8-4297-a979-c916e7255a22"
+        TenantId = $entra.TenantId
         TenantDomain = "rajfinancialdev.onmicrosoft.com"
         SpaName = "rajfinancial-spa-dev"
         ApiName = "rajfinancial-api-dev"
@@ -72,20 +89,22 @@ $config = @{
         SpaLogoutUri = "https://localhost:5001/authentication/logout-callback"
         ApiAppIdUri = "api://rajfinancial-api-dev"
         UserFlowName = "SignUp_SignIn"
-        RoleGuids = $roleGuids.dev
+        RoleGuids = $entra.RoleGuids
     }
     prod = @{
-        TenantId = "cc4d96fb-ebb5-4aef-8ac3-1d4f947dd2b6"
+        TenantId = $entra.TenantId
         TenantDomain = "rajfinancialprod.onmicrosoft.com"
         SpaName = "rajfinancial-spa"
         ApiName = "rajfinancial-api"
         SpaRedirectUris = @(
+            # The web client signs in with the site origin.
+            "https://app.rajfinancial.net",
             "https://app.rajfinancial.net/authentication/login-callback"
         )
         SpaLogoutUri = "https://app.rajfinancial.net/authentication/logout-callback"
         ApiAppIdUri = "api://rajfinancial-api"
         UserFlowName = "SignUp_SignIn"
-        RoleGuids = $roleGuids.prod
+        RoleGuids = $entra.RoleGuids
     }
 }
 
@@ -95,46 +114,112 @@ Write-Host "============================================" -ForegroundColor Cyan
 Write-Host " RAJ Financial - Entra App Registration" -ForegroundColor Cyan
 Write-Host " Environment: $Environment" -ForegroundColor Cyan
 Write-Host " Tenant: $($envConfig.TenantDomain)" -ForegroundColor Cyan
+Write-Host " Mode: $(if ($applying) { 'apply' } else { 'dry run (reads only)' })" -ForegroundColor Cyan
 Write-Host "============================================" -ForegroundColor Cyan
 Write-Host ""
 
 # ============================================================================
-# Pre-flight Checks
+# Azure CLI calls. Each one is checked: a failure stops the script.
 # ============================================================================
 
-Write-Host "Checking prerequisites..." -ForegroundColor Yellow
+$graph = 'https://graph.microsoft.com'
+$graphAppId = '00000003-0000-0000-c000-000000000000'
 
-# Check if logged into Azure CLI
-$account = az account show 2>$null | ConvertFrom-Json
-if (-not $account) {
-    Write-Error "Not logged into Azure CLI. Run: az login --tenant $($envConfig.TenantId)"
-    exit 1
+function Invoke-Az {
+    $output = & az @args
+    if ($LASTEXITCODE -ne 0) {
+        throw "Azure CLI call failed (exit $LASTEXITCODE): az $($args -join ' ')"
+    }
+    $output
 }
 
-# Check if logged into correct tenant
-if ($account.tenantId -ne $envConfig.TenantId) {
-    Write-Warning "Currently logged into tenant: $($account.tenantId)"
-    Write-Host "Switching to tenant: $($envConfig.TenantId)" -ForegroundColor Yellow
-    az login --tenant $envConfig.TenantId --allow-no-subscriptions
+function Invoke-Graph {
+    param([string]$Method, [string]$Path, $Body)
+
+    $arguments = @('rest', '--method', $Method, '--uri', "$graph/$Path", '--output', 'json')
+    $file = $null
+    try {
+        # A file avoids shell escaping problems with az rest --body.
+        if ($null -ne $Body) {
+            $file = [System.IO.Path]::GetTempFileName()
+            [System.IO.File]::WriteAllText($file, ($Body | ConvertTo-Json -Depth 20))
+            $arguments += @('--headers', 'Content-Type=application/json', '--body', "@$file")
+        }
+        $output = Invoke-Az @arguments | Out-String
+        if ($output.Trim()) { $output | ConvertFrom-Json -AsHashtable }
+    }
+    finally {
+        if ($file) { [System.IO.File]::Delete($file) }
+    }
 }
 
-Write-Host "Prerequisites OK" -ForegroundColor Green
-Write-Host ""
+function Get-Applications {
+    param([string]$Filter)
+    @((Invoke-Graph GET "v1.0/applications?`$filter=$Filter").value)
+}
 
-# ============================================================================
-# Step 1: Register API Application
-# ============================================================================
+# The app to change: the one with the recorded client ID. A name alone never picks an app,
+# because anyone allowed to register apps can give one the same name.
+function Resolve-Application {
+    param([string]$Name, [string]$RecordedId)
 
-Write-Host "Step 1: Registering API Application ($($envConfig.ApiName))..." -ForegroundColor Yellow
+    $byId = if ($RecordedId) { @(Get-Applications "appId eq '$RecordedId'")[0] }
+    $byName = @(Get-Applications "displayName eq '$Name'")
+    $others = @($byName | Where-Object { $_.appId -ne $RecordedId })
+    $parameter = if ($Name -eq $envConfig.SpaName) { ' -SpaClientId' } else { ' its client ID in the parameter file' }
+    $conflict = if ($RecordedId -and $others) {
+        "The app named '$Name' has client ID $($others.appId -join ', '), not the recorded $RecordedId."
+    }
+    elseif ($RecordedId -and -not $byId -and -not $CreateRecordedApps) {
+        "No app has the recorded client ID $RecordedId of '$Name'. Use -CreateRecordedApps to create a new one."
+    }
+    elseif (-not $RecordedId -and $byName) {
+        "No client ID is recorded for '$Name', but an app has that name (client ID $($byName.appId -join ', ')). If it is ours, give$parameter."
+    }
+    elseif (-not $RecordedId -and -not $CreateRecordedApps) {
+        "No client ID is recorded for '$Name'. Use -CreateRecordedApps to create the app."
+    }
+    @{ App = $byId; Conflict = $conflict }
+}
 
-# Check if API app already exists
-$existingApiApps = az rest `
-    --method GET `
-    --uri "https://graph.microsoft.com/v1.0/applications?`$filter=displayName eq '$($envConfig.ApiName)'" `
-    2>$null | ConvertFrom-Json
+function Find-ServicePrincipal {
+    param([string]$AppId)
+    if ($AppId) { @((Invoke-Graph GET "v1.0/servicePrincipals?`$filter=appId eq '$AppId'").value)[0] }
+}
 
-$apiAppExists = $existingApiApps.value.Count -gt 0
-$existingApiApp = if ($apiAppExists) { $existingApiApps.value[0] } else { $null }
+function Test-Linked {
+    param([string]$FlowId, [string]$AppId)
+    $linked = Invoke-Graph GET "beta/identity/authenticationEventsFlows/$FlowId/conditions/applications/includeApplications"
+    [bool](@($linked.value) | Where-Object { $_.appId -eq $AppId })
+}
+
+# Admin consent for all users. An existing grant keeps its scopes and gets the missing ones.
+function Get-MissingGrant {
+    param($SpaSp, $ApiSp, $GraphSp)
+
+    $grants = @(
+        @{ Name = 'SPA to Graph'; Client = $SpaSp; Resource = $GraphSp; Scope = 'openid profile email offline_access' },
+        @{ Name = 'SPA to API'; Client = $SpaSp; Resource = $ApiSp; Scope = 'user_impersonation' },
+        @{ Name = 'API to Graph'; Client = $ApiSp; Resource = $GraphSp; Scope = 'User.Read' }
+    )
+    foreach ($grant in $grants) {
+        if ($grant.Client -and $grant.Resource) {
+            $existing = @((Invoke-Graph GET "v1.0/oauth2PermissionGrants?`$filter=clientId eq '$($grant.Client.id)' and resourceId eq '$($grant.Resource.id)' and consentType eq 'AllPrincipals'").value)
+            if ($existing.Count -gt 0) {
+                $have = @("$($existing[0].scope)" -split ' ' | Where-Object { $_ })
+                $missing = @($grant.Scope -split ' ' | Where-Object { $have -notcontains $_ })
+                if ($missing) {
+                    $grant.Id = $existing[0].id
+                    $grant.Adds = $missing -join ' '
+                    $grant.Scope = @($have + $missing) -join ' '
+                    $grant
+                }
+                continue
+            }
+        }
+        $grant
+    }
+}
 
 # Define stable scope GUIDs (same across re-runs, different per environment)
 # These are derived deterministically so they're stable
@@ -152,17 +237,6 @@ $scopeGuids = @{
 }
 
 $envScopeGuids = $scopeGuids[$Environment]
-
-# If app exists, preserve existing scope IDs to avoid breaking existing tokens
-if ($apiAppExists -and $existingApiApp.api.oauth2PermissionScopes) {
-    foreach ($scope in $existingApiApp.api.oauth2PermissionScopes) {
-        $key = $scope.value -replace '\.', '_'
-        if ($envScopeGuids.ContainsKey($key)) {
-            $envScopeGuids[$key] = $scope.id
-            Write-Host "  Preserving existing scope ID for $($scope.value): $($scope.id)" -ForegroundColor Gray
-        }
-    }
-}
 
 # Define API permissions (scopes) that the API will expose
 $apiOAuth2PermissionScopes = @(
@@ -196,13 +270,13 @@ $apiOAuth2PermissionScopes = @(
         userConsentDisplayName = "Manage your accounts"
         value = "Accounts.ReadWrite"
     }
-) | ConvertTo-Json -Depth 10 -Compress
+)
 
 # Define App Roles
 # NOTE: These GUIDs MUST match the values in appsettings.json and local.settings.json
-# The simplified two-role model:
 #   - Client: Standard user who owns their data
 #   - Administrator: Platform staff with system-wide access
+#   - Advisor: Financial advisors who manage client accounts
 # Fine-grained access (spouses, attorneys, CPAs) is handled via DataAccessGrant entities
 $apiAppRoles = @(
     @{
@@ -220,425 +294,220 @@ $apiAppRoles = @(
         id = $envConfig.RoleGuids.Administrator
         isEnabled = $true
         value = "Administrator"
+    },
+    @{
+        allowedMemberTypes = @("User")
+        description = "Financial advisors who manage client accounts and portfolios"
+        displayName = "Advisor"
+        id = $envConfig.RoleGuids.Advisor
+        isEnabled = $true
+        value = "Advisor"
     }
-) | ConvertTo-Json -Depth 10 -Compress
+)
 
-# Create or update API app registration
-if ($apiAppExists) {
-    # App exists - update it
-    $apiApp = $existingApiApp
-    Write-Host "Found existing API app: $($apiApp.appId)" -ForegroundColor Green
-    
-    # Update app roles and OAuth2 scopes
-    Write-Host "Updating app roles and OAuth2 scopes..." -ForegroundColor Yellow
-    
-    $updateBody = @{
-        appRoles = $apiAppRoles | ConvertFrom-Json
-        api = @{
-            oauth2PermissionScopes = $apiOAuth2PermissionScopes | ConvertFrom-Json
-            requestedAccessTokenVersion = 2
-        }
-    } | ConvertTo-Json -Depth 10
-    
-    # Write to temp file to avoid PowerShell JSON escaping issues with az rest --body
-    $updateTempFile = [System.IO.Path]::GetTempFileName()
-    [System.IO.File]::WriteAllText($updateTempFile, $updateBody)
-    
-    try {
-        az rest `
-            --method PATCH `
-            --uri "https://graph.microsoft.com/v1.0/applications/$($apiApp.id)" `
-            --headers "Content-Type=application/json" `
-            --body "@$updateTempFile" 2>$null
-    } finally {
-        Remove-Item $updateTempFile -ErrorAction SilentlyContinue
-    }
-    
-    Write-Host "App roles and OAuth2 scopes updated" -ForegroundColor Green
-} else {
-    # Create new app
-    $apiAppJson = @{
-        displayName = $envConfig.ApiName
-        signInAudience = "AzureADMyOrg"
-        api = @{
-            oauth2PermissionScopes = $apiOAuth2PermissionScopes | ConvertFrom-Json
-            requestedAccessTokenVersion = 2
-        }
-        appRoles = $apiAppRoles | ConvertFrom-Json
-    } | ConvertTo-Json -Depth 10
 
-    # Write to temp file to avoid PowerShell JSON escaping issues with az rest --body
-    $createTempFile = [System.IO.Path]::GetTempFileName()
-    [System.IO.File]::WriteAllText($createTempFile, $apiAppJson)
-    
-    try {
-        $apiApp = az rest `
-            --method POST `
-            --uri "https://graph.microsoft.com/v1.0/applications" `
-            --headers "Content-Type=application/json" `
-            --body "@$createTempFile" 2>$null | ConvertFrom-Json
-    } finally {
-        Remove-Item $createTempFile -ErrorAction SilentlyContinue
-    }
-
-    if (-not $apiApp) {
-        Write-Error "Failed to create API application"
-        exit 1
-    }
-    Write-Host "Created API app: $($apiApp.appId)" -ForegroundColor Green
+$apiWanted = @{
+    AppRoles       = $apiAppRoles
+    Scopes         = $apiOAuth2PermissionScopes
+    IdentifierUris = @($envConfig.ApiAppIdUri)
 }
 
-# Set the Application ID URI
-$apiIdentifierUri = $envConfig.ApiAppIdUri
-$uriBody = @{ identifierUris = @($apiIdentifierUri) } | ConvertTo-Json -Compress
-$uriBodyFile = [System.IO.Path]::GetTempFileName()
-[System.IO.File]::WriteAllText($uriBodyFile, $uriBody)
-az rest `
-    --method PATCH `
-    --uri "https://graph.microsoft.com/v1.0/applications/$($apiApp.id)" `
-    --headers "Content-Type=application/json" `
-    --body "@$uriBodyFile" 2>$null
-Remove-Item $uriBodyFile -ErrorAction SilentlyContinue
-
-Write-Host "Set API identifier URI: $apiIdentifierUri" -ForegroundColor Green
-
-# Create Service Principal for API app
-$apiSpExists = az rest `
-    --method GET `
-    --uri "https://graph.microsoft.com/v1.0/servicePrincipals?`$filter=appId eq '$($apiApp.appId)'" `
-    2>$null | ConvertFrom-Json
-
-if ($apiSpExists.value.Count -eq 0) {
-    $apiSpBody = @{ appId = $apiApp.appId } | ConvertTo-Json -Compress
-    $apiSpBodyFile = [System.IO.Path]::GetTempFileName()
-    [System.IO.File]::WriteAllText($apiSpBodyFile, $apiSpBody)
-    $apiSp = az rest `
-        --method POST `
-        --uri "https://graph.microsoft.com/v1.0/servicePrincipals" `
-        --headers "Content-Type=application/json" `
-        --body "@$apiSpBodyFile" 2>$null | ConvertFrom-Json
-    Remove-Item $apiSpBodyFile -ErrorAction SilentlyContinue
-    Write-Host "Created Service Principal for API app" -ForegroundColor Green
-    Write-Host "  Service Principal ID: $($apiSp.id)" -ForegroundColor Gray
-} else {
-    Write-Host "Service Principal already exists: $($apiSpExists.value[0].id)" -ForegroundColor Green
-}
-
-Write-Host ""
-
-# ============================================================================
-# Step 2: Register SPA Application
-# ============================================================================
-
-Write-Host "Step 2: Registering SPA Application ($($envConfig.SpaName))..." -ForegroundColor Yellow
-
-# Get the user_impersonation scope ID from the API app
-$userImpersonationScope = ($apiApp.api.oauth2PermissionScopes | Where-Object { $_.value -eq "user_impersonation" }).id
-
-# Check if SPA app already exists
-$existingSpaApps = az rest `
-    --method GET `
-    --uri "https://graph.microsoft.com/v1.0/applications?`$filter=displayName eq '$($envConfig.SpaName)'" `
-    2>$null | ConvertFrom-Json
-
-$spaAppExists = $existingSpaApps.value.Count -gt 0
-
-# Define the SPA app body (used for both create and update)
-# Note: isFallbackPublicClient is NOT set here — the SPA is NOT a public client.
-# ROPC flow uses the dedicated rajfinancial-test-ropc app (managed separately).
-$spaAppBody = @{
-    displayName = $envConfig.SpaName
-    signInAudience = "AzureADMyOrg"
-    spa = @{
-        redirectUris = $envConfig.SpaRedirectUris
-    }
-    requiredResourceAccess = @(
-        @{
-            resourceAppId = $apiApp.appId
-            resourceAccess = @(
-                @{
-                    id = $userImpersonationScope
-                    type = "Scope"
-                }
-            )
-        },
-        @{
-            # Microsoft Graph - openid, profile, email, offline_access
-            resourceAppId = "00000003-0000-0000-c000-000000000000"
-            resourceAccess = @(
-                @{ id = "37f7f235-527c-4136-accd-4a02d197296e"; type = "Scope" },  # openid
-                @{ id = "14dad69e-099b-42c9-810b-d002981feec1"; type = "Scope" },  # profile
-                @{ id = "64a6cdd6-aab1-4aaf-94b8-3cc8405e90d0"; type = "Scope" },  # email
-                @{ id = "7427e0e9-2fba-42fe-b0c0-848c9e6a8182"; type = "Scope" }   # offline_access
-            )
-        }
-    )
-} | ConvertTo-Json -Depth 10
-
-if ($spaAppExists) {
-    # Update existing app
-    $spaApp = $existingSpaApps.value[0]
-    Write-Host "Found existing SPA app: $($spaApp.appId)" -ForegroundColor Green
-    Write-Host "Updating SPA app configuration..." -ForegroundColor Yellow
-
-    $spaUpdateFile = [System.IO.Path]::GetTempFileName()
-    [System.IO.File]::WriteAllText($spaUpdateFile, $spaAppBody)
-
-    try {
-        az rest `
-            --method PATCH `
-            --uri "https://graph.microsoft.com/v1.0/applications/$($spaApp.id)" `
-            --headers "Content-Type=application/json" `
-            --body "@$spaUpdateFile" 2>$null
-    } finally {
-        Remove-Item $spaUpdateFile -ErrorAction SilentlyContinue
-    }
-
-    Write-Host "SPA app configuration updated" -ForegroundColor Green
-} else {
-    # Create new app
-    $spaCreateFile = [System.IO.Path]::GetTempFileName()
-    [System.IO.File]::WriteAllText($spaCreateFile, $spaAppBody)
-
-    try {
-        $spaApp = az rest `
-            --method POST `
-            --uri "https://graph.microsoft.com/v1.0/applications" `
-            --headers "Content-Type=application/json" `
-            --body "@$spaCreateFile" 2>$null | ConvertFrom-Json
-    } finally {
-        Remove-Item $spaCreateFile -ErrorAction SilentlyContinue
-    }
-
-    if (-not $spaApp) {
-        Write-Error "Failed to create SPA application"
-        exit 1
-    }
-    Write-Host "Created SPA app: $($spaApp.appId)" -ForegroundColor Green
-}
-
-# Create Service Principal for SPA app
-$spaSpExists = az rest `
-    --method GET `
-    --uri "https://graph.microsoft.com/v1.0/servicePrincipals?`$filter=appId eq '$($spaApp.appId)'" `
-    2>$null | ConvertFrom-Json
-
-if ($spaSpExists.value.Count -eq 0) {
-    $spaSpBody = @{ appId = $spaApp.appId } | ConvertTo-Json -Compress
-    $spaSpBodyFile = [System.IO.Path]::GetTempFileName()
-    [System.IO.File]::WriteAllText($spaSpBodyFile, $spaSpBody)
-    az rest `
-        --method POST `
-        --uri "https://graph.microsoft.com/v1.0/servicePrincipals" `
-        --headers "Content-Type=application/json" `
-        --body "@$spaSpBodyFile" 2>$null
-    Remove-Item $spaSpBodyFile -ErrorAction SilentlyContinue
-    Write-Host "Created Service Principal for SPA app" -ForegroundColor Green
-}
-
-Write-Host ""
-
-# ============================================================================
-# Step 2.5: Link SPA Application to User Flow
-# ============================================================================
-# The SPA app must be explicitly added to the user flow's includeApplications
-# list. Without this, users get AADSTS7500529 when attempting sign-in.
-# Redirect URIs on the app registration alone are NOT sufficient.
-# ============================================================================
-
-Write-Host "Step 2.5: Linking SPA app to user flow ($($envConfig.UserFlowName))..." -ForegroundColor Yellow
-
-# Find the user flow by display name
-$userFlows = az rest `
-    --method GET `
-    --uri "https://graph.microsoft.com/beta/identity/authenticationEventsFlows" `
-    2>$null | ConvertFrom-Json
-
-$targetFlow = $userFlows.value | Where-Object { $_.displayName -eq $envConfig.UserFlowName }
-
-if (-not $targetFlow) {
-    Write-Host "WARNING: User flow '$($envConfig.UserFlowName)' not found. Create it in the Entra portal first, then re-run this script." -ForegroundColor Red
-    Write-Host "Sign-in will NOT work until the SPA app is linked to a user flow." -ForegroundColor Red
-} else {
-    $flowId = $targetFlow.id
-    Write-Host "Found user flow: $($targetFlow.displayName) (ID: $flowId)" -ForegroundColor Green
-
-    # Check if SPA app is already linked
-    $linkedApps = az rest `
-        --method GET `
-        --uri "https://graph.microsoft.com/beta/identity/authenticationEventsFlows/$flowId/conditions/applications/includeApplications" `
-        2>$null | ConvertFrom-Json
-
-    $alreadyLinked = $linkedApps.value | Where-Object { $_.appId -eq $spaApp.appId }
-
-    if ($alreadyLinked) {
-        Write-Host "SPA app is already linked to user flow '$($envConfig.UserFlowName)'" -ForegroundColor Green
-    } else {
-        Write-Host "Adding SPA app ($($spaApp.appId)) to user flow..." -ForegroundColor Yellow
-
-        $linkBody = @{
-            "@odata.type" = "#microsoft.graph.authenticationConditionApplication"
-            appId = $spaApp.appId
-        } | ConvertTo-Json -Compress
-        $linkTempFile = [System.IO.Path]::GetTempFileName()
-        [System.IO.File]::WriteAllText($linkTempFile, $linkBody)
-
-        try {
-            az rest `
-                --method POST `
-                --uri "https://graph.microsoft.com/beta/identity/authenticationEventsFlows/$flowId/conditions/applications/includeApplications" `
-                --headers "Content-Type=application/json" `
-                --body "@$linkTempFile" 2>$null | Out-Null
-
-            Write-Host "Successfully linked SPA app to user flow '$($envConfig.UserFlowName)'" -ForegroundColor Green
-        } catch {
-            Write-Host "ERROR: Failed to link SPA app to user flow: $_" -ForegroundColor Red
-            Write-Host "You may need to link the app manually in the Entra portal." -ForegroundColor Red
-        } finally {
-            Remove-Item $linkTempFile -ErrorAction SilentlyContinue
-        }
-    }
-}
-
-Write-Host ""
-
-# ============================================================================
-# Step 2.6: Grant Admin Consent for API Permissions
-# ============================================================================
-# Creates oauth2PermissionGrants with consentType=AllPrincipals so users
-# don't see individual consent prompts. This is idempotent - existing
-# grants are preserved and only missing grants are created.
-#
-# Three grants are needed:
-#   1. SPA -> Graph: openid, profile, email, offline_access
-#   2. SPA -> API:   user_impersonation
-#   3. API -> Graph: User.Read
-# ============================================================================
-
-Write-Host "Step 2.6: Granting admin consent for API permissions..." -ForegroundColor Yellow
-
-# Look up service principal IDs (fresh lookup ensures accuracy)
-$spaSpLookup = az rest `
-    --method GET `
-    --uri "https://graph.microsoft.com/v1.0/servicePrincipals?`$filter=appId eq '$($spaApp.appId)'" `
-    2>$null | ConvertFrom-Json
-$spaSpId = $spaSpLookup.value[0].id
-
-$apiSpLookup = az rest `
-    --method GET `
-    --uri "https://graph.microsoft.com/v1.0/servicePrincipals?`$filter=appId eq '$($apiApp.appId)'" `
-    2>$null | ConvertFrom-Json
-$apiSpId = $apiSpLookup.value[0].id
-
-# Microsoft Graph well-known appId
-$graphSpLookup = az rest `
-    --method GET `
-    --uri "https://graph.microsoft.com/v1.0/servicePrincipals?`$filter=appId eq '00000003-0000-0000-c000-000000000000'" `
-    2>$null | ConvertFrom-Json
-$graphSpId = $graphSpLookup.value[0].id
-
-if (-not $spaSpId -or -not $apiSpId -or -not $graphSpId) {
-    Write-Host "WARNING: Could not resolve all service principal IDs. Skipping admin consent." -ForegroundColor Red
-    Write-Host "  SPA SP: $spaSpId, API SP: $apiSpId, Graph SP: $graphSpId" -ForegroundColor Red
-} else {
-    Write-Host "  SPA SP:   $spaSpId" -ForegroundColor Gray
-    Write-Host "  API SP:   $apiSpId" -ForegroundColor Gray
-    Write-Host "  Graph SP: $graphSpId" -ForegroundColor Gray
-
-    # Define the three admin consent grants needed
-    $consentGrants = @(
-        @{
-            Description = "SPA -> Graph (openid, profile, email, offline_access)"
-            ClientId    = $spaSpId
-            ResourceId  = $graphSpId
-            Scope       = "openid profile email offline_access"
-        },
-        @{
-            Description = "SPA -> API (user_impersonation)"
-            ClientId    = $spaSpId
-            ResourceId  = $apiSpId
-            Scope       = "user_impersonation"
-        },
-        @{
-            Description = "API -> Graph (User.Read)"
-            ClientId    = $apiSpId
-            ResourceId  = $graphSpId
-            Scope       = "User.Read"
-        }
-    )
-
-    foreach ($grant in $consentGrants) {
-        Write-Host "  Checking: $($grant.Description)..." -ForegroundColor Gray
-
-        # Check if admin consent grant already exists
-        $existingGrants = az rest `
-            --method GET `
-            --uri "https://graph.microsoft.com/v1.0/oauth2PermissionGrants?`$filter=clientId eq '$($grant.ClientId)' and resourceId eq '$($grant.ResourceId)' and consentType eq 'AllPrincipals'" `
-            2>$null | ConvertFrom-Json
-
-        if ($existingGrants.value.Count -gt 0) {
-            Write-Host "    Already granted: $($grant.Description)" -ForegroundColor Green
-        } else {
-            # Create the admin consent grant
-            $grantBody = @{
-                clientId    = $grant.ClientId
-                consentType = "AllPrincipals"
-                resourceId  = $grant.ResourceId
-                scope       = $grant.Scope
-            } | ConvertTo-Json -Compress
-
-            $grantTempFile = [System.IO.Path]::GetTempFileName()
-            [System.IO.File]::WriteAllText($grantTempFile, $grantBody)
-
-            try {
-                $grantResult = az rest `
-                    --method POST `
-                    --uri "https://graph.microsoft.com/v1.0/oauth2PermissionGrants" `
-                    --headers "Content-Type=application/json" `
-                    --body "@$grantTempFile" 2>$null | ConvertFrom-Json
-
-                if ($grantResult.id) {
-                    Write-Host "    Granted: $($grant.Description)" -ForegroundColor Green
-                } else {
-                    Write-Host "    WARNING: Grant may have failed for $($grant.Description)" -ForegroundColor Red
-                }
-            } catch {
-                Write-Host "    ERROR: Failed to grant $($grant.Description): $_" -ForegroundColor Red
-            } finally {
-                Remove-Item $grantTempFile -ErrorAction SilentlyContinue
+function Get-SpaWanted {
+    param([string]$ApiAppId)
+    @{
+        RedirectUris   = $envConfig.SpaRedirectUris
+        ResourceAccess = @(
+            @{
+                resourceAppId  = $ApiAppId
+                resourceAccess = @(@{ id = $envScopeGuids.user_impersonation; type = 'Scope' })
+            },
+            @{
+                # Microsoft Graph: openid, profile, email, offline_access
+                resourceAppId  = $graphAppId
+                resourceAccess = @(
+                    @{ id = '37f7f235-527c-4136-accd-4a02d197296e'; type = 'Scope' },
+                    @{ id = '14dad69e-099b-42c9-810b-d002981feec1'; type = 'Scope' },
+                    @{ id = '64a6cdd6-aab1-4aaf-94b8-3cc8405e90d0'; type = 'Scope' },
+                    @{ id = '7427e0e9-2fba-42fe-b0c0-848c9e6a8182'; type = 'Scope' }
+                )
             }
+        )
+    }
+}
+
+# ============================================================================
+# Read the current state and plan. Nothing is written before the plan is complete.
+# ============================================================================
+
+$account = Invoke-Az account show --output json | Out-String | ConvertFrom-Json
+if ($account.tenantId -ne $envConfig.TenantId) {
+    Write-Host "Switching to tenant: $($envConfig.TenantId)" -ForegroundColor Yellow
+    Invoke-Az login --tenant $envConfig.TenantId --allow-no-subscriptions --output none
+    $account = Invoke-Az account show --output json | Out-String | ConvertFrom-Json
+    if ($account.tenantId -ne $envConfig.TenantId) {
+        throw "The Azure CLI is in tenant '$($account.tenantId)', not '$($envConfig.TenantId)'. Nothing was changed."
+    }
+}
+
+$configPath = Join-Path $PSScriptRoot "entra-config-$Environment.json"
+$recordedSpaId = $SpaClientId
+if (-not $recordedSpaId -and (Test-Path $configPath)) {
+    $recordedSpaId = (Get-Content -Raw $configPath | ConvertFrom-Json).spa.appId
+}
+$apiFound = Resolve-Application $envConfig.ApiName $entra.ApiClientId
+$spaFound = Resolve-Application $envConfig.SpaName $recordedSpaId
+$apiApp = $apiFound.App
+$spaApp = $spaFound.App
+$uriHolders = @(Get-Applications "identifierUris/any(u:u eq '$($envConfig.ApiAppIdUri)')" |
+        Where-Object { $_.id -ne $apiApp.id })
+$apiSp = Find-ServicePrincipal $apiApp.appId
+$spaSp = Find-ServicePrincipal $spaApp.appId
+$graphSp = Find-ServicePrincipal $graphAppId
+if (-not $graphSp) { throw 'The Microsoft Graph service principal was not found.' }
+$flow = @((Invoke-Graph GET 'beta/identity/authenticationEventsFlows').value) |
+    Where-Object { $_.displayName -eq $envConfig.UserFlowName }
+$linked = $flow -and $spaApp -and (Test-Linked $flow.id $spaApp.appId)
+
+$apiChange = Get-EntraApiAppChange -Current $apiApp -Wanted $apiWanted
+$spaChange = Get-EntraSpaAppChange -Current $spaApp -Wanted (Get-SpaWanted ($apiApp.appId ?? '<new API app>'))
+
+$conflicts = @($apiFound.Conflict, $spaFound.Conflict | Where-Object { $_ }) + @($apiChange.Conflicts)
+if ($uriHolders) {
+    $conflicts += "$($envConfig.ApiAppIdUri) is already the identifier URI of $(($uriHolders | ForEach-Object { "'$($_.displayName)' ($($_.appId))" }) -join ', ')."
+}
+if ($conflicts) {
+    $conflicts | ForEach-Object { Write-Host "  Conflict: $_" -ForegroundColor Red }
+    throw "Stopped before changing anything: $($conflicts -join ' ')"
+}
+
+$plan = @()
+if (-not $apiApp) { $plan += "create API app $($envConfig.ApiName)" }
+$plan += @($apiChange.Lines | ForEach-Object { "API app: $_" })
+if (-not $apiSp) { $plan += 'create the API service principal' }
+if (-not $spaApp) { $plan += "create SPA app $($envConfig.SpaName)" }
+$plan += @($spaChange.Lines | ForEach-Object { "SPA app: $_" })
+if (-not $spaSp) { $plan += 'create the SPA service principal' }
+if ($flow -and -not $linked) { $plan += "link the SPA app to user flow $($envConfig.UserFlowName)" }
+$plan += @(Get-MissingGrant $spaSp $apiSp $graphSp | ForEach-Object {
+        if ($_.Id) { "add to the admin consent, $($_.Name): $($_.Adds)" } else { "grant admin consent, $($_.Name): $($_.Scope)" }
+    })
+
+foreach ($found in $apiApp, $spaApp | Where-Object { $_ }) {
+    Write-Host "Matched app: '$($found.displayName)' ($($found.appId))"
+}
+Write-Host "Planned changes:" -ForegroundColor Yellow
+if (-not $plan) { Write-Host "  none" }
+$plan | ForEach-Object { Write-Host "  + $_" }
+$unmanaged = @($apiChange.Unmanaged | ForEach-Object { "API app: $_" }) + @($spaChange.Unmanaged | ForEach-Object { "SPA app: $_" })
+if ($unmanaged) {
+    Write-Host "Live but not in the config (kept as is):" -ForegroundColor Yellow
+    $unmanaged | ForEach-Object { Write-Host "  = $_" }
+}
+$noFlow = "User flow '$($envConfig.UserFlowName)' was not found. Sign-in will not work until the SPA app is linked to it: create it in the Entra portal, then run this script again."
+if (-not $flow) { Write-Warning $noFlow }
+Write-Host ""
+
+if (-not $applying) {
+    Write-Host "Dry run: nothing was changed.$(if (-not $Apply -and -not $WhatIfPreference) { ' Run again with -Apply to make these changes.' })" -ForegroundColor Cyan
+    return
+}
+
+# ============================================================================
+# Apply
+# ============================================================================
+
+function Write-Graph {
+    param([string]$Action, [string]$Method, [string]$Path, $Body)
+    if ($PSCmdlet.ShouldProcess($envConfig.TenantDomain, $Action)) {
+        Write-Host "  $Action"
+        Invoke-Graph $Method $Path $Body
+    }
+}
+
+# Brings one app registration up to date, creating it first if needed. It is read again just
+# before the change, so the change is worked out from what is there now. Returns that reading.
+function Update-Application {
+    param($App, [string]$Name, [scriptblock]$GetChange)
+
+    if (-not $App) {
+        $body = (& $GetChange $null).Patch
+        # The identifier URI is set once the app exists.
+        $body.Remove('identifierUris')
+        $body.displayName = $Name
+        $body.signInAudience = 'AzureADMyOrg'
+        $App = Write-Graph "create app $Name" POST 'v1.0/applications' $body
+        if (-not $App.id) { throw "The app registration '$Name' was not created." }
+        # Shown at once: if a later step fails, the next run needs this ID.
+        Write-Host "  Created '$Name' with client ID $($App.appId)"
+    }
+    $App = Invoke-Graph GET "v1.0/applications/$($App.id)"
+    $change = & $GetChange $App
+    if ($change.Conflicts) {
+        throw "Stopped: '$Name' changed since it was planned, and was not updated: $($change.Conflicts -join ' ')"
+    }
+    if ($change.Patch.Count -gt 0) {
+        Write-Graph "update app $Name ($($change.Patch.Keys -join ', '))" PATCH "v1.0/applications/$($App.id)" $change.Patch
+    }
+    $App
+}
+
+function New-ServicePrincipal {
+    param([string]$AppId)
+    $created = Write-Graph "create service principal for $AppId" POST 'v1.0/servicePrincipals' @{ appId = $AppId }
+    if (-not $created.id) { throw "No service principal was created for $AppId." }
+    $created
+}
+
+$getApiChange = { param($app) Get-EntraApiAppChange -Current $app -Wanted $apiWanted }
+$apiApp = Update-Application $apiApp $envConfig.ApiName $getApiChange
+if (-not $apiSp) { $apiSp = New-ServicePrincipal $apiApp.appId }
+
+$getSpaChange = { param($app) Get-EntraSpaAppChange -Current $app -Wanted (Get-SpaWanted $apiApp.appId) }
+$spaApp = Update-Application $spaApp $envConfig.SpaName $getSpaChange
+if (-not $spaSp) { $spaSp = New-ServicePrincipal $spaApp.appId }
+
+if ($flow -and -not $linked) {
+    $null = Write-Graph "link the SPA app to user flow $($envConfig.UserFlowName)" POST `
+        "beta/identity/authenticationEventsFlows/$($flow.id)/conditions/applications/includeApplications" `
+        @{ '@odata.type' = '#microsoft.graph.authenticationConditionApplication'; appId = $spaApp.appId }
+}
+
+foreach ($grant in @(Get-MissingGrant $spaSp $apiSp $graphSp)) {
+    if ($grant.Id) {
+        $null = Write-Graph "add to the admin consent, $($grant.Name): $($grant.Adds)" PATCH `
+            "v1.0/oauth2PermissionGrants/$($grant.Id)" @{ scope = $grant.Scope }
+    }
+    else {
+        $null = Write-Graph "grant admin consent, $($grant.Name): $($grant.Scope)" POST 'v1.0/oauth2PermissionGrants' @{
+            clientId = $grant.Client.id; consentType = 'AllPrincipals'; resourceId = $grant.Resource.id; scope = $grant.Scope
         }
     }
 }
 
-Write-Host ""
-
 # ============================================================================
-# Step 3: Output Configuration
+# Read back. Microsoft Graph is eventually consistent, so try more than once.
 # ============================================================================
 
-Write-Host "============================================" -ForegroundColor Green
-Write-Host " Registration Complete!" -ForegroundColor Green
-Write-Host "============================================" -ForegroundColor Green
-Write-Host ""
-Write-Host "API Application:" -ForegroundColor Cyan
-Write-Host "  Display Name: $($envConfig.ApiName)"
-Write-Host "  Application (Client) ID: $($apiApp.appId)"
-Write-Host "  Object ID: $($apiApp.id)"
-Write-Host "  Identifier URI: $apiIdentifierUri"
-Write-Host ""
-Write-Host "  App Roles:" -ForegroundColor Yellow
-Write-Host "    Client:        $($envConfig.RoleGuids.Client)"
-Write-Host "    Administrator: $($envConfig.RoleGuids.Administrator)"
-Write-Host ""
-Write-Host "SPA Application:" -ForegroundColor Cyan
-Write-Host "  Display Name: $($envConfig.SpaName)"
-Write-Host "  Application (Client) ID: $($spaApp.appId)"
-Write-Host "  Object ID: $($spaApp.id)"
-Write-Host ""
+foreach ($attempt in 1..6) {
+    $apiNow = Invoke-Graph GET "v1.0/applications/$($apiApp.id)"
+    $spaNow = Invoke-Graph GET "v1.0/applications/$($spaApp.id)"
+    $apiLeft = & $getApiChange $apiNow
+    $spaLeft = & $getSpaChange $spaNow
+    # A conflict is not a change line, but the app is not as wanted either.
+    $pending = @($apiLeft.Lines) + @($apiLeft.Conflicts) + @($spaLeft.Lines) + @($spaLeft.Conflicts) +
+        @(Get-EntraLostEntry $apiApp $apiNow 'API app') + @(Get-EntraLostEntry $spaApp $spaNow 'SPA app')
+    if ($flow -and -not (Test-Linked $flow.id $spaApp.appId)) { $pending += 'user flow link' }
+    $pending += @(Get-MissingGrant $spaSp $apiSp $graphSp | ForEach-Object { "admin consent, $($_.Name)" })
+    if (-not $pending) { break }
+    if ($attempt -lt 6) { Start-Sleep -Seconds $VerifyDelaySeconds }
+}
+if ($pending) { throw "These changes do not show when read back: $($pending -join '; ')." }
+
+$apiIdentifierUri = $envConfig.ApiAppIdUri
+$servicePrincipalId = $apiSp.id
 
 # ============================================================================
-# Step 4: Generate Configuration Files
+# Generate Configuration Files
 # ============================================================================
 
 Write-Host "Generating configuration snippets..." -ForegroundColor Yellow
@@ -671,7 +540,8 @@ $apiConfig = @"
   },
   "AppRoles": {
     "Client": "$($envConfig.RoleGuids.Client)",
-    "Administrator": "$($envConfig.RoleGuids.Administrator)"
+    "Administrator": "$($envConfig.RoleGuids.Administrator)",
+    "Advisor": "$($envConfig.RoleGuids.Advisor)"
   },
   "EntraExternalId": {
     "ServicePrincipalId": "<service-principal-id-from-above>"
@@ -688,7 +558,7 @@ Write-Host ""
 
 # Save to output file
 $outputPath = Join-Path $PSScriptRoot "entra-config-$Environment.json"
-$output = @{
+$output = [ordered]@{
     environment = $Environment
     tenantId = $envConfig.TenantId
     tenantDomain = $envConfig.TenantDomain
@@ -700,6 +570,7 @@ $output = @{
         roles = @{
             Client = $envConfig.RoleGuids.Client
             Administrator = $envConfig.RoleGuids.Administrator
+            Advisor = $envConfig.RoleGuids.Advisor
         }
     }
     spa = @{
@@ -714,84 +585,11 @@ Write-Host "Configuration saved to: $outputPath" -ForegroundColor Green
 Write-Host ""
 
 # ============================================================================
-# Step 5: Get Service Principal ID
-# ============================================================================
-
-Write-Host "Step 5: Getting Service Principal ID..." -ForegroundColor Yellow
-
-$apiServicePrincipal = az rest `
-    --method GET `
-    --uri "https://graph.microsoft.com/v1.0/servicePrincipals?`$filter=appId eq '$($apiApp.appId)'" `
-    2>$null | ConvertFrom-Json
-
-$servicePrincipalId = $apiServicePrincipal.value[0].id
-Write-Host "Service Principal ID: $servicePrincipalId" -ForegroundColor Green
-Write-Host ""
-
-# ============================================================================
-# Step 6: Store Secrets in Key Vault (optional)
-# ============================================================================
-
-$keyVaultDefaults = @{
-    dev = "kv-rajfinancial-dev"
-    prod = "kv-rajfinancial-prod"
-}
-
-$subscriptionDefaults = @{
-    dev = "your-dev-subscription-id"
-    prod = "your-prod-subscription-id"
-}
-
-if (-not $SkipKeyVault) {
-    $vaultName = if ($KeyVaultName) { $KeyVaultName } else { $keyVaultDefaults[$Environment] }
-
-    Write-Host "Step 6: Storing secrets in Key Vault ($vaultName)..." -ForegroundColor Yellow
-
-    # Switch to Azure subscription context (different from Entra tenant)
-    if ($AzureSubscriptionId) {
-        Write-Host "Switching to Azure subscription: $AzureSubscriptionId" -ForegroundColor Yellow
-        az account set --subscription $AzureSubscriptionId
-    } else {
-        Write-Host "Note: Using current Azure subscription. Use -AzureSubscriptionId to specify." -ForegroundColor Yellow
-    }
-
-    # Store secrets in Key Vault
-    $secrets = @{
-        "EntraExternalId-TenantId" = $envConfig.TenantId
-        "EntraExternalId-ClientId" = $apiApp.appId
-        "EntraExternalId-ServicePrincipalId" = $servicePrincipalId
-        "EntraExternalId-SpaClientId" = $spaApp.appId
-        "AppRoles-Client" = $envConfig.RoleGuids.Client
-        "AppRoles-Administrator" = $envConfig.RoleGuids.Administrator
-    }
-
-    foreach ($secret in $secrets.GetEnumerator()) {
-        Write-Host "  Setting $($secret.Key)..." -ForegroundColor Gray
-        az keyvault secret set `
-            --vault-name $vaultName `
-            --name $secret.Key `
-            --value $secret.Value `
-            --output none 2>$null
-
-        if ($LASTEXITCODE -eq 0) {
-            Write-Host "    Stored: $($secret.Key)" -ForegroundColor Green
-        } else {
-            Write-Warning "    Failed to store $($secret.Key) - check Key Vault permissions"
-        }
-    }
-
-    Write-Host ""
-} else {
-    Write-Host "Step 6: Skipping Key Vault storage (use -SkipKeyVault:$false to enable)" -ForegroundColor Yellow
-    Write-Host ""
-}
-
-# ============================================================================
-# Step 7: Update Bicep Parameter Files (optional)
+# Update Bicep Parameter Files (optional)
 # ============================================================================
 
 if ($UpdateBicepParams) {
-    Write-Host "Step 7: Updating Bicep parameter files..." -ForegroundColor Yellow
+    Write-Host "Updating Bicep parameter files..." -ForegroundColor Yellow
 
     $bicepParamPath = Join-Path $PSScriptRoot "..\..\infra\parameters\$Environment.bicepparam"
 
@@ -800,8 +598,6 @@ if ($UpdateBicepParams) {
 
         # Update the parameters
         $content = $content -replace "param entraExternalIdClientId = '[^']*'", "param entraExternalIdClientId = '$($apiApp.appId)'"
-        $content = $content -replace "param appRoleClient = '[^']*'", "param appRoleClient = '$($envConfig.RoleGuids.Client)'"
-        $content = $content -replace "param appRoleAdministrator = '[^']*'", "param appRoleAdministrator = '$($envConfig.RoleGuids.Administrator)'"
 
         $content | Out-File -FilePath $bicepParamPath -Encoding utf8 -NoNewline
         Write-Host "Updated: $bicepParamPath" -ForegroundColor Green
@@ -811,13 +607,15 @@ if ($UpdateBicepParams) {
 
     Write-Host ""
 } else {
-    Write-Host "Step 7: Skipping Bicep parameter update (use -UpdateBicepParams to enable)" -ForegroundColor Yellow
+    Write-Host "Skipping Bicep parameter update (use -UpdateBicepParams to enable)" -ForegroundColor Yellow
     Write-Host ""
 }
 
 # ============================================================================
 # Summary & Next Steps
 # ============================================================================
+
+if (-not $flow) { throw $noFlow }
 
 Write-Host "============================================" -ForegroundColor Green
 Write-Host " Registration Complete!" -ForegroundColor Green
@@ -830,17 +628,6 @@ Write-Host "  Service Principal ID: $servicePrincipalId"
 Write-Host "  SPA App ID:           $($spaApp.appId)"
 Write-Host ""
 
-if (-not $SkipKeyVault) {
-    Write-Host "Key Vault Secrets Stored:" -ForegroundColor Cyan
-    Write-Host "  EntraExternalId-TenantId"
-    Write-Host "  EntraExternalId-ClientId"
-    Write-Host "  EntraExternalId-ServicePrincipalId"
-    Write-Host "  EntraExternalId-SpaClientId"
-    Write-Host "  AppRoles-Client"
-    Write-Host "  AppRoles-Administrator"
-    Write-Host ""
-}
-
 Write-Host "============================================" -ForegroundColor Yellow
 Write-Host " Next Steps" -ForegroundColor Yellow
 Write-Host "============================================" -ForegroundColor Yellow
@@ -851,11 +638,12 @@ Write-Host ""
 Write-Host "2. Deploy the Function App:" -ForegroundColor White
 Write-Host "   Push to the '$( if ($Environment -eq 'dev') { 'develop' } else { 'main' })' branch or run the GitHub Action manually" -ForegroundColor Cyan
 Write-Host ""
-Write-Host "Note: Admin consent has been automatically granted (Step 2.6)." -ForegroundColor Green
+Write-Host "Note: Admin consent has been granted." -ForegroundColor Green
 Write-Host ""
 Write-Host "App Roles:" -ForegroundColor Yellow
 Write-Host "  - Client: Standard users who own their financial data"
 Write-Host "  - Administrator: Platform staff with system-wide access"
+Write-Host "  - Advisor: Financial advisors who manage client accounts"
 Write-Host ""
 Write-Host "Note: Fine-grained access (spouses, CPAs, attorneys) is handled"
 Write-Host "through DataAccessGrant entities, NOT through app roles."

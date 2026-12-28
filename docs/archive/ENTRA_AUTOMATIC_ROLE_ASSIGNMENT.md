@@ -71,6 +71,8 @@ This document describes how to automatically assign app roles (Client, Advisor, 
 
 Your app roles are already configured in `scripts/configure-entra-app-roles.ps1`.
 
+> **Note:** `configure-entra-app-roles.ps1` no longer exists. `scripts/infra/register-entra-apps.ps1` now defines the app roles, with their IDs from `infra/parameters/<environment>.bicepparam`.
+
 **App Roles Defined:**
 - `Administrator` - Full system access
 - `Advisor` - Financial advisor features

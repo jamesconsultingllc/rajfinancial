@@ -17,6 +17,7 @@ namespace RajFinancial.Api.Services.Ai.Tools;
 /// <para>
 /// At construction:
 /// <list type="number">
+///   <item>Rejects a name the provider would refuse (see <see cref="AiToolDescriptor.HasValidName"/>).</item>
 ///   <item>Validates non-empty scope/name on each descriptor (defense-in-depth — the
 ///   <see cref="AiToolServiceCollectionExtensions.AddAiTool"/> entry point and the
 ///   registry both reject null/whitespace; <see cref="AiToolDescriptor"/> itself is
@@ -25,12 +26,17 @@ namespace RajFinancial.Api.Services.Ai.Tools;
 ///   <see cref="EntityScopeRequirement.Unknown"/>; enforces <see cref="AiToolKind.WritePreview"/>
 ///   ↔ <see cref="AiToolKind.Confirm"/> pairing; forbids <see cref="EntityScopeRequirement.None"/>
 ///   outside <see cref="AiToolKind.Diagnostic"/>.</item>
+///   <item>For <see cref="EntityScopeRequirement.CallerOwned"/> tools, rejects (after the
+///   factory runs, since the schema lives on the built <see cref="AIFunction"/>) any input
+///   schema that is not closed, names an owner at any nesting level, or cannot be
+///   inspected, and any method without a <see cref="VerifiedCaller"/> parameter.
+///   <see cref="CallerOwnedTool"/> builds closed schemas.</item>
 ///   <item>Invokes each descriptor's <c>Factory</c> exactly once with the root
 ///   <see cref="IServiceProvider"/>. A factory returning <c>null</c> is a fatal
 ///   configuration bug and throws.</item>
 ///   <item>Wraps the resulting <see cref="AIFunction"/> in a <see cref="TelemetryAIFunction"/>
 ///   so per-invocation telemetry is automatic for every registered tool.</item>
-///   <item>Detects duplicate <c>(scope, name)</c> pairs and throws —
+///   <item>Detects a name used twice, in any scope and ignoring case, and throws —
 ///   <see cref="InvalidOperationException"/>. The chat model would silently pick one of the
 ///   duplicates otherwise.</item>
 ///   <item>Snapshots into <see cref="ImmutableArray{T}"/> + a <see cref="FrozenDictionary{TKey,TValue}"/>
@@ -73,10 +79,8 @@ internal sealed partial class AiToolRegistry : IAiToolRegistry
         ValidateDescriptorMetadata(descriptorList);
 
         // Build (scope, confirmName) → partnerPreviewName lookup. Keying on
-        // the composite tuple matches the registry's (scope, name) uniqueness
-        // contract — keying on the confirm name alone would collide if two
-        // scopes registered preview→confirm pairs that happened to share a
-        // confirm tool name. ValidateDescriptorMetadata above ensures every
+        // the composite tuple keeps a preview paired within its own scope.
+        // ValidateDescriptorMetadata above ensures every
         // Confirm has exactly one referencing WritePreview within its own
         // scope (orphan check + duplicate-reference check), so this
         // dictionary is total for every Confirm-kind descriptor.
@@ -87,18 +91,11 @@ internal sealed partial class AiToolRegistry : IAiToolRegistry
         var allBuilder = ImmutableArray.CreateBuilder<AIFunction>();
         var modelVisibleBuilder = ImmutableArray.CreateBuilder<AIFunction>();
         var scopeBuilders = new Dictionary<string, ImmutableArray<AIFunction>.Builder>(StringComparer.Ordinal);
-        var seen = new HashSet<(string Scope, string Name)>();
 
         foreach (var descriptor in descriptorList)
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(descriptor.Scope);
             ArgumentException.ThrowIfNullOrWhiteSpace(descriptor.Name);
-
-            if (!seen.Add((descriptor.Scope, descriptor.Name)))
-            {
-                throw new InvalidOperationException(
-                    $"Duplicate AI tool registration: scope='{descriptor.Scope}', name='{descriptor.Name}'.");
-            }
 
             var raw = descriptor.Factory(rootServices)
                 ?? throw new InvalidOperationException(
@@ -111,6 +108,11 @@ internal sealed partial class AiToolRegistry : IAiToolRegistry
             {
                 throw new InvalidOperationException(
                     $"AI tool factory produced AIFunction.Name='{raw.Name}' but was registered as '{descriptor.Name}'.");
+            }
+
+            if (descriptor.EntityScope == EntityScopeRequirement.CallerOwned)
+            {
+                ValidateCallerOwnedSchema(descriptor, raw);
             }
 
             // Composition order locked by AGENTS.md observability rules: telemetry is the
@@ -126,7 +128,7 @@ internal sealed partial class AiToolRegistry : IAiToolRegistry
             // AiSafetyClaimTypes.EntityIdArgument from the args dict, which Confirm
             // tools never carry (the bound entity is on the token entry).
             AIFunction guarded = BuildGuardedFunction(descriptor, raw, confirmToPartnerPreview, confirmTokenStore, safetyLogger, confirmLogger);
-            var wrapped = new TelemetryAIFunction(guarded, redactor, descriptor.Scope);
+            var wrapped = new TelemetryAIFunction(guarded, redactor, descriptor.Scope, registryLogger);
             allBuilder.Add(wrapped);
 
             // Confirm-kind tools are dispatched by the host through the
@@ -188,20 +190,20 @@ internal sealed partial class AiToolRegistry : IAiToolRegistry
 
     private void ValidateDescriptorMetadata(IReadOnlyList<AiToolDescriptor> descriptors)
     {
-        // Key by (scope, name) — the registry's true uniqueness constraint. Keying by
-        // Name alone would silently pair a WritePreview against a Confirm tool in a
-        // different scope when the same name is reused across scopes.
+        // A name is unique across all scopes, ignoring case: a model's call carries the name alone.
+        // Pairing is looked up by (scope, name), so a preview cannot pair with another scope's confirm.
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var byScopedName = new Dictionary<(string Scope, string Name), AiToolDescriptor>();
 
         foreach (var descriptor in descriptors)
         {
             ValidateSingleDescriptor(descriptor);
-            // Detect duplicate (scope, name) registrations up-front so a duplicate fails as
+            // Detect duplicate names up-front so a duplicate fails as
             // "Duplicate AI tool registration" before any pairing/Kind logic runs against
-            // the first-win entry. Without this, two descriptors that share a (scope, name)
+            // the first-win entry. Without this, two descriptors that share a name
             // but differ in Kind could surface as a misleading pairing error (e.g.,
             // "expected Kind=Confirm") because TryAdd would silently keep the first one.
-            if (!byScopedName.TryAdd((descriptor.Scope, descriptor.Name), descriptor))
+            if (!names.Add(descriptor.Name))
             {
                 LogRegistrationViolationAndThrow(
                     AiSafetyTelemetry.InvariantRegistrationUniqueness,
@@ -210,6 +212,8 @@ internal sealed partial class AiToolRegistry : IAiToolRegistry
                     descriptor.Name,
                     $"Duplicate AI tool registration: scope='{descriptor.Scope}', name='{descriptor.Name}'.");
             }
+
+            byScopedName.Add((descriptor.Scope, descriptor.Name), descriptor);
         }
 
         foreach (var descriptor in descriptors)
@@ -321,6 +325,17 @@ internal sealed partial class AiToolRegistry : IAiToolRegistry
         ArgumentException.ThrowIfNullOrWhiteSpace(descriptor.Scope);
         ArgumentException.ThrowIfNullOrWhiteSpace(descriptor.Name);
 
+        if (!descriptor.HasValidName)
+        {
+            LogRegistrationViolationAndThrow(
+                AiSafetyTelemetry.InvariantRegistrationMetadata,
+                AiSafetyTelemetry.ErrorTypeToolNameInvalid,
+                descriptor.Scope,
+                descriptor.Name,
+                $"AI tool '{descriptor.Name}' has an invalid name: a tool name must be 1 to 64 letters, digits, " +
+                "underscores or dashes, or the provider refuses the request.");
+        }
+
         if (descriptor.Kind == AiToolKind.Unknown)
         {
             LogRegistrationViolationAndThrow(
@@ -342,8 +357,9 @@ internal sealed partial class AiToolRegistry : IAiToolRegistry
                 descriptor.Name,
                 $"AI tool '{descriptor.Name}' has EntityScope=Unknown. Set EntityScope explicitly to one of " +
                 $"{nameof(EntityScopeRequirement.None)} (Diagnostic only), " +
-                $"{nameof(EntityScopeRequirement.RequiresEntityClaim)}, or " +
-                $"{nameof(EntityScopeRequirement.RequiresHouseholdClaim)}.");
+                $"{nameof(EntityScopeRequirement.RequiresEntityClaim)}, " +
+                $"{nameof(EntityScopeRequirement.RequiresHouseholdClaim)}, or " +
+                $"{nameof(EntityScopeRequirement.CallerOwned)}.");
         }
 
         if (descriptor.EntityScope == EntityScopeRequirement.None
@@ -408,6 +424,39 @@ internal sealed partial class AiToolRegistry : IAiToolRegistry
                 $"AI tool '{descriptor.Name}' has Kind={descriptor.Kind} but specifies PreviewPayloadType. " +
                 $"PreviewPayloadType is only valid on Kind=WritePreview.");
         }
+    }
+
+    /// <summary>
+    /// A caller-owned tool must never let the model name its target, so its input
+    /// schema must be closed and may not declare a property named like an owner,
+    /// user, entity or household (any casing, any nesting). A schema the inspector
+    /// cannot fully walk is also rejected. Runtime enforcement in <see cref="SafetyAIFunction"/> /
+    /// <see cref="AiConfirmFunction"/> still applies; this check surfaces the
+    /// mistake at startup instead of on the first call. The method behind the tool
+    /// must also take a <see cref="VerifiedCaller"/>: a tool that ignores the caller
+    /// cannot limit itself to the caller's records.
+    /// </summary>
+    private void ValidateCallerOwnedSchema(AiToolDescriptor descriptor, AIFunction raw)
+    {
+        var reason = CallerOwnedSchemaInspector.Inspect(raw.JsonSchema)
+            ?? (raw.UnderlyingMethod?.GetParameters().Any(p => p.ParameterType == typeof(VerifiedCaller)) == true
+                ? null
+                : AiSafetyTelemetry.ErrorTypeCallerOwnedCallerParameterMissing);
+        if (reason is null)
+        {
+            return;
+        }
+
+        LogRegistrationViolationAndThrow(
+            AiSafetyTelemetry.InvariantEntityScope,
+            reason,
+            descriptor.Scope,
+            descriptor.Name,
+            $"AI tool '{descriptor.Name}' has EntityScope={nameof(EntityScopeRequirement.CallerOwned)} but its input " +
+            "schema names an owner or another person, is not closed, or could not be inspected, or its method " +
+            $"takes no {nameof(VerifiedCaller)} " +
+            $"({reason}). Build the tool with {nameof(CallerOwnedTool)}.{nameof(CallerOwnedTool.Create)}, use typed " +
+            $"parameters, and take the owner from {nameof(VerifiedCaller)} only.");
     }
 
     private void ValidateWritePreviewPair(
@@ -512,7 +561,7 @@ internal sealed partial class AiToolRegistry : IAiToolRegistry
             { AiSafetyTelemetry.TagToolScope, toolScope },
             { AiSafetyTelemetry.TagToolName, toolName },
         };
-        AiSafetyTelemetry.RegistrationViolation.Add(1, tags);
+        AiSafetyTelemetry.Count(_registryLogger, AiSafetyTelemetry.RegistrationViolation, tags);
         LogRegistrationViolation(safetyInvariant, errorType, toolScope, toolName);
     }
 }

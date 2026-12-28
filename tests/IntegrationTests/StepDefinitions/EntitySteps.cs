@@ -9,7 +9,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
-using FluentAssertions;
+using AwesomeAssertions;
 using RajFinancial.IntegrationTests.Support;
 using Reqnroll;
 
@@ -29,6 +29,9 @@ public class EntitySteps
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase
     };
 
+    private const string IfMatch = "If-Match";
+    private const string UnusedVersion = "0000000000000001";
+
     private readonly FunctionsHostFixture fixture;
     private readonly TestAuthHelper authHelper;
     private readonly HttpClient client;
@@ -36,6 +39,7 @@ public class EntitySteps
     private string? responseBody;
     private string? authToken;
     private string? lastCreatedEntityId;
+    private string? readVersion;
     private string? ownerUserId;
 
     // createdEntityIds map retained for step definitions that reference prior "Owner Co" / named
@@ -47,7 +51,7 @@ public class EntitySteps
     {
         this.fixture = fixture;
         this.authHelper = authHelper;
-        client = fixture.Client;
+        client = fixture.JsonClient;
     }
 
     // =========================================================================
@@ -232,6 +236,7 @@ public class EntitySteps
             JsonSerializer.Serialize(body, JsonOptions),
             Encoding.UTF8, "application/json");
         SetAuthHeader(request);
+        await AddCurrentVersionAsync(request);
 
         response = await client.SendAsync(request);
         responseBody = await response.Content.ReadAsStringAsync();
@@ -248,6 +253,7 @@ public class EntitySteps
             JsonSerializer.Serialize(body, JsonOptions),
             Encoding.UTF8, "application/json");
         SetAuthHeader(request);
+        await AddCurrentVersionAsync(request);
 
         response = await client.SendAsync(request);
         responseBody = await response.Content.ReadAsStringAsync();
@@ -259,6 +265,7 @@ public class EntitySteps
         lastCreatedEntityId.Should().NotBeNullOrEmpty();
         using var request = new HttpRequestMessage(HttpMethod.Delete, $"/api/entities/{lastCreatedEntityId}");
         SetAuthHeader(request);
+        await AddCurrentVersionAsync(request);
         response = await client.SendAsync(request);
         responseBody = await response.Content.ReadAsStringAsync();
     }
@@ -269,6 +276,7 @@ public class EntitySteps
         var personalId = await GetPersonalEntityIdAsync();
         using var request = new HttpRequestMessage(HttpMethod.Delete, $"/api/entities/{personalId}");
         SetAuthHeader(request);
+        await AddCurrentVersionAsync(request);
         response = await client.SendAsync(request);
         responseBody = await response.Content.ReadAsStringAsync();
     }
@@ -315,11 +323,63 @@ public class EntitySteps
         doc.RootElement.GetProperty("slug").GetString().Should().NotBeNullOrEmpty();
     }
 
-    [Then(@"the response should contain EIN ""(.*)""")]
-    public void ThenTheResponseShouldContainEin(string expectedEin)
+    [When(@"I create a ""(.*)"" entity with EIN ""(.*)""")]
+    public async Task WhenICreateAnEntityWithEin(string type, string ein)
+    {
+        var body = new Dictionary<string, object>
+        {
+            ["name"] = $"Sample {Guid.NewGuid():N}",
+            ["type"] = type,
+            ["sensitive"] = new { ein = new { op = "replace", value = ein } }
+        };
+        if (type == "Trust")
+            body["trust"] = new { category = "Revocable" };
+
+        await SendAsync(HttpMethod.Post, "/api/entities", JsonSerializer.Serialize(body, JsonOptions));
+        if (response!.IsSuccessStatusCode)
+            lastCreatedEntityId = JsonDocument.Parse(responseBody!).RootElement.GetProperty("id").GetString();
+    }
+
+    [When("I send the received entity back as an update")]
+    public Task WhenISendTheReceivedEntityBack() => SendUpdateAsync(responseBody!);
+
+    [When("I update the EIN with:")]
+    public Task WhenIUpdateTheEinWith(string change) =>
+        SendUpdateAsync("{\"name\":\"Sample\",\"sensitive\":{\"ein\":" + change + "}}");
+
+    [When("I update the entity with the body:")]
+    public Task WhenIUpdateTheEntityWithTheBody(string body) => SendUpdateAsync(body);
+
+    [Then(@"the response EIN should be masked as ""(.*)""")]
+    public void ThenTheResponseEinShouldBeMaskedAs(string masked) =>
+        ResponseEin().GetProperty("masked").GetString().Should().Be(masked);
+
+    [Then("the response EIN should be empty")]
+    public void ThenTheResponseEinShouldBeEmpty() =>
+        ResponseEin().GetProperty("hasValue").GetBoolean().Should().BeFalse();
+
+    [Then(@"the response should not contain the EIN ""(.*)""")]
+    public void ThenTheResponseShouldNotContainTheEin(string ein) =>
+        responseBody.Should().NotContain(ein).And.NotContain(ein.Replace("-", string.Empty));
+
+    private JsonElement ResponseEin()
     {
         responseBody.Should().NotBeNullOrEmpty();
-        responseBody.Should().Contain(expectedEin);
+        return JsonDocument.Parse(responseBody!).RootElement.GetProperty("sensitive").GetProperty("ein").Clone();
+    }
+
+    private Task SendUpdateAsync(string body) =>
+        SendAsync(HttpMethod.Put, $"/api/entities/{lastCreatedEntityId}", body);
+
+    private async Task SendAsync(HttpMethod method, string path, string body)
+    {
+        using var request = new HttpRequestMessage(method, path);
+        request.Content = new StringContent(body, Encoding.UTF8, "application/json");
+        SetAuthHeader(request);
+        if (method == HttpMethod.Put)
+            await AddCurrentVersionAsync(request);
+        response = await client.SendAsync(request);
+        responseBody = await response.Content.ReadAsStringAsync();
     }
 
     [Then(@"the response should contain jurisdiction ""(.*)""")]
@@ -378,6 +438,68 @@ public class EntitySteps
         var status = (int)response!.StatusCode;
         status.Should().Be(404,
             "cross-user entity access must return 404 (not 403) to avoid leaking resource existence (OWASP A01).");
+    }
+
+    // =========================================================================
+    // Versions (ETag and If-Match)
+    // =========================================================================
+
+    [Given("the entity has changed since I read it")]
+    public async Task GivenTheEntityHasChangedSinceIReadIt()
+    {
+        readVersion = await ReadVersionAsync();
+        await WhenIUpdateTheEntityWithName("Changed elsewhere");
+        response!.StatusCode.Should().Be(HttpStatusCode.OK, "setup: the other change should succeed");
+    }
+
+    [When(@"^I (update|delete) the entity without a version$")]
+    public Task WhenIChangeTheEntityWithoutAVersion(string change) => SendChangeAsync(change, version: null);
+
+    [When(@"^I (update|delete) the entity with the version I read$")]
+    public Task WhenIChangeTheEntityWithTheVersionIRead(string change) => SendChangeAsync(change, readVersion);
+
+    [Then("the response should carry the entity version as its entity tag")]
+    public void ThenTheResponseShouldCarryTheVersionAsItsEntityTag()
+    {
+        response!.Headers.ETag.Should().NotBeNull($"the body is {TruncateBody()}");
+        var version = JsonDocument.Parse(responseBody!).RootElement.GetProperty("version").GetString();
+        response.Headers.ETag!.ToString().Should().Be($"\"{version}\"");
+    }
+
+    private async Task SendChangeAsync(string change, string? version)
+    {
+        using var request = new HttpRequestMessage(
+            change == "update" ? HttpMethod.Put : HttpMethod.Delete, $"/api/entities/{lastCreatedEntityId}");
+        if (change == "update")
+            request.Content = new StringContent("""{"name":"Outdated"}""", Encoding.UTF8, "application/json");
+        SetAuthHeader(request);
+        if (version is not null)
+            request.Headers.TryAddWithoutValidation(IfMatch, $"\"{version}\"").Should().BeTrue();
+
+        response = await client.SendAsync(request);
+        responseBody = await response.Content.ReadAsStringAsync();
+    }
+
+    private async Task<string> ReadVersionAsync()
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, $"/api/entities/{lastCreatedEntityId}");
+        SetAuthHeader(request);
+        using var current = await client.SendAsync(request);
+        current.StatusCode.Should().Be(HttpStatusCode.OK);
+        return JsonDocument.Parse(await current.Content.ReadAsStringAsync()).RootElement.GetProperty("version").GetString()!;
+    }
+
+    // As a client does: read the entity, then send the version with the change. A caller who cannot read
+    // it sends a version of nothing, so the change still reaches the endpoint's own checks.
+    private async Task AddCurrentVersionAsync(HttpRequestMessage change)
+    {
+        using var read = new HttpRequestMessage(HttpMethod.Get, change.RequestUri);
+        SetAuthHeader(read);
+        using var current = await client.SendAsync(read);
+        var version = current.IsSuccessStatusCode
+            ? JsonDocument.Parse(await current.Content.ReadAsStringAsync()).RootElement.GetProperty("version").GetString()
+            : UnusedVersion;
+        change.Headers.TryAddWithoutValidation(IfMatch, $"\"{version}\"").Should().BeTrue();
     }
 
     // =========================================================================

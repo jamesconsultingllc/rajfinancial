@@ -1,0 +1,12 @@
+{
+  "$type": "UserProfileResponse",
+  "userId": "11111111-1111-1111-1111-111111111111",
+  "displayName": "Synthetic User",
+  "locale": "en-US",
+  "timezone": "America/Chicago",
+  "currency": "USD",
+  "createdAt": {
+    "$type": "DtoDateTime",
+    "value": "2026-05-04T10:30:00.000Z"
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "name": "rajfinancial-memorypack-viewer",
+  "private": true,
+  "scripts": {
+    "build": "dotnet build ../../../src/Shared/RajFinancial.Shared.csproj --nologo -v:q && memorypack-devtools build --codecs ../../../src/Client/src/generated/memorypack --routes routes.json --out dist/memorypack-bundle.cjs",
+    "test": "npm run build && node test-decode.cjs"
+  },
+  "devDependencies": {
+    "memorypack-devtools": "0.1.0-alpha.0"
+  }
+}

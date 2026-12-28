@@ -8,7 +8,7 @@ This guide will help you configure OIDC authentication so GitHub Actions can man
 - **PowerShell** (Windows built-in or [PowerShell Core](https://github.com/PowerShell/PowerShell))
 - **Permissions** in your Entra External ID tenant:
   - Application Administrator, Cloud Application Administrator, or Global Administrator
-  - Ability to grant admin consent for API permissions
+  - Privileged Role Administrator or Global Administrator, to grant a Microsoft Graph application permission
 
 ## Step 1: Get Your Entra External ID Tenant ID
 
@@ -34,36 +34,28 @@ Open PowerShell and run:
 ```powershell
 cd D:\Code\rajfinancial\scripts
 
-.\add-entra-federated-credentials.ps1 -EntraTenantId "YOUR-ENTRA-TENANT-ID" -AppClientId "YOUR-APP-CLIENT-ID"
+.\add-entra-federated-credentials.ps1 -Environment dev -EntraTenantId "YOUR-ENTRA-TENANT-ID" -AppClientId "YOUR-APP-CLIENT-ID"
 ```
 
 **Example:**
 ```powershell
 .\add-entra-federated-credentials.ps1 `
+    -Environment dev `
     -EntraTenantId "12345678-1234-1234-1234-123456789abc" `
     -AppClientId "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
 ```
 
 ### What the Script Does
 
-1. ✅ Logs into your Entra External ID tenant
-2. ✅ Finds your existing app registration (`rajfinancial-spa-dev`)
-3. ✅ Creates a service principal (if needed)
-4. ✅ Adds **Application.ReadWrite.All** permission (if not present)
-5. ✅ Grants admin consent
-6. ✅ Creates federated credentials for:
-   - `production` environment
-   - `development` environment
-   - `preview` environments
+1. Signs in to your Entra External ID tenant and confirms it is the one asked for
+2. Finds your existing app registration (`rajfinancial-spa-dev`)
+3. Creates its service principal if needed and makes it an owner of the app
+4. Grants it **Application.ReadWrite.OwnedBy**
+5. Creates one federated credential: `preview` for dev, `production` for prod
+6. Reads all of it back
 
-### Handling Errors
-
-**If admin consent fails:**
-The script will provide instructions to grant consent manually:
-1. Go to: https://entra.microsoft.com/
-2. Navigate to: **Applications > App registrations**
-3. Find: **rajfinancial-spa-dev**
-4. Click: **API permissions > Grant admin consent**
+It stops before changing anything if a credential with that name or subject differs from what it expects,
+and any failed step ends it with an error. Fix the cause and run it again.
 
 ## Step 4: Add GitHub Secrets
 
@@ -96,38 +88,32 @@ After the script completes, it will output values to add to GitHub.
 
 ## Step 5: Verify Setup
 
-The workflow has been updated to use OIDC authentication. The changes include:
+The [Static Web Apps workflow](../.github/workflows/azure-static-web-apps-gray-cliff-072f3b510.yml) manages the SPA redirect URIs with OIDC in its **Sync preview sign-in redirects** job:
 
-### In `.github/workflows/azure-static-web-apps-gray-cliff-072f3b510.yml`:
-
-- ✅ Added **Azure Login with OIDC (Entra External ID)** step before managing redirect URIs
-- ✅ Removed `tenant-id` parameter from the custom action calls
-
-### In `.github/actions/manage-entra-redirect-uris/action.yml`:
-
-- ✅ Removed interactive `az login` step
-- ✅ Improved error handling for new app registrations
-- ✅ Now relies on OIDC authentication from parent workflow
+- After each preview deploy, including `develop`, the job adds the preview URL as a SPA redirect URI.
+- It also runs after a failed preview deploy, because the deploy may have evicted another preview before failing.
+- When a pull request closes, it removes the pull request preview's redirect URI. A merged branch's preview loses its redirect URI once Azure has deleted the preview.
+- Each run also removes redirect URIs for previews that no longer exist, such as evicted ones. The `develop` redirect URI and redirect URIs that aren't this Static Web App's previews are never changed.
+- The job runs in the `preview` GitHub environment, so it signs in with the `github-oidc-preview` federated credential in both the Azure and the Entra External ID tenants.
+- [The redirect URI planner](../.github/scripts/preview-redirect-uris.cjs) works out the new list. If the current list or the environment list can't be read, the job fails without changing anything.
 
 ## Step 6: Test the Workflow
 
-Push a feature branch to trigger the workflow:
+A push deploys only when the client, the Shared project or the workflow changes. To test the sign-in without a code change, push a branch and run the workflow manually from it:
 
 ```bash
 git checkout develop
 git pull
 git checkout -b feature/test-oidc-setup
-git add .
-git commit -m "test: verify Entra OIDC authentication setup"
 git push -u origin feature/test-oidc-setup
+gh workflow run azure-static-web-apps-gray-cliff-072f3b510.yml --ref feature/test-oidc-setup
 ```
 
 ### Expected Behavior
 
-1. Workflow runs without prompting for device code login
-2. Preview environment is created
-3. Redirect URI is added to Entra app registration automatically
-4. Build completes successfully
+1. The workflow runs without prompting for a device code sign-in
+2. The client builds, its unit tests pass, and a preview environment named after the branch is deployed. The name is the branch name in lowercase, without non-alphanumeric characters, cut to 16 characters. For `feature/test-oidc-setup`, the preview URL is `https://gray-cliff-072f3b510-featuretestoidcs.centralus.azurestaticapps.net/`
+3. The preview URL is added to the SPA app registration's redirect URIs
 
 ### Verify in Azure
 
@@ -151,17 +137,13 @@ Check that the redirect URI was added:
 
 ### Error: "Insufficient privileges to complete the operation"
 
-**Cause:** The service principal doesn't have admin consent for `Application.ReadWrite.All`.
+**Cause:** The service principal hasn't been granted the permission, or isn't an owner of the SPA app registration.
 
-**Fix:**
-1. Go to [Entra Admin Center](https://entra.microsoft.com/)
-2. Navigate to **Applications > App registrations**
-3. Find **rajfinancial-spa-dev**
-4. Click **API permissions > Grant admin consent for [tenant]**
+**Fix:** Run `add-entra-federated-credentials.ps1` again. It adds whichever is missing.
 
-### Error: "Couldn't find 'web' in ''"
+### Error: "Couldn't find 'web' in ''" or the redirect URI sync can't read the app
 
-**Cause:** This error should be fixed by the updated action, but if it persists:
+**Cause:** The `ENTRA_SPA_APP_OBJECT_ID` secret doesn't identify the SPA app registration.
 
 **Fix:** Verify that the `ENTRA_SPA_APP_OBJECT_ID` secret is the **Object ID** (not Client ID) of your app registration.
 
@@ -175,28 +157,29 @@ OIDC (OpenID Connect) authentication eliminates the need for storing long-lived 
 - Azure validates the token matches the federated credential
 - Token expires after the workflow completes
 
-### Federated Credentials
+### Federated Credential
 
-The setup script creates three federated credentials:
+The setup script creates one credential per tenant:
 
-| Credential | Subject Identifier | Usage |
-|-----------|-------------------|-------|
-| `github-oidc-production` | `repo:jamesconsultingllc/rajfinancial:environment:production` | Production deployments |
-| `github-oidc-development` | `repo:jamesconsultingllc/rajfinancial:environment:development` | Development deployments |
-| `github-oidc-preview` | `repo:jamesconsultingllc/rajfinancial:environment:preview` | Preview environments |
+| Environment | Credential | Subject Identifier |
+|-------------|------------|--------------------|
+| `dev` | `github-oidc-preview` | `repo:jamesconsultingllc/rajfinancial:environment:preview` |
+| `prod` | `github-oidc-production` | `repo:jamesconsultingllc/rajfinancial:environment:production` |
+
+The Static Web Apps workflow signs in to the dev tenant from the `preview` environment, including for
+`develop`. No workflow currently signs in to the prod tenant.
 
 ### Permissions
 
-Your app registration (`rajfinancial-spa-dev`) has **Application.ReadWrite.All** permission, which allows it to:
+The identity gets **Application.ReadWrite.OwnedBy** and owns the SPA app registration, so it can read and
+update that app. No long-lived secret is stored in GitHub. A branch policy on the GitHub environment limits
+which branches can use the credential.
 
-- ✅ Read app registrations (including itself)
-- ✅ Update redirect URIs (on itself)
-- ✅ Manage app configuration
-
-**Note:** The app manages its own redirect URIs via GitHub Actions. This is a secure pattern because:
-- Only your GitHub repository can authenticate (via federated credentials)
-- The app cannot modify other apps in the tenant
-- No long-lived secrets are stored in GitHub
+An app set up by an earlier version of the script may still hold **Application.ReadWrite.All** and the
+`production`, `development` and `preview` credentials. The script lists these and leaves them. After the
+redirect URI sync has run successfully with the new setup, remove what is unused: the extra credentials
+under **Certificates & secrets**, and the permission both on the app registration and under
+**Enterprise applications > Permissions**.
 
 ## Additional Resources
 
@@ -215,5 +198,5 @@ If you encounter issues:
 
 ---
 
-**Last Updated:** 2025-12-19
-**Script Version:** 1.0.0
+**Last Updated:** 2026-12-23
+**Script Version:** 2.0.0

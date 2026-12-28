@@ -7,9 +7,9 @@ internal static class SyntheticStorageConnection
     public const string LoopbackOnlyAccount = "examplelegacy01";
 
     /// <summary>
-    /// A parseable shared-key connection string whose table endpoint is a closed loopback port, so
-    /// even a fallback regression that used it could not send a request off this machine or reach a
-    /// running Azurite instance.
+    /// A parseable shared-key connection string with a synthetic key, whose table endpoint is a closed loopback
+    /// port, so a fallback regression that used it would target this machine, not a real account or a running
+    /// Azurite instance. The runner's HTTP proxy settings are not controlled.
     /// </summary>
     public const string LoopbackOnly =
         "DefaultEndpointsProtocol=http;AccountName=" + LoopbackOnlyAccount + ";AccountKey=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=;" +
@@ -36,11 +36,11 @@ internal static class SyntheticStorageConnection
     /// </summary>
     public const string RateLimitDefaultConnectionName = "AzureWebJobsStorage";
 
-    private const int AccountKeyBytes = 32;
+    private const int ACCOUNT_KEY_BYTES = 32;
 
     /// <summary>A parseable public-cloud shared-key connection string for a fictitious account, with an all-zero key.</summary>
     public static string PublicCloud(string account) =>
-        $"DefaultEndpointsProtocol=https;AccountName={account};AccountKey={Convert.ToBase64String(new byte[AccountKeyBytes])};EndpointSuffix=core.windows.net";
+        $"DefaultEndpointsProtocol=https;AccountName={account};AccountKey={Convert.ToBase64String(new byte[ACCOUNT_KEY_BYTES])};EndpointSuffix=core.windows.net";
 
     /// <summary>A connection or environment-variable name no other test or process uses.</summary>
     public static string UniqueName(string prefix) => prefix + Guid.NewGuid().ToString("N");

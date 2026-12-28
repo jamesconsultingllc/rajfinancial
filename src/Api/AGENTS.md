@@ -28,7 +28,7 @@ Install these when scaffolding a new .NET backend project.
 |---------|---------|
 | `xUnit` | Unit test framework |
 | `xUnit.runner.visualstudio` | VS Test Explorer integration |
-| `FluentAssertions` | Readable assertion syntax |
+| `AwesomeAssertions` | Readable assertion syntax |
 | `NSubstitute` | Mocking framework |
 | `Bogus` | Realistic test data generation |
 | `Reqnroll` | BDD / Gherkin `.feature` file runner (SpecFlow successor) |
@@ -326,6 +326,13 @@ public async Task<IActionResult> DeleteOrder(Guid id)
 ```
 
 ---
+
+## Environment gates
+
+- Read the environment through `IHostEnvironment`, never `AZURE_FUNCTIONS_ENVIRONMENT` directly.
+- Gate Development-only behaviour on `IsDevelopment()`. Never gate a safeguard on `IsProduction()`: an
+  unknown name must get the Production behaviour.
+- Bicep sets `AZURE_FUNCTIONS_ENVIRONMENT` on deployed apps (`functionsEnvironment`: `Production` or `Dev`).
 
 ## Error Handling (Backend)
 
@@ -640,16 +647,18 @@ public class UnauthorizedException : Exception { }
 public class ForbiddenException : Exception { }
 public class ConflictException : Exception { public string Code { get; init; } }
 public class BusinessRuleException : Exception { public string Code { get; init; } }
+public class PreconditionException : Exception { public string Code { get; init; } public bool IsMissing { get; init; } }
 ```
 
 | Exception | HTTP | Error Code |
 |-----------|------|------------|
 | `NotFoundException` | 404 | Per-instance |
-| `ValidationException` | 400 | `VALIDATION_FAILED` |
+| `ValidationException` | 400 | `VALIDATION_FAILED`, or a more specific code set by the thrower |
 | `UnauthorizedException` | 401 | `AUTH_REQUIRED` |
 | `ForbiddenException` | 403 | `AUTH_FORBIDDEN` |
 | `ConflictException` | 409 | Per-instance |
 | `BusinessRuleException` | 422 | Per-instance |
+| `PreconditionException` | 428 when the version is missing, 412 when it is stale | Per-instance |
 | `DbUpdateConcurrencyException` | 409 | `DB_CONCURRENCY_CONFLICT` |
 | Unhandled | 500 | `INTERNAL_ERROR` |
 

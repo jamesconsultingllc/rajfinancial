@@ -49,7 +49,7 @@ internal static class RateLimitTelemetry
     // Instrument names (dotted lowercase per AGENTS.md).
     private const string RequestsAllowedInstrument = "ratelimit.requests.allowed.count";
     private const string RequestsRejectedInstrument = "ratelimit.requests.rejected.count";
-    private const string StoreErrorsInstrument = "ratelimit.store.errors.count";
+    internal const string StoreErrorsInstrument = "ratelimit.store.errors.count";
     private const string StoreDurationInstrument = "ratelimit.store.duration.ms";
     private const string CleanupDurationInstrument = "ratelimit.cleanup.duration.ms";
     private const string CleanupRowsDeletedInstrument = "ratelimit.cleanup.rows_deleted.count";
@@ -68,16 +68,16 @@ internal static class RateLimitTelemetry
 
     /// <summary>
     ///     Maps a <see cref="SubscriptionTier" /> to its closed-taxonomy telemetry-tag value.
-    ///     Unknown enum values (e.g. via cast) degrade to <see cref="TierUnknown" />.
+    ///     Unknown enum values (e.g. via cast), and no tier at all, degrade to <see cref="TierUnknown" />.
     /// </summary>
-    internal static string TierTagValue(SubscriptionTier tier) => tier switch
+    internal static string TierTagValue(SubscriptionTier? tier) => tier switch
     {
         SubscriptionTier.Free => TierFree,
         SubscriptionTier.Premium => TierPremium,
         _ => TierUnknown,
     };
 
-    internal static void RecordAllowed(RateLimitPolicyKind kind, bool storeUnavailable, SubscriptionTier tier)
+    internal static void RecordAllowed(RateLimitPolicyKind kind, bool storeUnavailable, SubscriptionTier? tier)
     {
         var tags = new TagList
         {
@@ -88,7 +88,7 @@ internal static class RateLimitTelemetry
         RequestsAllowed.Add(1, tags);
     }
 
-    internal static void RecordRejected(RateLimitPolicyKind kind, RateLimitWindow window, RateLimitFailureMode failureMode, bool storeUnavailable, SubscriptionTier tier)
+    internal static void RecordRejected(RateLimitPolicyKind kind, RateLimitWindow window, RateLimitFailureMode failureMode, bool storeUnavailable, SubscriptionTier? tier)
     {
         var tags = new TagList
         {

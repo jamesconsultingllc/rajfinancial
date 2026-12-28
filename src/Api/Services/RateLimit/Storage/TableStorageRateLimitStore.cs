@@ -35,13 +35,14 @@ internal sealed partial class TableStorageRateLimitStore : IRateLimitStore
 {
     private const string TableInitFailedReason = "table_init_failed";
     private const string RequestFailedReason = "request_failed";
-    private const string CleanupTableInitFailedReason = "cleanup_table_init_failed";
+    private const string CLEANUP_TABLE_INIT_FAILED_REASON = "cleanup_table_init_failed";
 
     private readonly TableServiceClient tableServiceClient;
     private readonly IOptionsMonitor<RateLimitOptions> optionsMonitor;
     private readonly ILogger<TableStorageRateLimitStore> logger;
     private readonly TimeProvider timeProvider;
     private readonly TableProvisioning provisioning;
+    private readonly string? boundTableName;
     private readonly SemaphoreSlim initLock = new(1, 1);
     private TableClient? cachedClient;
 
@@ -54,12 +55,20 @@ internal sealed partial class TableStorageRateLimitStore : IRateLimitStore
     ///     built <paramref name="tableServiceClient" />; the keyless identity path passes
     ///     <see cref="TableProvisioning.RequireExisting" />.
     /// </param>
+    /// <param name="tableName">
+    ///     The keyless path's table name, read with <paramref name="tableServiceClient" /> and required with
+    ///     <see cref="TableProvisioning.RequireExisting" />. The connection-string path passes none and reads
+    ///     the current name from <paramref name="optionsMonitor" /> at first use, as before.
+    /// </param>
+    /// <exception cref="ArgumentNullException">A store that may not create its table is given no <paramref name="tableName" />.</exception>
+    /// <exception cref="ArgumentException">A store that may create its table is given a <paramref name="tableName" />.</exception>
     public TableStorageRateLimitStore(
         TableServiceClient tableServiceClient,
         IOptionsMonitor<RateLimitOptions> optionsMonitor,
         ILogger<TableStorageRateLimitStore> logger,
         TimeProvider timeProvider,
-        TableProvisioning provisioning = TableProvisioning.CreateIfMissing)
+        TableProvisioning provisioning = TableProvisioning.CreateIfMissing,
+        string? tableName = null)
     {
         ArgumentNullException.ThrowIfNull(tableServiceClient);
         ArgumentNullException.ThrowIfNull(optionsMonitor);
@@ -71,6 +80,11 @@ internal sealed partial class TableStorageRateLimitStore : IRateLimitStore
         this.logger = logger;
         this.timeProvider = timeProvider;
         this.provisioning = provisioning;
+        // A keyless store keeps the name read with its client and never refills a missing one from later options.
+        if (provisioning != TableProvisioning.CreateIfMissing)
+            boundTableName = tableName ?? throw new ArgumentNullException(nameof(tableName), TableStorageConstraints.KeylessTableNameMissing);
+        else if (tableName is not null)
+            throw new ArgumentException(TableStorageConstraints.ConnectionStringTableNameGiven, nameof(tableName));
     }
 
     /// <summary>
@@ -316,8 +330,7 @@ internal sealed partial class TableStorageRateLimitStore : IRateLimitStore
 
     private async Task<TableClient> InitializeTableClientAsync(CancellationToken cancellationToken)
     {
-        var options = optionsMonitor.CurrentValue;
-        var client = tableServiceClient.GetTableClient(options.TableName);
+        var client = tableServiceClient.GetTableClient(boundTableName ?? optionsMonitor.CurrentValue.TableName);
         if (provisioning == TableProvisioning.CreateIfMissing)
             await client.CreateIfNotExistsAsync(cancellationToken).ConfigureAwait(false);
         return client;
@@ -332,7 +345,7 @@ internal sealed partial class TableStorageRateLimitStore : IRateLimitStore
         }
         catch (RequestFailedException ex)
         {
-            RateLimitTelemetry.RecordStoreError(CleanupTableInitFailedReason);
+            RateLimitTelemetry.RecordStoreError(CLEANUP_TABLE_INIT_FAILED_REASON);
             LogStoreUnavailable(ex);
             return 0;
         }
@@ -350,33 +363,38 @@ internal sealed partial class TableStorageRateLimitStore : IRateLimitStore
 
         var batch = new List<TableTransactionAction>();
         string? currentPartition = null;
+        var firstPageRead = false;
 
         try
         {
-            await foreach (var entity in pages.ConfigureAwait(false))
+            await foreach (var page in pages.AsPages().ConfigureAwait(false))
             {
-                cancellationToken.ThrowIfCancellationRequested();
-
-                if (currentPartition is null) currentPartition = entity.PartitionKey;
-
-                if (entity.PartitionKey != currentPartition || batch.Count >= 100)
+                firstPageRead = true;
+                foreach (var entity in page.Values)
                 {
-                    deleted += await SubmitDeleteBatchAsync(client, batch, cancellationToken).ConfigureAwait(false);
-                    batch.Clear();
-                    currentPartition = entity.PartitionKey;
-                }
+                    cancellationToken.ThrowIfCancellationRequested();
 
-                batch.Add(new TableTransactionAction(TableTransactionActionType.Delete, entity, entity.ETag));
+                    currentPartition ??= entity.PartitionKey;
+
+                    if (entity.PartitionKey != currentPartition || batch.Count >= TableStorageConstraints.MaxTransactionActions)
+                    {
+                        deleted += await SubmitDeleteBatchAsync(client, batch, cancellationToken).ConfigureAwait(false);
+                        batch.Clear();
+                        currentPartition = entity.PartitionKey;
+                    }
+
+                    batch.Add(new TableTransactionAction(TableTransactionActionType.Delete, entity, entity.ETag));
+                }
             }
         }
-        catch (RequestFailedException ex) when (provisioning == TableProvisioning.RequireExisting && currentPartition is null)
+        catch (RequestFailedException ex) when (provisioning == TableProvisioning.RequireExisting && !firstPageRead)
         {
-            // Keyless mode does no table I/O at initialization, so its first query is the first
+            // Keyless mode does no table I/O at initialization, so its first query page is the first
             // table access: give a failure there (identity, permission or missing table) the same
             // zero-result outcome as a failed legacy table init (AB#674). Caller cancellation that
-            // raced the failure, and failures after the first entity, still propagate.
+            // raced the failure, and failures after a page was read (even an empty one), still propagate.
             cancellationToken.ThrowIfCancellationRequested();
-            RateLimitTelemetry.RecordStoreError(CleanupTableInitFailedReason);
+            RateLimitTelemetry.RecordStoreError(CLEANUP_TABLE_INIT_FAILED_REASON);
             LogStoreUnavailable(ex);
             return 0;
         }

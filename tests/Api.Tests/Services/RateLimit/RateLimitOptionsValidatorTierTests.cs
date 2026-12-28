@@ -1,4 +1,4 @@
-using FluentAssertions;
+using AwesomeAssertions;
 using RajFinancial.Api.Services.RateLimit;
 using RajFinancial.Shared.Entities.Users;
 

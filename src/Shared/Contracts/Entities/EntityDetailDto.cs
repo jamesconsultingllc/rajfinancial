@@ -68,4 +68,14 @@ public sealed partial record EntityDetailDto
     /// <summary>Number of child (nested) entities.</summary>
     [MemoryPackOrder(12)]
     public required int ChildEntityCount { get; init; }
+
+    /// <summary>The protected values, masked.</summary>
+    [MemoryPackOrder(13)]
+    public EntitySensitiveDto Sensitive { get; init; } = new();
+
+    /// <summary>
+    /// The version of the entity. Send it in <c>If-Match</c> with a change; treat it as opaque.
+    /// </summary>
+    [MemoryPackOrder(14)]
+    public required string Version { get; init; }
 }

@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.AI;
@@ -18,10 +17,14 @@ namespace RajFinancial.Api.Services.Ai.Ask;
 /// <remarks>
 /// <para><b>No bypass.</b> This service MUST NOT set
 /// <see cref="AiSafetyErrorCodes.BypassCitationValidationKey"/>.</para>
+/// <para><b>Attachment gate (AB#1137).</b> This is the only code that sends attachments to
+/// the provider, so <see cref="AiAskAttachmentGate"/> runs here, before routing,
+/// <c>GetClient</c> and <see cref="DataContent"/> building.</para>
 /// </remarks>
 internal sealed partial class AiMultimodalAskService(
     IChatClientFactory chatClientFactory,
     AttachmentVisionRoutingPredicate routingPredicate,
+    AiAskAttachmentGate attachmentGate,
     ILogger<AiMultimodalAskService> logger) : IAiMultimodalAskService
 {
     private static readonly Regex CodeFenceRegex = new(
@@ -54,67 +57,72 @@ internal sealed partial class AiMultimodalAskService(
         - Use ISO 4217 codes for `currencyCode` when the value is monetary (e.g., "USD"); otherwise omit or set null.
         """;
 
+    public Task<AiAnsweredQuestion> AskAsync(
+        AiMultimodalAskRequest request,
+        CancellationToken cancellationToken) =>
+        AskAsync(request, _ => Task.CompletedTask, cancellationToken);
+
     public async Task<AiAnsweredQuestion> AskAsync(
         AiMultimodalAskRequest request,
+        Func<AiAnsweredQuestion, Task> processAnswer,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(processAnswer);
 
-        var profile = routingPredicate.Decide(request.Attachments);
-        var client = chatClientFactory.GetClient(profile);
+        // IReadOnlyList can wrap a mutable list. Only send the parts checked by the gate.
+        AiMultimodalAttachment[] attachments = [.. request.Attachments];
+        attachmentGate.EnsureAllowed(attachments.Length);
+        var activity = AiAskMultimodalTelemetry.StartActivity(attachments.Length);
 
-        var userContents = new List<AIContent>(capacity: 1 + request.Attachments.Count)
+        var telemetry = new AiAskMultimodalTelemetry(logger);
+        AiAnsweredQuestion answer;
+        try
         {
-            new TextContent(request.Question),
-        };
-        foreach (var attachment in request.Attachments)
-        {
-            userContents.Add(new DataContent(attachment.Bytes, attachment.MediaType));
+            activity?.SetTag(AiAskMultimodalTelemetry.TagAttachmentKinds, ClassifyKinds(attachments));
+            var profile = routingPredicate.Decide(attachments);
+            activity?.SetTag(AiAskMultimodalTelemetry.TagCapabilityProfile, profile.ToString());
+
+            telemetry.Stage = AiAskMultimodalTelemetry.ClientResolution;
+            var client = chatClientFactory.GetClient(profile);
+
+            telemetry.Stage = AiAskMultimodalTelemetry.RequestPreparation;
+            var userContents = new List<AIContent>(capacity: 1 + attachments.Length)
+            {
+                new TextContent(request.Question),
+            };
+            foreach (var attachment in attachments)
+            {
+                userContents.Add(new DataContent(attachment.Bytes, attachment.MediaType));
+            }
+
+            var messages = new List<ChatMessage>
+            {
+                new(ChatRole.System, SystemPrompt),
+                new(ChatRole.User, userContents),
+            };
+
+            telemetry.Stage = AiAskMultimodalTelemetry.ChatPipeline;
+            var response = await client.GetResponseAsync(messages, new ChatOptions(), cancellationToken)
+                .ConfigureAwait(false);
+
+            telemetry.Stage = AiAskMultimodalTelemetry.ResponseProcessing;
+            answer = Deserialize(response.Text);
+
+            telemetry.Stage = AiAskMultimodalTelemetry.AnswerResponse;
+            await processAnswer(answer).ConfigureAwait(false);
+            AiAskMultimodalTelemetry.CompleteActivity(activity);
+            return answer;
         }
-
-        var messages = new List<ChatMessage>
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
-            new(ChatRole.System, SystemPrompt),
-            new(ChatRole.User, userContents),
-        };
-
-        var profileTag = profile.ToString();
-        var attachmentCount = request.Attachments.Count;
-        var kinds = ClassifyKinds(request.Attachments);
-
-        using var activity = AiAskMultimodalTelemetry.ActivitySource.StartActivity(
-            AiAskMultimodalTelemetry.SpanName, ActivityKind.Internal);
-        activity?.SetTag(AiAskMultimodalTelemetry.TagCapabilityProfile, profileTag);
-        activity?.SetTag(AiAskMultimodalTelemetry.TagAttachmentCount, attachmentCount);
-        activity?.SetTag(AiAskMultimodalTelemetry.TagAttachmentKinds, kinds);
-
-        var response = await client.GetResponseAsync(messages, new ChatOptions(), cancellationToken)
-            .ConfigureAwait(false);
-
-        var text = response.Text;
-        if (string.IsNullOrWhiteSpace(text))
-        {
-            LogEmptyResponseAfterValidation();
-            throw new AiSafetyInvariantViolationException(
-                AiSafetyErrorCodes.CitationValidationFailed,
-                "AI provider returned an empty response after citation validation.");
+            AiAskMultimodalTelemetry.Observe(() => telemetry.RecordFailure(activity, ex, cancellationToken));
+            throw;
         }
-
-        var answer = Deserialize(text);
-
-        // Emit the success counter only after the response has been validated and
-        // deserialized. Empty/malformed provider output throws above and is therefore
-        // surfaced to the caller as a 422 — those should not be counted as success.
-        var successTags = new TagList
+        finally
         {
-            { AiAskMultimodalTelemetry.TagOutcome, AiAskMultimodalTelemetry.OutcomeSuccess },
-            { AiAskMultimodalTelemetry.TagCapabilityProfile, profileTag },
-            { AiAskMultimodalTelemetry.TagAttachmentCount, attachmentCount },
-            { AiAskMultimodalTelemetry.TagAttachmentKinds, kinds },
-        };
-        AiAskMultimodalTelemetry.Requests.Add(1, successTags);
-
-        return answer;
+            AiAskMultimodalTelemetry.StopActivity(activity);
+        }
     }
 
     internal static string ClassifyKinds(IReadOnlyCollection<AiMultimodalAttachment> attachments)
@@ -131,14 +139,24 @@ internal sealed partial class AiMultimodalAskService(
         return (hasImage, hasPdf) switch
         {
             (true, true) => "image+pdf",
-            (true, false) => "image",
+            (true, false) => AiAskMultimodalTelemetry.ImageKind,
             (false, true) => "pdf",
             _ => "none",
         };
     }
 
-    private AiAnsweredQuestion Deserialize(string text)
+    // Like parser event 8222: a failed sink write is only counted, so the citation failure still decides the
+    // outcome; any other logger failure propagates.
+    private AiAnsweredQuestion Deserialize(string? text)
     {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            AiAskMultimodalTelemetry.Observe(LogEmptyResponseAfterValidation, sinkWriteFailuresOnly: true);
+            throw new AiSafetyInvariantViolationException(
+                AiSafetyErrorCodes.CitationValidationFailed,
+                "AI provider returned an empty response after citation validation.");
+        }
+
         var match = CodeFenceRegex.Match(text);
         var payload = match.Success ? match.Groups[1].Value : text;
 
@@ -147,7 +165,8 @@ internal sealed partial class AiMultimodalAskService(
             var parsed = JsonSerializer.Deserialize<AiAnsweredQuestion>(payload, DeserializeOptions);
             if (parsed is null)
             {
-                LogPostValidationDeserializeFailed("null_payload");
+                AiAskMultimodalTelemetry.Observe(() => LogPostValidationDeserializeFailed("null_payload"),
+                    sinkWriteFailuresOnly: true);
                 throw new AiSafetyInvariantViolationException(
                     AiSafetyErrorCodes.CitationValidationFailed,
                     "AI response deserialized to null after citation validation.");
@@ -156,7 +175,9 @@ internal sealed partial class AiMultimodalAskService(
         }
         catch (JsonException ex)
         {
-            LogPostValidationDeserializeFailed(ex.GetType().FullName ?? "JsonException");
+            var errorType = ex.GetType().FullName ?? "JsonException";
+            AiAskMultimodalTelemetry.Observe(() => LogPostValidationDeserializeFailed(errorType),
+                sinkWriteFailuresOnly: true);
             throw new AiSafetyInvariantViolationException(
                 AiSafetyErrorCodes.CitationValidationFailed,
                 "Failed to deserialize AI response after citation validation.");

@@ -46,44 +46,59 @@ public static class RateLimitServiceCollectionExtensions
         services.TryAddSingleton(TimeProvider.System);
 
         // Resolved only on the keyless path; never constructed for connection-string hosts.
-        services.TryAddSingleton<TableStorageCredential>(TableStorageCredential.CreateSystemAssigned);
+        services.TryAddSingleton(TableStorageCredential.CreateSystemAssigned);
 
-        // The client and its create-table policy are chosen together from one read of the
-        // authentication mode, so they can never disagree, whichever is resolved first.
-        services.AddSingleton(sp => CreateTableStorage(sp, configuration));
-        services.AddSingleton<TableServiceClient>(sp => sp.GetRequiredService<RateLimitTableStorage>().Client);
+        // One validated read of the options chooses the authentication mode and, on the keyless path, builds the
+        // client and reads the table name with it, whichever of the client or the store is resolved first.
+        services.AddSingleton(ReadTableStorage);
+        services.AddSingleton<TableServiceClient>(sp =>
+            CreateTableServiceClient(sp, sp.GetRequiredService<RateLimitTableStorage>(), configuration));
 
         services.AddSingleton<IRateLimitPolicyResolver, DefaultRateLimitPolicyResolver>();
 
-        services.AddSingleton<IRateLimitStore>(sp =>
-        {
-            var storage = sp.GetRequiredService<RateLimitTableStorage>();
-            return ActivatorUtilities.CreateInstance<TableStorageRateLimitStore>(sp, storage.Client, storage.Provisioning);
-        });
+        services.AddSingleton<IRateLimitStore>(sp => CreateStore(sp, sp.GetRequiredService<RateLimitTableStorage>()));
 
         services.AddSingleton<RateLimitMiddleware>();
 
         return services;
     }
 
-    private static RateLimitTableStorage CreateTableStorage(IServiceProvider sp, IConfiguration configuration)
+    private static RateLimitTableStorage ReadTableStorage(IServiceProvider sp)
     {
-        var opts = sp.GetRequiredService<IOptions<RateLimitOptions>>().Value;
-        var authentication = opts.StorageAuthentication;
-        return new(CreateTableServiceClient(sp, configuration, opts, authentication), TableStorageClientFactory.ProvisioningFor(authentication));
-    }
-
-    private static TableServiceClient CreateTableServiceClient(
-        IServiceProvider sp, IConfiguration configuration, RateLimitOptions opts, TableStorageAuthentication authentication) =>
-        authentication switch
+        // Read through the monitor: its value is the one startup validation, or the latest configuration reload,
+        // validated. IOptions<T> keeps a separate cache that binds and validates a second copy when its Value is first read.
+        var opts = sp.GetRequiredService<IOptionsMonitor<RateLimitOptions>>().CurrentValue;
+        return opts.StorageAuthentication switch
         {
-            TableStorageAuthentication.ConnectionString => CreateConnectionStringClient(configuration, opts),
-            TableStorageAuthentication.SystemAssignedManagedIdentity => TableStorageClientFactory.CreateKeyless(
-                sp, opts.StorageTableServiceUri, RateLimitStorageAuthenticationValidator.StorageTableServiceUriKey),
+            TableStorageAuthentication.ConnectionString => new(Keyless: null),
+            TableStorageAuthentication.SystemAssignedManagedIdentity => new(new KeylessTable(
+                TableStorageClientFactory.CreateKeyless(
+                    sp, opts.StorageTableServiceUri, RateLimitStorageAuthenticationValidator.StorageTableServiceUriKey),
+                opts.TableName)),
             _ => throw new InvalidOperationException(
-                $"Unhandled {RateLimitStorageAuthenticationValidator.StorageAuthenticationKey} value (not shown). " +
+                $"Unhandled {RateLimitStorageAuthenticationValidator.StorageAuthenticationKey} value. {TableStorageAuthenticationRules.ValueNotShown} " +
                 "RateLimitStorageAuthenticationValidator should have rejected this at startup."),
         };
+    }
+
+    // The connection-string client is built only when TableServiceClient itself is resolved, so a replaced
+    // TableServiceClient registration still means it is never built. As before AB#674, it reads its connection name from
+    // IOptions<RateLimitOptions>, whose first read the host keeps.
+    private static TableServiceClient CreateTableServiceClient(
+        IServiceProvider sp, RateLimitTableStorage storage, IConfiguration configuration) =>
+        storage.Keyless?.Client
+        ?? CreateConnectionStringClient(configuration, sp.GetRequiredService<IOptions<RateLimitOptions>>().Value);
+
+    private static TableStorageRateLimitStore CreateStore(IServiceProvider sp, RateLimitTableStorage storage) =>
+        storage.Keyless is { } keyless
+            // The keyless client, its no-create policy and its table name stay together; a replaced
+            // TableServiceClient registration never applies to them.
+            ? TableStoreActivator.Create<TableStorageRateLimitStore>(
+                sp, keyless.Client, TableProvisioning.RequireExisting, keyless.TableName)
+            // As before AB#674: whichever TableServiceClient DI resolves (a replacement included), the table created
+            // if missing, and the table name read at first use.
+            : TableStoreActivator.Create<TableStorageRateLimitStore>(
+                sp, sp.GetRequiredService<TableServiceClient>(), TableProvisioning.CreateIfMissing, tableName: null);
 
     private static TableServiceClient CreateConnectionStringClient(IConfiguration configuration, RateLimitOptions opts)
     {
@@ -100,5 +115,9 @@ public static class RateLimitServiceCollectionExtensions
         return new TableServiceClient(connectionString);
     }
 
-    private sealed record RateLimitTableStorage(TableServiceClient Client, TableProvisioning Provisioning);
+    // What one validated read of the options chose: on the keyless path, the client with the table name read with it;
+    // on the connection-string path, nothing (that client reads its own options, as before AB#674).
+    private sealed record RateLimitTableStorage(KeylessTable? Keyless);
+
+    private sealed record KeylessTable(TableServiceClient Client, string TableName);
 }

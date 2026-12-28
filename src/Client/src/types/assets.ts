@@ -3,20 +3,48 @@ import {
   Package, Gem, Coins, Lightbulb, CircleDot, type LucideIcon,
 } from "lucide-react";
 
+/*
+ * The API's asset contract (`Shared/Contracts/Assets`) as it is in JSON.
+ * Enum values are the names the API writes; the fixtures written from the C#
+ * types check them.
+ */
+
 export type AssetType =
   | "RealEstate" | "Vehicle" | "Investment" | "Retirement"
   | "BankAccount" | "Insurance" | "Business" | "PersonalProperty"
   | "Collectible" | "Cryptocurrency" | "IntellectualProperty" | "Other";
 
 export type DepreciationMethod = "None" | "StraightLine" | "DecliningBalance" | "Macrs";
+export type PropertyType = "SingleFamily" | "Condo" | "Townhouse" | "MultiFamily" | "Land" | "Commercial" | "Other";
+export type HoldingType = "Stocks" | "Bonds" | "MutualFunds" | "Etf" | "Options" | "Other";
+export type InvestmentAccountType = "Individual" | "Joint" | "Custodial" | "Trust" | "Rsu" | "Other";
+export type RetirementAccountType = "401k" | "Ira" | "RothIra" | "sep_ira" | "Pension" | "403b" | "Other";
+export type BankAccountType = "Checking" | "Savings" | "MoneyMarket" | "Cd" | "Hysa" | "Other";
+export type InsurancePolicyType = "WholeLife" | "UniversalLife" | "TermLife" | "Annuity" | "Other";
+export type PremiumFrequency = "Monthly" | "Quarterly" | "SemiAnnually" | "Annually";
+export type PolicyRiderType =
+  | "PaidUpAdditions" | "AccidentalDeath" | "WaiverOfPremium" | "ChildTerm"
+  | "LongTermCare" | "ChronicIllness" | "GuaranteedInsurability" | "Other";
+export type DividendOption =
+  | "PaidUpAdditions" | "CashPayment" | "PremiumReduction" | "AccumulateAtInterest" | "Other";
+export type BusinessEntityType = "SoleProprietorship" | "Partnership" | "Llc" | "Corporation" | "SCorp" | "Other";
+export type ItemCondition = "Mint" | "Excellent" | "Good" | "Fair" | "Poor";
+export type CollectibleCategory =
+  | "Coins" | "Stamps" | "Wine" | "Art" | "Antiques" | "SportsMemorabilia"
+  | "Comics" | "TradingCards" | "Toys" | "Other";
+export type PersonalPropertyCategory =
+  | "Jewelry" | "Furniture" | "Electronics" | "MusicalInstrument" | "Firearm"
+  | "Clothing" | "Appliance" | "Tool" | "SportingGoods" | "Other";
+export type CryptoWalletType = "Exchange" | "HardwareWallet" | "SoftwareWallet" | "CustodialAccount" | "Other";
+export type IpType = "Patent" | "Trademark" | "Copyright" | "TradeSecret" | "Other";
+export type IpStatus = "Pending" | "Active" | "Expired" | "Abandoned";
 
 /* ------------------------------------------------------------------ */
-/*  Type-specific metadata interfaces                                  */
+/*  Metadata. Dates are ISO date-times.                                */
 /* ------------------------------------------------------------------ */
 
-/** Vehicle-specific fields */
 export interface VehicleMetadata {
-  vin?: string;
+  type: "Vehicle";
   make: string;
   model: string;
   year: number;
@@ -25,110 +53,204 @@ export interface VehicleMetadata {
   licensePlate?: string;
 }
 
-/** Real Estate-specific fields */
 export interface RealEstateMetadata {
+  type: "RealEstate";
   address: string;
+  address2?: string;
   city: string;
   state: string;
   zipCode: string;
-  propertyType: "SingleFamily" | "Condo" | "Townhouse" | "MultiFamily" | "Land" | "Commercial" | "Other";
+  country?: string;
+  propertyType: PropertyType;
   squareFeet?: number;
   yearBuilt?: number;
-  lotSize?: string;
+  lotSizeAcres?: number;
   bedrooms?: number;
   bathrooms?: number;
 }
 
-/** Investment-specific fields */
-export interface InvestmentMetadata {
-  ticker?: string;
-  shares?: number;
+export interface Holding {
+  ticker: string;
+  name?: string;
+  holdingType: HoldingType;
+  shares: number;
   costBasis?: number;
-  investmentType: "Stocks" | "Bonds" | "MutualFunds" | "ETF" | "Options" | "Other";
-  brokerageName?: string;
+  currentPrice?: number;
 }
 
-/** Retirement account fields */
+export interface VestingEvent {
+  date: string;
+  shares: number;
+}
+
+export interface InvestmentMetadata {
+  type: "Investment";
+  accountType: InvestmentAccountType;
+  holdings?: Holding[];
+  grantDate?: string;
+  totalSharesGranted?: number;
+  sharesVested?: number;
+  vestingSchedule?: VestingEvent[];
+  ticker?: string;
+  grantPricePerShare?: number;
+}
+
+export interface EmployerMatchTier {
+  matchPercent: number;
+  onFirst: number;
+}
+
 export interface RetirementMetadata {
-  accountType: "401k" | "IRA" | "RothIRA" | "SEP_IRA" | "Pension" | "403b" | "Other";
-  employerMatch?: number;
+  type: "Retirement";
+  accountType: RetirementAccountType;
+  employerMatchTiers?: EmployerMatchTier[];
   vestingPercent?: number;
+  vestingScheduleMonths?: number;
   projectedAnnualContribution?: number;
+  salary?: number;
 }
 
-/** Bank account fields */
 export interface BankAccountMetadata {
-  bankAccountType: "Checking" | "Savings" | "MoneyMarket" | "CD" | "Other";
-  routingNumber?: string;
-  interestRate?: number;
+  type: "BankAccount";
+  bankAccountType: BankAccountType;
+  apy?: number;
   maturityDate?: string;
+  term?: number;
+  isJointAccount?: boolean;
 }
 
-/** Insurance policy fields */
+export interface PolicyRider {
+  riderType: PolicyRiderType;
+  name?: string;
+  value?: number;
+  annualCost?: number;
+}
+
 export interface InsuranceMetadata {
-  policyNumber: string;
-  policyType: "WholeLife" | "UniversalLife" | "TermLife" | "Annuity" | "Other";
+  type: "Insurance";
+  policyType: InsurancePolicyType;
   cashValue?: number;
   deathBenefit?: number;
   premiumAmount?: number;
-  premiumFrequency?: "Monthly" | "Quarterly" | "Annually";
+  premiumFrequency?: PremiumFrequency;
+  policyStartDate?: string;
+  policyEndDate?: string;
+  riders?: PolicyRider[];
+  dividendOption?: DividendOption;
+  annualDividend?: number;
 }
 
-/** Business ownership fields */
+export interface StateRegistration {
+  state: string;
+  sosNumber?: string;
+  filingDate?: string;
+  isFormationState: boolean;
+}
+
 export interface BusinessMetadata {
-  entityType: "SoleProprietorship" | "Partnership" | "LLC" | "Corporation" | "SCorp" | "Other";
+  type: "Business";
+  entityType: BusinessEntityType;
   ownershipPercent: number;
-  ein?: string;
+  naicsCode?: string;
+  dunsNumber?: string;
   industry?: string;
   annualRevenue?: number;
+  numberOfEmployees?: number;
+  foundedDate?: string;
+  registrations?: StateRegistration[];
 }
 
-/** Cryptocurrency fields */
-export interface CryptoMetadata {
+export interface PersonalPropertyMetadata {
+  type: "PersonalProperty";
+  category: PersonalPropertyCategory;
+  customCategory?: string;
+  condition?: ItemCondition;
+  serialNumber?: string;
+  brand?: string;
+  modelNumber?: string;
+  appraiserName?: string;
+  lastAppraisalDate?: string;
+  insuredValue?: number;
+}
+
+export interface CollectibleMetadata {
+  type: "Collectible";
+  category: CollectibleCategory;
+  customCategory?: string;
+  condition?: ItemCondition;
+  provenance?: string;
+  serialNumber?: string;
+  certificationBody?: string;
+  certificationNumber?: string;
+  grade?: string;
+  edition?: string;
+  artist?: string;
+  appraiserName?: string;
+  lastAppraisalDate?: string;
+  insuredValue?: number;
+}
+
+export interface CryptoHolding {
   coinSymbol: string;
+  coinName?: string;
   quantity: number;
-  walletAddress?: string;
-  exchange?: string;
+  costBasis?: number;
+  currentPrice?: number;
+  isStaking?: boolean;
   stakingApy?: number;
 }
 
-/** Collectible / Personal Property fields */
-export interface CollectibleMetadata {
-  category: string;
-  condition?: "Mint" | "Excellent" | "Good" | "Fair" | "Poor";
-  provenance?: string;
-  appraiserName?: string;
-  lastAppraisalDate?: string;
+export interface CryptocurrencyMetadata {
+  type: "Cryptocurrency";
+  walletType: CryptoWalletType;
+  holdings: CryptoHolding[];
 }
 
-/** Intellectual Property fields */
 export interface IntellectualPropertyMetadata {
-  ipType: "Patent" | "Trademark" | "Copyright" | "TradeSecret" | "Other";
+  type: "IntellectualProperty";
+  ipType: IpType;
   registrationNumber?: string;
+  jurisdiction?: string;
   filingDate?: string;
+  issueDate?: string;
   expirationDate?: string;
+  status?: IpStatus;
   licensee?: string;
   royaltyRate?: number;
+  annualRevenue?: number;
 }
 
-/**
- * Maps each AssetType to its metadata interface.
- * "Other" and "PersonalProperty" share CollectibleMetadata for simplicity.
- */
-export interface AssetMetadataMap {
-  RealEstate: RealEstateMetadata;
-  Vehicle: VehicleMetadata;
-  Investment: InvestmentMetadata;
-  Retirement: RetirementMetadata;
-  BankAccount: BankAccountMetadata;
-  Insurance: InsuranceMetadata;
-  Business: BusinessMetadata;
-  PersonalProperty: CollectibleMetadata;
-  Collectible: CollectibleMetadata;
-  Cryptocurrency: CryptoMetadata;
-  IntellectualProperty: IntellectualPropertyMetadata;
-  Other: Record<string, unknown>;
+export interface OtherAssetMetadata {
+  type: "Other";
+  category?: string;
+  customFields?: { key: string; value: string }[];
 }
+
+export type AssetMetadata =
+  | VehicleMetadata | RealEstateMetadata | InvestmentMetadata | RetirementMetadata
+  | BankAccountMetadata | InsuranceMetadata | BusinessMetadata | PersonalPropertyMetadata
+  | CollectibleMetadata | CryptocurrencyMetadata | IntellectualPropertyMetadata | OtherAssetMetadata;
+
+/* ------------------------------------------------------------------ */
+/*  Protected values. The API never returns them, only a masked form.  */
+/* ------------------------------------------------------------------ */
+
+export type SensitiveName = "accountNumber" | "routingNumber" | "ein" | "vin";
+
+export interface SensitiveValueDto {
+  hasValue: boolean;
+  masked?: string;
+}
+
+export type AssetSensitiveDto = Record<SensitiveName, SensitiveValueDto>;
+
+export interface SensitiveFieldChange {
+  op: "keep" | "replace" | "clear";
+  value?: string;
+}
+
+/** A field that is left out keeps what is stored. */
+export type AssetSensitiveChanges = Partial<Record<SensitiveName, SensitiveFieldChange>>;
 
 /* ------------------------------------------------------------------ */
 /*  Core DTOs                                                          */
@@ -143,15 +265,36 @@ export interface AssetDto {
   purchaseDate?: string;
   description?: string;
   location?: string;
-  accountNumber?: string;
+  sensitive?: AssetSensitiveDto;
   institutionName?: string;
   isDepreciable: boolean;
   isDisposed: boolean;
   hasBeneficiaries: boolean;
   createdAt: string;
   updatedAt?: string;
-  /** Type-specific metadata (keyed by AssetType) */
-  metadata?: AssetMetadataMap[AssetType];
+  metadata?: AssetMetadata;
+  /** Opaque; sent back as `If-Match` with a change. */
+  version: string;
+}
+
+export interface DisposeAssetRequest {
+  disposalDate: string;
+  disposalPrice?: number;
+  disposalNotes?: string;
+}
+
+/** One page of the list; `nextCursor` is missing on the last one. */
+export interface AssetPage {
+  items: AssetDto[];
+  nextCursor?: string;
+}
+
+/** Totals over the whole portfolio; money covers active assets only. */
+export interface PortfolioSummary {
+  totalValue: number;
+  totalAssets: number;
+  disposedAssets: number;
+  byType: { type: AssetType; count: number; totalValue: number }[];
 }
 
 export interface BeneficiaryAssignmentDto {
@@ -187,7 +330,7 @@ export interface CreateAssetRequest {
   purchaseDate?: string;
   description?: string;
   location?: string;
-  accountNumber?: string;
+  sensitive?: AssetSensitiveChanges;
   institutionName?: string;
   depreciationMethod?: DepreciationMethod;
   salvageValue?: number;
@@ -195,8 +338,7 @@ export interface CreateAssetRequest {
   inServiceDate?: string;
   marketValue?: number;
   lastValuationDate?: string;
-  /** Type-specific metadata */
-  metadata?: AssetMetadataMap[AssetType];
+  metadata?: AssetMetadata;
 }
 
 export type UpdateAssetRequest = CreateAssetRequest;
@@ -204,7 +346,7 @@ export type UpdateAssetRequest = CreateAssetRequest;
 export interface ApiErrorResponse {
   code: string;
   message: string;
-  details?: Record<string, unknown>;
+  details?: Record<string, string[]>;
 }
 
 export const ASSET_TYPE_LABELS: Record<AssetType, string> = {

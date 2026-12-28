@@ -1,0 +1,21 @@
+{
+  "code": "VALIDATION_FAILED",
+  "message": "Asset name is required",
+  "details": {
+    "Name": [
+      "Asset name is required"
+    ],
+    "CurrentValue": [
+      "Current value must be greater than or equal to zero"
+    ],
+    "Metadata.Make": [
+      "Make is required"
+    ],
+    "Metadata.Year": [
+      "Year must be between 1000 and 9999"
+    ],
+    "Sensitive.Vin.Value": [
+      "VIN must have 17 letters and digits, without I, O and Q"
+    ]
+  }
+}

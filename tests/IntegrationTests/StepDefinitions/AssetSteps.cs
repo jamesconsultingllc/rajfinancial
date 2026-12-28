@@ -9,7 +9,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
-using FluentAssertions;
+using AwesomeAssertions;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Configuration;
 using RajFinancial.IntegrationTests.Support;
@@ -23,7 +23,7 @@ namespace RajFinancial.IntegrationTests.StepDefinitions;
 /// </summary>
 [Binding]
 [Scope(Tag = "assets")]
-public class AssetSteps
+public partial class AssetSteps
 {
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -50,7 +50,7 @@ public class AssetSteps
     {
         this.fixture = fixture;
         this.authHelper = authHelper;
-        client = fixture.Client;
+        client = fixture.JsonClient;
     }
 
     // =========================================================================
@@ -104,6 +104,7 @@ public class AssetSteps
             var id = doc.RootElement.GetProperty("id").GetString()!;
             createdAssetIds[row["Name"]] = id;
             lastCreatedAssetId = id;
+            RememberVersion(json);
         }
     }
 
@@ -127,6 +128,7 @@ public class AssetSteps
         var doc = JsonDocument.Parse(json);
         lastCreatedAssetId = doc.RootElement.GetProperty("id").GetString()!;
         createdAssetIds[name] = lastCreatedAssetId;
+        RememberVersion(json);
     }
 
     [Given(@"I have an asset ""(.*)"" that has been disposed")]
@@ -134,19 +136,15 @@ public class AssetSteps
     {
         // Create the asset via the API first
         await GivenIHaveCreatedAnAssetOfTypeWorth(name, "Vehicle", 10_000m);
+        await MarkDisposedAsync(name);
+    }
 
-        // Mark it as disposed directly in the DB (no dispose endpoint exists yet)
-        var connectionString = fixture.Configuration.GetConnectionString("SqlConnectionString")
-                               ?? throw new InvalidOperationException("SqlConnectionString not configured");
-
-        await using var conn = new SqlConnection(connectionString);
-        await conn.OpenAsync();
-        await using var cmd = conn.CreateCommand();
-        cmd.CommandText = "UPDATE Assets SET IsDisposed = 1, DisposalDate = @date WHERE Id = @id";
-        cmd.Parameters.AddWithValue("@date", DateTimeOffset.UtcNow);
-        cmd.Parameters.AddWithValue("@id", Guid.Parse(createdAssetIds[name]));
-        var rows = await cmd.ExecuteNonQueryAsync();
-        rows.Should().Be(1, $"asset '{name}' should exist in the database");
+    private async Task MarkDisposedAsync(string name)
+    {
+        lastCreatedAssetId = createdAssetIds[name];
+        await WhenIRequestTheAssetByItsId();
+        await WhenIChangeTheAsset("dispose");
+        response!.StatusCode.Should().Be(HttpStatusCode.OK, "setup: disposing of asset '{0}' should succeed, body: {1}", name, TruncateBody());
     }
 
     [Given(@"user ""(.*)"" has assets")]
@@ -170,6 +168,7 @@ public class AssetSteps
         var doc = JsonDocument.Parse(json);
         lastCreatedAssetId = doc.RootElement.GetProperty("id").GetString()!;
         createdAssetIds["Owner Asset"] = lastCreatedAssetId;
+        RememberVersion(json);
     }
 
     [Given(@"user ""(.*)"" has an asset with a known ID")]
@@ -192,8 +191,7 @@ public class AssetSteps
 
         using var request = new HttpRequestMessage(HttpMethod.Get, path);
         SetAuthHeader(request);
-        response = await client.SendAsync(request);
-        responseBody = await response.Content.ReadAsStringAsync();
+        await SendAsync(request);
     }
 
     [When(@"I send a POST request to ""(.*)"" with an empty body")]
@@ -202,8 +200,7 @@ public class AssetSteps
         using var request = new HttpRequestMessage(HttpMethod.Post, path);
         request.Content = new StringContent("{}", Encoding.UTF8, "application/json");
         SetAuthHeader(request);
-        response = await client.SendAsync(request);
-        responseBody = await response.Content.ReadAsStringAsync();
+        await SendAsync(request);
     }
 
     [When(@"I send a PUT request to ""(.*)"" with an empty body")]
@@ -212,8 +209,7 @@ public class AssetSteps
         using var request = new HttpRequestMessage(HttpMethod.Put, path);
         request.Content = new StringContent("{}", Encoding.UTF8, "application/json");
         SetAuthHeader(request);
-        response = await client.SendAsync(request);
-        responseBody = await response.Content.ReadAsStringAsync();
+        await SendAsync(request);
     }
 
     [When(@"I send a DELETE request to ""(.*)""")]
@@ -221,8 +217,7 @@ public class AssetSteps
     {
         using var request = new HttpRequestMessage(HttpMethod.Delete, path);
         SetAuthHeader(request);
-        response = await client.SendAsync(request);
-        responseBody = await response.Content.ReadAsStringAsync();
+        await SendAsync(request);
     }
 
     [When(@"I create an asset with the following details:")]
@@ -238,12 +233,11 @@ public class AssetSteps
             "application/json");
         SetAuthHeader(request);
 
-        response = await client.SendAsync(request);
-        responseBody = await response.Content.ReadAsStringAsync();
+        await SendAsync(request);
 
-        if (response.StatusCode == HttpStatusCode.Created)
+        if (response!.StatusCode == HttpStatusCode.Created)
         {
-            var doc = JsonDocument.Parse(responseBody);
+            var doc = JsonDocument.Parse(responseBody!);
             lastCreatedAssetId = doc.RootElement.GetProperty("id").GetString();
         }
     }
@@ -255,8 +249,7 @@ public class AssetSteps
 
         using var request = new HttpRequestMessage(HttpMethod.Get, $"/api/assets/{lastCreatedAssetId}");
         SetAuthHeader(request);
-        response = await client.SendAsync(request);
-        responseBody = await response.Content.ReadAsStringAsync();
+        await SendAsync(request);
     }
 
     [When(@"I update the asset with the following details:")]
@@ -274,8 +267,7 @@ public class AssetSteps
             "application/json");
         SetAuthHeader(request);
 
-        response = await client.SendAsync(request);
-        responseBody = await response.Content.ReadAsStringAsync();
+        await SendAsync(request);
     }
 
     [When(@"I send a PUT request to ""(.*)"" with:")]
@@ -291,8 +283,7 @@ public class AssetSteps
             "application/json");
         SetAuthHeader(request);
 
-        response = await client.SendAsync(request);
-        responseBody = await response.Content.ReadAsStringAsync();
+        await SendAsync(request);
     }
 
     [When(@"I delete the asset by its ID")]
@@ -302,8 +293,7 @@ public class AssetSteps
 
         using var request = new HttpRequestMessage(HttpMethod.Delete, $"/api/assets/{lastCreatedAssetId}");
         SetAuthHeader(request);
-        response = await client.SendAsync(request);
-        responseBody = await response.Content.ReadAsStringAsync();
+        await SendAsync(request);
     }
 
     [When(@"I request that asset by ID")]
@@ -313,8 +303,7 @@ public class AssetSteps
 
         using var request = new HttpRequestMessage(HttpMethod.Get, $"/api/assets/{lastCreatedAssetId}");
         SetAuthHeader(request);
-        response = await client.SendAsync(request);
-        responseBody = await response.Content.ReadAsStringAsync();
+        await SendAsync(request);
     }
 
     // =========================================================================
@@ -356,19 +345,14 @@ public class AssetSteps
     public void ThenTheResponseShouldContainNAssets(int expectedCount)
     {
         responseBody.Should().NotBeNullOrEmpty();
-        var doc = JsonDocument.Parse(responseBody!);
-        doc.RootElement.GetArrayLength().Should().BeGreaterThanOrEqualTo(expectedCount);
+        ListedAssets().Count.Should().BeGreaterThanOrEqualTo(expectedCount);
     }
 
     [Then(@"all returned assets should have type ""(.*)""")]
     public void ThenAllReturnedAssetsShouldHaveType(string expectedType)
     {
         responseBody.Should().NotBeNullOrEmpty();
-        var doc = JsonDocument.Parse(responseBody!);
-        foreach (var element in doc.RootElement.EnumerateArray())
-        {
-            element.GetProperty("type").GetString().Should().Be(expectedType);
-        }
+        ListedAssets().Should().NotBeEmpty().And.OnlyContain(asset => asset!["type"]!.GetValue<string>() == expectedType);
     }
 
     [Then(@"the response should not contain asset ""(.*)""")]
@@ -426,7 +410,8 @@ public class AssetSteps
     // =========================================================================
 
     /// <summary>
-    ///     Sets the Authorization header on the request if an auth token is available.
+    ///     Sets the Authorization header on the request if an auth token is available, and the version
+    ///     on a change.
     /// </summary>
     private void SetAuthHeader(HttpRequestMessage request)
     {
@@ -434,6 +419,9 @@ public class AssetSteps
         {
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", authToken);
         }
+
+        if (request.Method == HttpMethod.Put || request.Method == HttpMethod.Delete)
+            request.Headers.Add(IF_MATCH, $"\"{lastVersion}\"");
     }
 
     /// <summary>

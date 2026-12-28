@@ -1,13 +1,16 @@
-using FluentAssertions;
+using AwesomeAssertions;
 using Microsoft.Extensions.DependencyInjection;
 using RajFinancial.Api.Services.Storage;
-using RajFinancial.Shared.Contracts.Storage;
 
 namespace RajFinancial.Api.Tests.Services.Storage;
 
 public sealed class TableStorageClientFactoryTests
 {
-    private const string SettingKey = "Section:TableServiceUri";
+    private const string SETTING_KEY = "Section:TableServiceUri";
+
+    // The example account in capitals and with no trailing slash, so the client must get the normalized endpoint.
+    private const string CAPITALIZED_WITHOUT_SLASH =
+        SyntheticTableEndpoints.Scheme + SyntheticTableEndpoints.ExampleAccountInCapitals + SyntheticTableEndpoints.PublicTableHostSuffix;
 
     [Fact]
     public void CreateKeyless_rejects_an_invalid_endpoint_without_echoing_it_or_resolving_the_credential()
@@ -22,10 +25,10 @@ public sealed class TableStorageClientFactoryTests
             .BuildServiceProvider();
         var endpoint = SyntheticTableEndpoints.Example + SyntheticTableEndpoints.SasMarkerQuery;
 
-        var act = () => TableStorageClientFactory.CreateKeyless(provider, endpoint, SettingKey);
+        var act = provider.Invoking(p => TableStorageClientFactory.CreateKeyless(p, endpoint, SETTING_KEY));
 
         var thrown = act.Should().Throw<InvalidOperationException>().Which;
-        thrown.Message.Should().StartWith(SettingKey);
+        thrown.Message.Should().StartWith(SETTING_KEY);
         thrown.Message.Should().NotContain(SyntheticTokenCredential.InertMarker).And.NotContain(SyntheticTableEndpoints.SasSignatureParameter);
         credentialResolutions.Should().Be(0);
     }
@@ -37,23 +40,9 @@ public sealed class TableStorageClientFactoryTests
             .AddSingleton(new TableStorageCredential(() => SyntheticTokenCredential.FailingWithMarker()))
             .BuildServiceProvider();
 
-        var client = TableStorageClientFactory.CreateKeyless(
-            provider, "https://EXAMPLEFAKE01.table.core.windows.net", SettingKey);
+        var client = TableStorageClientFactory.CreateKeyless(provider, CAPITALIZED_WITHOUT_SLASH, SETTING_KEY);
 
         client.AccountName.Should().Be(SyntheticTableEndpoints.ExampleAccount);
         client.Uri.Should().Be(new Uri(SyntheticTableEndpoints.Example));
-    }
-
-    [Theory]
-    [InlineData(TableStorageAuthentication.ConnectionString, true)]
-    [InlineData(TableStorageAuthentication.SystemAssignedManagedIdentity, false)]
-    [InlineData((TableStorageAuthentication)42, false)]
-    [InlineData(TableStorageAuthenticationConverter.Unrecognized, false)]
-    public void ProvisioningFor_only_creates_tables_on_the_connection_string_path(
-        TableStorageAuthentication authentication,
-        bool createsTable)
-    {
-        TableStorageClientFactory.ProvisioningFor(authentication).Should().Be(
-            createsTable ? TableProvisioning.CreateIfMissing : TableProvisioning.RequireExisting);
     }
 }

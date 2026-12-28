@@ -1,0 +1,108 @@
+{
+  "page": {
+    "items": [
+      {
+        "id": "00000005-0000-0000-0000-000000000000",
+        "name": "Sample BankAccount",
+        "type": "BankAccount",
+        "currentValue": 1234.56,
+        "purchasePrice": 1000,
+        "purchaseDate": "2025-03-14T13:00:00Z",
+        "description": "Synthetic sample",
+        "location": "Sampleville",
+        "sensitive": {
+          "accountNumber": {
+            "hasValue": true,
+            "masked": "\u2022\u2022\u2022\u20221234"
+          },
+          "routingNumber": {
+            "hasValue": true,
+            "masked": "\u2022\u2022\u2022\u20220000"
+          },
+          "ein": {
+            "hasValue": false
+          },
+          "vin": {
+            "hasValue": false
+          }
+        },
+        "institutionName": "Test Bank",
+        "isDepreciable": false,
+        "isDisposed": false,
+        "hasBeneficiaries": false,
+        "createdAt": "2025-03-14T00:00:00Z",
+        "updatedAt": "2025-03-14T00:00:00Z",
+        "metadata": {
+          "type": "BankAccount",
+          "bankAccountType": "Cd",
+          "apy": 4.5,
+          "maturityDate": "2025-03-14T00:00:00Z",
+          "term": 12,
+          "isJointAccount": true
+        },
+        "version": "00000000000007d1"
+      },
+      {
+        "id": "00000002-0000-0000-0000-000000000000",
+        "name": "Sample Vehicle",
+        "type": "Vehicle",
+        "currentValue": 1234.56,
+        "purchasePrice": 1000,
+        "purchaseDate": "2025-03-14T13:00:00Z",
+        "description": "Synthetic sample",
+        "location": "Sampleville",
+        "sensitive": {
+          "accountNumber": {
+            "hasValue": false
+          },
+          "routingNumber": {
+            "hasValue": false
+          },
+          "ein": {
+            "hasValue": false
+          },
+          "vin": {
+            "hasValue": true,
+            "masked": "\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022T00000"
+          }
+        },
+        "isDepreciable": true,
+        "isDisposed": false,
+        "hasBeneficiaries": false,
+        "createdAt": "2025-03-14T00:00:00Z",
+        "updatedAt": "2025-03-14T00:00:00Z",
+        "metadata": {
+          "type": "Vehicle",
+          "make": "Test Motors",
+          "model": "Sample",
+          "year": 2024,
+          "mileage": 1200,
+          "color": "Blue",
+          "licensePlate": "TEST-1"
+        },
+        "version": "00000000000007d1"
+      }
+    ],
+    "nextCursor": "sample-cursor"
+  },
+  "lastPage": {
+    "items": []
+  },
+  "summary": {
+    "totalValue": 2469.12,
+    "totalAssets": 2,
+    "disposedAssets": 1,
+    "byType": [
+      {
+        "type": "Vehicle",
+        "count": 1,
+        "totalValue": 1234.56
+      },
+      {
+        "type": "BankAccount",
+        "count": 1,
+        "totalValue": 1234.56
+      }
+    ]
+  }
+}

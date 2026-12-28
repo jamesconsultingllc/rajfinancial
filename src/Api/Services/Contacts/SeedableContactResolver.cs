@@ -38,7 +38,8 @@ public sealed class SeedableContactResolver : IContactResolver
         {
             throw new NotFoundException(
                 EntityErrorCodes.RoleContactNotFound,
-                $"Contact {contactId} was not found for user {userId}.");
+                // Same message as PlaceholderContactResolver: the 404 never names a user.
+                $"Contact {contactId} was not found.");
         }
 
         return Task.CompletedTask;

@@ -24,6 +24,7 @@ Each ADR follows a short template adapted from [MADR](https://adr.github.io/madr
 | [0003](0003-layered-exception-recording.md) | Layered exception recording on per-layer activities | Accepted |
 | [0004](0004-stay-on-react-archive-avalonia.md) | Stay on the React SPA; archive the Avalonia client | Accepted |
 | [0005](0005-shared-packages-and-expo-mobile.md) | Share TypeScript packages, not UI, with an Expo mobile companion | Proposed |
+| [0006](0006-e2e-skip-open-color-contrast-findings.md) | Skip the known color-contrast findings on Settings until the color decision | Proposed |
 
 ## Relationship to the pattern doc
 

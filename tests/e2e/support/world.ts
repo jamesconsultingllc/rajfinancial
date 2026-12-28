@@ -24,6 +24,10 @@ export class CustomWorld extends World {
     return value as T;
   }
 
+  has(key: string): boolean {
+    return this.state[key] !== undefined;
+  }
+
   set(key: string, value: unknown): void {
     this.state[key] = value;
   }

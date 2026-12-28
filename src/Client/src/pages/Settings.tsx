@@ -110,10 +110,12 @@ export default function Settings() {
             })}
           </nav>
 
-          {/* Mobile horizontal tabs */}
-          <div className="md:hidden">
+          {/* Mobile horizontal tabs. Inline-size containment keeps the strip's full width out of
+              the page's width, so the strip scrolls inside itself. */}
+          <div className="md:hidden [contain:inline-size]">
             <ScrollArea className="w-full">
-              <div className="flex gap-1 pb-2">
+              {/* Padding leaves room for the focus outline inside the scrolling area. */}
+              <div className="flex gap-1 p-1 pb-2">
                 {tabs.map((tabDef) => {
                   const Icon = tabDef.icon;
                   const isActive = activeTab === tabDef.id;
@@ -121,6 +123,14 @@ export default function Settings() {
                     <button
                       key={tabDef.id}
                       onClick={() => handleTabChange(tabDef.id)}
+                      // Keyboard focus only: scrolling on a press would move the tab from
+                      // under the pointer before the click lands.
+                      onFocus={(event) => {
+                        const button = event.currentTarget;
+                        if (button.matches(":focus-visible")) {
+                          button.scrollIntoView({ block: "nearest", inline: "nearest" });
+                        }
+                      }}
                       aria-current={isActive ? "page" : undefined}
                       className={cn(
                         "flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium whitespace-nowrap transition-colors shrink-0",

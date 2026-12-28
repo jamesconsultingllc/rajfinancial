@@ -6,6 +6,7 @@ using Microsoft.Extensions.Logging;
 using RajFinancial.Api.Observability;
 using RajFinancial.Api.Services.Auth;
 using RajFinancial.Api.Services.UserProfile;
+using RajFinancial.Shared.Entities.Users;
 
 namespace RajFinancial.Api.Middleware;
 
@@ -127,8 +128,14 @@ public partial class AuthenticationMiddleware(
 
         // UserId is stored as both string (backward compat) and Guid (for IAuthorizationService)
         context.Items[FunctionContextKeys.UserId] = userId;
+        // Logs get only the validated ID: any other subject is text that came with the token.
+        Guid? loggedUserId = null;
         if (Guid.TryParse(userId, out var userGuid))
+        {
             context.Items[FunctionContextKeys.UserIdGuid] = userGuid;
+            loggedUserId = userGuid;
+        }
+
         context.Items[FunctionContextKeys.UserEmail] = email ?? string.Empty;
         context.Items[FunctionContextKeys.UserName] = name ?? string.Empty;
         context.Items[FunctionContextKeys.UserRoles] = roles;
@@ -146,20 +153,20 @@ public partial class AuthenticationMiddleware(
             }
             else
             {
-                LogInvalidTenantClaim(rawTid);
+                LogInvalidTenantClaim(loggedUserId);
             }
         }
 
         if (string.IsNullOrEmpty(email) && logger.IsEnabled(LogLevel.Warning))
         {
             var claimTypeNames = string.Join("; ", principal.Claims.Select(c => c.Type));
-            LogMissingEmailClaim(userId, claimTypeNames);
+            LogMissingEmailClaim(loggedUserId, claimTypeNames);
         }
 
         if (logger.IsEnabled(LogLevel.Debug))
         {
-            var roleList = string.Join(", ", roles);
-            LogAuthenticatedUser(userId, roleList);
+            var role = roles.MapHighestPriority();
+            LogAuthenticatedUser(loggedUserId, role);
         }
 
         return true;
@@ -211,15 +218,15 @@ public partial class AuthenticationMiddleware(
 
     [LoggerMessage(EventId = 1101, Level = LogLevel.Warning,
         Message = "No email claim found for user {UserId}. Available claim types: {ClaimTypes}")]
-    private partial void LogMissingEmailClaim(string userId, string claimTypes);
+    private partial void LogMissingEmailClaim(Guid? userId, string claimTypes);
 
     [LoggerMessage(EventId = 1102, Level = LogLevel.Debug,
-        Message = "Authenticated user: {UserId}, Roles: {Roles}")]
-    private partial void LogAuthenticatedUser(string userId, string roles);
+        Message = "Authenticated user: {UserId}, Role: {Role}")]
+    private partial void LogAuthenticatedUser(Guid? userId, UserRole role);
 
     [LoggerMessage(EventId = 1107, Level = LogLevel.Warning,
-        Message = "Invalid 'tid' claim value '{Value}' — not a GUID; tenant id not stored on context")]
-    private partial void LogInvalidTenantClaim(string value);
+        Message = "Invalid 'tid' claim for user {UserId} — not a GUID; tenant id not stored on context")]
+    private partial void LogInvalidTenantClaim(Guid? userId);
 
     [LoggerMessage(EventId = 1109, Level = LogLevel.Warning,
         Message = "Authenticated principal was missing a required subject claim (oid/objectidentifier); treating request as unauthenticated.")]

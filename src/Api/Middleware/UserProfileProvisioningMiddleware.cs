@@ -19,7 +19,7 @@ namespace RajFinancial.Api.Middleware;
 /// <b>JIT (Just-In-Time) Provisioning:</b> On the first authenticated request a
 /// new <c>UserProfile</c> row is inserted. On subsequent requests the mutable
 /// claim data (email, display name, role) is synced and <c>LastLoginAt</c> is
-/// stamped.
+/// stamped. A display name the user has edited is left alone.
 /// </para>
 /// <para>
 /// This middleware must execute <b>after</b> <see cref="AuthenticationMiddleware"/>
@@ -116,7 +116,7 @@ public partial class UserProfileProvisioningMiddleware(
         }
     }
 
-    [LoggerMessage(EventId = 5100, Level = LogLevel.Warning,
+    [LoggerMessage(EventId = 5200, Level = LogLevel.Warning,
         Message = "UserProfile provisioning failed for request {InvocationId}; continuing pipeline")]
     private partial void LogProvisioningFailed(SysException ex, string invocationId);
 

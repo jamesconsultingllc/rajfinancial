@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using RajFinancial.Api.Data;
@@ -21,6 +20,16 @@ namespace RajFinancial.Api.Services.UserProfile;
 /// role) are synced and <c>LastLoginAt</c> is stamped.
 /// </para>
 /// <para>
+/// <b>Display Name Ownership:</b> The token's name claim supplies the display name
+/// until the user changes it; from then on the user's edit wins. A missing or blank
+/// claim never replaces a stored name.
+/// </para>
+/// <para>
+/// <b>Overlapping Requests:</b> <c>PreferencesJson</c> is a concurrency token. A write
+/// made from a copy of the row whose preferences have since changed is refused, and is
+/// decided again on the stored row.
+/// </para>
+/// <para>
 /// <b>Role Priority:</b> When multiple role claims are present, the highest-priority
 /// role wins: Administrator (0) &gt; Advisor (1) &gt; Client (2).
 /// </para>
@@ -29,6 +38,8 @@ public partial class UserProfileService(
     ApplicationDbContext dbContext,
     ILogger<UserProfileService> logger) : IUserProfileService
 {
+    private const int MAX_SAVE_ATTEMPTS = 3;
+
     /// <inheritdoc/>
     public async Task<Shared.Entities.Users.UserProfile> EnsureProfileExistsAsync(
         Guid userId,
@@ -117,14 +128,26 @@ public partial class UserProfileService(
         }
     }
 
-    private async Task SyncClaimsAsync(
+    private Task SyncClaimsAsync(
         Shared.Entities.Users.UserProfile profile,
         Guid userId,
         string email,
         string? displayName,
         UserRole mappedRole,
         DateTimeOffset now,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken) =>
+        SaveOverLatestAsync(
+            profile,
+            () => ApplyClaims(profile, userId, email, displayName, mappedRole, now),
+            cancellationToken);
+
+    private void ApplyClaims(
+        Shared.Entities.Users.UserProfile profile,
+        Guid userId,
+        string email,
+        string? displayName,
+        UserRole mappedRole,
+        DateTimeOffset now)
     {
         var changed = false;
 
@@ -135,11 +158,12 @@ public partial class UserProfileService(
             changed = true;
         }
 
-        var resolvedDisplayName = displayName ?? string.Empty;
-        if (!string.Equals(profile.DisplayName, resolvedDisplayName, StringComparison.Ordinal))
+        if (!string.IsNullOrWhiteSpace(displayName)
+            && !string.Equals(profile.DisplayName, displayName, StringComparison.Ordinal)
+            && !UserPreferencesJson.IsDisplayNameSetByUser(profile.PreferencesJson))
         {
-            LogSyncingDisplayName(userId, profile.DisplayName, resolvedDisplayName);
-            profile.DisplayName = resolvedDisplayName;
+            LogSyncingDisplayName(userId);
+            profile.DisplayName = displayName;
             changed = true;
         }
 
@@ -156,8 +180,33 @@ public partial class UserProfileService(
         {
             profile.UpdatedAt = now;
         }
+    }
 
-        await dbContext.SaveChangesAsync(cancellationToken);
+    /// <summary>
+    /// Applies changes to the profile and saves them. When another request has changed the
+    /// preferences since they were read, the row is read again and the changes reapplied.
+    /// </summary>
+    private async Task SaveOverLatestAsync(
+        Shared.Entities.Users.UserProfile profile,
+        Action apply,
+        CancellationToken cancellationToken)
+    {
+        var attempt = 1;
+        while (true)
+        {
+            apply();
+
+            try
+            {
+                await dbContext.SaveChangesAsync(cancellationToken);
+                return;
+            }
+            catch (DbUpdateConcurrencyException) when (attempt < MAX_SAVE_ATTEMPTS)
+            {
+                attempt++;
+                await dbContext.Entry(profile).ReloadAsync(cancellationToken);
+            }
+        }
     }
 
     /// <inheritdoc/>
@@ -196,18 +245,24 @@ public partial class UserProfileService(
                 return null;
             }
 
-            profile.DisplayName = request.DisplayName;
-            profile.PreferencesJson = JsonSerializer.Serialize(new
-            {
-                locale = request.Locale,
-                timezone = request.Timezone,
-                currency = request.Currency
-            });
-            profile.UpdatedAt = DateTimeOffset.UtcNow;
+            await SaveOverLatestAsync(
+                profile,
+                () =>
+                {
+                    // The name is the user's own only once they send one that differs from the stored one.
+                    var displayName = request.DisplayName ?? profile.DisplayName;
+                    var displayNameSetByUser =
+                        UserPreferencesJson.IsDisplayNameSetByUser(profile.PreferencesJson)
+                        || !string.Equals(profile.DisplayName, displayName, StringComparison.Ordinal);
 
-            await dbContext.SaveChangesAsync(cancellationToken);
+                    profile.DisplayName = displayName;
+                    profile.PreferencesJson = UserPreferencesJson.Merge(
+                        profile.PreferencesJson, request, displayNameSetByUser);
+                    profile.UpdatedAt = DateTimeOffset.UtcNow;
+                },
+                cancellationToken);
 
-            LogProfileUpdated(userId, request.DisplayName, request.Locale, request.Timezone, request.Currency);
+            LogProfileUpdated(userId);
 
             return profile;
         }
@@ -243,8 +298,8 @@ public partial class UserProfileService(
     [LoggerMessage(
         EventId = 4004,
         Level = LogLevel.Information,
-        Message = "Syncing display name for {UserId}: {OldName} -> {NewName}")]
-    private partial void LogSyncingDisplayName(Guid userId, string oldName, string newName);
+        Message = "Syncing display name for {UserId}")]
+    private partial void LogSyncingDisplayName(Guid userId);
 
     [LoggerMessage(
         EventId = 4005,
@@ -261,6 +316,6 @@ public partial class UserProfileService(
     [LoggerMessage(
         EventId = 4011,
         Level = LogLevel.Information,
-        Message = "Updated profile for user {UserId} (displayName={DisplayName}, locale={Locale}, timezone={Timezone}, currency={Currency})")]
-    private partial void LogProfileUpdated(Guid userId, string displayName, string? locale, string? timezone, string? currency);
+        Message = "Updated profile for user {UserId}")]
+    private partial void LogProfileUpdated(Guid userId);
 }

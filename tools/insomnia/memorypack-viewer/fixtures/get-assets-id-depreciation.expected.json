@@ -1,0 +1,23 @@
+{
+  "$type": "DepreciationScheduleDto",
+  "assetId": "11111111-1111-1111-1111-111111111111",
+  "method": 1,
+  "costBasis": 1200,
+  "salvageValue": 0,
+  "usefulLifeMonths": 12,
+  "inServiceDate": "2025-01-15T00:00:00.000Z",
+  "disposalDate": null,
+  "accumulatedDepreciation": 1200,
+  "bookValue": 0,
+  "years": [
+    {
+      "$type": "DepreciationYearDto",
+      "year": 2025,
+      "months": 12,
+      "openingBookValue": 1200,
+      "depreciation": 1200,
+      "accumulatedDepreciation": 1200,
+      "closingBookValue": 0
+    }
+  ]
+}

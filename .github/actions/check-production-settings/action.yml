@@ -1,0 +1,35 @@
+name: Check production Function settings
+description: Wait briefly for Infra Release to supply every required setting name before changing SQL or code.
+inputs:
+  app-name:
+    description: Production Function app
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: pwsh
+      env:
+        FUNCTION_APP_NAME: ${{ inputs.app-name }}
+        RESOURCE_GROUP: raj-financial-prod-rg
+      run: |
+        $ErrorActionPreference = 'Stop'
+        $required = @(& "$env:GITHUB_ACTION_PATH/required-names.ps1")
+        $attempts = 12
+        for ($attempt = 1; $attempt -le $attempts; $attempt++) {
+          # Project at the CLI boundary. Never echo the response or raw diagnostics.
+          $actual = @(az functionapp config appsettings list --name $env:FUNCTION_APP_NAME `
+            --resource-group $env:RESOURCE_GROUP --query '[].name' --output tsv --only-show-errors 2>$null)
+          if ($LASTEXITCODE -ne 0) {
+            throw 'Unable to read production Function setting names. Check Infra Release Deploy and the deployment identity.'
+          }
+          $missing = @($required.Where({ $_ -cnotin $actual }))
+          if (!$missing.Count) {
+            Write-Host 'All required production Function setting names are present.'
+            return
+          }
+          if ($attempt -lt $attempts) {
+            Write-Host "Waiting for Infra Release Deploy ($attempt/$attempts)."
+            Start-Sleep -Seconds 10
+          }
+        }
+        throw "Missing production Function settings: $($missing -join ', '). Apply Infra Release Deploy for prod, then retry."

@@ -18,16 +18,16 @@ namespace RajFinancial.Architecture.Tests.Fixtures;
 internal static class TableStorageRuleFixtures
 {
     // A fictitious account of its own, independent of the Api.Tests endpoints (a separate assembly).
-    private const string FixtureAccount = "examplearchfake01";
-    private const string FixtureEndpoint = "https://" + FixtureAccount + ".table.core.windows.net/";
-    private const string FixtureKey = "not-a-key";
-    private const string FixtureClientId = "00000000-0000-0000-0000-000000000000";
+    private const string FIXTURE_ACCOUNT = "examplearchfake01";
+    private const string FIXTURE_ENDPOINT = "https://" + FIXTURE_ACCOUNT + ".table.core.windows.net/";
+    private const string FIXTURE_KEY = "not-a-key";
+    private const string FIXTURE_CLIENT_ID = "00000000-0000-0000-0000-000000000000";
 
     internal static TableServiceClient KeylessClientOutsideTheFactory(TokenCredential credential) =>
-        new(new Uri(FixtureEndpoint), credential);
+        new(new Uri(FIXTURE_ENDPOINT), credential);
 
     internal static TableServiceClient SharedKeyClient() =>
-        new(new Uri(FixtureEndpoint), new TableSharedKeyCredential(FixtureAccount, FixtureKey));
+        new(new Uri(FIXTURE_ENDPOINT), new TableSharedKeyCredential(FIXTURE_ACCOUNT, FIXTURE_KEY));
 
     internal static TableServiceClient SasInUriServiceClient(Uri endpointWithSas) => new(endpointWithSas);
 
@@ -76,10 +76,62 @@ internal static class TableStorageRuleFixtures
         internal static int AnotherEnvironmentMember() => Environment.ProcessorCount;
     }
 
+    // Token-exchange guards for the rule that pins the only other environment read (AB#674 D2): it must
+    // report another variable, a caller-supplied name, another overload, an extra read, a name chosen on a
+    // branch that merges into the call, all variables and an expansion. ReadsTheTokenFile is the compliant
+    // control.
+    internal static class TokenExchangeGuards
+    {
+        internal const string TokenFileVariable = "AZURE_FEDERATED_TOKEN_FILE";
+        internal const string ClientIdVariable = "AZURE_CLIENT_ID";
+        internal const string TenantIdVariable = "AZURE_TENANT_ID";
+        internal const string ExpandedTokenFile = "%" + TokenFileVariable + "%";
+
+        internal static bool ReadsTheTokenFile() => !string.IsNullOrEmpty(Environment.GetEnvironmentVariable(TokenFileVariable));
+
+        internal static bool ReadsAnotherVariable() => !string.IsNullOrEmpty(Environment.GetEnvironmentVariable(ClientIdVariable));
+
+        internal static bool ReadsACallersVariable(string name) => !string.IsNullOrEmpty(Environment.GetEnvironmentVariable(name));
+
+        internal static bool ReadsTheTokenFileForTheMachine() =>
+            !string.IsNullOrEmpty(Environment.GetEnvironmentVariable(TokenFileVariable, EnvironmentVariableTarget.Machine));
+
+        internal static bool ReadsTheTokenFileAndAnother() =>
+            !string.IsNullOrEmpty(Environment.GetEnvironmentVariable(TokenFileVariable))
+            && !string.IsNullOrEmpty(Environment.GetEnvironmentVariable(TenantIdVariable));
+
+        // Compiles to two literals merging at the call, and the one just before the call is the token file, so
+        // only the branch-target check reports it.
+        internal static bool ReadsAMergedVariable(bool tokenFile) =>
+            !string.IsNullOrEmpty(Environment.GetEnvironmentVariable(tokenFile ? TokenFileVariable : ClientIdVariable));
+
+        internal static bool ReadsAllVariables() => Environment.GetEnvironmentVariables().Contains(TokenFileVariable);
+
+        internal static bool ExpandsTheTokenFile() => Environment.ExpandEnvironmentVariables(ExpandedTokenFile) != ExpandedTokenFile;
+    }
+
+    // A guard that reads the token file as the rule requires but hides another read two types down, which a rule that
+    // looked only one level into the guard would miss.
+    internal static class GuardWithADeepRead
+    {
+        internal static bool IsTokenExchangeConfigured() =>
+            !string.IsNullOrEmpty(Environment.GetEnvironmentVariable(TokenExchangeGuards.TokenFileVariable));
+
+        internal static class OneLevelDown
+        {
+            internal static class TwoLevelsDown
+            {
+                internal static string? ReadsTheClientId() => Environment.GetEnvironmentVariable(TokenExchangeGuards.ClientIdVariable);
+            }
+        }
+    }
+
     // A user-assigned identity factory referenced only as a method group (ldftn), never called directly.
     internal static Func<string, ManagedIdentityId> UserAssignedByDelegate() => ManagedIdentityId.FromUserAssignedClientId;
 
-    // Registers a connection-string Table client through the SDK's client-factory extension.
+    // Registers a connection-string Table client through the SDK's client-factory extension. Azure.Core's
+    // configuration-driven registrations are evaluation-only (SCME0002), so their fixtures are emitted in memory
+    // instead (TableStorageInMemoryRuleFixtures.ConfigurationDrivenSurface).
     internal static IAzureClientBuilder<TableServiceClient, TableClientOptions> RegistersAConnectionStringClient<TBuilder>(
         TBuilder builder, string connectionString)
         where TBuilder : IAzureClientFactoryBuilder =>
@@ -88,30 +140,27 @@ internal static class TableStorageRuleFixtures
     internal static ManagedIdentityCredential UnusedSystemAssignedGetter()
     {
         _ = ManagedIdentityId.SystemAssigned;
-        return new ManagedIdentityCredential(ManagedIdentityId.FromUserAssignedClientId(FixtureClientId));
+        return new ManagedIdentityCredential(ManagedIdentityId.FromUserAssignedClientId(FIXTURE_CLIENT_ID));
     }
 
     internal static ManagedIdentityCredential ChoosesBetweenIdentities(ManagedIdentityId other, bool useSystemAssigned) =>
         new(useSystemAssigned ? ManagedIdentityId.SystemAssigned : other);
 
-    internal static ManagedIdentityCredential ClientIdOverload() =>
-        new(FixtureClientId);
-
     internal static TableServiceClient DiscardsTheResolvedCredential(IServiceProvider services, TokenCredential other)
     {
         _ = services.GetRequiredService<TableStorageCredential>();
-        return new TableServiceClient(new Uri(FixtureEndpoint), other);
+        return new TableServiceClient(new Uri(FIXTURE_ENDPOINT), other);
     }
 
     internal static TableServiceClient ChoosesBetweenCredentials(IServiceProvider services, TokenCredential other, bool useOther) =>
-        new(new Uri(FixtureEndpoint),
+        new(new Uri(FIXTURE_ENDPOINT),
             useOther ? other : services.GetRequiredService<TableStorageCredential>());
 
     internal static TableServiceClient UsesTheResolvedCredential(IServiceProvider services) =>
-        new(new Uri(FixtureEndpoint), services.GetRequiredService<TableStorageCredential>());
+        new(new Uri(FIXTURE_ENDPOINT), services.GetRequiredService<TableStorageCredential>());
 
     internal static TableServiceClient ResolvesFromANonDiHelper(IServiceProvider services) =>
-        new(new Uri(FixtureEndpoint), NonDiResolver.GetRequiredService<TableStorageCredential>(services));
+        new(new Uri(FIXTURE_ENDPOINT), NonDiResolver.GetRequiredService<TableStorageCredential>(services));
 
     internal static ManagedIdentityCredential Compliant() =>
         new(ManagedIdentityId.SystemAssigned);
@@ -127,6 +176,14 @@ internal static class TableStorageRuleFixtures
 
     internal static KeepsTheFactory HandsOverTheFactory() => new(new Func<TokenCredential>(Compliant));
 
+    // Hands the right factory over in its only construction of the wrapper, then discards the wrapper
+    // and returns nothing.
+    internal static KeepsTheFactory? DiscardsTheWrapper()
+    {
+        _ = new KeepsTheFactory(new Func<TokenCredential>(Compliant));
+        return null;
+    }
+
     // Takes the right factory's address, but hands another factory over. GC.KeepAlive keeps the unused
     // delegate in the IL; the compiler drops a discarded one.
     internal static KeepsTheFactory HandsOverAnotherFactory()
@@ -137,7 +194,8 @@ internal static class TableStorageRuleFixtures
 
     internal static KeepsTheFactory HandsOverACachedDelegate() => new(Compliant);
 
-    internal static KeepsTheFactory HandsOverASameNamedFactory() => new(new Func<TokenCredential>(Impostor.Compliant));
+    internal static KeepsTheFactory HandsOverASameNamedFactory() =>
+        new(new Func<TokenCredential>(TableStorageRuleImpostor.Compliant));
 
     // Hands over the right factory, but also takes another method's address (kept in the IL by
     // GC.KeepAlive, as above).
@@ -160,94 +218,61 @@ internal static class TableStorageRuleFixtures
     internal static TableStorageCredential CredentialOutsideCreateSystemAssigned() =>
         new(new Func<TokenCredential>(OtherFactory));
 
-    // Hands its identity factory over once, then hands the same factory out from a second method and
-    // from a nested method that shares the first one's simple name.
-    internal static class ReferencesTheFactoryTwice
-    {
-        internal static KeepsTheFactory Create() => new(new Func<TokenCredential>(CreateIdentity));
+    // The identity factory referenced from several places, and a wrapper whose factory field isn't readonly, are
+    // emitted by TableStorageInMemoryRuleFixtures: their source shapes are what an analyzer flags.
 
-        internal static Func<TokenCredential> AlsoHandsItOut() => new Func<TokenCredential>(CreateIdentity);
-
-        internal static TokenCredential CreateIdentity() => new ManagedIdentityCredential(ManagedIdentityId.SystemAssigned);
-
-        // Only the exact signature tells this Create from the outer one; the shadowing is the point.
-        internal static class Nested
-        {
-#pragma warning disable S3218
-            internal static Func<TokenCredential> Create() => new Func<TokenCredential>(CreateIdentity);
-#pragma warning restore S3218
-        }
-    }
-
-    // Calls ReferencesTheFactoryTwice's identity factory from a different type, which a scan limited to
-    // that type and its nested types would miss.
-    internal static class CallsTheFactoryFromAnotherType
-    {
-        internal static TokenCredential CreateEagerly() => ReferencesTheFactoryTwice.CreateIdentity();
-    }
-
-    // Declares a factory with the same name and signature as the expected one on another type, so only
-    // the declaring type tells them apart; the shadowing is the point.
-    internal static class Impostor
-    {
-#pragma warning disable S3218
-        internal static ManagedIdentityCredential Compliant() => throw new NotSupportedException();
-#pragma warning restore S3218
-    }
-
-    // Deferring wrappers: KeepsTheFactory is the compliant control.
+    // Wrappers that keep the handed-over factory: KeepsTheFactory is the compliant control.
     internal sealed class KeepsTheFactory
     {
-        private readonly Lazy<TokenCredential> inner;
+        private readonly Func<TokenCredential> createInner;
 
-        internal KeepsTheFactory(Func<TokenCredential> createInner) =>
-            inner = new Lazy<TokenCredential>(createInner, LazyThreadSafetyMode.PublicationOnly);
+        internal KeepsTheFactory(Func<TokenCredential> createInner) => this.createInner = createInner;
 
-        internal TokenCredential Inner => inner.Value;
+        internal TokenCredential Inner => createInner();
     }
 
     // Stores a factory loaded from a field (a simple load, like the parameter) instead of its parameter.
     internal sealed class SubstitutesTheFactory
     {
         private static readonly Func<TokenCredential> Substitute = OtherFactory;
-        private readonly Lazy<TokenCredential> inner;
+        private readonly Func<TokenCredential> createInner;
 
         internal SubstitutesTheFactory(Func<TokenCredential> createInner)
         {
             ArgumentNullException.ThrowIfNull(createInner);
-            inner = new Lazy<TokenCredential>(Substitute, LazyThreadSafetyMode.PublicationOnly);
+            this.createInner = Substitute;
         }
 
-        internal TokenCredential Inner => inner.Value;
+        internal TokenCredential Inner => createInner();
     }
 
-    // Loads its parameter for the Lazy, but only after overwriting it.
+    // Stores its parameter, but only after overwriting it.
     internal sealed class ReassignsTheFactory
     {
-        private readonly Lazy<TokenCredential> inner;
+        private readonly Func<TokenCredential> createInner;
 
         internal ReassignsTheFactory(Func<TokenCredential> createInner)
         {
             ArgumentNullException.ThrowIfNull(createInner);
             createInner = OtherFactory;
-            inner = new Lazy<TokenCredential>(createInner, LazyThreadSafetyMode.PublicationOnly);
+            this.createInner = createInner;
         }
 
-        internal TokenCredential Inner => inner.Value;
+        internal TokenCredential Inner => createInner();
     }
 
-    // Lets another method overwrite its parameter through a reference before loading it for the Lazy.
+    // Lets another method overwrite its parameter through a reference before storing it.
     internal sealed class ReplacesTheFactoryByReference
     {
-        private readonly Lazy<TokenCredential> inner;
+        private readonly Func<TokenCredential> createInner;
 
         internal ReplacesTheFactoryByReference(Func<TokenCredential> createInner)
         {
             Replace(ref createInner);
-            inner = new Lazy<TokenCredential>(createInner, LazyThreadSafetyMode.PublicationOnly);
+            this.createInner = createInner;
         }
 
-        internal TokenCredential Inner => inner.Value;
+        internal TokenCredential Inner => createInner();
 
         private static void Replace(ref Func<TokenCredential> factory) => factory = OtherFactory;
     }
@@ -255,77 +280,114 @@ internal static class TableStorageRuleFixtures
     // Keeps the handed-over factory, but a second constructor accepts any ready-made credential.
     internal sealed class AlsoAcceptsACredential
     {
-        private readonly Lazy<TokenCredential> inner;
+        private readonly Func<TokenCredential> createInner;
 
-        internal AlsoAcceptsACredential(Func<TokenCredential> createInner) =>
-            inner = new Lazy<TokenCredential>(createInner, LazyThreadSafetyMode.PublicationOnly);
+        internal AlsoAcceptsACredential(Func<TokenCredential> createInner) => this.createInner = createInner;
 
-        internal AlsoAcceptsACredential(TokenCredential credential) =>
-            inner = new Lazy<TokenCredential>(credential);
+        internal AlsoAcceptsACredential(TokenCredential credential) => createInner = () => credential;
 
-        internal TokenCredential Inner => inner.Value;
+        internal TokenCredential Inner => createInner();
     }
 
-    // Keeps the handed-over factory, but its Lazy field isn't readonly, so the Lazy could be replaced
-    // after construction; the writable field is the point.
-    internal sealed class KeepsAWritableLazy
+    // Keeps the handed-over factory in a readonly field, but a method later replaces it through a reference to that
+    // field.
+    internal sealed class ReplacesTheFactoryLater
     {
-#pragma warning disable S2933
-        private Lazy<TokenCredential> inner;
-#pragma warning restore S2933
+        private readonly Func<TokenCredential> createInner;
 
-        internal KeepsAWritableLazy(Func<TokenCredential> createInner) =>
-            inner = new Lazy<TokenCredential>(createInner, LazyThreadSafetyMode.PublicationOnly);
+        internal ReplacesTheFactoryLater(Func<TokenCredential> createInner) => this.createInner = createInner;
 
-        internal TokenCredential Inner => inner.Value;
+        internal TokenCredential Inner => createInner();
+
+        internal void Replace() => Unsafe.AsRef(in createInner) = OtherFactory;
     }
 
-    // Keeps the handed-over factory in a readonly field, but a method later replaces the Lazy
+    // Keeps the handed-over factory in a readonly field, but a type nested two levels inside it later replaces it
     // through a reference to that field.
-    internal sealed class ReplacesTheLazyLater
+    internal sealed class ReplacesTheFactoryFromANestedType
     {
-        private readonly Lazy<TokenCredential> inner;
+        private readonly Func<TokenCredential> createInner;
 
-        internal ReplacesTheLazyLater(Func<TokenCredential> createInner) =>
-            inner = new Lazy<TokenCredential>(createInner, LazyThreadSafetyMode.PublicationOnly);
+        internal ReplacesTheFactoryFromANestedType(Func<TokenCredential> createInner) => this.createInner = createInner;
 
-        internal TokenCredential Inner => inner.Value;
-
-        internal void Replace() =>
-            Unsafe.AsRef(in inner) = new Lazy<TokenCredential>(OtherFactory, LazyThreadSafetyMode.PublicationOnly);
-    }
-
-    // Keeps the handed-over factory in a readonly field, but a type nested two levels inside it later
-    // replaces the Lazy through a reference to that field.
-    internal sealed class ReplacesTheLazyFromANestedType
-    {
-        private readonly Lazy<TokenCredential> inner;
-
-        internal ReplacesTheLazyFromANestedType(Func<TokenCredential> createInner) =>
-            inner = new Lazy<TokenCredential>(createInner, LazyThreadSafetyMode.PublicationOnly);
-
-        internal TokenCredential Inner => inner.Value;
+        internal TokenCredential Inner => createInner();
 
         internal static class Outer
         {
             internal static class Swapper
             {
-                internal static void Replace(ReplacesTheLazyFromANestedType wrapper) =>
-                    Unsafe.AsRef(in wrapper.inner) = new Lazy<TokenCredential>(OtherFactory, LazyThreadSafetyMode.PublicationOnly);
+                internal static void Replace(ReplacesTheFactoryFromANestedType wrapper) =>
+                    Unsafe.AsRef(in wrapper.createInner) = OtherFactory;
             }
         }
     }
 
-    // Keeps the handed-over factory but creates the inner credential while being constructed.
-    internal sealed class ReadsTheFactoryEagerly
+    // Keeps the handed-over factory exactly like the control, but its constructor can return before the
+    // store and leave the factory unset.
+    internal sealed class ReturnsBeforeKeepingTheFactory
     {
-        private readonly Lazy<TokenCredential> inner;
+        private readonly Func<TokenCredential>? createInner;
 
-        internal ReadsTheFactoryEagerly(Func<TokenCredential> createInner)
+        internal ReturnsBeforeKeepingTheFactory(Func<TokenCredential>? createInner)
         {
-            inner = new Lazy<TokenCredential>(createInner, LazyThreadSafetyMode.PublicationOnly);
-            _ = inner.Value;
+            if (createInner is null)
+                return;
+
+            this.createInner = createInner;
         }
+
+        internal TokenCredential? Inner => createInner?.Invoke();
+    }
+
+    // Keeps the handed-over factory exactly like the control, but also copies it to a second field that a getter
+    // hands out.
+    internal sealed class CopiesTheFactory
+    {
+        private readonly Func<TokenCredential> createInner;
+        private readonly Func<TokenCredential> copy;
+
+        internal CopiesTheFactory(Func<TokenCredential> createInner)
+        {
+            this.createInner = createInner;
+            copy = createInner;
+        }
+
+        internal TokenCredential Inner => createInner();
+
+        internal Func<TokenCredential> Copy => copy;
+    }
+
+    // Keeps the handed-over factory exactly like the control, but first hands it, with the name the compiler would pass
+    // to ArgumentNullException.ThrowIfNull, to a method with ThrowIfNull's parameters that keeps it.
+    internal sealed class PassesTheFactoryOn
+    {
+        private readonly Func<TokenCredential> createInner;
+
+        internal PassesTheFactoryOn(Func<TokenCredential> createInner)
+        {
+            Keep(createInner, nameof(createInner));
+            this.createInner = createInner;
+        }
+
+        internal static (object Factory, string Name)? Kept { get; private set; }
+
+        internal TokenCredential Inner => createInner();
+
+        internal static void Keep(object factory, string name) => Kept = (factory, name);
+    }
+
+    // Keeps the handed-over factory but creates the inner credential while being constructed.
+    internal sealed class InvokesTheFactoryEagerly
+    {
+        private readonly Func<TokenCredential> createInner;
+
+        internal InvokesTheFactoryEagerly(Func<TokenCredential> createInner)
+        {
+            this.createInner = createInner;
+            _ = createInner();
+        }
+
+        internal Func<TokenCredential> Factory => createInner;
     }
 
     // Requests a token while being constructed (a warm-up), so resolving it would do identity work.
@@ -344,29 +406,109 @@ internal static class TableStorageRuleFixtures
     // Derived identities: the compliant control passes the system-assigned identity to the base constructor.
     internal sealed class DerivedSystemAssignedIdentity() : ManagedIdentityCredential(ManagedIdentityId.SystemAssigned);
 
-    // Its overrides read the Lazy (the async one through its state machine), and so does a
+    // Its overrides invoke the factory (the async one through its state machine), and so does a
     // same-named private overload that the constructor calls eagerly.
-    internal sealed class ReadsThroughASameNamedOverload : TokenCredential
+    internal sealed class InvokesThroughASameNamedOverload : TokenCredential
     {
-        private readonly Lazy<TokenCredential> inner;
+        private readonly Func<TokenCredential> createInner;
 
-        internal ReadsThroughASameNamedOverload(Func<TokenCredential> createInner)
+        internal InvokesThroughASameNamedOverload(Func<TokenCredential> createInner)
         {
-            inner = new Lazy<TokenCredential>(createInner, LazyThreadSafetyMode.PublicationOnly);
+            this.createInner = createInner;
             _ = GetToken();
         }
 
         public override AccessToken GetToken(TokenRequestContext requestContext, CancellationToken cancellationToken) =>
-            inner.Value.GetToken(requestContext, cancellationToken);
+            createInner().GetToken(requestContext, cancellationToken);
 
         public override async ValueTask<AccessToken> GetTokenAsync(TokenRequestContext requestContext, CancellationToken cancellationToken) =>
-            await inner.Value.GetTokenAsync(requestContext, cancellationToken).ConfigureAwait(false);
+            await createInner().GetTokenAsync(requestContext, cancellationToken).ConfigureAwait(false);
 
-        private TokenCredential GetToken() => inner.Value;
+        private TokenCredential GetToken() => createInner();
+    }
+
+    // Identities and their token requests: AsksANewIdentityPerRequest is the compliant control, creating an identity
+    // in each override and asking it for a token straight away, as the production credential does.
+    internal sealed class AsksANewIdentityPerRequest : TokenCredential
+    {
+        private readonly Func<TokenCredential> createInner;
+
+        internal AsksANewIdentityPerRequest(Func<TokenCredential> createInner) => this.createInner = createInner;
+
+        public override AccessToken GetToken(TokenRequestContext requestContext, CancellationToken cancellationToken) =>
+            createInner().GetToken(requestContext, cancellationToken);
+
+        public override async ValueTask<AccessToken> GetTokenAsync(TokenRequestContext requestContext, CancellationToken cancellationToken) =>
+            await createInner().GetTokenAsync(requestContext, cancellationToken).ConfigureAwait(false);
+    }
+
+    // Keeps the first identity it creates and asks it for every later token.
+    internal sealed class KeepsTheCreatedIdentity : TokenCredential
+    {
+        private readonly Func<TokenCredential> createInner;
+        private TokenCredential? created;
+
+        internal KeepsTheCreatedIdentity(Func<TokenCredential> createInner) => this.createInner = createInner;
+
+        public override AccessToken GetToken(TokenRequestContext requestContext, CancellationToken cancellationToken) =>
+            (created ??= createInner()).GetToken(requestContext, cancellationToken);
+
+        public override async ValueTask<AccessToken> GetTokenAsync(TokenRequestContext requestContext, CancellationToken cancellationToken) =>
+            await (created ??= createInner()).GetTokenAsync(requestContext, cancellationToken).ConfigureAwait(false);
+    }
+
+    // Passes the identity it creates through another method, which could keep it, before asking it for a token.
+    internal sealed class HandsTheCreatedIdentityOn : TokenCredential
+    {
+        private readonly Func<TokenCredential> createInner;
+
+        internal HandsTheCreatedIdentityOn(Func<TokenCredential> createInner) => this.createInner = createInner;
+
+        public override AccessToken GetToken(TokenRequestContext requestContext, CancellationToken cancellationToken) =>
+            Pass(createInner()).GetToken(requestContext, cancellationToken);
+
+        public override ValueTask<AccessToken> GetTokenAsync(TokenRequestContext requestContext, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
+        private static TokenCredential Pass(TokenCredential identity) => identity;
+    }
+
+    // Passes the identity it creates, followed by the request's two arguments, to another method that asks it for the
+    // token: the two loads after the invocation are those of a token request, but the call they feed is not one.
+    internal sealed class HandsTheCreatedIdentityOnWithTheRequest : TokenCredential
+    {
+        private readonly Func<TokenCredential> createInner;
+
+        internal HandsTheCreatedIdentityOnWithTheRequest(Func<TokenCredential> createInner) => this.createInner = createInner;
+
+        public override AccessToken GetToken(TokenRequestContext requestContext, CancellationToken cancellationToken) =>
+            Ask(createInner(), requestContext, cancellationToken);
+
+        public override ValueTask<AccessToken> GetTokenAsync(TokenRequestContext requestContext, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
+        private static AccessToken Ask(TokenCredential identity, TokenRequestContext requestContext, CancellationToken cancellationToken) =>
+            identity.GetToken(requestContext, cancellationToken);
+    }
+
+    // Hands the factory itself to another method, which returns the identity it creates.
+    internal sealed class HandsTheFactoryOut : TokenCredential
+    {
+        private readonly Func<TokenCredential> createInner;
+
+        internal HandsTheFactoryOut(Func<TokenCredential> createInner) => this.createInner = createInner;
+
+        public override AccessToken GetToken(TokenRequestContext requestContext, CancellationToken cancellationToken) =>
+            Run(createInner).GetToken(requestContext, cancellationToken);
+
+        public override ValueTask<AccessToken> GetTokenAsync(TokenRequestContext requestContext, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
+        internal static TokenCredential Run(Func<TokenCredential> factory) => factory();
     }
 
     internal sealed class DerivedUserAssignedIdentity()
-        : ManagedIdentityCredential(ManagedIdentityId.FromUserAssignedClientId(FixtureClientId));
+        : ManagedIdentityCredential(ManagedIdentityId.FromUserAssignedClientId(FIXTURE_CLIENT_ID));
 
     // Warms the credential up while registering it.
     internal static TokenCredential WarmsUpTheCredential(TokenCredential credential)
@@ -457,7 +599,7 @@ internal static class TableStorageRuleFixtures
         : TableServiceClient(endpoint, credential);
 
     internal sealed class DerivedSharedKeyClient(Uri endpoint)
-        : TableServiceClient(endpoint, new TableSharedKeyCredential(FixtureAccount, FixtureKey));
+        : TableServiceClient(endpoint, new TableSharedKeyCredential(FIXTURE_ACCOUNT, FIXTURE_KEY));
 
     // Same name and generic shape as Microsoft DI's extension, but not DI: the rule must reject it.
     internal static class NonDiResolver
@@ -466,4 +608,13 @@ internal static class TableStorageRuleFixtures
             where T : class =>
             (T)services.GetService(typeof(object))!;
     }
+}
+
+/// <summary>
+/// Declares a factory with the same name and signature as <see cref="TableStorageRuleFixtures.Compliant"/> on
+/// another type, so only the declaring type tells them apart. Never executed.
+/// </summary>
+internal static class TableStorageRuleImpostor
+{
+    internal static ManagedIdentityCredential Compliant() => throw new NotSupportedException();
 }

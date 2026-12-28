@@ -11,7 +11,10 @@ using RajFinancial.Api.Middleware;
 using RajFinancial.Api.Middleware.Authorization;
 using RajFinancial.Api.Middleware.Content;
 using RajFinancial.Api.Middleware.Exception;
+using RajFinancial.Api.Middleware.Mcp;
+using RajFinancial.Api.Services.Ai.Ask;
 using RajFinancial.Api.Services.Auth;
+using RajFinancial.Api.Services.Mcp;
 
 // ============================================================================
 // Security guard — must run BEFORE anything else.
@@ -34,6 +37,11 @@ if (useUnsignedLocalValidator && !string.IsNullOrEmpty(Environment.GetEnvironmen
 }
 
 var builder = FunctionsApplication.CreateBuilder(args);
+
+HostEnvironmentGuard.RefuseDevelopmentOnAppService(
+    builder.Environment,
+    Environment.GetEnvironmentVariable(EnvironmentVariableNames.WebsiteSiteName),
+    Console.Error);
 
 // ============================================================================
 // Security guard (post-builder) — also fail fast when the unsigned validator
@@ -78,6 +86,8 @@ builder.ConfigureFunctionsWebApplication();
 // 8. Validation                — validates request bodies
 // ============================================================================
 builder.UseMiddleware<ExceptionMiddleware>();
+// MCP routes end here: their own sign-in and limits, and nothing below runs for them.
+builder.UseMiddleware<McpMiddleware>();
 builder.UseMiddleware<AuthenticationMiddleware>();
 builder.UseMiddleware<UserProfileProvisioningMiddleware>();
 builder.UseMiddleware<TelemetryEnrichmentMiddleware>();
@@ -137,8 +147,12 @@ builder.Services.AddApplicationDatabase(builder.Configuration, builder.Environme
 builder.Services.AddContactResolver(builder.Environment);
 builder.Services.AddApplicationServices(builder.Configuration);
 builder.Services.AddApplicationValidators();
+builder.Services.AddMcpEndpoint(builder.Configuration);
 
 var host = builder.Build();
+
+// Report unsafe or invalid attachment settings at startup, before the first Ask request.
+_ = host.Services.GetRequiredService<AiAskAttachmentGate>();
 
 // Surface validator selection in the host log so operators can spot accidental
 // unsigned-validator usage immediately after startup.

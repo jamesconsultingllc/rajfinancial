@@ -52,9 +52,11 @@ public sealed partial record AssetDetailDto
     [MemoryPackOrder(7)]
     public string? Location { get; init; }
 
-    /// <summary>Account or policy number.</summary>
+    /// <summary>
+    ///     Protected values in masked form. Never the full values; they are not part of any response.
+    /// </summary>
     [MemoryPackOrder(8)]
-    public string? AccountNumber { get; init; }
+    public AssetSensitiveDto Sensitive { get; init; } = new();
 
     /// <summary>Financial institution holding the asset.</summary>
     [MemoryPackOrder(9)]
@@ -163,4 +165,11 @@ public sealed partial record AssetDetailDto
     /// <summary>Per-type metadata (vehicle details, real estate details, etc.).</summary>
     [MemoryPackOrder(29)]
     public IAssetMetadata? Metadata { get; init; }
+
+    /// <summary>
+    ///     Opaque version of the asset, equal to the <c>ETag</c> without its quotes. Send it quoted in
+    ///     <c>If-Match</c> to change or delete the asset.
+    /// </summary>
+    [MemoryPackOrder(30)]
+    public required string Version { get; init; }
 }

@@ -1,5 +1,5 @@
 using System.Text.Json;
-using FluentAssertions;
+using AwesomeAssertions;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -55,7 +55,7 @@ public class ConfirmationTokenIssuerTests
     {
         var (issuer, _, _, _) = Build();
         var bad = new AiToolDescriptor(
-            "diag", "diag.read", _ => AIFunctionFactory.Create(() => "x", name: "diag.read"),
+            "diag", "diag_read", _ => AIFunctionFactory.Create(() => "x", name: "diag_read"),
             AiToolKind.Read, EntityScopeRequirement.None);
 
         var act = async () => await issuer.IssueAsync(bad, new TransferPayload("a", "b", 1m), CallerHash, null, CancellationToken.None);
@@ -68,9 +68,9 @@ public class ConfirmationTokenIssuerTests
     {
         var (issuer, _, _, _) = Build();
         var bad = new AiToolDescriptor(
-            "money", "money.transfer.preview", _ => AIFunctionFactory.Create(() => "x", name: "money.transfer.preview"),
+            "money", "money_transfer_preview", _ => AIFunctionFactory.Create(() => "x", name: "money_transfer_preview"),
             AiToolKind.WritePreview, EntityScopeRequirement.RequiresHouseholdClaim,
-            ConfirmToolName: "money.transfer.confirm",
+            ConfirmToolName: "money_transfer_confirm",
             PreviewPayloadType: null);
 
         var act = async () => await issuer.IssueAsync(bad, new TransferPayload("a", "b", 1m), CallerHash, null, CancellationToken.None);
@@ -83,7 +83,7 @@ public class ConfirmationTokenIssuerTests
     {
         var (issuer, _, _, _) = Build();
         var bad = new AiToolDescriptor(
-            "money", "money.transfer.preview", _ => AIFunctionFactory.Create(() => "x", name: "money.transfer.preview"),
+            "money", "money_transfer_preview", _ => AIFunctionFactory.Create(() => "x", name: "money_transfer_preview"),
             AiToolKind.WritePreview, EntityScopeRequirement.RequiresHouseholdClaim,
             ConfirmToolName: null,
             PreviewPayloadType: typeof(TransferPayload));
@@ -192,11 +192,11 @@ public class ConfirmationTokenIssuerTests
 
         var descriptor = new AiToolDescriptor(
             "money",
-            "money.transfer.preview",
-            _ => AIFunctionFactory.Create(() => "x", name: "money.transfer.preview"),
+            "money_transfer_preview",
+            _ => AIFunctionFactory.Create(() => "x", name: "money_transfer_preview"),
             AiToolKind.WritePreview,
             EntityScopeRequirement.RequiresHouseholdClaim,
-            ConfirmToolName: "money.transfer.confirm",
+            ConfirmToolName: "money_transfer_confirm",
             PreviewPayloadType: typeof(TransferPayload));
 
         return (issuer, store, time, descriptor);

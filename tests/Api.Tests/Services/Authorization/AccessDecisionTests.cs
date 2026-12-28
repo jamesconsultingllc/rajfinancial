@@ -1,4 +1,4 @@
-using FluentAssertions;
+using AwesomeAssertions;
 using RajFinancial.Api.Services.Authorization;
 using RajFinancial.Shared.Entities.Access;
 

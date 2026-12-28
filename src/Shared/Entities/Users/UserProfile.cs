@@ -34,7 +34,7 @@ public class UserProfile
     public string Email { get; set; } = string.Empty;
 
     /// <summary>
-    ///     The user's display name (synced from Entra claims).
+    ///     The user's display name. Taken from Entra claims until the user edits it.
     /// </summary>
     public string DisplayName { get; set; } = string.Empty;
 

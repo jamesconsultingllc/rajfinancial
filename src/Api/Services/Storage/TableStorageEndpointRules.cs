@@ -25,14 +25,30 @@ namespace RajFinancial.Api.Services.Storage;
 /// </remarks>
 internal static partial class TableStorageEndpointRules
 {
+    // The one public-cloud Table service host suffix: the diagnostic, the exact-text check and the endpoint handed to
+    // the SDK all use this constant, so the host that validation accepts is the host the client contacts.
+    private const string PUBLIC_TABLE_HOST_SUFFIX = ".table.core.windows.net";
+    private const string ACCOUNT_GROUP = "account";
+    private const string HOST_SUFFIX_GROUP = "suffix";
+
+    // Storage account names are 3-24 letters and digits, and the only explicit port allowed is the https default. Strings,
+    // because the generated regex needs a constant pattern.
+    private const string MIN_ACCOUNT_NAME_LENGTH = "3";
+    private const string MAX_ACCOUNT_NAME_LENGTH = "24";
+    private const string HTTPS_DEFAULT_PORT = "443";
+
     /// <summary>Value-free validation message, appended to the setting key by callers.</summary>
     public const string InvalidEndpointMessage =
-        "must be a bare Azure Table Storage endpoint of the form 'https://<account>.table.core.windows.net/' " +
-        "(public cloud, https, default port, no path, query, SAS, fragment or user info). The configured value is not shown.";
+        "must be a bare Azure Table Storage endpoint of the form 'https://<account>" + PUBLIC_TABLE_HOST_SUFFIX + "/' " +
+        "(public cloud, https, default port, no path, query, SAS, fragment or user info). " + TableStorageAuthenticationRules.ValueNotShown;
 
-    // Storage account names are 3-24 letters and digits (case-insensitive). ASCII classes only and
-    // no IgnoreCase, so no Unicode case folding can map other characters onto the account.
-    [GeneratedRegex(@"^https://(?<account>[A-Za-z0-9]{3,24})\.table\.core\.windows\.net(?::443)?/?\z", RegexOptions.CultureInvariant)]
+    // Account names are case-insensitive, matched with ASCII classes only and no IgnoreCase, so no Unicode case folding
+    // can map other characters onto the account. The account ends at the first dot, and everything from there to the
+    // optional port and slash is the host suffix, which TryNormalize compares ordinally with PUBLIC_TABLE_HOST_SUFFIX.
+    [GeneratedRegex(
+        @"^https://(?<" + ACCOUNT_GROUP + @">[A-Za-z0-9]{" + MIN_ACCOUNT_NAME_LENGTH + "," + MAX_ACCOUNT_NAME_LENGTH + @"})" +
+        @"(?<" + HOST_SUFFIX_GROUP + @">(?:\.[a-z]+)+)(?::" + HTTPS_DEFAULT_PORT + @")?/?\z",
+        RegexOptions.CultureInvariant)]
     private static partial Regex BareTableEndpointRegex();
 
     /// <summary>
@@ -47,11 +63,11 @@ internal static partial class TableStorageEndpointRules
             return false;
 
         var match = BareTableEndpointRegex().Match(value);
-        if (!match.Success)
+        if (!match.Success || !string.Equals(match.Groups[HOST_SUFFIX_GROUP].Value, PUBLIC_TABLE_HOST_SUFFIX, StringComparison.Ordinal))
             return false;
 
-        var account = match.Groups["account"].Value.ToLowerInvariant();
-        endpoint = new Uri($"{Uri.UriSchemeHttps}://{account}.table.core.windows.net/", UriKind.Absolute);
+        var account = match.Groups[ACCOUNT_GROUP].Value.ToLowerInvariant();
+        endpoint = new Uri($"{Uri.UriSchemeHttps}{Uri.SchemeDelimiter}{account}{PUBLIC_TABLE_HOST_SUFFIX}/", UriKind.Absolute);
         return true;
     }
 }

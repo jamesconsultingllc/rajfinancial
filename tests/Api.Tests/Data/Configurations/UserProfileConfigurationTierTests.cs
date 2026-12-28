@@ -1,4 +1,4 @@
-using FluentAssertions;
+using AwesomeAssertions;
 using Microsoft.EntityFrameworkCore;
 using RajFinancial.Api.Data;
 using RajFinancial.Shared.Entities.Users;

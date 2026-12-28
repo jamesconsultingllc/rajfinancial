@@ -1,5 +1,5 @@
 using System.Security.Claims;
-using FluentAssertions;
+using AwesomeAssertions;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -15,7 +15,7 @@ public class SafetyAIFunctionTests
 {
     private const string CallerSubjectHash = "test-caller-hash-32-chars-1234567";
 
-    private static AIFunction MakeEcho(string name = "tool.echo") =>
+    private static AIFunction MakeEcho(string name = "tool_echo") =>
         AIFunctionFactory.Create((string input) => $"echo:{input}", name: name);
 
     private static AiToolDescriptor Descriptor(EntityScopeRequirement scope, AIFunction fn) =>
@@ -152,7 +152,7 @@ public class SafetyAIFunctionTests
     [Fact]
     public void Forwards_inner_metadata()
     {
-        var inner = MakeEcho("tool.diag");
+        var inner = MakeEcho("tool_diag");
         var fn = Wrap(EntityScopeRequirement.None, inner);
 
         fn.Name.Should().Be(inner.Name);
@@ -168,7 +168,7 @@ public class SafetyAIFunctionTests
         var rawPayload = new TransferPreviewPayload("a", "b", 25m);
         var inner = AIFunctionFactory.Create(
             (string ignored) => rawPayload,
-            name: "money.transfer.preview");
+            name: "money_transfer_preview");
 
         var descriptor = new AiToolDescriptor(
             "money",
@@ -176,7 +176,7 @@ public class SafetyAIFunctionTests
             _ => inner,
             AiToolKind.WritePreview,
             EntityScopeRequirement.RequiresHouseholdClaim,
-            ConfirmToolName: "money.transfer.confirm",
+            ConfirmToolName: "money_transfer_confirm",
             PreviewPayloadType: typeof(TransferPreviewPayload));
 
         var safety = new SafetyAIFunction(inner, descriptor, NullLogger<SafetyAIFunction>.Instance);
@@ -195,7 +195,7 @@ public class SafetyAIFunctionTests
             IssuedAt = DateTimeOffset.Parse("2026-01-15T10:00:00Z", System.Globalization.CultureInfo.InvariantCulture),
             ExpiresAt = DateTimeOffset.Parse("2026-01-15T10:05:00Z", System.Globalization.CultureInfo.InvariantCulture),
             ConfirmToolScope = "money",
-            ConfirmToolName = "money.transfer.confirm",
+            ConfirmToolName = "money_transfer_confirm",
         };
         var fakeIssuer = sp.GetRequiredService<FakeIssuer>();
         fakeIssuer.NextResult = sentinel;

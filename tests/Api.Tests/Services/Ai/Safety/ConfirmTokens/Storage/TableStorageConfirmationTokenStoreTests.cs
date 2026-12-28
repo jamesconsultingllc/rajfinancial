@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using Azure;
 using Azure.Data.Tables;
-using FluentAssertions;
+using AwesomeAssertions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Moq;
@@ -65,7 +65,7 @@ public sealed class TableStorageConfirmationTokenStoreTests
         });
 
         activity.Should().NotBeNull();
-        activity!.Status.Should().Be(ActivityStatusCode.Error);
+        activity.Status.Should().Be(ActivityStatusCode.Error);
         activity.StatusDescription.Should().Be(TableInitFailedReason);
         activity.StatusDescription.Should().NotContain("foo123");
         activity.StatusDescription.Should().NotContain("user-AAA");
@@ -108,9 +108,9 @@ public sealed class TableStorageConfirmationTokenStoreTests
         logger.Exceptions.Should().Contain(loggedException => ReferenceEquals(loggedException, exception));
     }
 
-    // The store only tags Activity.Current. A private Activity (not from any ActivitySource) is
-    // observed by no listener, so this helper neither sees nor emits spans of concurrent tests.
-    private static async Task<Activity?> CaptureIssueActivityAsync(Func<Task> action)
+    // The store only tags Activity.Current. A private Activity (created by no named ActivitySource) on
+    // its own random trace carries only this test's tags; this helper reads no other test's spans.
+    private static async Task<Activity> CaptureIssueActivityAsync(Func<Task> action)
     {
         var activity = new Activity("Ai.Safety.IssueToken.Test")
             .SetParentId(ActivityTraceId.CreateRandom(), ActivitySpanId.CreateRandom(), ActivityTraceFlags.Recorded)

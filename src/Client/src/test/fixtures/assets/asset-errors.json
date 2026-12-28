@@ -1,0 +1,14 @@
+{
+  "ASSET_VERSION_STALE": {
+    "code": "ASSET_VERSION_STALE",
+    "message": "Sample message"
+  },
+  "ASSET_CURSOR_INVALID": {
+    "code": "ASSET_CURSOR_INVALID",
+    "message": "Sample message"
+  },
+  "ASSET_NOT_FOUND": {
+    "code": "ASSET_NOT_FOUND",
+    "message": "Sample message"
+  }
+}

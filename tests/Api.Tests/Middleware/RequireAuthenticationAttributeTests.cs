@@ -1,5 +1,5 @@
 using System.Reflection;
-using FluentAssertions;
+using AwesomeAssertions;
 using RajFinancial.Api.Middleware.Authorization;
 
 namespace RajFinancial.Api.Tests.Middleware;

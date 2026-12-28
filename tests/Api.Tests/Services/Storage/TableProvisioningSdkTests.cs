@@ -8,10 +8,9 @@ using System.Text.Json;
 using Azure.Core;
 using Azure.Core.Pipeline;
 using Azure.Data.Tables;
-using FluentAssertions;
+using AwesomeAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
-using RajFinancial.Api.Configuration;
 using RajFinancial.Api.Services.Ai.Safety.ConfirmTokens;
 using RajFinancial.Api.Services.Ai.Safety.ConfirmTokens.Storage;
 using RajFinancial.Api.Services.RateLimit;
@@ -33,40 +32,46 @@ namespace RajFinancial.Api.Tests.Services.Storage;
 /// test builds its own clients with an in-process transport; the production client paths are
 /// unchanged. The stub does not reproduce every service response shape; nothing leaves the process.
 /// </summary>
-public sealed class TableProvisioningSdkTests
+[Collection(nameof(TokenExchangeVariableCollection))]
+public sealed class TableProvisioningSdkTests : IDisposable
 {
     // Synthetic names, configured explicitly below; the stores' default table names play no part here.
-    private const string RateLimitTable = "ExampleRlCounters01";
-    private const string ConfirmTable = "ExampleCfTokens01";
-    private const string BearerAuthorization = "Bearer " + SyntheticTokenCredential.AccessTokenValue;
-    private const string UserHash = SyntheticStoreInputs.UserHash;
-    private const string PathSeparator = "/";
-    private const string AccountPath = PathSeparator + SyntheticStorageConnection.DevelopmentStorageAccount;
+    private const string RATE_LIMIT_TABLE = "ExampleRlCounters01";
+    private const string CONFIRM_TABLE = "ExampleCfTokens01";
+
+    // The table a keyless store's options name, never the one it was given with its client.
+    private const string OPTIONS_ONLY_TABLE = "ExampleOptionsOnly01";
+    private const string TABLE_NAME_PARAMETER = "tableName";
+    private const string BEARER_AUTHORIZATION = "Bearer " + SyntheticTokenCredential.AccessTokenValue;
+    private const string USER_HASH = SyntheticStoreInputs.UserHash;
+    private const string PATH_SEPARATOR = "/";
+    private const string ACCOUNT_PATH = PATH_SEPARATOR + SyntheticStorageConnection.DevelopmentStorageAccount;
 
     // The emulator's table endpoint that the development connection string names; its paths carry the account segment.
-    private const string DevelopmentTableAuthority = "http://127.0.0.1:10002";
+    private const string DEVELOPMENT_TABLE_AUTHORITY = "http://127.0.0.1:10002";
 
     // The public-cloud endpoint names the account in its host, so its request paths have no account segment.
-    private const string BearerAccountPath = "";
-    private const string TablesResource = PathSeparator + "Tables";
-    private const string CreateTablePath = AccountPath + TablesResource;
-    private const string BatchResource = PathSeparator + "$batch";
-    private const string StoreUnavailableMessage = TableStoreFailures.ConfirmStoreUnavailableMessage;
+    private const string BEARER_ACCOUNT_PATH = "";
+    private const string TABLES_RESOURCE = PATH_SEPARATOR + "Tables";
+    private const string CREATE_TABLE_PATH = ACCOUNT_PATH + TABLES_RESOURCE;
+    private const string BATCH_RESOURCE = PATH_SEPARATOR + "$batch";
+    private const string STORE_UNAVAILABLE_MESSAGE = TableStoreFailures.ConfirmStoreUnavailableMessage;
 
     // A fixed request time, so the counter row keys the rate-limit store derives from it are known exactly.
-    private const string RequestTimeUtc = "2026-01-02T03:04:05Z";
-    private const string MinuteRowKey = "min:202601020304";
-    private const string HourRowKey = "hour:2026010203";
+    private const string REQUEST_TIME_UTC = "2026-01-02T03:04:05Z";
+    private const string MINUTE_ROW_KEY = "min:202601020304";
+    private const string HOUR_ROW_KEY = "hour:2026010203";
 
-    // The caller's subject hash is shorter than the 32-character partition prefix, so the whole hash is the partition.
-    private const string ConfirmPartitionKey = SyntheticStoreInputs.SubjectHash;
+    // The confirm store's partition is the first 32 characters of the caller's 64-hex subject hash, pinned with the
+    // fixture's own first half, independently of the store's own derivation.
+    private const string CONFIRM_PARTITION_KEY = SyntheticStoreInputs.SubjectHashPartition;
 
-    private static readonly DateTimeOffset RequestTime = DateTimeOffset.Parse(RequestTimeUtc, CultureInfo.InvariantCulture);
+    private static readonly DateTimeOffset RequestTime = DateTimeOffset.Parse(REQUEST_TIME_UTC, CultureInfo.InvariantCulture);
     private static readonly RateLimitPolicy FailOpenPolicy = SyntheticRateLimitPolicies.FailOpen;
     private static readonly string BearerTableAuthority = new Uri(SyntheticTableEndpoints.Example).GetLeftPart(UriPartial.Authority);
 
     // The caller's rate-limit counters for the request time, one per window.
-    private static readonly string[] CounterRowKeys = [MinuteRowKey, HourRowKey];
+    private static readonly string[] CounterRowKeys = [MINUTE_ROW_KEY, HOUR_ROW_KEY];
 
     // A whole value in the form of a SHA-256 digest in lowercase hex, the form of a token's row key in the confirm
     // store. \A and \z anchor the whole string, where $ would also accept a trailing line feed.
@@ -75,6 +80,26 @@ public sealed class TableProvisioningSdkTests
     // A claim reads the row keyed by the SHA-256 (lowercase hex) of the presented token.
     private static readonly string ClaimedTokenRowKey =
         Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(SyntheticStoreInputs.RawToken)));
+
+    // The SDK never disposes a caller-supplied transport, so each test owns the ones it creates; disposing a
+    // transport disposes its HttpClient and, through it, the stub handler and the responses it returned.
+    private readonly List<HttpClientTransport> transports = [];
+
+    // The keyless path here needs the workload-identity token-file variable unset, whatever the runner sets.
+    private readonly TokenExchangeVariableScope tokenFile = TokenExchangeVariableScope.Clear();
+
+    public void Dispose()
+    {
+        try
+        {
+            foreach (var transport in transports)
+                transport.Dispose();
+        }
+        finally
+        {
+            tokenFile.Dispose();
+        }
+    }
 
     [Theory]
     [InlineData(false)]
@@ -86,21 +111,21 @@ public sealed class TableProvisioningSdkTests
         var handler = new MissingTableHandler();
         var store = CreateRateLimitStore(CreateClient(handler), provisioning);
 
-        var decision = await store.TryConsumeAsync(UserHash, FailOpenPolicy, CancellationToken.None);
+        var decision = await store.TryConsumeAsync(USER_HASH, FailOpenPolicy, CancellationToken.None);
 
         decision.StoreUnavailable.Should().BeTrue();
-        ShouldSendEveryRequestTo(handler, DevelopmentTableAuthority);
+        ShouldSendEveryRequestTo(handler, DEVELOPMENT_TABLE_AUTHORITY);
         if (createIfMissing)
         {
             handler.Requests.Should().ContainSingle("the failed create stops the request before any counter read")
-                .Which.Should().Be((HttpMethod.Post, CreateTablePath));
+                .Which.Should().Be((HttpMethod.Post, CREATE_TABLE_PATH));
             handler.CreatedTables.Should().ContainSingle().Which.Should().Be(
-                RateLimitTable, "the store creates its configured counter table and no other");
+                RATE_LIMIT_TABLE, "the store creates its configured counter table and no other");
         }
         else
         {
             handler.CreateTableRequests.Should().Be(0);
-            ShouldReadBothCountersThenWriteBoth(handler, DevelopmentTableAuthority, AccountPath);
+            ShouldReadBothCountersThenWriteBoth(handler, DEVELOPMENT_TABLE_AUTHORITY, ACCOUNT_PATH);
         }
     }
 
@@ -114,7 +139,7 @@ public sealed class TableProvisioningSdkTests
             CounterRowKeys.Select(rowKey => CounterPath(accountPath, rowKey)),
             "the store first reads each counter once, keyed by the caller and the request's UTC minute and hour");
         requests.Skip(reads.Count).Should().ContainSingle("the reads are followed by one write transaction and nothing else")
-            .Which.Should().Be((HttpMethod.Post, accountPath + BatchResource));
+            .Which.Should().Be((HttpMethod.Post, accountPath + BATCH_RESOURCE));
         ShouldInsertBothCounters(handler, authority, accountPath);
     }
 
@@ -123,7 +148,7 @@ public sealed class TableProvisioningSdkTests
         handler.Authorities.Should().NotBeEmpty().And.OnlyContain(
             a => a == authority, "every request goes to the client's own endpoint (scheme, host and port)");
 
-    private static string CounterPath(string accountPath, string rowKey) => EntityPath(accountPath, RateLimitTable, UserHash, rowKey);
+    private static string CounterPath(string accountPath, string rowKey) => EntityPath(accountPath, RATE_LIMIT_TABLE, USER_HASH, rowKey);
 
     // The SDK addresses one entity by its keys: "<table>(PartitionKey='<partition>',RowKey='<row>')".
     private static string EntityPath(string accountPath, string table, string partitionKey, string rowKey) =>
@@ -133,11 +158,11 @@ public sealed class TableProvisioningSdkTests
     // for the request time into the counter table, addressed on the client's own endpoint.
     private static void ShouldInsertBothCounters(MissingTableHandler handler, string authority, string accountPath)
     {
-        var counterTable = authority + accountPath + TablePath(RateLimitTable);
+        var counterTable = authority + accountPath + TablePath(RATE_LIMIT_TABLE);
         var operations = handler.Batches.Should().ContainSingle(
             "the minute and hour counters are written together in one transaction").Which;
         operations.Should().HaveCount(CounterRowKeys.Length).And.OnlyContain(
-            op => op.Method == HttpMethod.Post && op.Target == counterTable && op.PartitionKey == UserHash,
+            op => op.Method == HttpMethod.Post && op.Target == counterTable && op.PartitionKey == USER_HASH,
             "the transaction inserts the caller's counters into the counter table and nowhere else");
         operations.Select(op => op.RowKey).Should().BeEquivalentTo(
             CounterRowKeys, "one counter per window, keyed by the request's UTC minute and hour");
@@ -149,9 +174,9 @@ public sealed class TableProvisioningSdkTests
     private static void ShouldInsertOnlyTheTokenEntity(MissingTableHandler handler, string accountPath)
     {
         handler.Requests.Should().ContainSingle("issue sends one insert and nothing else")
-            .Which.Should().Be((HttpMethod.Post, accountPath + TablePath(ConfirmTable)));
+            .Which.Should().Be((HttpMethod.Post, accountPath + TablePath(CONFIRM_TABLE)));
         var entity = handler.Inserts.Should().ContainSingle("the one insert carries the token entity").Which;
-        entity.PartitionKey.Should().Be(ConfirmPartitionKey, "the token is stored in the caller's partition");
+        entity.PartitionKey.Should().Be(CONFIRM_PARTITION_KEY, "the token is stored in the caller's partition");
         entity.RowKey.Should().MatchRegex(Sha256HexPattern, "the row key has the form of a lowercase-hex SHA-256 digest");
     }
 
@@ -162,11 +187,11 @@ public sealed class TableProvisioningSdkTests
         var read = handler.Requests.Should().ContainSingle("claim reads the presented token's entity once and nothing else").Which;
         read.Method.Should().Be(HttpMethod.Get);
         Uri.UnescapeDataString(read.Path).Should().Be(
-            EntityPath(accountPath, ConfirmTable, ConfirmPartitionKey, ClaimedTokenRowKey),
+            EntityPath(accountPath, CONFIRM_TABLE, CONFIRM_PARTITION_KEY, ClaimedTokenRowKey),
             "the read is keyed by the caller's partition and the hash of the presented token");
     }
 
-    private static string TablePath(string table) => PathSeparator + table;
+    private static string TablePath(string table) => PATH_SEPARATOR + table;
 
     [Theory]
     [InlineData(false, 0)]
@@ -180,20 +205,38 @@ public sealed class TableProvisioningSdkTests
 
         var issue = () => SyntheticConfirmRequests.IssueAsync(store);
 
-        await issue.Should().ThrowAsync<InvalidOperationException>().WithMessage(StoreUnavailableMessage);
+        await issue.Should().ThrowAsync<InvalidOperationException>().WithMessage(STORE_UNAVAILABLE_MESSAGE);
         handler.CreateTableRequests.Should().Be(expectedCreateRequests);
-        ShouldSendEveryRequestTo(handler, DevelopmentTableAuthority);
+        ShouldSendEveryRequestTo(handler, DEVELOPMENT_TABLE_AUTHORITY);
         if (createIfMissing)
         {
             handler.Requests.Should().ContainSingle("the failed create stops the issue before any entity request")
-                .Which.Should().Be((HttpMethod.Post, CreateTablePath));
+                .Which.Should().Be((HttpMethod.Post, CREATE_TABLE_PATH));
             handler.CreatedTables.Should().ContainSingle().Which.Should().Be(
-                ConfirmTable, "the store creates its configured token table and no other");
+                CONFIRM_TABLE, "the store creates its configured token table and no other");
         }
         else
         {
-            ShouldInsertOnlyTheTokenEntity(handler, AccountPath);
+            ShouldInsertOnlyTheTokenEntity(handler, ACCOUNT_PATH);
         }
+    }
+
+    // Claim shares issue's table setup: a store allowed to create a missing table creates it before a claim reads any
+    // token entity, and the failed create stops the claim before it reads.
+    [Fact]
+    public async Task Confirm_store_creating_a_missing_table_creates_it_before_a_claim_reads_any_token()
+    {
+        var handler = new MissingTableHandler();
+        var store = CreateConfirmStore(handler, TableProvisioning.CreateIfMissing);
+
+        var claim = () => SyntheticConfirmRequests.ClaimAsync(store);
+
+        await claim.Should().ThrowAsync<InvalidOperationException>().WithMessage(STORE_UNAVAILABLE_MESSAGE);
+        ShouldSendEveryRequestTo(handler, DEVELOPMENT_TABLE_AUTHORITY);
+        handler.Requests.Should().ContainSingle("the failed create stops the claim before it reads the token entity")
+            .Which.Should().Be((HttpMethod.Post, CREATE_TABLE_PATH));
+        handler.CreatedTables.Should().ContainSingle().Which.Should().Be(
+            CONFIRM_TABLE, "the store creates its configured token table and no other");
     }
 
     [Fact]
@@ -206,14 +249,14 @@ public sealed class TableProvisioningSdkTests
         var claimStore = CreateConfirmStore(claimHandler, TableProvisioning.RequireExisting);
 
         var issue = () => SyntheticConfirmRequests.IssueAsync(issueStore);
-        await issue.Should().ThrowAsync<InvalidOperationException>().WithMessage(StoreUnavailableMessage);
+        await issue.Should().ThrowAsync<InvalidOperationException>().WithMessage(STORE_UNAVAILABLE_MESSAGE);
         var claim = await SyntheticConfirmRequests.ClaimAsync(claimStore);
 
         claim.Outcome.Should().Be(ConfirmTokenClaimKind.NotFound);
-        ShouldInsertOnlyTheTokenEntity(issueHandler, AccountPath);
-        ShouldReadOnlyTheClaimedTokenEntity(claimHandler, AccountPath);
-        ShouldSendEveryRequestTo(issueHandler, DevelopmentTableAuthority);
-        ShouldSendEveryRequestTo(claimHandler, DevelopmentTableAuthority);
+        ShouldInsertOnlyTheTokenEntity(issueHandler, ACCOUNT_PATH);
+        ShouldReadOnlyTheClaimedTokenEntity(claimHandler, ACCOUNT_PATH);
+        ShouldSendEveryRequestTo(issueHandler, DEVELOPMENT_TABLE_AUTHORITY);
+        ShouldSendEveryRequestTo(claimHandler, DEVELOPMENT_TABLE_AUTHORITY);
     }
 
     // The identity path through the real SDK, with the production credential wrapper around a
@@ -228,13 +271,13 @@ public sealed class TableProvisioningSdkTests
         var token = SuccessfulToken();
         var store = CreateRateLimitStore(CreateBearerClient(handler, token), TableProvisioning.RequireExisting);
 
-        var decision = await store.TryConsumeAsync(UserHash, FailOpenPolicy, CancellationToken.None);
+        var decision = await store.TryConsumeAsync(USER_HASH, FailOpenPolicy, CancellationToken.None);
 
         decision.StoreUnavailable.Should().BeTrue();
         handler.CreateTableRequests.Should().Be(0);
-        ShouldReadBothCountersThenWriteBoth(handler, BearerTableAuthority, BearerAccountPath);
+        ShouldReadBothCountersThenWriteBoth(handler, BearerTableAuthority, BEARER_ACCOUNT_PATH);
         ShouldSendEveryRequestTo(handler, BearerTableAuthority);
-        handler.Authorizations.Should().NotBeEmpty().And.OnlyContain(a => a == BearerAuthorization);
+        handler.Authorizations.Should().NotBeEmpty().And.OnlyContain(a => a == BEARER_AUTHORIZATION);
         token.RequestedScopes.Should().NotBeEmpty().And.OnlyContain(s => s == TableStorageCredential.StorageScope);
     }
 
@@ -248,76 +291,173 @@ public sealed class TableProvisioningSdkTests
         var claimStore = CreateConfirmStore(CreateBearerClient(claimHandler, token), TableProvisioning.RequireExisting);
 
         var issue = () => SyntheticConfirmRequests.IssueAsync(issueStore);
-        await issue.Should().ThrowAsync<InvalidOperationException>().WithMessage(StoreUnavailableMessage);
+        await issue.Should().ThrowAsync<InvalidOperationException>().WithMessage(STORE_UNAVAILABLE_MESSAGE);
         var claim = await SyntheticConfirmRequests.ClaimAsync(claimStore);
 
         claim.Outcome.Should().Be(ConfirmTokenClaimKind.NotFound);
-        ShouldInsertOnlyTheTokenEntity(issueHandler, BearerAccountPath);
-        ShouldReadOnlyTheClaimedTokenEntity(claimHandler, BearerAccountPath);
+        ShouldInsertOnlyTheTokenEntity(issueHandler, BEARER_ACCOUNT_PATH);
+        ShouldReadOnlyTheClaimedTokenEntity(claimHandler, BEARER_ACCOUNT_PATH);
         ShouldSendEveryRequestTo(issueHandler, BearerTableAuthority);
         ShouldSendEveryRequestTo(claimHandler, BearerTableAuthority);
         issueHandler.Authorizations.Concat(claimHandler.Authorizations)
-            .Should().NotBeEmpty().And.OnlyContain(a => a == BearerAuthorization);
+            .Should().NotBeEmpty().And.OnlyContain(a => a == BEARER_AUTHORIZATION);
         token.RequestedScopes.Should().NotBeEmpty().And.OnlyContain(s => s == TableStorageCredential.StorageScope);
+    }
+
+    // As before AB#674, a connection-string store reads its table name from its options at first use, so a change
+    // before then decides the table it creates.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_connection_string_store_creates_the_table_its_options_name_at_first_use(bool confirmStore)
+    {
+        var handler = new MissingTableHandler();
+        string created;
+        if (confirmStore)
+        {
+            var options = ConfirmOptionsNaming(OPTIONS_ONLY_TABLE);
+            var store = CreateConfirmStore(CreateClient(handler), options, TableProvisioning.CreateIfMissing, tableName: null);
+            options.Safety.Confirm.Storage.TableName = CONFIRM_TABLE;
+            var issue = () => SyntheticConfirmRequests.IssueAsync(store);
+            await issue.Should().ThrowAsync<InvalidOperationException>().WithMessage(STORE_UNAVAILABLE_MESSAGE);
+            created = CONFIRM_TABLE;
+        }
+        else
+        {
+            var options = RateLimitOptionsNaming(OPTIONS_ONLY_TABLE);
+            var store = CreateRateLimitStore(CreateClient(handler), options, TableProvisioning.CreateIfMissing, tableName: null);
+            options.TableName = RATE_LIMIT_TABLE;
+            var decision = await store.TryConsumeAsync(USER_HASH, FailOpenPolicy, CancellationToken.None);
+            decision.StoreUnavailable.Should().BeTrue();
+            created = RATE_LIMIT_TABLE;
+        }
+
+        handler.CreatedTables.Should().ContainSingle().Which.Should().Be(
+            created, "the connection-string store reads the current table name at first use");
+    }
+
+    // A keyless store must be given the table name read with its client; a connection-string store is given none. Both
+    // stores state the rule with the same shared message, which the runtime follows with the parameter name.
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void Each_store_rejects_a_table_name_that_does_not_match_its_provisioning(bool confirmStore, bool keyless)
+    {
+        var thrown = RejectionOf(confirmStore, keyless);
+
+        thrown.ParamName.Should().Be(TABLE_NAME_PARAMETER);
+        if (keyless)
+            thrown.Should().BeOfType<ArgumentNullException>("a keyless store never falls back to its options' table name");
+        else
+            thrown.Should().BeOfType<ArgumentException>("a connection-string store reads its table name from its options");
+        thrown.Message.Should().Be(RejectionOf(!confirmStore, keyless).Message);
+        thrown.Message.Should().StartWith(keyless ? TableStorageConstraints.KeylessTableNameMissing : TableStorageConstraints.ConnectionStringTableNameGiven);
+    }
+
+    private ArgumentException RejectionOf(bool confirmStore, bool keyless)
+    {
+        var client = CreateClient(new MissingTableHandler());
+        var provisioning = keyless ? TableProvisioning.RequireExisting : TableProvisioning.CreateIfMissing;
+        Action create = confirmStore
+            ? () => CreateConfirmStore(client, ConfirmOptionsNaming(CONFIRM_TABLE), provisioning, keyless ? null : CONFIRM_TABLE)
+            : () => CreateRateLimitStore(client, RateLimitOptionsNaming(RATE_LIMIT_TABLE), provisioning, keyless ? null : RATE_LIMIT_TABLE);
+
+        return create.Should().Throw<ArgumentException>().Which;
     }
 
     private static SyntheticTokenCredential SuccessfulToken() =>
         new(_ => new AccessToken(SyntheticTokenCredential.AccessTokenValue, DateTimeOffset.UtcNow.AddHours(1)));
 
-    private static TableServiceClient CreateBearerClient(MissingTableHandler handler, SyntheticTokenCredential token) =>
+    private TableServiceClient CreateBearerClient(MissingTableHandler handler, SyntheticTokenCredential token) =>
         new(new Uri(SyntheticTableEndpoints.Example), new TableStorageCredential(() => token), TransportOptions(handler));
 
-    // One attempt and no jitter, so a failure ends the call at once; a fixed clock, so the row keys are known.
-    private static TableStorageRateLimitStore CreateRateLimitStore(TableServiceClient client, TableProvisioning provisioning) =>
+    // One attempt and no jitter, so a failure ends the call at once; a fixed clock, so the row keys are known. A keyless
+    // store (RequireExisting) is given its table name with its client while its options name another table, so every
+    // request reaching the expected table shows it uses the name it was given; a connection-string store reads the
+    // name from its options at first use.
+    private static TableStorageRateLimitStore CreateRateLimitStore(TableServiceClient client, TableProvisioning provisioning)
+    {
+        var keyless = provisioning == TableProvisioning.RequireExisting;
+        return CreateRateLimitStore(
+            client,
+            RateLimitOptionsNaming(keyless ? OPTIONS_ONLY_TABLE : RATE_LIMIT_TABLE),
+            provisioning,
+            keyless ? RATE_LIMIT_TABLE : null);
+    }
+
+    private static TableStorageRateLimitStore CreateRateLimitStore(
+        TableServiceClient client, RateLimitOptions options, TableProvisioning provisioning, string? tableName) =>
         new(
             client,
-            new FixedOptionsMonitor<RateLimitOptions>(new RateLimitOptions
-            {
-                TableName = RateLimitTable,
-                RetryAttempts = SyntheticRateLimitPolicies.SingleAttempt,
-                JitterMaxMs = SyntheticRateLimitPolicies.NoJitterMs,
-            }),
+            new FixedOptionsMonitor<RateLimitOptions>(options),
             NullLogger<TableStorageRateLimitStore>.Instance,
             new FakeTimeProvider(RequestTime),
-            provisioning);
+            provisioning,
+            tableName);
 
-    private static TableStorageConfirmationTokenStore CreateConfirmStore(MissingTableHandler handler, TableProvisioning provisioning) =>
+    private static RateLimitOptions RateLimitOptionsNaming(string table) => new()
+    {
+        TableName = table,
+        RetryAttempts = SyntheticRateLimitPolicies.SingleAttempt,
+        JitterMaxMs = SyntheticRateLimitPolicies.NoJitterMs,
+    };
+
+    private TableStorageConfirmationTokenStore CreateConfirmStore(MissingTableHandler handler, TableProvisioning provisioning) =>
         CreateConfirmStore(CreateClient(handler), provisioning);
 
     private static TableStorageConfirmationTokenStore CreateConfirmStore(TableServiceClient client, TableProvisioning provisioning)
     {
-        var options = new AiOptions();
-        options.Safety.Confirm.Storage.TableName = ConfirmTable;
-        return new TableStorageConfirmationTokenStore(
+        var keyless = provisioning == TableProvisioning.RequireExisting;
+        return CreateConfirmStore(
+            client,
+            ConfirmOptionsNaming(keyless ? OPTIONS_ONLY_TABLE : CONFIRM_TABLE),
+            provisioning,
+            keyless ? CONFIRM_TABLE : null);
+    }
+
+    private static TableStorageConfirmationTokenStore CreateConfirmStore(
+        TableServiceClient client, AiOptions options, TableProvisioning provisioning, string? tableName) =>
+        new(
             client,
             new FixedOptionsMonitor<AiOptions>(options),
             TimeProvider.System,
             NullLogger<TableStorageConfirmationTokenStore>.Instance,
-            provisioning);
+            provisioning,
+            tableName);
+
+    private static AiOptions ConfirmOptionsNaming(string table)
+    {
+        var options = new AiOptions();
+        options.Safety.Confirm.Storage.TableName = table;
+        return options;
     }
 
-    private static TableServiceClient CreateClient(MissingTableHandler handler) =>
+    private TableServiceClient CreateClient(MissingTableHandler handler) =>
         new(SyntheticStorageConnection.DevelopmentStorage, TransportOptions(handler));
 
-    private static TableClientOptions TransportOptions(MissingTableHandler handler)
+    private TableClientOptions TransportOptions(MissingTableHandler handler)
     {
-        var options = new TableClientOptions { Transport = new HttpClientTransport(new HttpClient(handler)) };
+        var transport = new HttpClientTransport(new HttpClient(handler));
+        transports.Add(transport);
+        var options = new TableClientOptions { Transport = transport };
         options.Retry.MaxRetries = 0;
         return options;
     }
 
     private sealed class MissingTableHandler : HttpMessageHandler
     {
-        private const string ErrorCodeHeader = "x-ms-error-code";
-        private const string SubrequestLineSuffix = " HTTP/1.1";
-        private const char LineFeed = '\n';
-        private const char CarriageReturn = '\r';
-        private const char Space = ' ';
-        private const char JsonObjectStart = '{';
+        private const string ERROR_CODE_HEADER = "x-ms-error-code";
+        private const string SUBREQUEST_LINE_SUFFIX = " HTTP/1.1";
+        private const char LINE_FEED = '\n';
+        private const char CARRIAGE_RETURN = '\r';
+        private const char SPACE = ' ';
+        private const char JSON_OBJECT_START = '{';
 
         // A create-table request posts the new table's name as this property of a JSON object.
-        private const string TableNameProperty = "TableName";
-        private const string Body =
+        private const string TABLE_NAME_PROPERTY = "TableName";
+        private const string BODY =
             "{\"odata.error\":{\"code\":\"" + TableStoreFailures.TableNotFoundErrorCode +
             "\",\"message\":{\"lang\":\"en-US\",\"value\":\"" + TableStoreFailures.TableNotFoundMessage + "\"}}}";
 
@@ -327,6 +467,10 @@ public sealed class TableProvisioningSdkTests
         private readonly ConcurrentQueue<EntityKeys> inserts = new();
         private readonly ConcurrentQueue<string?> authorizations = new();
         private readonly ConcurrentQueue<string?> createdTables = new();
+
+        // Every response the stub returns. The SDK does not dispose all of them (a 404 entity read is inspected and
+        // discarded), so the handler owns them and disposes them with itself, after the test has finished its calls.
+        private readonly ConcurrentQueue<HttpResponseMessage> responses = new();
 
         public IReadOnlyCollection<(HttpMethod Method, string Path)> Requests => requests;
 
@@ -345,7 +489,7 @@ public sealed class TableProvisioningSdkTests
         public IReadOnlyCollection<string?> Authorizations => authorizations;
 
         public int CreateTableRequests => requests.Count(r =>
-            r.Method == HttpMethod.Post && r.Path.EndsWith(TablesResource, StringComparison.OrdinalIgnoreCase));
+            r.Method == HttpMethod.Post && r.Path.EndsWith(TABLES_RESOURCE, StringComparison.OrdinalIgnoreCase));
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
@@ -353,20 +497,33 @@ public sealed class TableProvisioningSdkTests
             requests.Enqueue((request.Method, path));
             authorities.Enqueue(request.RequestUri.GetLeftPart(UriPartial.Authority));
             authorizations.Enqueue(request.Headers.Authorization?.ToString());
-            if (request.Method == HttpMethod.Post && path.EndsWith(BatchResource, StringComparison.Ordinal))
+            if (request.Method == HttpMethod.Post && path.EndsWith(BATCH_RESOURCE, StringComparison.Ordinal))
                 await RecordBatchAsync(request.Content!, cancellationToken);
-            else if (request.Method == HttpMethod.Post && path.EndsWith(TablesResource, StringComparison.OrdinalIgnoreCase))
+            else if (request.Method == HttpMethod.Post && path.EndsWith(TABLES_RESOURCE, StringComparison.OrdinalIgnoreCase))
                 await RecordCreatedTableAsync(request.Content!, cancellationToken);
             else if (request.Method == HttpMethod.Post)
                 await RecordInsertAsync(request.Content!, cancellationToken);
 
             var response = new HttpResponseMessage(HttpStatusCode.NotFound)
             {
-                Content = new StringContent(Body, Encoding.UTF8, MediaTypeNames.Application.Json),
+                Content = new StringContent(BODY, Encoding.UTF8, MediaTypeNames.Application.Json),
                 RequestMessage = request,
             };
-            response.Headers.Add(ErrorCodeHeader, TableStoreFailures.TableNotFoundErrorCode);
+            response.Headers.Add(ERROR_CODE_HEADER, TableStoreFailures.TableNotFoundErrorCode);
+            responses.Enqueue(response);
             return response;
+        }
+
+        // Disposing a response the SDK has already disposed is a no-op.
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                while (responses.TryDequeue(out var response))
+                    response.Dispose();
+            }
+
+            base.Dispose(disposing);
         }
 
         // A transaction is a multipart body in which each operation starts with a request line,
@@ -378,16 +535,16 @@ public sealed class TableProvisioningSdkTests
             var body = await content.ReadAsStringAsync(cancellationToken);
             var operations = new List<BatchOperation>();
             var awaitingEntity = false;
-            foreach (var line in body.Split(LineFeed).Select(l => l.TrimEnd(CarriageReturn)))
+            foreach (var line in body.Split(LINE_FEED).Select(l => l.TrimEnd(CARRIAGE_RETURN)))
             {
-                if (line.EndsWith(SubrequestLineSuffix, StringComparison.Ordinal))
+                if (line.EndsWith(SUBREQUEST_LINE_SUFFIX, StringComparison.Ordinal))
                 {
-                    var parts = line.Split(Space);
+                    var parts = line.Split(SPACE);
                     operations.Add(new BatchOperation(
                         new HttpMethod(parts[0]), new Uri(parts[1]).GetLeftPart(UriPartial.Path), null, null));
                     awaitingEntity = true;
                 }
-                else if (awaitingEntity && line.StartsWith(JsonObjectStart))
+                else if (awaitingEntity && line.StartsWith(JSON_OBJECT_START))
                 {
                     using var entity = JsonDocument.Parse(line);
                     operations[^1] = operations[^1] with
@@ -405,7 +562,7 @@ public sealed class TableProvisioningSdkTests
         private async Task RecordCreatedTableAsync(HttpContent content, CancellationToken cancellationToken)
         {
             using var table = JsonDocument.Parse(await content.ReadAsStringAsync(cancellationToken));
-            createdTables.Enqueue(StringProperty(table.RootElement, TableNameProperty));
+            createdTables.Enqueue(StringProperty(table.RootElement, TABLE_NAME_PROPERTY));
         }
 
         private async Task RecordInsertAsync(HttpContent content, CancellationToken cancellationToken)

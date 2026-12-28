@@ -153,8 +153,9 @@ input:focus {
 After configuring branding:
 
 1. Open an incognito/private browser window
-2. Navigate to your SWA login URL:
-   - Dev: `https://gray-cliff-072f3b510.azurestaticapps.net/login`
+2. Navigate to your Static Web App (SWA) login URL:
+   - Development: `https://gray-cliff-072f3b510-develop.centralus.azurestaticapps.net/login`
+   - Production: `https://gray-cliff-072f3b510.azurestaticapps.net/login`
 3. Verify:
    - [ ] Banner logo appears correctly
    - [ ] Colors match brand guidelines

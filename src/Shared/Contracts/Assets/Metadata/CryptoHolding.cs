@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using MemoryPack;
 
 namespace RajFinancial.Shared.Contracts.Assets.Metadata;
@@ -7,6 +8,7 @@ namespace RajFinancial.Shared.Contracts.Assets.Metadata;
 /// </summary>
 [MemoryPackable(SerializeLayout.Explicit)]
 [GenerateTypeScript]
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed partial record CryptoHolding
 {
     /// <summary>Coin/token ticker symbol (e.g. BTC, ETH, SOL).</summary>

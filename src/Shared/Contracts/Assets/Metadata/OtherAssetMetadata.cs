@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using MemoryPack;
 
 namespace RajFinancial.Shared.Contracts.Assets.Metadata;
@@ -12,6 +13,7 @@ namespace RajFinancial.Shared.Contracts.Assets.Metadata;
 /// </remarks>
 [MemoryPackable(SerializeLayout.Explicit)]
 [GenerateTypeScript]
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed partial record OtherAssetMetadata : IAssetMetadata
 {
     /// <summary>User-defined category label.</summary>

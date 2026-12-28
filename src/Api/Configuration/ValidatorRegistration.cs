@@ -18,6 +18,7 @@ internal static class ValidatorRegistration
     {
         services.AddScoped<IValidator<CreateAssetRequest>, CreateAssetRequestValidator>();
         services.AddScoped<IValidator<UpdateAssetRequest>, UpdateAssetRequestValidator>();
+        services.AddScoped<IValidator<DisposeAssetRequest>, DisposeAssetRequestValidator>();
         services.AddScoped<IValidator<AssignClientRequest>, AssignClientRequestValidator>();
         services.AddScoped<IValidator<UpdateProfileRequest>, UpdateProfileRequestValidator>();
         services.AddScoped<IValidator<CreateEntityRequest>, CreateEntityRequestValidator>();

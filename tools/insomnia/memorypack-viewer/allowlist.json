@@ -1,0 +1,28 @@
+{
+  "allowlist": [
+    {
+      "method": "GET",
+      "template": "entities",
+      "reason": "EntityDto references BusinessEntityMetadata and TrustEntityMetadata, which MemoryPack's TypeScript generator rejects (MEMPACK031: DateTimeOffset? on FormationDate, StateRegistration.RegisteredDate and TrustDate), so their codecs are never emitted. Tracked by AB#1185; remove this entry once it lands.",
+      "workItem": "AB#1185"
+    },
+    {
+      "method": "GET",
+      "template": "entities/{id}",
+      "reason": "EntityDetailDto references BusinessEntityMetadata and TrustEntityMetadata, which MemoryPack's TypeScript generator rejects (MEMPACK031: DateTimeOffset? on FormationDate, StateRegistration.RegisteredDate and TrustDate), so their codecs are never emitted. Tracked by AB#1185; remove this entry once it lands.",
+      "workItem": "AB#1185"
+    },
+    {
+      "method": "POST",
+      "template": "entities",
+      "reason": "EntityDto references BusinessEntityMetadata and TrustEntityMetadata, which MemoryPack's TypeScript generator rejects (MEMPACK031: DateTimeOffset? on FormationDate, StateRegistration.RegisteredDate and TrustDate), so their codecs are never emitted. Tracked by AB#1185; remove this entry once it lands.",
+      "workItem": "AB#1185"
+    },
+    {
+      "method": "PUT",
+      "template": "entities/{id}",
+      "reason": "EntityDto references BusinessEntityMetadata and TrustEntityMetadata, which MemoryPack's TypeScript generator rejects (MEMPACK031: DateTimeOffset? on FormationDate, StateRegistration.RegisteredDate and TrustDate), so their codecs are never emitted. Tracked by AB#1185; remove this entry once it lands.",
+      "workItem": "AB#1185"
+    }
+  ]
+}

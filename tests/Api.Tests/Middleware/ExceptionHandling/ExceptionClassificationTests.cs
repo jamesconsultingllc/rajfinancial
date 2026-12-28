@@ -1,4 +1,4 @@
-using FluentAssertions;
+using AwesomeAssertions;
 using Microsoft.EntityFrameworkCore;
 using RajFinancial.Api.Middleware;
 using RajFinancial.Api.Middleware.Exception;
@@ -21,6 +21,7 @@ public class ExceptionClassificationTests
         new UnauthorizedException("u"),
         new ConflictException("CONFLICT", "c"),
         new BusinessRuleException("RULE", "b"),
+        new PreconditionException("VERSION", "p"),
         new DbUpdateConcurrencyException(),
     };
 

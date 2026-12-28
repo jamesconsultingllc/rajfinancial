@@ -66,6 +66,10 @@ public sealed class AiConfirmStorageOptions
     /// <see cref="TableStorageAuthentication.ConnectionString"/> (unchanged behaviour).
     /// Used only by <see cref="AiConfirmTokenStorageType.Azure"/>, but validated at startup for
     /// every backend, so a malformed, keyless or half-applied setting is never silently ignored.
+    /// Change this setting, <see cref="TableServiceUri"/> and <see cref="TableName"/> only together, as
+    /// one deployment configuration, and restart the host: changing them in place while the host runs, or
+    /// switching mode live, is unsupported (one validated options value is not an atomic snapshot of the
+    /// configuration keys). The other confirm options still reload and validate.
     /// </summary>
     public TableStorageAuthentication Authentication { get; set; } = TableStorageAuthentication.ConnectionString;
 
@@ -80,7 +84,13 @@ public sealed class AiConfirmStorageOptions
 
     /// <summary>
     /// Table name for the Azure backend. Default <c>"AiConfirmTokens"</c>.
-    /// Ignored for <see cref="AiConfirmTokenStorageType.InMemory"/>.
+    /// Ignored for <see cref="AiConfirmTokenStorageType.InMemory"/>. In
+    /// <see cref="TableStorageAuthentication.SystemAssignedManagedIdentity"/> mode the reserved name
+    /// <c>Tables</c> (any letter case) is also rejected and the store keeps the name from the same options
+    /// value as <see cref="TableServiceUri"/> until the host restarts. In connection-string mode it is read at
+    /// first use, as before AB#674, so a reload after the store's client is built and before its first use can
+    /// change the table but not the account. See <see cref="Authentication"/> for the supported way to change
+    /// these settings.
     /// </summary>
     public string TableName { get; set; } = "AiConfirmTokens";
 }

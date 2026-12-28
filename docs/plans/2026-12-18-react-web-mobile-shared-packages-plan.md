@@ -91,7 +91,7 @@ Same AGENTS.md rules as before: BDD-first, born-instrumented, no magic strings, 
 - Root `package.json` workspaces + `tsconfig.base.json`; move `src/Client` to workspace-aware scripts.
 - Upgrade web to **React 19** (plus `react-dom`, `@types/react`, Radix and react-query versions that support it). Run the full Vitest + Playwright suites.
 - Retarget `MemoryPackGenerator_TypeScriptOutputDirectory` in `src/Shared/RajFinancial.Shared.csproj` to `packages/api/src/generated/memorypack`; keep `gen:dtos` as a workspace script.
-- CI on self-hosted runners: install, lint, typecheck, and test across all workspaces.
+- Extend [Client CI](../../.github/workflows/client-ci.yml) on GitHub-hosted Linux to install, lint, typecheck and test across all workspaces.
 - **Exit:** web app builds and passes all tests from the workspace root; no behavior change.
 
 ### R2 — Extract shared packages (~2–3 wk)
@@ -180,7 +180,7 @@ R0–R3: ~7–10 weeks (single owner, part-time review). R4: per existing SPA ro
 ## 9. Open questions
 
 1. **Statement redaction without a desktop client. Answered 2026-12-18 (owner decision): (a), server-side**, rather than browser-side redaction or deferral. Call the hosted engine synchronously over HTTPS, not through a queued job. The original is staged temporarily: the spool is normally cleared when the request ends, but a crash can leave files until a startup sweep or replica replacement. Refuse zero-redaction results. Use both disclosures in [Anonymize engine integration](2026-12-17-anonymize-engine-integration.md) §5.4: we process the original on our servers and save only the redacted copy, which may still contain personal information.
-2. **iOS build runner.** The repo rule is self-hosted GitHub runners only. iOS builds need macOS: a self-hosted Mac runner, or EAS Build (a hosted service). **Needs an owner decision. Do not default to EAS.**
+2. **iOS build runner.** Linux CI does not cover iOS builds. iOS builds need macOS: a self-hosted Mac runner, or EAS Build (a hosted service). **Needs an owner decision. Do not default to EAS.**
 3. **React 19 upgrade blast radius.** Audit Radix, react-hook-form, react-helmet-async (replace with React 19 metadata support), react-day-picker and vaul before R1.
 4. **Receipt data-handling policy** (retention, extraction provider, PII) before R5b.
 5. **Push provider** (Notification Hubs vs. Expo push) and store accounts (Apple org enrollment, organization Play account).
@@ -189,7 +189,7 @@ R0–R3: ~7–10 weeks (single owner, part-time review). R4: per existing SPA ro
 ## 10. Acceptance criteria (Plan R through R3)
 
 - [ ] [ADR 0005](../adr/0005-shared-packages-and-expo-mobile.md) merged.
-- [ ] npm workspace builds, lints, typechecks and tests from the root on self-hosted CI.
+- [ ] npm workspace builds, lints, typechecks and tests from the root on GitHub-hosted Linux.
 - [ ] Web on React 19 with all existing tests green.
 - [ ] `@raj/api`, `@raj/core`, `@raj/i18n` and `@raj/tokens` published inside the workspace; the web app consumes them; guardrails §4.1–§4.3 fail CI on violation.
 - [ ] Coverage ≥ 90 % on `@raj/api` and `@raj/core`, tested in a non-DOM environment.

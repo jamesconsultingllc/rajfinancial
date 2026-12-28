@@ -25,8 +25,15 @@
     <CompilerVisibleProperty Include="MemoryPackGenerator_TypeScriptEnableNullableTypes" />
   </ItemGroup>
 
+  <!-- The API maps members that no contract may show, such as LegacyEin. -->
   <ItemGroup>
-    <PackageReference Include="MemoryPack" Version="1.21.4" />
+    <InternalsVisibleTo Include="RajFinancial.Api" />
+    <InternalsVisibleTo Include="RajFinancial.Api.Tests" />
+    <InternalsVisibleTo Include="RajFinancial.Architecture.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="MemoryPack" Version="1.22.0" />
   </ItemGroup>
 
 </Project>

@@ -1,23 +1,31 @@
-using FluentAssertions;
+using AwesomeAssertions;
 using RajFinancial.Api.Services.Storage;
 
 namespace RajFinancial.Api.Tests.Services.Storage;
 
 public sealed class TableStorageEndpointRulesTests
 {
-    private const string Canonical = SyntheticTableEndpoints.Example;
+    private const string SCHEME = SyntheticTableEndpoints.Scheme;
+    private const string ACCOUNT = SyntheticTableEndpoints.ExampleAccount;
+    private const string ACCOUNT_IN_CAPITALS = SyntheticTableEndpoints.ExampleAccountInCapitals;
+    private const string HOST_SUFFIX = SyntheticTableEndpoints.PublicTableHostSuffix;
+    private const string HOST = ACCOUNT + HOST_SUFFIX;
+    private const string WITHOUT_SLASH = SCHEME + HOST;
+    private const string CANONICAL = SyntheticTableEndpoints.Example;
+    private const string EVIL_HOST = "evil.example";
+    private const string MARKER = SyntheticTokenCredential.InertMarker;
 
     [Theory]
-    [InlineData(Canonical)]
-    [InlineData("https://examplefake01.table.core.windows.net")]
-    [InlineData("https://EXAMPLEFAKE01.table.core.windows.net/")]
-    [InlineData("https://examplefake01.table.core.windows.net:443/")]
+    [InlineData(CANONICAL)]
+    [InlineData(WITHOUT_SLASH)]
+    [InlineData(SCHEME + ACCOUNT_IN_CAPITALS + HOST_SUFFIX + "/")]
+    [InlineData(WITHOUT_SLASH + ":443/")]
     public void TryNormalize_accepts_bare_public_cloud_table_endpoints_and_normalizes_them(string value)
     {
         var accepted = TableStorageEndpointRules.TryNormalize(value, out var endpoint);
 
         accepted.Should().BeTrue();
-        endpoint.Should().Be(new Uri(Canonical));
+        endpoint.Should().Be(new Uri(CANONICAL));
     }
 
     [Theory]
@@ -25,7 +33,7 @@ public sealed class TableStorageEndpointRulesTests
     [InlineData("abcdefghijklmnopqrstuvwx")]
     public void TryNormalize_accepts_the_storage_account_name_length_boundaries(string account)
     {
-        var configured = $"https://{account}.table.core.windows.net/";
+        var configured = SCHEME + account + HOST_SUFFIX + "/";
 
         var accepted = TableStorageEndpointRules.TryNormalize(configured, out var endpoint);
 
@@ -37,41 +45,41 @@ public sealed class TableStorageEndpointRulesTests
     [InlineData(null)]
     [InlineData("")]
     [InlineData(WhiteSpaceValues.Spaces)]
-    [InlineData("examplefake01.table.core.windows.net")]
-    [InlineData("http://examplefake01.table.core.windows.net/")]
-    [InlineData("https://examplefake01.table.core.windows.net:8443/")]
-    [InlineData(SyntheticTableEndpoints.Scheme + SyntheticTokenCredential.InertMarker + ":" + SyntheticTokenCredential.InertMarker + "@examplefake01.table.core.windows.net/")]
-    [InlineData("https://examplefake01.table.core.windows.net/RateLimitCounters")]
-    [InlineData(SyntheticTableEndpoints.Example + SyntheticTableEndpoints.SasMarkerQuery)]
-    [InlineData("https://examplefake01.table.core.windows.net/?")]
-    [InlineData("https://examplefake01.table.core.windows.net/#fragment")]
-    [InlineData("https://examplefake01.blob.core.windows.net/")]
-    [InlineData("https://examplefake01.table.core.chinacloudapi.cn/")]
-    [InlineData("https://examplefake01.table.cosmos.azure.com/")]
+    [InlineData(HOST)]
+    [InlineData("http://" + HOST + "/")]
+    [InlineData(WITHOUT_SLASH + ":8443/")]
+    [InlineData(SCHEME + MARKER + ":" + MARKER + "@" + HOST + "/")]
+    [InlineData(CANONICAL + "RateLimitCounters")]
+    [InlineData(CANONICAL + SyntheticTableEndpoints.SasMarkerQuery)]
+    [InlineData(CANONICAL + "?")]
+    [InlineData(CANONICAL + "#fragment")]
+    [InlineData(SCHEME + ACCOUNT + ".blob.core.windows.net/")]
+    [InlineData(SCHEME + ACCOUNT + ".table.core.chinacloudapi.cn/")]
+    [InlineData(SCHEME + ACCOUNT + ".table.cosmos.azure.com/")]
     [InlineData("https://127.0.0.1:10002/devstoreaccount1")]
-    [InlineData("https://ab.table.core.windows.net/")]
-    [InlineData("https://abcdefghijklmnopqrstuvwxy.table.core.windows.net/")]
-    [InlineData("https://example-fake.table.core.windows.net/")]
-    [InlineData("https://examplefake01.table.core.windows.net.evil.example/")]
-    [InlineData("https://evil.example/?host=examplefake01.table.core.windows.net")]
-    [InlineData("https://examplefake01.table.core.windows.net./")]
-    [InlineData("https://xn--examplefake01-abc.table.core.windows.net/")]
-    [InlineData("https://examplefake01.table.core.windows.net/%2F")]
+    [InlineData(SCHEME + "ab" + HOST_SUFFIX + "/")]
+    [InlineData(SCHEME + "abcdefghijklmnopqrstuvwxy" + HOST_SUFFIX + "/")]
+    [InlineData(SCHEME + "example-fake" + HOST_SUFFIX + "/")]
+    [InlineData(WITHOUT_SLASH + "." + EVIL_HOST + "/")]
+    [InlineData(SCHEME + EVIL_HOST + "/?host=" + HOST)]
+    [InlineData(WITHOUT_SLASH + "./")]
+    [InlineData(SCHEME + "xn--" + ACCOUNT + "-abc" + HOST_SUFFIX + "/")]
+    [InlineData(CANONICAL + "%2F")]
     // Text a URI parser would normalize into the bare endpoint is rejected as written.
-    [InlineData("https://examplefake01.table.core.windows.net/stale/..")]
-    [InlineData("https://examplefake01.table.core.windows.net/./")]
-    [InlineData("https://@examplefake01.table.core.windows.net/")]
-    [InlineData("https://examplefake01.table.core.windows.net:0443/")]
-    [InlineData("https://examplefake01.table.core.windows.net\\")]
-    [InlineData("HTTPS://examplefake01.table.core.windows.net/")]
-    [InlineData("https://examplefake01.TABLE.CORE.WINDOWS.NET/")]
-    [InlineData(" https://examplefake01.table.core.windows.net/ ")]
-    [InlineData("https://examplefake01.table.core.windows.net/\n")]
-    [InlineData("https://examplefake01\u3002table\u3002core\u3002windows\u3002net/")]
-    [InlineData("https://examplefake01\uFF0Etable\uFF0Ecore\uFF0Ewindows\uFF0Enet/")]
-    [InlineData("https://ex\u0430mplefake01.table.core.windows.net/")]
-    [InlineData("https://evil.example\\@examplefake01.table.core.windows.net/")]
-    [InlineData("https://examplefake01%2Etable.core.windows.net/")]
+    [InlineData(CANONICAL + "stale/..")]
+    [InlineData(CANONICAL + "./")]
+    [InlineData(SCHEME + "@" + HOST + "/")]
+    [InlineData(WITHOUT_SLASH + ":0443/")]
+    [InlineData(WITHOUT_SLASH + "\\")]
+    [InlineData("HTTPS://" + HOST + "/")]
+    [InlineData(SCHEME + ACCOUNT + ".TABLE.CORE.WINDOWS.NET/")]
+    [InlineData(" " + CANONICAL + " ")]
+    [InlineData(CANONICAL + "\n")]
+    [InlineData(SCHEME + ACCOUNT + "\u3002table\u3002core\u3002windows\u3002net/")]
+    [InlineData(SCHEME + ACCOUNT + "\uFF0Etable\uFF0Ecore\uFF0Ewindows\uFF0Enet/")]
+    [InlineData(SCHEME + "ex\u0430mplefake01" + HOST_SUFFIX + "/")]
+    [InlineData(SCHEME + EVIL_HOST + "\\@" + HOST + "/")]
+    [InlineData(SCHEME + ACCOUNT + "%2Etable.core.windows.net/")]
     public void TryNormalize_rejects_anything_but_a_bare_public_cloud_table_endpoint(string? value)
     {
         var accepted = TableStorageEndpointRules.TryNormalize(value, out var endpoint);

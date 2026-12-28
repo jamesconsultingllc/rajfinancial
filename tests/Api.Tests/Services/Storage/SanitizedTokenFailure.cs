@@ -1,5 +1,5 @@
 using Azure;
-using FluentAssertions;
+using AwesomeAssertions;
 using RajFinancial.Api.Services.Storage;
 
 namespace RajFinancial.Api.Tests.Services.Storage;
@@ -17,16 +17,19 @@ internal static class SanitizedTokenFailure
         exception is RequestFailedException
         {
             Status: UnauthorizedStatus,
-            ErrorCode: TableStorageCredential.TokenUnavailableErrorCode,
-            Message: TableStorageCredential.TokenUnavailableMessage,
+            ErrorCode: TableStoreFailures.TokenUnavailableErrorCode,
+            Message: TableStoreFailures.TokenUnavailableMessage,
             InnerException: null,
         };
 
     /// <summary>
     /// Asserts that at least one exception was logged and every logged exception has the sanitized shape,
     /// and that no captured entry (rendered message or logged exception text) contains the inert marker.
-    /// These two checks are the whole coordinator-approved exception to the tests/Api.Tests rule against
-    /// asserting log content (AB#674 AC8); no other log assertion belongs here.
+    /// These two checks, and the same two for the refusal in <see cref="WorkloadIdentityRefusal"/>, are the whole
+    /// exception to the tests/Api.Tests rule against asserting log content (AB#674 AC8), coordinator-approved for
+    /// exactly these callers: this method in <c>RateLimitStorageAuthenticationTests</c>,
+    /// <c>ConfirmTokenStoreAuthenticationTests</c> and the ordinary-failure step of <c>KeylessTableStorageSteps</c>.
+    /// No level, template, EventId, structured field or other log text is asserted, here or by any other caller.
     /// </summary>
     public static void AssertOnlySanitizedFailuresLogged(CapturingLoggerProvider logs)
     {

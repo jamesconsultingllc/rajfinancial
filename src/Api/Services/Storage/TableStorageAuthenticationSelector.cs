@@ -39,7 +39,7 @@ internal static class TableStorageAuthenticationSelector
             throw new OptionsValidationException(
                 Options.DefaultName,
                 typeof(TOptions),
-                [$"{key} must be a single value, not a section with child keys. The configured value is not shown."]);
+                [$"{key} must be a single value, not a section with child keys. {TableStorageAuthenticationRules.ValueNotShown}"]);
         }
     }
 

@@ -12,9 +12,6 @@ namespace RajFinancial.Api.Tests.Services.RateLimit;
 /// </summary>
 internal sealed class RateLimitStoreErrorRecorder : IDisposable
 {
-    // The counter RateLimitTelemetry.RecordStoreError emits to (private there).
-    private const string StoreErrorsInstrument = "ratelimit.store.errors.count";
-
     private readonly AsyncLocal<bool> inScope = new();
     private readonly ConcurrentQueue<(long Value, string? Reason)> measurements = new();
     private readonly MeterListener listener = new();
@@ -25,7 +22,7 @@ internal sealed class RateLimitStoreErrorRecorder : IDisposable
         inScope.Value = true;
         listener.InstrumentPublished = (instrument, meterListener) =>
         {
-            if (instrument.Meter.Name == RateLimitTelemetry.SourceName && instrument.Name == StoreErrorsInstrument)
+            if (instrument.Meter.Name == RateLimitTelemetry.SourceName && instrument.Name == RateLimitTelemetry.StoreErrorsInstrument)
             {
                 meterListener.EnableMeasurementEvents(instrument);
             }

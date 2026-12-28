@@ -93,7 +93,7 @@
     --secondary-foreground: 0 0% 100%;
 
     --muted: 0 0% 15%;
-    --muted-foreground: 30 6% 63%;
+    --muted-foreground: 30 10% 90%;
 
     --accent: 48 91% 49%;
     --accent-foreground: 0 0% 4%;
@@ -161,8 +161,33 @@
   }
   */
 
+  /* Keep focused fields clear of the sticky top bar and the form's action bar (WCAG 2.4.11). */
   html {
-    scroll-behavior: smooth;
+    scroll-padding-block: 5rem 7rem;
+  }
+
+  /* The action bar is not sticky on short screens. */
+  @media (max-height: 30rem) {
+    html {
+      scroll-padding-bottom: 1rem;
+    }
+  }
+
+  /* Pop-up layers appear in place: no slide, zoom or fade. */
+  @media (prefers-reduced-motion: reduce) {
+    [role="dialog"],
+    [role="alertdialog"],
+    [role="listbox"],
+    [role="menu"] {
+      animation: none !important;
+      transition: none !important;
+    }
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    html {
+      scroll-behavior: smooth;
+    }
   }
 
   body {
@@ -178,6 +203,11 @@
 }
 
 @layer utilities {
+  /* The destructive red is a fill color; as text on the dark surfaces it is below 4.5:1 (AB#441). */
+  .dark .text-destructive {
+    color: hsl(0 80% 66%);
+  }
+
   /* Dark section - always dark background */
   .section-dark {
     background-color: hsl(0 0% 8%);
@@ -186,7 +216,7 @@
   
   .section-dark .section-muted,
   .section-dark .text-muted-foreground {
-    color: hsl(30 6% 63%);
+    color: hsl(30 10% 90%);
   }
   
   .section-dark .bg-card {

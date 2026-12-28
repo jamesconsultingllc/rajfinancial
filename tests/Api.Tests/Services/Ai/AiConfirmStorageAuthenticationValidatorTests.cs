@@ -1,4 +1,4 @@
-using FluentAssertions;
+using AwesomeAssertions;
 using RajFinancial.Api.Services.Ai;
 using RajFinancial.Api.Tests.Services.Storage;
 using RajFinancial.Shared.Contracts.Ai;
@@ -11,17 +11,23 @@ namespace RajFinancial.Api.Tests.Services.Ai;
 /// <c>Storage:Authentication</c> / <c>Storage:TableServiceUri</c> keys. Kept separate from
 /// <c>AiOptionsValidatorTests</c> (owned by AB#681).
 /// </summary>
-public sealed class AiConfirmStorageAuthenticationValidatorTests
+[Collection(nameof(TokenExchangeVariableCollection))]
+public sealed class AiConfirmStorageAuthenticationValidatorTests : IDisposable
 {
-    private const string KeylessEndpoint = SyntheticTableEndpoints.Confirm;
-    private const string SasMarkerEndpoint = KeylessEndpoint + SyntheticTableEndpoints.SasMarkerQuery;
-    private const string ModelName = RequiredAiSettings.Model;
+    private const string KEYLESS_ENDPOINT = SyntheticTableEndpoints.Confirm;
+    private const string SAS_MARKER_ENDPOINT = KEYLESS_ENDPOINT + SyntheticTableEndpoints.SasMarkerQuery;
+    private const string MODEL_NAME = RequiredAiSettings.Model;
+
+    // Startup rejects the keyless mode while the workload-identity token-file variable is set.
+    private readonly TokenExchangeVariableScope tokenFile = TokenExchangeVariableScope.Clear();
+
+    public void Dispose() => tokenFile.Dispose();
 
     [Fact]
     public void Keyless_mode_with_a_valid_endpoint_and_no_connection_name_passes()
     {
         var options = AzureOptions(TableStorageAuthentication.SystemAssignedManagedIdentity);
-        options.Safety.Confirm.Storage.TableServiceUri = KeylessEndpoint;
+        options.Safety.Confirm.Storage.TableServiceUri = KEYLESS_ENDPOINT;
 
         var result = Validate(options);
 
@@ -46,7 +52,7 @@ public sealed class AiConfirmStorageAuthenticationValidatorTests
         string environment)
     {
         var options = AzureOptions(authentication);
-        options.Safety.Confirm.Storage.TableServiceUri = SasMarkerEndpoint;
+        options.Safety.Confirm.Storage.TableServiceUri = SAS_MARKER_ENDPOINT;
         options.Safety.Confirm.Storage.ConnectionStringName = SyntheticTokenCredential.InertMarker;
 
         var result = Validate(options, environment);
@@ -61,7 +67,7 @@ public sealed class AiConfirmStorageAuthenticationValidatorTests
     public void Keyless_mode_with_a_connection_string_name_fails_so_no_key_path_stays_configured()
     {
         var options = AzureOptions(TableStorageAuthentication.SystemAssignedManagedIdentity);
-        options.Safety.Confirm.Storage.TableServiceUri = KeylessEndpoint;
+        options.Safety.Confirm.Storage.TableServiceUri = KEYLESS_ENDPOINT;
         options.Safety.Confirm.Storage.ConnectionStringName = SyntheticStorageConnection.DeployedConnectionName;
 
         var result = Validate(options);
@@ -75,7 +81,7 @@ public sealed class AiConfirmStorageAuthenticationValidatorTests
     public void Keyless_mode_is_rejected_in_Development()
     {
         var options = AzureOptions(TableStorageAuthentication.SystemAssignedManagedIdentity);
-        options.Safety.Confirm.Storage.TableServiceUri = KeylessEndpoint;
+        options.Safety.Confirm.Storage.TableServiceUri = KEYLESS_ENDPOINT;
 
         var result = Validate(options, StubHostEnvironment.Development);
 
@@ -89,7 +95,7 @@ public sealed class AiConfirmStorageAuthenticationValidatorTests
     {
         var options = AzureOptions(TableStorageAuthentication.ConnectionString);
         options.Safety.Confirm.Storage.ConnectionStringName = SyntheticStorageConnection.DeployedConnectionName;
-        options.Safety.Confirm.Storage.TableServiceUri = KeylessEndpoint;
+        options.Safety.Confirm.Storage.TableServiceUri = KEYLESS_ENDPOINT;
 
         var result = Validate(options);
 
@@ -101,7 +107,7 @@ public sealed class AiConfirmStorageAuthenticationValidatorTests
     public void Undefined_authentication_value_is_rejected_without_echoing_it()
     {
         var options = AzureOptions((TableStorageAuthentication)StorageAuthenticationModes.UndefinedNumber);
-        options.Safety.Confirm.Storage.TableServiceUri = KeylessEndpoint;
+        options.Safety.Confirm.Storage.TableServiceUri = KEYLESS_ENDPOINT;
 
         var result = Validate(options);
 
@@ -131,7 +137,7 @@ public sealed class AiConfirmStorageAuthenticationValidatorTests
         {
             [AiProviderId.Anthropic] = new()
             {
-                Model = ModelName,
+                Model = MODEL_NAME,
                 ApiKeyEnvVar = RequiredAiSettings.ApiKeyEnvironmentVariable,
             },
         },
@@ -141,7 +147,7 @@ public sealed class AiConfirmStorageAuthenticationValidatorTests
             [
                 new AiProviderCapabilityRow
                 {
-                    Model = ModelName,
+                    Model = MODEL_NAME,
                     StructuredOutputMode = AiStructuredOutputMode.SchemaBoundStructuredOutput,
                 },
             ],

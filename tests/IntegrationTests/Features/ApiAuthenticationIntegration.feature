@@ -18,10 +18,13 @@ Feature: API Authentication Integration
         And the response body should contain "alive"
 
     @smoke @security
-    Scenario: Health ready endpoint is publicly accessible
-        When I send a GET request to "/api/health/ready"
+    # Pending migrations must produce 503. Exercise that state in the isolated
+    # API tests; the shared host fixture requires a ready database to start.
+    Scenario: Anonymous readiness does not disclose database migrations
+        When I send a GET request to "/api/health/ready" without authentication
         Then the HTTP response status should be 200 or 503
         And the response body should contain "status"
+        And the readiness response should not disclose migration identifiers
 
     @security @A01
     Scenario: Public auth endpoint is accessible without authentication

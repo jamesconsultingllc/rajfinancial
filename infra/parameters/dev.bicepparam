@@ -61,9 +61,14 @@ param foundryLocation = 'eastus2'
 // var is not set — this is a hard gate, not a soft warning.
 param aiTelemetryMerchantHashSecret = readEnvironmentVariable('AI_MERCHANT_HASH_SECRET_DEV', '')
 
+// The deployed dev app's AZURE_FUNCTIONS_ENVIRONMENT. It is not Development, so the app runs with
+// production behaviour (MemoryPack by default, no Development-only features), apart from the
+// contact test seeding below.
+param functionsEnvironment = 'Dev'
+
 // Dev integration tests seed contacts via /api/testing/seed-contact. The API
-// guard in ContactResolverRegistration still refuses to honour this in
-// IsProduction() — this only enables the endpoint in dev.
+// guard in ContactResolverRegistration refuses to honour this outside
+// Development and Dev, so this only enables the endpoint in dev.
 param enableContactTestSeeding = true
 
 param tags = {

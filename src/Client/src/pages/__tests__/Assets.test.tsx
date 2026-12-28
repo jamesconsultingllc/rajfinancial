@@ -1,11 +1,20 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import { HelmetProvider } from "react-helmet-async";
 import { ThemeProvider } from "@/hooks/use-theme";
+import { createQueryClient } from "@/lib/query-client";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { categoriesButton, toggleCategories } from "@/test/categories";
+
+// Kept and tested for when assignments are stored (AB#1309, AB#1310).
+vi.mock("@/components/assets/features", () => ({ BENEFICIARIES_AVAILABLE: true }));
+// The layout asks a server about the user; these tests have none.
+vi.mock("@/components/dashboard/DashboardLayout", () => ({
+  DashboardLayout: ({ children }: { children: React.ReactNode }) => <main>{children}</main>,
+}));
 
 // Mock the auth hook
 vi.mock("@/auth/useAuth", () => ({
@@ -26,35 +35,43 @@ vi.mock("@/auth/useAuth", () => ({
 }));
 
 // Mock the asset service
+const { mockAssets, listed, useAssets } = vi.hoisted(() => {
+  const mockAssets = [
+    {
+      id: "1",
+      name: "123 Main Street",
+      type: "RealEstate",
+      currentValue: 500000,
+      purchasePrice: 400000,
+      hasBeneficiaries: true,
+    },
+    {
+      id: "2",
+      name: "Tesla Model 3",
+      type: "Vehicle",
+      currentValue: 35000,
+      purchasePrice: 45000,
+      hasBeneficiaries: false,
+    },
+    {
+      id: "3",
+      name: "Vanguard 401k",
+      type: "Retirement",
+      currentValue: 150000,
+      purchasePrice: null,
+      hasBeneficiaries: true,
+    },
+  ];
+  const listed = (items: unknown[]) => ({ data: { pages: [{ items }] }, isLoading: false, hasNextPage: false });
+  return { mockAssets, listed, useAssets: vi.fn() };
+});
 vi.mock("@/services/asset-service", () => ({
-  useAssets: () => ({
-    data: [
-      {
-        id: "1",
-        name: "123 Main Street",
-        type: "RealEstate",
-        currentValue: 500000,
-        purchasePrice: 400000,
-        hasBeneficiaries: true,
-      },
-      {
-        id: "2",
-        name: "Tesla Model 3",
-        type: "Vehicle",
-        currentValue: 35000,
-        purchasePrice: 45000,
-        hasBeneficiaries: false,
-      },
-      {
-        id: "3",
-        name: "Vanguard 401k",
-        type: "Retirement",
-        currentValue: 150000,
-        purchasePrice: null,
-        hasBeneficiaries: true,
-      },
-    ],
-    isLoading: false,
+  useAssets,
+  getAsset: vi.fn(),
+  forgetFailedLists: vi.fn(),
+  useAssetSummary: () => ({
+    data: { totalValue: 685000, totalAssets: 3, disposedAssets: 0, byType: [] },
+    isError: false,
   }),
   useCreateAsset: () => ({
     mutate: vi.fn(),
@@ -64,9 +81,12 @@ vi.mock("@/services/asset-service", () => ({
     mutate: vi.fn(),
     isPending: false,
   }),
+  useDisposeAsset: () => ({ mutate: vi.fn(), isPending: false, reset: vi.fn() }),
+  useRestoreAsset: () => ({ mutate: vi.fn(), isPending: false, reset: vi.fn() }),
   useDeleteAsset: () => ({
     mutate: vi.fn(),
     isPending: false,
+    reset: vi.fn(),
   }),
 }));
 
@@ -80,10 +100,12 @@ vi.mock("sonner", () => ({
 
 import Assets from "@/pages/Assets";
 
-function createTestWrapper() {
-  const queryClient = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  });
+beforeEach(() => {
+  useAssets.mockReset().mockReturnValue(listed(mockAssets));
+});
+
+function createTestWrapper(entry: string | { pathname: string; state: unknown } = "/assets") {
+  const queryClient = createQueryClient({ retry: false });
 
   return function TestWrapper({ children }: { children: React.ReactNode }) {
     return (
@@ -91,7 +113,7 @@ function createTestWrapper() {
         <ThemeProvider>
           <QueryClientProvider client={queryClient}>
             <TooltipProvider>
-              <MemoryRouter>{children}</MemoryRouter>
+              <MemoryRouter initialEntries={[entry]}>{children}</MemoryRouter>
             </TooltipProvider>
           </QueryClientProvider>
         </ThemeProvider>
@@ -99,6 +121,68 @@ function createTestWrapper() {
     );
   };
 }
+
+describe("Assets Page — load failure", () => {
+  it("says the list could not be loaded, not that there are no assets", async () => {
+    const refetch = vi.fn();
+    useAssets.mockReturnValue({ data: undefined, isLoading: false, isError: true, refetch });
+    render(<Assets />, { wrapper: createTestWrapper() });
+    expect(screen.getByRole("alert")).toHaveTextContent("Your assets could not be loaded.");
+    expect(screen.queryByText("No assets yet")).not.toBeInTheDocument();
+    await userEvent.setup().click(screen.getByRole("button", { name: "Try again" }));
+    expect(refetch).toHaveBeenCalled();
+  });
+});
+
+describe("Assets Page — adding", () => {
+  it("links the add button to the add page", () => {
+    render(<Assets />, { wrapper: createTestWrapper() });
+    expect(screen.getByRole("link", { name: "Add Asset" })).toHaveAttribute("href", "/assets/new");
+  });
+
+  it("links the empty list's button to the add page (AB#1213)", () => {
+    useAssets.mockReturnValue(listed([]));
+    render(<Assets />, { wrapper: createTestWrapper() });
+    expect(screen.getByRole("link", { name: "Add Your First Asset" })).toHaveAttribute("href", "/assets/new");
+  });
+
+  it("says a filter matched nothing and offers to show all (AB#1214)", async () => {
+    useAssets.mockImplementation((params?: { type?: string }) =>
+      listed(params?.type ? [] : mockAssets));
+    render(<Assets />, { wrapper: createTestWrapper() });
+    const user = userEvent.setup();
+    await toggleCategories(user, "Business");
+    expect(screen.getByRole("heading", { name: "No assets match this filter" })).toBeInTheDocument();
+    expect(screen.queryByText("No assets yet")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Show all assets" }));
+    expect(categoriesButton()).toHaveAccessibleName("Categories All categories");
+  });
+});
+
+describe("Assets Page — editing", () => {
+  it.each(["Card view", "Table view"])("links each asset to its edit page in %s", async view => {
+    render(<Assets />, { wrapper: createTestWrapper() });
+    await userEvent.setup().click(screen.getByRole("button", { name: view }));
+    expect(screen.getByRole("link", { name: "Tesla Model 3" })).toHaveAttribute("href", "/assets/2/edit");
+  });
+
+  it("opens Edit and Update Value on the edit page from the menu", async () => {
+    render(<Assets />, { wrapper: createTestWrapper() });
+    await userEvent.setup().click(screen.getAllByRole("button", { name: /^More actions for / })[0]);
+    expect(screen.getByRole("menuitem", { name: "Edit" })).toHaveAttribute("href", "/assets/1/edit");
+    expect(screen.getByRole("menuitem", { name: "Update Value" })).toHaveAttribute("href", "/assets/1/edit");
+  });
+
+  it("focuses the asset that was just saved", async () => {
+    render(<Assets />, { wrapper: createTestWrapper({ pathname: "/assets", state: { focusAssetId: "2" } }) });
+    await waitFor(() => expect(screen.getByRole("link", { name: "Tesla Model 3" })).toHaveFocus());
+  });
+
+  it("focuses the heading when the saved asset is not listed", async () => {
+    render(<Assets />, { wrapper: createTestWrapper({ pathname: "/assets", state: { focusAssetId: "gone" } }) });
+    await waitFor(() => expect(screen.getByRole("heading", { level: 1, name: "Assets" })).toHaveFocus());
+  });
+});
 
 describe("Assets Page — View Toggle", () => {
   beforeEach(() => {
@@ -237,36 +321,18 @@ describe("Assets Page — Filter Tabs", () => {
     localStorage.clear();
   });
 
-  it("renders all filter tabs", () => {
+  it("offers every category", async () => {
     render(<Assets />, { wrapper: createTestWrapper() });
 
-    // Use semantic role query for radio buttons (filter group)
-    const filterRadios = screen.getAllByRole("radio");
-    
-    expect(filterRadios.length).toBeGreaterThanOrEqual(8); // All, Real Estate, Vehicles, etc.
+    await userEvent.setup().click(categoriesButton());
+
+    expect(screen.getAllByRole("menuitemcheckbox")).toHaveLength(13);
   });
 
-  it("highlights 'All' filter by default", () => {
+  it("shows all categories by default", () => {
     render(<Assets />, { wrapper: createTestWrapper() });
 
-    // Find the All filter radio by accessible name
-    const allRadio = screen.getByRole("radio", { name: "All" });
-    
-    expect(allRadio).toHaveAttribute("aria-checked", "true");
-  });
-
-  it("changes active filter when tab is clicked", async () => {
-    render(<Assets />, { wrapper: createTestWrapper() });
-
-    const allRadio = screen.getByRole("radio", { name: "All" });
-    const vehiclesRadio = screen.getByRole("radio", { name: "Vehicles" });
-    
-    fireEvent.click(vehiclesRadio);
-
-    await waitFor(() => {
-      expect(vehiclesRadio).toHaveAttribute("aria-checked", "true");
-      expect(allRadio).toHaveAttribute("aria-checked", "false");
-    });
+    expect(categoriesButton()).toHaveAccessibleName("Categories All categories");
   });
 });
 
@@ -438,7 +504,7 @@ describe("Assets Page — Delete Functionality", () => {
     });
 
     const dialog = screen.getByRole("alertdialog");
-    const deleteButton = dialog.querySelector("button.bg-destructive");
+    const deleteButton = dialog.querySelector("button.bg-red-700");
     expect(deleteButton).toBeInTheDocument();
   });
 });

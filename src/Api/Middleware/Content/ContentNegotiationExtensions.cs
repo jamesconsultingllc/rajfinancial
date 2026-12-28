@@ -45,6 +45,10 @@ public static class ContentNegotiationExtensions
     /// <param name="statusCode">The HTTP status code.</param>
     /// <param name="data">The data to serialize.</param>
     /// <param name="serializationFactory">The serialization factory (injected via DI).</param>
+    /// <param name="entityTag">
+    /// The quoted <c>ETag</c> of the data, if it has one. The headers are sent with the first byte of the
+    /// body, so a header added to the returned response would be lost.
+    /// </param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The HTTP response with serialized data.</returns>
     public static async Task<HttpResponseData> CreateSerializedResponseAsync<T>(
@@ -53,6 +57,7 @@ public static class ContentNegotiationExtensions
         HttpStatusCode statusCode,
         T data,
         ISerializationFactory serializationFactory,
+        string? entityTag = null,
         CancellationToken cancellationToken = default)
     {
         var contentType = context.Items.TryGetValue(FunctionContextKeys.ResponseContentType, out var ct)
@@ -61,6 +66,8 @@ public static class ContentNegotiationExtensions
 
         var response = request.CreateResponse(statusCode);
         response.Headers.Add(HttpHeaderNames.ContentType, contentType);
+        if (entityTag is not null)
+            response.Headers.Add(HttpHeaderNames.ETag, entityTag);
 
         var bytes = await serializationFactory.SerializeAsync(data, contentType, cancellationToken);
         await response.Body.WriteAsync(bytes, cancellationToken);

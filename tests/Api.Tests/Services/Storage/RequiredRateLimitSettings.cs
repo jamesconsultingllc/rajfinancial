@@ -6,9 +6,12 @@ namespace RajFinancial.Api.Tests.Services.Storage;
 /// </summary>
 internal static class RequiredRateLimitSettings
 {
+    public const string PremiumRequestsPerMinute = "60";
+    public const string PremiumRequestsPerHour = "1000";
+
     public static IReadOnlyDictionary<string, string?> PremiumAiTierPolicy { get; } = new Dictionary<string, string?>
     {
-        ["RateLimit:AiTierPolicies:Premium:RequestsPerMinute"] = "60",
-        ["RateLimit:AiTierPolicies:Premium:RequestsPerHour"] = "1000",
+        [StorageConfigurationKeys.RateLimitPremiumRequestsPerMinute] = PremiumRequestsPerMinute,
+        [StorageConfigurationKeys.RateLimitPremiumRequestsPerHour] = PremiumRequestsPerHour,
     };
 }

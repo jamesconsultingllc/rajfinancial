@@ -1,5 +1,5 @@
 using System.Linq;
-using FluentAssertions;
+using AwesomeAssertions;
 using RajFinancial.Api.Middleware.Ai;
 
 namespace RajFinancial.Architecture.Tests;

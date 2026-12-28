@@ -59,7 +59,7 @@ export function AppearanceTab() {
               return (
                 <label
                   key={themeOption.value}
-                  className={`relative flex flex-col items-center gap-3 p-6 rounded-lg border-2 cursor-pointer transition-all ${
+                  className={`relative flex flex-col items-center gap-3 p-6 rounded-lg border-2 cursor-pointer transition-[background-color,border-color] has-[:focus-visible]:outline outline-2 outline-offset-2 outline-foreground ${
                     theme === themeOption.value
                       ? "border-primary bg-primary/5"
                       : "border-border/50 hover:border-border"

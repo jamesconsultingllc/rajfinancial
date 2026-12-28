@@ -115,8 +115,10 @@ public partial class RateLimitMiddleware(
         {
             return await store.TryConsumeAsync(userIdHash, policy, context.CancellationToken);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (context.CancellationToken.IsCancellationRequested)
         {
+            // The invocation itself was cancelled. Any other cancellation (a store client
+            // timeout) is a store failure and goes through the failure mode below.
             throw;
         }
         catch (System.Exception ex)

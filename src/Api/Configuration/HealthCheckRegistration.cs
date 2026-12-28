@@ -11,6 +11,7 @@ internal static class HealthCheckRegistration
 {
     internal static IServiceCollection AddApplicationHealthChecks(this IServiceCollection services)
     {
+        services.AddMemoryCache();
         services
             .AddHealthChecks()
             .AddCheck<DatabaseHealthCheck>(HealthCheckNames.Database, tags: [HealthCheckTags.Ready])

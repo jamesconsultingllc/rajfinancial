@@ -1,0 +1,78 @@
+{
+  "request": {
+    "disposalDate": "2025-03-14T00:00:00Z",
+    "disposalPrice": 900.5,
+    "disposalNotes": "Synthetic note"
+  },
+  "disposed": {
+    "id": "00000002-0000-0000-0000-000000000000",
+    "name": "Sample Vehicle",
+    "type": "Vehicle",
+    "currentValue": 1234.56,
+    "purchasePrice": 1000,
+    "purchaseDate": "2025-03-14T13:00:00Z",
+    "description": "Synthetic sample",
+    "location": "Sampleville",
+    "sensitive": {
+      "accountNumber": {
+        "hasValue": false
+      },
+      "routingNumber": {
+        "hasValue": false
+      },
+      "ein": {
+        "hasValue": false
+      },
+      "vin": {
+        "hasValue": true,
+        "masked": "\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022T00000"
+      }
+    },
+    "isDepreciable": true,
+    "depreciationMethod": "StraightLine",
+    "salvageValue": 100,
+    "usefulLifeMonths": 60,
+    "inServiceDate": "2025-03-14T00:00:00Z",
+    "accumulatedDepreciation": 15,
+    "bookValue": 985,
+    "monthlyDepreciation": 15,
+    "depreciationPercentComplete": 1.7,
+    "isDisposed": true,
+    "disposalDate": "2025-03-14T00:00:00Z",
+    "disposalPrice": 900.5,
+    "disposalNotes": "Synthetic note",
+    "marketValue": 1300.5,
+    "lastValuationDate": "2025-03-14T00:00:00Z",
+    "hasBeneficiaries": false,
+    "beneficiaries": [],
+    "createdAt": "2025-03-14T00:00:00Z",
+    "updatedAt": "2025-03-14T00:00:00Z",
+    "metadata": {
+      "type": "Vehicle",
+      "make": "Test Motors",
+      "model": "Sample",
+      "year": 2024,
+      "mileage": 1200,
+      "color": "Blue",
+      "licensePlate": "TEST-1"
+    },
+    "version": "00000000000007d1"
+  },
+  "ASSET_DISPOSAL_BEFORE_PURCHASE": {
+    "code": "ASSET_DISPOSAL_BEFORE_PURCHASE",
+    "message": "Disposal date must not be before the purchase date",
+    "details": {
+      "DisposalDate": [
+        "Disposal date must not be before the purchase date"
+      ]
+    }
+  },
+  "ASSET_ALREADY_DISPOSED": {
+    "code": "ASSET_ALREADY_DISPOSED",
+    "message": "Sample message"
+  },
+  "ASSET_NOT_DISPOSED": {
+    "code": "ASSET_NOT_DISPOSED",
+    "message": "Sample message"
+  }
+}

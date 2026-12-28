@@ -5,13 +5,14 @@ import { UserProfileResponse } from "@/generated/memorypack/UserProfileResponse"
 import { AUTH_PROFILE_QUERY_KEY } from "@/hooks/use-auth-profile";
 
 /**
- * Input for the profile update mutation.
+ * Input for the profile update mutation: the fields the user edited. The API
+ * leaves every other field as it is.
  */
 export interface UpdateProfileInput {
-  displayName: string;
-  locale: string;
-  timezone: string;
-  currency: string;
+  displayName?: string;
+  locale?: string;
+  timezone?: string;
+  currency?: string;
 }
 
 /**
@@ -19,10 +20,10 @@ export interface UpdateProfileInput {
  */
 async function updateProfile(input: UpdateProfileInput): Promise<UserProfileResponse> {
   const request = new UpdateProfileRequest();
-  request.displayName = input.displayName;
-  request.locale = input.locale;
-  request.timezone = input.timezone;
-  request.currency = input.currency;
+  request.displayName = input.displayName ?? null;
+  request.locale = input.locale ?? null;
+  request.timezone = input.timezone ?? null;
+  request.currency = input.currency ?? null;
 
   return apiClient<UserProfileResponse>("/profile/me", {
     method: "PUT",
@@ -35,7 +36,7 @@ async function updateProfile(input: UpdateProfileInput): Promise<UserProfileResp
  * Custom hook to update the authenticated user's profile via PUT /api/profile/me.
  *
  * @description Uses TanStack Query mutation with MemoryPack binary serialization.
- * On success, invalidates the auth profile cache so the UI reflects the update.
+ * On success, caches the saved profile and refetches it so the UI reflects the update.
  *
  * @returns Mutation trigger, loading/error/success states
  *
@@ -53,7 +54,14 @@ export function useUpdateProfile() {
 
   return useMutation({
     mutationFn: updateProfile,
-    onSuccess: () => {
+    // Without this a save made offline waits in silence until the connection returns.
+    networkMode: "always",
+    // A failed save stays with the form, which keeps the edits. The global boundary would
+    // unmount it, and after a 401 its token refresh shows the form again without saving.
+    throwOnError: false,
+    onSuccess: (profile) => {
+      // Cache what was saved first, so a failed refetch cannot bring back older values.
+      queryClient.setQueryData(AUTH_PROFILE_QUERY_KEY, profile);
       queryClient.invalidateQueries({ queryKey: AUTH_PROFILE_QUERY_KEY });
     },
   });

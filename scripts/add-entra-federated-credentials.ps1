@@ -2,12 +2,21 @@
 
 <#
 .SYNOPSIS
-    Adds GitHub OIDC federated credentials to an existing Entra app registration.
+    Lets one GitHub environment sign in as an existing Entra app registration, to maintain that
+    app's own redirect URIs.
 
 .DESCRIPTION
-    This script adds federated credentials to your existing Entra External ID app registration
-    to enable GitHub Actions OIDC authentication. The app can then manage its own redirect URIs
-    without requiring interactive login.
+    Sets up, on the app registration given:
+    - one federated credential: the 'preview' GitHub environment for dev, 'production' for prod
+    - the Microsoft Graph permission Application.ReadWrite.OwnedBy
+    - its service principal as an owner of the app, so that permission covers this app only
+
+    It only adds. It stops before any change if an existing credential of that name or subject
+    differs, fails on any failed Azure CLI call, and reads the result back before reporting success.
+    It doesn't remove other credentials or permissions; it lists them.
+
+.PARAMETER Environment
+    dev or prod.
 
 .PARAMETER EntraTenantId
     The tenant ID of your Entra External ID tenant.
@@ -16,237 +25,184 @@
     The Application (Client) ID of the existing app registration (e.g., rajfinancial-spa-dev).
 
 .EXAMPLE
-    .\add-entra-federated-credentials.ps1 -EntraTenantId "your-tenant-id" -AppClientId "your-app-client-id"
+    .\add-entra-federated-credentials.ps1 -Environment dev -EntraTenantId "your-tenant-id" -AppClientId "your-app-client-id"
 
 .NOTES
-    Prerequisites:
-    - Azure CLI installed and configured
-    - Permissions to manage the app registration in the Entra External ID tenant
-    - The app must already have Application.ReadWrite.All permission (or it will be added)
+    Prerequisites: Azure CLI, and rights to manage the app registration and to grant Microsoft Graph
+    application permissions in the tenant.
 #>
 
 param(
     [Parameter(Mandatory = $true)]
+    [ValidateSet('dev', 'prod')]
+    [string]$Environment,
+
+    [Parameter(Mandatory = $true)]
     [string]$EntraTenantId,
 
     [Parameter(Mandatory = $true)]
-    [string]$AppClientId
+    [string]$AppClientId,
+
+    [Parameter()]
+    [int]$VerifyDelaySeconds = 5
 )
 
 $ErrorActionPreference = "Stop"
 
-# GitHub repository details
-$GitHubOrg = "jamesconsultingllc"
-$GitHubRepo = "rajfinancial"
-$GitHubRepoFull = "$GitHubOrg/$GitHubRepo"
-
-Write-Host "════════════════════════════════════════════════════════════" -ForegroundColor Cyan
-Write-Host "  Add GitHub OIDC Federated Credentials" -ForegroundColor Cyan
-Write-Host "════════════════════════════════════════════════════════════" -ForegroundColor Cyan
-Write-Host ""
-
-# Step 1: Login to Entra tenant
-Write-Host "→ Step 1: Logging into Entra External ID tenant..." -ForegroundColor Yellow
-Write-Host "  Tenant ID: $EntraTenantId" -ForegroundColor Gray
-az login --tenant $EntraTenantId --allow-no-subscriptions --output none
-Write-Host "✓ Logged in successfully" -ForegroundColor Green
-Write-Host ""
-
-# Step 2: Get app details
-Write-Host "→ Step 2: Retrieving app registration details..." -ForegroundColor Yellow
-Write-Host "  App Client ID: $AppClientId" -ForegroundColor Gray
-
-$appJson = az ad app show --id $AppClientId --output json
-if ($LASTEXITCODE -ne 0) {
-    Write-Error "Failed to find app registration with Client ID: $AppClientId"
-    exit 1
-}
-
-$app = $appJson | ConvertFrom-Json
-$appObjectId = $app.id
-$appDisplayName = $app.displayName
-
-Write-Host "✓ App registration found" -ForegroundColor Green
-Write-Host "  Display Name: $appDisplayName" -ForegroundColor Gray
-Write-Host "  Object ID: $appObjectId" -ForegroundColor Gray
-Write-Host ""
-
-# Step 3: Check if service principal exists
-Write-Host "→ Step 3: Checking for service principal..." -ForegroundColor Yellow
-
-$spJson = az ad sp show --id $AppClientId --output json 2>$null
-if ($LASTEXITCODE -ne 0) {
-    Write-Host "  Service principal not found, creating..." -ForegroundColor Gray
-    $spJson = az ad sp create --id $AppClientId --output json
-    if ($LASTEXITCODE -ne 0) {
-        Write-Error "Failed to create service principal"
-        exit 1
-    }
-    Write-Host "✓ Service principal created" -ForegroundColor Green
-} else {
-    Write-Host "✓ Service principal already exists" -ForegroundColor Green
-}
-
-$sp = $spJson | ConvertFrom-Json
-$spObjectId = $sp.id
-Write-Host "  Service Principal Object ID: $spObjectId" -ForegroundColor Gray
-Write-Host ""
-
-# Step 4: Check and add API permissions if needed
-Write-Host "→ Step 4: Checking API permissions..." -ForegroundColor Yellow
-
-# Microsoft Graph App ID
 $graphAppId = "00000003-0000-0000-c000-000000000000"
-
-# Application.ReadWrite.All - Role ID
-$appReadWriteAllRoleId = "1bfefb4e-e0b5-418b-a88f-73c46d2cc8e9"
-
-# Check if permission already exists
-$currentPermissions = $app.requiredResourceAccess | Where-Object { $_.resourceAppId -eq $graphAppId }
-$hasPermission = $false
-
-if ($currentPermissions) {
-    $hasPermission = $currentPermissions.resourceAccess | Where-Object { $_.id -eq $appReadWriteAllRoleId }
+$permission = "Application.ReadWrite.OwnedBy"
+$gitHubRepo = "jamesconsultingllc/rajfinancial"
+# The only GitHub environment that signs in to each tenant.
+$gitHubEnvironment = @{ dev = 'preview'; prod = 'production' }[$Environment]
+$wanted = [ordered]@{
+    name        = "github-oidc-$gitHubEnvironment"
+    issuer      = "https://token.actions.githubusercontent.com"
+    subject     = "repo:${gitHubRepo}:environment:$gitHubEnvironment"
+    description = "GitHub Actions OIDC for the $gitHubEnvironment environment"
+    audiences   = @("api://AzureADTokenExchange")
 }
 
-if (-not $hasPermission) {
-    Write-Host "  Adding Application.ReadWrite.All permission..." -ForegroundColor Gray
-
-    az ad app permission add `
-        --id $AppClientId `
-        --api $graphAppId `
-        --api-permissions "$appReadWriteAllRoleId=Role" `
-        --output none
-
+# Runs an Azure CLI command and stops the script if it fails.
+function Invoke-Az {
+    $output = & az @args
     if ($LASTEXITCODE -ne 0) {
-        Write-Error "Failed to add API permission"
-        exit 1
+        throw "Azure CLI call failed (exit $LASTEXITCODE): az $($args -join ' ')"
     }
-
-    Write-Host "✓ API permission added" -ForegroundColor Green
-    Write-Host ""
-
-    # Grant admin consent
-    Write-Host "→ Step 5: Granting admin consent..." -ForegroundColor Yellow
-    Write-Host "  ⚠ You must have Global Administrator or Privileged Role Administrator role" -ForegroundColor DarkYellow
-
-    az ad app permission admin-consent --id $AppClientId --output none
-
-    if ($LASTEXITCODE -ne 0) {
-        Write-Warning "Failed to grant admin consent automatically."
-        Write-Host ""
-        Write-Host "  Please grant admin consent manually:" -ForegroundColor Yellow
-        Write-Host "  1. Go to: https://entra.microsoft.com/" -ForegroundColor Gray
-        Write-Host "  2. Navigate to: Applications > App registrations" -ForegroundColor Gray
-        Write-Host "  3. Find app: $appDisplayName" -ForegroundColor Gray
-        Write-Host "  4. Click: API permissions > Grant admin consent" -ForegroundColor Gray
-        Write-Host ""
-        $continue = Read-Host "Press Enter after granting consent manually (or Ctrl+C to exit)"
-    } else {
-        Write-Host "✓ Admin consent granted" -ForegroundColor Green
-    }
-} else {
-    Write-Host "✓ Application.ReadWrite.All permission already exists" -ForegroundColor Green
+    $output
 }
-Write-Host ""
 
-# Step 6: Get existing federated credentials
-Write-Host "→ Step 6: Checking existing federated credentials..." -ForegroundColor Yellow
+function Invoke-AzJson {
+    Invoke-Az @args | Out-String | ConvertFrom-Json
+}
 
-$existingCredsJson = az ad app federated-credential list --id $AppClientId --output json
-$existingCreds = $existingCredsJson | ConvertFrom-Json
+# Hands a request body to az in a temporary file.
+function Invoke-WithBodyFile {
+    param($Body, [scriptblock]$Call)
 
-Write-Host "  Found $($existingCreds.Count) existing federated credential(s)" -ForegroundColor Gray
-Write-Host ""
-
-# Step 7: Create federated credentials
-Write-Host "→ Step 7: Creating GitHub OIDC federated credentials..." -ForegroundColor Yellow
-
-$environments = @(
-    @{
-        Name = "production"
-        Subject = "repo:${GitHubRepoFull}:environment:production"
-        Description = "GitHub Actions OIDC for production environment"
-    },
-    @{
-        Name = "development"
-        Subject = "repo:${GitHubRepoFull}:environment:development"
-        Description = "GitHub Actions OIDC for development environment"
-    },
-    @{
-        Name = "preview"
-        Subject = "repo:${GitHubRepoFull}:environment:preview"
-        Description = "GitHub Actions OIDC for preview environments"
+    $file = [System.IO.Path]::GetTempFileName()
+    try {
+        [System.IO.File]::WriteAllText($file, ($Body | ConvertTo-Json -Depth 10))
+        & $Call "@$file"
     }
-)
-
-$addedCount = 0
-$skippedCount = 0
-
-foreach ($env in $environments) {
-    $credName = "github-oidc-$($env.Name)"
-
-    # Check if credential already exists
-    $exists = $existingCreds | Where-Object { $_.name -eq $credName }
-
-    if ($exists) {
-        Write-Host "  ⊘ Skipping '$credName' (already exists)" -ForegroundColor DarkGray
-        $skippedCount++
-        continue
-    }
-
-    Write-Host "  Creating credential for: $($env.Name)" -ForegroundColor Gray
-
-    $credentialParams = @{
-        name = $credName
-        issuer = "https://token.actions.githubusercontent.com"
-        subject = $env.Subject
-        description = $env.Description
-        audiences = @("api://AzureADTokenExchange")
-    } | ConvertTo-Json -Compress
-
-    az ad app federated-credential create `
-        --id $AppClientId `
-        --parameters $credentialParams `
-        --output none
-
-    if ($LASTEXITCODE -ne 0) {
-        Write-Warning "Failed to create federated credential for $($env.Name)"
-    } else {
-        Write-Host "  ✓ Federated credential created for: $($env.Name)" -ForegroundColor Green
-        $addedCount++
+    finally {
+        [System.IO.File]::Delete($file)
     }
 }
 
-Write-Host ""
-Write-Host "Summary: Added $addedCount, Skipped $skippedCount" -ForegroundColor Gray
-Write-Host ""
+function Find-ServicePrincipal {
+    param([string]$AppId)
+    @(Invoke-AzJson ad sp list --filter "appId eq '$AppId'" --output json)[0]
+}
 
-# Step 8: Summary
-Write-Host "════════════════════════════════════════════════════════════" -ForegroundColor Cyan
-Write-Host "  ✓ Setup Complete!" -ForegroundColor Green
-Write-Host "════════════════════════════════════════════════════════════" -ForegroundColor Cyan
+function Get-State {
+    param($ServicePrincipal)
+    @{
+        Owners      = @(Invoke-AzJson ad app owner list --id $AppClientId --output json)
+        Assignments = @(if ($ServicePrincipal) {
+                (Invoke-AzJson rest --method GET --uri "https://graph.microsoft.com/v1.0/servicePrincipals/$($ServicePrincipal.id)/appRoleAssignments" --output json).value
+            })
+        Credentials = @(Invoke-AzJson ad app federated-credential list --id $AppClientId --output json)
+    }
+}
+
+function Test-Assigned {
+    param($State)
+    [bool]($State.Assignments | Where-Object { $_.appRoleId -eq $roleId -and $_.resourceId -eq $graphSp.id })
+}
+
+Write-Host "Setting up GitHub sign-in for $Environment (GitHub environment '$gitHubEnvironment')..." -ForegroundColor Cyan
+
+Invoke-Az login --tenant $EntraTenantId --allow-no-subscriptions --output none
+$account = Invoke-AzJson account show --output json
+if ($account.tenantId -ne $EntraTenantId) {
+    throw "The Azure CLI is in tenant '$($account.tenantId)', not '$EntraTenantId'. Nothing was changed."
+}
+
+# Read everything before writing anything.
+$app = Invoke-AzJson ad app show --id $AppClientId --output json
+$sp = Find-ServicePrincipal $AppClientId
+$graphSp = Find-ServicePrincipal $graphAppId
+$roleId = ($graphSp.appRoles | Where-Object { $_.value -eq $permission }).id
+if (-not $roleId) { throw "The Microsoft Graph permission $permission was not found." }
+$state = Get-State $sp
+
+$existing = $state.Credentials | Where-Object { $_.name -eq $wanted.name }
+if ($existing) {
+    if ($existing.issuer -cne $wanted.issuer -or $existing.subject -cne $wanted.subject -or
+        (@($existing.audiences) -join ',') -cne ($wanted.audiences -join ',')) {
+        throw "Federated credential '$($wanted.name)' exists with issuer '$($existing.issuer)' and subject '$($existing.subject)', not the expected ones. Nothing was changed."
+    }
+}
+else {
+    $sameSubject = $state.Credentials | Where-Object { $_.issuer -ceq $wanted.issuer -and $_.subject -ceq $wanted.subject }
+    if ($sameSubject) {
+        throw "Subject '$($wanted.subject)' is already used by federated credential '$($sameSubject.name)', not '$($wanted.name)'. Nothing was changed."
+    }
+}
+
+if (-not $sp) {
+    Write-Host "  Creating the service principal"
+    $sp = Invoke-AzJson ad sp create --id $AppClientId --output json
+}
+
+if ($state.Owners.id -notcontains $sp.id) {
+    Write-Host "  Making the service principal an owner of $($app.displayName)"
+    Invoke-Az ad app owner add --id $AppClientId --owner-object-id $sp.id
+}
+
+$declared = $app.requiredResourceAccess | Where-Object { $_.resourceAppId -eq $graphAppId } |
+    ForEach-Object { $_.resourceAccess } | Where-Object { $_.id -eq $roleId -and $_.type -eq 'Role' }
+if (-not $declared) {
+    Write-Host "  Requesting $permission"
+    Invoke-Az ad app permission add --id $AppClientId --api $graphAppId --api-permissions "$roleId=Role" --output none
+}
+
+# Grant this one permission directly; granting consent for the app would grant everything it requests.
+if (-not (Test-Assigned $state)) {
+    Write-Host "  Granting $permission"
+    Invoke-WithBodyFile @{ principalId = $sp.id; resourceId = $graphSp.id; appRoleId = $roleId } {
+        param($body)
+        $null = Invoke-Az rest --method POST --uri "https://graph.microsoft.com/v1.0/servicePrincipals/$($sp.id)/appRoleAssignments" `
+            --headers Content-Type=application/json --body $body
+    }
+}
+
+if (-not $existing) {
+    Write-Host "  Creating federated credential $($wanted.name)"
+    Invoke-WithBodyFile $wanted {
+        param($body)
+        Invoke-Az ad app federated-credential create --id $AppClientId --parameters $body --output none
+    }
+}
+
+# Read back. Microsoft Graph is eventually consistent, so try more than once.
+foreach ($attempt in 1..6) {
+    $state = Get-State $sp
+    $missing = @()
+    if ($state.Owners.id -notcontains $sp.id) { $missing += 'app ownership' }
+    if (-not (Test-Assigned $state)) { $missing += "the $permission grant" }
+    if (-not ($state.Credentials | Where-Object { $_.name -eq $wanted.name -and $_.subject -ceq $wanted.subject })) {
+        $missing += 'the federated credential'
+    }
+    if (-not $missing) { break }
+    if ($attempt -lt 6) { Start-Sleep -Seconds $VerifyDelaySeconds }
+}
+if ($missing) { throw "These do not show when read back: $($missing -join ', ')." }
+
+$others = @($state.Credentials | Where-Object { $_.name -ne $wanted.name })
+if ($others) {
+    Write-Host "Other federated credentials on this app (kept; remove them if nothing uses them):" -ForegroundColor Yellow
+    $others | ForEach-Object { Write-Host "  = $($_.name): $($_.subject)" }
+}
+$extra = @($state.Assignments | Where-Object { $_.appRoleId -ne $roleId })
+if ($extra) {
+    $names = $extra | ForEach-Object { $id = $_.appRoleId; ($graphSp.appRoles | Where-Object { $_.id -eq $id }).value ?? $id }
+    Write-Host "Other application permissions this identity still holds (kept): $($names -join ', ')" -ForegroundColor Yellow
+}
+
 Write-Host ""
-Write-Host "📋 GitHub Secrets Required:" -ForegroundColor Yellow
-Write-Host ""
-Write-Host "  Secret Name: ENTRA_CLIENT_ID" -ForegroundColor White
-Write-Host "  Secret Value: $AppClientId" -ForegroundColor Cyan
-Write-Host ""
-Write-Host "  Secret Name: ENTRA_DEV_TENANT_ID" -ForegroundColor White
-Write-Host "  Secret Value: $EntraTenantId" -ForegroundColor Cyan
-Write-Host ""
-Write-Host "🔗 Add secrets at:" -ForegroundColor Yellow
-Write-Host "  https://github.com/$GitHubRepoFull/settings/secrets/actions" -ForegroundColor Blue
-Write-Host ""
-Write-Host "📝 Configuration Summary:" -ForegroundColor Yellow
-Write-Host "  • App Registration: $appDisplayName" -ForegroundColor Gray
-Write-Host "  • Application ID: $AppClientId" -ForegroundColor Gray
-Write-Host "  • Object ID: $appObjectId" -ForegroundColor Gray
-Write-Host "  • Federated Credentials: $($existingCreds.Count + $addedCount) total ($addedCount new)" -ForegroundColor Gray
-Write-Host "  • API Permissions: Application.ReadWrite.All" -ForegroundColor Gray
-Write-Host ""
-Write-Host "✅ Next Steps:" -ForegroundColor Yellow
-Write-Host "  1. Add the secrets to GitHub (see above)" -ForegroundColor Gray
-Write-Host "  2. The workflow YAML is already updated" -ForegroundColor Gray
-Write-Host "  3. Commit and push your changes to test" -ForegroundColor Gray
-Write-Host ""
+Write-Host "Setup complete." -ForegroundColor Green
+Write-Host "GitHub secrets the workflow uses (https://github.com/$gitHubRepo/settings/secrets/actions):"
+Write-Host "  ENTRA_CLIENT_ID      $AppClientId"
+Write-Host "  ENTRA_DEV_TENANT_ID  $EntraTenantId  (the dev tenant)"
+Write-Host "  ENTRA_SPA_APP_OBJECT_ID  $($app.id)"

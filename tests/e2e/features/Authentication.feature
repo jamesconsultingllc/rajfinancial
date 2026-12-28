@@ -50,7 +50,7 @@ Scenario: Existing user can sign in
     Then I should be redirected to the Entra External ID login page
     When I sign in with test "Client" credentials
     Then I should be redirected back to the RAJ Financial app
-    And I should see the "My Account" section
+    And I should see the "My Money" section
 
 @logout @requires-auth
 Scenario: Authenticated user can log out

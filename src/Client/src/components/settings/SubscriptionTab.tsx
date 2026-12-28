@@ -51,7 +51,7 @@ export function SubscriptionTab() {
       {cancelling && (
         <Alert variant="destructive">
           <AlertTriangle className="w-4 h-4" />
-          <AlertDescription className="flex items-center justify-between">
+          <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
             <span>{t("subscription.cancelWarning", { date: sub.subscriptionEndDate })}</span>
             <Button
               variant="outline"
@@ -71,7 +71,7 @@ export function SubscriptionTab() {
           </CardTitle>
         </CardHeader>
         <CardContent className="space-y-4">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-3">
               <span className="text-sm font-medium text-foreground">{t("subscription.currentPlan")}</span>
               <Badge variant={sub.tier === "Premium" ? "default" : "secondary"}>

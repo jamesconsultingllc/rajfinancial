@@ -1,5 +1,7 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
+import { useTranslation } from "react-i18next";
+import type { TFunction } from "i18next";
 import { Logo } from "@/components/Logo";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { Button } from "@/components/ui/button";
@@ -19,10 +21,8 @@ import {
 import {
   Home,
   LayoutDashboard,
-  Wallet,
   TrendingUp,
   Shield,
-  FileText,
   Users,
   Settings,
   LogOut,
@@ -52,25 +52,29 @@ interface NavSection {
   items: NavItem[];
 }
 
-const clientNavSections: NavSection[] = [
+const activeItemClass = "bg-primary/10 text-[hsl(43_82%_26%)] dark:text-primary";
+
+const clientNavSections = (t: TFunction): NavSection[] => [
   {
     title: "",
     dataTestId: "nav-main",
     items: [
-      { icon: Home, label: "Home", path: "/" },
-      { icon: LayoutDashboard, label: "Dashboard", path: "/dashboard" },
+      { icon: Home, label: t("common:menu.home"), path: "/" },
+      { icon: LayoutDashboard, label: t("common:menu.dashboard"), path: "/dashboard" },
     ],
   },
   {
-    title: "My Account",
-    dataTestId: "my-account",
+    title: t("common:menu.myMoney"),
+    dataTestId: "my-money",
     items: [
-      { icon: TrendingUp, label: "My Portfolio", path: "/portfolio" },
-      { icon: Package, label: "Assets", path: "/assets" },
-      { icon: Wallet, label: "Accounts", path: "/dashboard/accounts" },
-      { icon: Shield, label: "Insurance", path: "/dashboard/insurance" },
-      { icon: FileText, label: "Documents", path: "/dashboard/documents" },
-      { icon: Users, label: "Beneficiaries", path: "/contacts" },
+      { icon: Package, label: t("common:menu.assets"), path: "/assets" },
+    ],
+  },
+  {
+    title: t("common:menu.planning"),
+    dataTestId: "planning",
+    items: [
+      { icon: Users, label: t("common:menu.beneficiaries"), path: "/contacts" },
     ],
   },
 ];
@@ -97,7 +101,7 @@ const adminNavSections: NavSection[] = [
     title: "My Account",
     dataTestId: "my-account",
     items: [
-      { icon: TrendingUp, label: "My Portfolio", path: "/portfolio" },
+      { icon: TrendingUp, label: "My Portfolio", path: "/dashboard" },
       { icon: Package, label: "Assets", path: "/assets" },
     ],
   },
@@ -111,11 +115,49 @@ const adminNavSections: NavSection[] = [
  * (admin badge, profile completion status).
  * Responsive sidebar collapses on mobile with overlay.
  */
-export function DashboardLayout({ children }: { children: React.ReactNode }) {
+export function DashboardLayout({ children, fill }: {
+  children: React.ReactNode;
+  /** The page is a full-height column ending in its own bar, such as a form's actions. */
+  fill?: boolean;
+}) {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const location = useLocation();
+  const { t } = useTranslation("routes");
+  const main = useRef<HTMLElement>(null);
   const navigate = useNavigate();
+  const content = useRef<HTMLDivElement>(null);
+  const menuButton = useRef<HTMLButtonElement>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
+
+  /** Closes the small-screen drawer and leaves focus on the button that opens it. */
+  function closeDrawer() {
+    // Focus cannot move into an inert element, so this cannot wait for the effect.
+    content.current?.removeAttribute("inert");
+    setMobileOpen(false);
+    menuButton.current?.focus();
+  }
+
+  useEffect(() => {
+    content.current?.toggleAttribute("inert", mobileOpen);
+    if (!mobileOpen) return;
+    closeButton.current?.focus();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") closeDrawer();
+    };
+    // The drawer is the permanent sidebar on wider screens, where nothing may stay inert.
+    const wide = window.matchMedia("(min-width: 768px)");
+    const onWidth = (event: MediaQueryListEvent) => {
+      if (event.matches) setMobileOpen(false);
+    };
+    document.addEventListener("keydown", onKeyDown);
+    wide.addEventListener("change", onWidth);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      wide.removeEventListener("change", onWidth);
+    };
+  }, [mobileOpen]);
+
   const { user, logout, isAdmin } = useAuth();
   const { profile, isLoading: isProfileLoading } = useAuthProfile();
 
@@ -124,20 +166,32 @@ export function DashboardLayout({ children }: { children: React.ReactNode }) {
   const showProfileIncompleteBanner = !isProfileLoading && profile != null && profile.displayName === "";
 
   const displayUser = {
-    name: user?.name ?? "User",
+    name: profile?.displayName || user?.name || "User",
     email: user?.email ?? "",
     initials: user?.initials ?? "U",
   };
 
-  const navSections = isAdmin ? adminNavSections : clientNavSections;
+  const navSections = isAdmin ? adminNavSections : clientNavSections(t);
 
   return (
     <div className="min-h-screen bg-background flex">
+      {!mobileOpen && <a
+        href="#main-content"
+        className="sr-only bg-background text-foreground underline focus:not-sr-only focus:fixed focus:start-2 focus:top-2 focus:z-[60] focus:p-3"
+        onClick={(event) => {
+          // Move focus without adding a hash entry that the router would treat as navigation.
+          event.preventDefault();
+          main.current?.focus();
+        }}
+      >
+        {t("skip")}
+      </a>}
+
       {/* Mobile overlay */}
       {mobileOpen && (
         <div
           className="fixed inset-0 z-40 bg-background/80 backdrop-blur-sm md:hidden"
-          onClick={() => setMobileOpen(false)}
+          onClick={closeDrawer}
         />
       )}
 
@@ -145,9 +199,13 @@ export function DashboardLayout({ children }: { children: React.ReactNode }) {
       <aside
         data-testid="sidebar"
         className={cn(
-          "fixed inset-y-0 left-0 z-50 flex flex-col bg-sidebar-background border-r border-sidebar-border transition-all duration-300",
+          "fixed inset-y-0 left-0 z-50 flex flex-col max-md:bg-sidebar border-r border-sidebar-border duration-300 motion-reduce:transition-none",
           sidebarCollapsed ? "w-16" : "w-64",
-          mobileOpen ? "translate-x-0" : "-translate-x-full md:translate-x-0"
+          // Off-screen links must not stay in the tab order on small screens.
+          // Visibility must change at once on opening, so that focus can move in.
+          mobileOpen
+            ? "translate-x-0 transition-[transform,width]"
+            : "-translate-x-full max-md:invisible md:translate-x-0 transition-all"
         )}
       >
         {/* Sidebar header */}
@@ -159,32 +217,50 @@ export function DashboardLayout({ children }: { children: React.ReactNode }) {
           ) : (
             <Logo size="sm" />
           )}
+          {mobileOpen && (
+            <button
+              ref={closeButton}
+              type="button"
+              onClick={closeDrawer}
+              aria-label={t("closeMenu")}
+              className="ml-auto rounded-md p-1.5 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold-dark dark:focus-visible:ring-ring md:hidden"
+            >
+              <X className="w-5 h-5" aria-hidden="true" />
+            </button>
+          )}
         </div>
 
         {/* Nav items */}
         <nav className="flex-1 py-4 px-2 space-y-4 overflow-y-auto">
           {navSections.map((section) => (
-            <div key={section.dataTestId} data-testid={section.dataTestId}>
+            <div
+              key={section.dataTestId}
+              data-testid={section.dataTestId}
+              role={section.title ? "group" : undefined}
+              aria-labelledby={section.title ? `nav-${section.dataTestId}` : undefined}
+            >
               {section.title && (
-                <p className={cn(
-                  "text-xs font-semibold uppercase tracking-wider text-sidebar-foreground/50 mb-2",
-                  sidebarCollapsed ? "text-center" : "px-3"
-                )}>
-                  {!sidebarCollapsed && section.title}
+                <p
+                  id={`nav-${section.dataTestId}`}
+                  className={cn("text-[0.8125rem] font-semibold text-foreground mb-2 px-3", sidebarCollapsed && "sr-only")}
+                >
+                  {section.title}
                 </p>
               )}
               <div className="space-y-1">
                 {section.items.map((item) => {
-                  const isActive = location.pathname === item.path;
+                  const isActive = location.pathname === item.path
+                    || (item.path === "/assets" && location.pathname.startsWith("/assets/"));
                   return (
                     <Link
                       key={item.path}
                       to={item.path}
-                      onClick={() => setMobileOpen(false)}
+                      aria-current={isActive ? "page" : undefined}
+                      onClick={() => { if (mobileOpen) closeDrawer(); }}
                       className={cn(
                         "flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors",
                         isActive
-                          ? "bg-primary/10 text-primary"
+                          ? activeItemClass
                           : "text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
                         sidebarCollapsed && "justify-center px-2"
                       )}
@@ -204,33 +280,37 @@ export function DashboardLayout({ children }: { children: React.ReactNode }) {
         <div className={cn("p-2 border-t border-sidebar-border space-y-1", sidebarCollapsed && "flex flex-col items-center")}>
           <Link
             to="/settings"
+            aria-current={location.pathname.startsWith("/settings") ? "page" : undefined}
+            title={sidebarCollapsed ? t("common:menu.settings") : undefined}
+            onClick={() => { if (mobileOpen) closeDrawer(); }}
             className={cn(
               "flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors",
               location.pathname.startsWith("/settings")
-                ? "bg-primary/10 text-primary"
+                ? activeItemClass
                 : "text-sidebar-foreground hover:bg-sidebar-accent",
               sidebarCollapsed && "justify-center px-2"
             )}
           >
             <Settings className="w-5 h-5 shrink-0" aria-hidden="true" />
-            {!sidebarCollapsed && <span>Settings</span>}
+            {!sidebarCollapsed && <span>{t("common:menu.settings")}</span>}
           </Link>
           <button
             onClick={() => logout()}
+            title={sidebarCollapsed ? t("common:menu.logOut") : undefined}
             className={cn(
-              "flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium text-destructive hover:bg-sidebar-accent transition-colors w-full",
+              "flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium text-foreground hover:bg-sidebar-accent transition-colors w-full",
               sidebarCollapsed && "justify-center px-2"
             )}
           >
-            <LogOut className="w-5 h-5 shrink-0" aria-hidden="true" />
-            {!sidebarCollapsed && <span>Log out</span>}
+            <LogOut className="w-5 h-5 shrink-0 text-destructive" aria-hidden="true" />
+            {!sidebarCollapsed && <span>{t("common:menu.logOut")}</span>}
           </button>
         </div>
 
         {/* Collapse button - desktop only */}
         <button
           onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
-          aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+          aria-label={t(sidebarCollapsed ? "expandSidebar" : "collapseSidebar")}
           className="hidden md:flex absolute -right-3 top-20 w-6 h-6 rounded-full bg-card border border-border items-center justify-center text-muted-foreground hover:text-foreground transition-colors"
         >
           <ChevronLeft className={cn("w-3.5 h-3.5 transition-transform", sidebarCollapsed && "rotate-180")} aria-hidden="true" />
@@ -238,15 +318,16 @@ export function DashboardLayout({ children }: { children: React.ReactNode }) {
       </aside>
 
       {/* Main content area */}
-      <div className={cn("flex-1 flex flex-col transition-all duration-300", sidebarCollapsed ? "md:ml-16" : "md:ml-64")}>
+      <div ref={content} className={cn("flex-1 min-w-0 flex flex-col transition-all duration-300", sidebarCollapsed ? "md:ml-16" : "md:ml-64")}>
         {/* Top bar */}
         <header className="sticky top-0 z-30 h-16 bg-card/90 backdrop-blur-xl border-b border-border/30 flex items-center px-4 md:px-6 gap-4">
           {/* Mobile menu button */}
           <button
+            ref={menuButton}
             data-testid="mobile-menu-toggle"
             onClick={() => setMobileOpen(!mobileOpen)}
             className="md:hidden text-foreground p-1.5"
-            aria-label={mobileOpen ? "Close menu" : "Open menu"}
+            aria-label={t(mobileOpen ? "closeMenu" : "openMenu")}
           >
             {mobileOpen ? <X className="w-5 h-5" aria-hidden="true" /> : <Menu className="w-5 h-5" aria-hidden="true" />}
           </button>
@@ -279,12 +360,12 @@ export function DashboardLayout({ children }: { children: React.ReactNode }) {
                 <button className="flex items-center gap-2 p-1.5 rounded-lg hover:bg-secondary transition-colors">
                   <Avatar className="w-8 h-8">
                     <AvatarImage />
-                    <AvatarFallback className="bg-primary/20 text-primary text-xs font-semibold">
+                    <AvatarFallback className="bg-primary/20 text-foreground dark:text-primary text-xs font-semibold">
                       {displayUser.initials}
                     </AvatarFallback>
                   </Avatar>
                   {!sidebarCollapsed && (
-                    <span className="hidden lg:block text-sm font-medium text-foreground">
+                    <span className="hidden lg:block max-w-48 truncate text-sm font-medium text-foreground">
                       {displayUser.name}
                     </span>
                   )}
@@ -294,7 +375,7 @@ export function DashboardLayout({ children }: { children: React.ReactNode }) {
                 <DropdownMenuLabel>
                   <div className="flex flex-col">
                     <div className="flex items-center gap-2">
-                      <span>{displayUser.name}</span>
+                      <span className="min-w-0 [overflow-wrap:anywhere]">{displayUser.name}</span>
                       {showAdminBadge && (
                         <Badge
                           data-testid="admin-badge"
@@ -329,7 +410,7 @@ export function DashboardLayout({ children }: { children: React.ReactNode }) {
         </header>
 
         {/* Page content */}
-        <main className="flex-1 p-4 md:p-6 overflow-auto">
+        <main id="main-content" ref={main} tabIndex={-1} className={cn("flex-1 p-4 md:p-6 focus:outline-none", fill && "flex flex-col pb-0 md:pb-0")}>
           {showProfileIncompleteBanner && (
             <Alert
               data-testid="profile-incomplete-banner"

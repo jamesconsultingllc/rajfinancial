@@ -30,7 +30,7 @@ A09 access logging — all live as Gherkin scenarios here.
 | `Microsoft.Identity.Client` | ROPC token acquisition for deployed runs |
 | `System.IdentityModel.Tokens.Jwt` | Local unsigned JWT issuance for `localhost:7071` |
 | `Microsoft.Data.SqlClient` | Direct DB seed/cleanup outside the API |
-| `FluentAssertions` | Assertion DSL — **always use this** |
+| `AwesomeAssertions` | Assertion DSL — **always use this** |
 
 Do **not** add: NetArchTest, Moq, EF Core providers — this project drives the deployed
 surface, it does not host one.
@@ -84,7 +84,7 @@ one StepDefinitions class per `.feature` (or one shared class per family).
    - 400 with a `VALIDATION_FAILED` code on each invalid field.
    - 200/201/204 on the happy path.
 
-5. **Step definitions live in C#.** Use FluentAssertions in step bodies. Do not put
+5. **Step definitions live in C#.** Use AwesomeAssertions in step bodies. Do not put
    assertions in `[Then]` step text — the Gherkin describes intent, the C# enforces it.
 
 6. **Test data is per-scenario.** Either create+delete inside the scenario via the API, or
@@ -120,8 +120,9 @@ dotnet test tests/IntegrationTests --filter "Tag=security"
 dotnet test tests/IntegrationTests --filter "Tag=smoke"
 ```
 
-For local runs, start the Functions host first (`scripts/dev-up.ps1` then
-`func start --csharp` from `src/Api`). For deployed dev runs, see
+For local runs, use `scripts/dev-up.ps1` then `node tests/IntegrationTests/Support/ask-chat-stub.cjs`
+from the repository root to start the HTTPS Functions host and loopback chat stub. Set
+`RAJFIN_ASK_STUB_PORT` in the test shell as printed by the launcher. For deployed dev runs, see
 [`README.md`](README.md) for ROPC config.
 
 After every run, `LivingDoc.html` lands in
@@ -134,6 +135,7 @@ After every run, `LivingDoc.html` lands in
 | Concern | Goes here |
 |---------|-----------|
 | Service-layer logic in isolation | `tests/Api.Tests/` |
+| Startup or configuration behavior that can't be safely observed over HTTP, such as a credential mode the host rejects in Development | `tests/Api.Tests/Features/` ([in-process exception](../Api.Tests/AGENTS.md#in-process-bdd-exception)) |
 | Layering / dependency rules | `tests/Architecture.Tests/` |
 | Browser navigation / a11y | `tests/e2e/` |
 | React component tests | `src/Client/src/**/__tests__/` (Vitest) |

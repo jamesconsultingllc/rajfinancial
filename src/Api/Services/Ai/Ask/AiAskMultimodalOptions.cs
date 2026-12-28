@@ -2,12 +2,26 @@ namespace RajFinancial.Api.Services.Ai.Ask;
 
 /// <summary>
 /// Bound from configuration section <c>Ai:Safety:Multimodal</c>. Controls byte/count
-/// limits and the MIME allow-list for <c>POST /api/ai/ask/multimodal</c>. (AB#688)
+/// limits, the MIME allow-list, and the attachment gate for
+/// <c>POST /api/ai/ask/multimodal</c>. (AB#688, AB#1137)
 /// </summary>
 public sealed class AiAskMultimodalOptions
 {
     /// <summary>Configuration section path.</summary>
     public const string SectionName = "Ai:Safety:Multimodal";
+
+    /// <summary>
+    /// Only an explicit <c>true</c> enables Ask attachments. Bind the raw setting so that
+    /// malformed values keep attachments off without preventing text-only requests. (AB#1137)
+    /// </summary>
+    /// <remarks>
+    /// Leave <c>Ai__Safety__Multimodal__AllowAttachments</c> unset in every environment
+    /// until AB#1128's handling is implemented and verified with an authorized caller.
+    /// </remarks>
+    internal string? AllowAttachments { get; set; }
+
+    internal bool AttachmentsEnabled =>
+        string.Equals(AllowAttachments, bool.TrueString, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// Maximum size of any single attachment, in bytes. Default: 10 MiB.

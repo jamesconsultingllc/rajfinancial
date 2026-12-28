@@ -39,6 +39,18 @@ public static class EntityErrorCodes
         "ENTITY_TRUST_GRANTOR_CANNOT_HAVE_INCOME_TREATMENT";
 
     // =========================================================================
+    // Protected values
+    // =========================================================================
+
+    public const string SensitiveOperationInvalid = "ENTITY_SENSITIVE_OPERATION_INVALID";
+    public const string SensitiveValueRequired = "ENTITY_SENSITIVE_VALUE_REQUIRED";
+    public const string SensitiveValueUnexpected = "ENTITY_SENSITIVE_VALUE_UNEXPECTED";
+    public const string SensitiveValueMasked = "ENTITY_SENSITIVE_VALUE_MASKED";
+    public const string SensitiveValueMisplaced = "ENTITY_SENSITIVE_VALUE_MISPLACED";
+    public const string SensitiveMemberUnknown = "ENTITY_SENSITIVE_MEMBER_UNKNOWN";
+    public const string EinInvalid = "ENTITY_EIN_INVALID";
+
+    // =========================================================================
     // Business rules
     // =========================================================================
 
@@ -71,4 +83,16 @@ public static class EntityErrorCodes
     public const string RoleOwnershipNotAllowed = "ENTITY_ROLE_OWNERSHIP_NOT_ALLOWED";
     public const string RoleBeneficialInterestNotAllowed =
         "ENTITY_ROLE_BENEFICIAL_INTEREST_NOT_ALLOWED";
+
+    /// <summary>428 - a change was sent without the <c>If-Match</c> header.</summary>
+    public const string VersionRequired = "ENTITY_VERSION_REQUIRED";
+
+    /// <summary>400 - the <c>If-Match</c> header does not hold one version.</summary>
+    public const string VersionInvalid = "ENTITY_VERSION_INVALID";
+
+    /// <summary>412 - the entity changed after the version in <c>If-Match</c> was read.</summary>
+    public const string VersionStale = "ENTITY_VERSION_STALE";
+
+    /// <summary>409 - another request changed the entity while a role or child entity change was being saved.</summary>
+    public const string ConcurrentChange = "ENTITY_CONCURRENT_CHANGE";
 }

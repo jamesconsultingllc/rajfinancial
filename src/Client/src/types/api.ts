@@ -7,6 +7,8 @@ export class ApiError extends Error {
     public readonly code: string,
     message: string,
     public readonly status: number,
+    /** Messages for each rejected field, keyed by its path in the request. */
+    public readonly details?: Record<string, string[]>,
   ) {
     super(message);
     this.name = "ApiError";
@@ -17,4 +19,5 @@ export class ApiError extends Error {
 export interface ApiErrorResponse {
   code: string;
   message: string;
+  details?: Record<string, string[]>;
 }

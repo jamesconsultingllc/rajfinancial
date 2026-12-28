@@ -30,7 +30,8 @@ internal sealed partial class TableStorageConfirmationTokenStore : IConfirmation
     private readonly IOptionsMonitor<AiOptions> _options;
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<TableStorageConfirmationTokenStore> _logger;
-    private readonly TableProvisioning _provisioning;
+    private readonly TableProvisioning provisioning;
+    private readonly string? boundTableName;
     private readonly SemaphoreSlim _initLock = new(1, 1);
     private TableClient? _cachedClient;
 
@@ -43,12 +44,20 @@ internal sealed partial class TableStorageConfirmationTokenStore : IConfirmation
     /// built <paramref name="tableServiceClient"/>; the keyless identity path passes
     /// <see cref="TableProvisioning.RequireExisting"/>.
     /// </param>
+    /// <param name="tableName">
+    /// The keyless path's table name, read with <paramref name="tableServiceClient"/> and required with
+    /// <see cref="TableProvisioning.RequireExisting"/>. The connection-string path passes none and reads the
+    /// current name from <paramref name="options"/> at first use, as before.
+    /// </param>
+    /// <exception cref="ArgumentNullException">A store that may not create its table is given no <paramref name="tableName"/>.</exception>
+    /// <exception cref="ArgumentException">A store that may create its table is given a <paramref name="tableName"/>.</exception>
     public TableStorageConfirmationTokenStore(
         TableServiceClient tableServiceClient,
         IOptionsMonitor<AiOptions> options,
         TimeProvider timeProvider,
         ILogger<TableStorageConfirmationTokenStore> logger,
-        TableProvisioning provisioning = TableProvisioning.CreateIfMissing)
+        TableProvisioning provisioning = TableProvisioning.CreateIfMissing,
+        string? tableName = null)
     {
         ArgumentNullException.ThrowIfNull(tableServiceClient);
         ArgumentNullException.ThrowIfNull(options);
@@ -59,7 +68,12 @@ internal sealed partial class TableStorageConfirmationTokenStore : IConfirmation
         _options = options;
         _timeProvider = timeProvider;
         _logger = logger;
-        _provisioning = provisioning;
+        this.provisioning = provisioning;
+        // A keyless store keeps the name read with its client and never refills a missing one from later options.
+        if (provisioning != TableProvisioning.CreateIfMissing)
+            boundTableName = tableName ?? throw new ArgumentNullException(nameof(tableName), TableStorageConstraints.KeylessTableNameMissing);
+        else if (tableName is not null)
+            throw new ArgumentException(TableStorageConstraints.ConnectionStringTableNameGiven, nameof(tableName));
     }
 
     public async Task<string> IssueAsync(
@@ -564,7 +578,7 @@ internal sealed partial class TableStorageConfirmationTokenStore : IConfirmation
                 // value and would fail the precondition. ETag.All matches any.
                 batch.Add(new TableTransactionAction(
                     TableTransactionActionType.Delete, entity, ETag.All));
-                if (batch.Count >= 100)
+                if (batch.Count >= TableStorageConstraints.MaxTransactionActions)
                 {
                     deleted += await ConfirmTokenStoreHelpers
                         .TrySubmitBatchAsync(client, batch, OnCleanupBatchFailure, ct)
@@ -586,7 +600,7 @@ internal sealed partial class TableStorageConfirmationTokenStore : IConfirmation
     {
         // Best-effort cleanup: a single transient failure cannot stop the
         // whole sweep. Mirrors TableStorageRateLimitStore's per-batch swallow.
-        AiSafetyTelemetry.RecordConfirmCleanupBatchFailed();
+        AiSafetyTelemetry.RecordConfirmCleanupBatchFailed(_logger);
         LogCleanupBatchFailed(ex, batchSize);
     }
 
@@ -664,11 +678,11 @@ internal sealed partial class TableStorageConfirmationTokenStore : IConfirmation
                 return _cachedClient;
             }
 
-            var tableName = _options.CurrentValue.Safety.Confirm.Storage.TableName;
+            var tableName = boundTableName ?? _options.CurrentValue.Safety.Confirm.Storage.TableName;
             try
             {
                 var client = _tableServiceClient.GetTableClient(tableName);
-                if (_provisioning == TableProvisioning.CreateIfMissing)
+                if (provisioning == TableProvisioning.CreateIfMissing)
                 {
                     await client.CreateIfNotExistsAsync(ct).ConfigureAwait(false);
                 }

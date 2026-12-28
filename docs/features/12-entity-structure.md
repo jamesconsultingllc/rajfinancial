@@ -60,6 +60,35 @@ public partial class Entity
 }
 ```
 
+### Versions
+
+Every entity response carries `version`, and a single-entity response also sends it as the `ETag`, in quotes.
+`PUT` and `DELETE /api/entities/{id}` must send the version the change is based on: `If-Match: "<version>"`.
+
+| Status | Code | When |
+|---|---|---|
+| `428` | `ENTITY_VERSION_REQUIRED` | `If-Match` is missing |
+| `400` | `ENTITY_VERSION_INVALID` | `If-Match` is not one quoted version as the API returned it (`*`, weak tags and lists are refused) |
+| `412` | `ENTITY_VERSION_STALE` | The entity has changed since that version: nothing is written, reload it before trying again |
+| `409` | `ENTITY_CONCURRENT_CHANGE` | Another request changed the entity while a role or child change was being saved: reload the entity before trying again |
+
+A `412` does not prove that an own change failed. When a change was saved but its answer was lost, sending it
+again also gives `412`. A `409` can hide a saved change in the same way. Reload the entity, its roles and its children
+and compare them before sending the change again, or a role can be added twice.
+
+`version` is opaque text.
+
+A single-entity response includes the roles and the number of child entities, so assigning or removing a
+role, and creating or deleting a child, give the entity (for a child, its parent) a new version. Those requests
+take no `If-Match` for it. When two of them are based on the same state of one entity, one is saved and the
+other gets `409`, which also keeps the ownership and beneficial-interest totals at 100 or less.
+
+In MemoryPack, `sensitive` and `version` are the last two members of `EntityDto` and `EntityDetailDto`. **This breaks
+readers generated before them**: they refuse a body with more members than they know. A client that reads entities in
+MemoryPack must be built with the regenerated types and released together with the API, as for
+[assets](05-assets-portfolio.md#breaking-changes). The website makes no entity request yet. The DTOs keep the
+default MemoryPack layout because the TypeScript generator doesn't support the version-tolerant one.
+
 ### EntityType Enum
 
 ```csharp
@@ -77,7 +106,6 @@ public enum EntityType
 public sealed record BusinessEntityMetadata
 {
     public BusinessFormationType EntityFormationType { get; init; }
-    public string? Ein { get; init; }
     public string? DunsNumber { get; init; }
     public string? NaicsCode { get; init; }
     public string? Industry { get; init; }
@@ -133,7 +161,6 @@ public sealed record TrustEntityMetadata
     public TrustCategory Category { get; init; }
     public TrustPurpose Purpose { get; init; }
     public string? SpecificType { get; init; }    // e.g., "GRAT", "QPRT", "ILIT"
-    public string? Ein { get; init; }
     public DateTimeOffset? TrustDate { get; init; }
     public string? Jurisdiction { get; init; }
     public bool IsGrantorTrust { get; init; }
@@ -841,3 +868,203 @@ public enum AssetContactRole
 ```
 
 This allows tracking tenants on rental property assets without a separate property management feature.
+
+## Employer Identification Number
+
+The EIN of a business or trust is a protected value. It is not part of the `business` or `trust` metadata.
+
+- Responses (create, update, list and detail, in JSON and in MemoryPack) carry
+  `sensitive.ein` as `{ "hasValue": true, "masked": "••••6789" }`, or `{ "hasValue": false }`. The owner, a
+  grantee and an administrator get the same masked form. The full number is not returned.
+- Requests change it with `sensitive.ein`: `{ "op": "keep" }`, `{ "op": "replace", "value": "12-3456789" }` or
+  `{ "op": "clear" }`. A missing field means keep. An entity is created with `replace` only.
+- A replacement has the form `XX-XXXXXXX`, with or without the hyphen. A value that looks masked is refused.
+- A member named after an EIN at the top level of a request or inside `business` or `trust`, and a `sensitive`
+  block inside the metadata, get `400` with a pointer to `sensitive.ein`. Any other unknown member of
+  `sensitive` is refused. `hasValue` and `masked` are ignored. No error repeats what was sent.
+- Nothing of a stored value shorter than 8 characters is shown (`••••`).
+
+Storage: `Entities.ProtectedValues` holds the value and `Entities.ProtectedValueSuffixes` its last four
+characters. The application does not encrypt these columns.
+
+Migration `ProtectEntityEin` moves each stored EIN from the metadata JSON into these columns. It stops without
+changes if a copy would differ, or if an EIN is still in the metadata afterwards.
+
+### While an earlier API version is still running
+
+The earlier version writes an EIN to `Ein` in the metadata JSON. This version doesn't return that value, but it
+does look after it:
+
+- Saving the metadata of the entity moves the EIN to `ProtectedValues`. If a different EIN is already protected,
+  both are kept, and the script below lists the entity.
+- Replacing or clearing the EIN also removes the one in the metadata.
+
+Run `scripts/sql/copy-late-entity-eins.sql` in each environment after the new version is live and no instance of
+the earlier version is running, and before the values are encrypted. It moves the EINs that are still in the
+metadata, and it can be repeated. It prints `RowsFound` and `RowsToReview`, and lists the entities whose two
+values differ. An EIN that the earlier version writes after it was cleared with this version counts as a new
+one. An EIN that was removed with the earlier version stays in `ProtectedValues` until it is cleared.
+
+### Release steps for `ProtectEntityEin`
+
+Stop the earlier version **before the migration starts**. If it is still running, an EIN saved with it at the same
+moment as a save with this version can be lost, or can replace a newer one, and the script can't report it.
+
+1. Follow [Releasing while the Function App is stopped](#releasing-while-the-function-app-is-stopped) to its end.
+2. As soon as the app has been started in those steps, run `scripts/sql/copy-late-entity-eins.sql` and expect
+   `RowsFound` to be 0. Any other number means that an earlier version wrote after the migration: check those
+   entities with their owners.
+
+### Releasing while the Function App is stopped
+
+The deploy job of `.github/workflows/azure-functions.yml` ends with a health check, which fails while the app is
+stopped. A health check by hand doesn't change that result, and `Integration Tests (Dev)` runs only after a successful
+`Deploy to Dev`. So the deploy job has to run again once the app is started.
+
+1. Before you merge or start the release, stop the Function App and check that no instance is running.
+2. Let the workflow run. `Migrate Dev DB` and the step `Deploy to Azure Functions` of `Deploy to Dev` must succeed. The
+   step `Health check and warmup` then fails, as expected. **If the migration or the deploy step fails, leave the app
+   stopped**: it still holds the earlier version. Fix the cause and run the failed jobs again. Until the migration has
+   succeeded, merge nothing else to `develop`, and don't start the app after a run in which `Migrate Dev DB` was
+   skipped: that run can deploy the new code on the old schema.
+3. Start the app. If you do so within about a minute after the deploy step, the health check can still succeed. Then
+   go to step 5.
+4. When the run has ended, open it in GitHub Actions and choose **Re-run failed jobs**. That deploys the same package
+   again, checks the health, and then runs `Integration Tests (Dev)`. The migration doesn't run again. Do it within
+   a day, because the package is kept that long. After that, start the workflow by hand on `develop` for `dev`.
+5. The release is done when the last attempt shows both `Deploy to Dev` and `Integration Tests (Dev)` as successful,
+   not as skipped.
+6. The failed first attempt reports itself in a CI-failure issue. Close it, if it is about nothing else.
+
+Production works the same way, with `Migrate Prod DB` and `Deploy to Prod`. It has no integration test job, so the
+release is done when `Deploy to Prod` has succeeded.
+
+Try these steps in the development environment first. Deploying to a stopped app has not been tested yet.
+
+### Release steps for `AddEntityRowVersion`
+
+The migration adds one column, which SQL Server fills for every existing row. No data changes, and an earlier API
+version keeps working against the new schema, so this migration needs no stop of its own. Release steps for
+`ProtectEntityEin` above still apply if that migration is part of the same release.
+
+- An earlier API version ignores `If-Match`. While it still runs, its changes are not checked.
+- Once this version runs, a client that changes or deletes an entity without `If-Match` gets `428`. The website
+  makes no such change; check any other client before the release.
+
+Reverting it drops the column, and reverting `ProtectEntityEin` reverts it too. This API version needs the column,
+so stop it first. Versions read before a revert are stale after the column is added again.
+
+### Entities that the script lists
+
+A listed entity has one EIN in `ProtectedValues` and a different one in its metadata, or different ones in its
+business and trust metadata. The script leaves it as it is. Ask the owner which number is right, and don't copy
+either number into a ticket, a log or a chat.
+
+The simplest way is to save the right number again: `PUT /api/entities/{id}`, with the entity's version in
+`If-Match` and its `name` (both from `GET /api/entities/{id}`; the name is required, other fields left out stay) and
+`"sensitive": { "ein": { "op": "replace", "value": "..." } }` stores it and removes the others. If that isn't
+possible, change the row directly. List the entities:
+
+```sql
+-- Entities with two different EINs
+SELECT DISTINCT [e].[Id]
+FROM [Entities] AS [e]
+CROSS APPLY OPENJSON([e].[ProtectedValues]) AS [p]
+CROSS APPLY (SELECT [key], [value] FROM OPENJSON([e].[Business])
+             UNION ALL SELECT [key], [value] FROM OPENJSON([e].[Trust])) AS [j]
+WHERE [p].[key] = N'ein' AND [j].[key] = N'Ein' AND LEN([j].[value]) > 0
+  AND CONVERT(varbinary(max), [j].[value]) <> CONVERT(varbinary(max), [p].[value]);
+```
+
+If the protected number is right, remove the other one:
+
+```sql
+-- One entity: keep the protected EIN
+UPDATE [Entities]
+SET [Business] = JSON_MODIFY([Business], '$.Ein', NULL), [Trust] = JSON_MODIFY([Trust], '$.Ein', NULL)
+WHERE [Id] = @id;
+```
+
+If the number in the metadata is right, remove the protected one and run the script again, which then moves the
+number and stores its visible part:
+
+```sql
+-- One entity: keep the late EIN
+UPDATE [Entities]
+SET [ProtectedValues] = JSON_MODIFY([ProtectedValues], '$.ein', NULL),
+    [ProtectedValueSuffixes] = JSON_MODIFY([ProtectedValueSuffixes], '$.ein', NULL)
+WHERE [Id] = @id;
+```
+
+Run the script once more at the end. `RowsToReview` must be 0.
+
+The migration and the script stop when a metadata text holds the key `Ein` twice. No API version writes such a
+text, so it comes from a change made by hand. This query lists the entities:
+
+```sql
+-- Entities whose metadata has the key stored twice
+SELECT [e].[Id]
+FROM [Entities] AS [e]
+WHERE (SELECT COUNT(*) FROM OPENJSON([e].[Business]) WHERE [key] = N'Ein') > 1
+   OR (SELECT COUNT(*) FROM OPENJSON([e].[Trust]) WHERE [key] = N'Ein') > 1;
+```
+
+`JSON_MODIFY([Business], '$.Ein', NULL)` removes the first of the two, and the same for `[Trust]`. Leave the right
+number, then run the migration or the script again.
+
+### Reverting ProtectEntityEin
+
+An API version from before this migration runs with the columns in place, but it doesn't read them. **Every protected
+EIN is unavailable in it**: the entity looks as if it had none. An EIN entered there goes into the metadata. The
+protected values stay in the database, and this version shows them again when it returns. Run the
+[script](#while-an-earlier-api-version-is-still-running) then, because the two can differ.
+
+- For a short return to that version, the columns can stay if nobody needs the EINs meanwhile.
+- **Revert `ProtectEntityEin` first, before that version starts,** if it has to show or use the EINs, or if it is
+  going to stay.
+
+Reverting the migration writes each EIN back into the metadata and then drops the columns. It locks the `Entities` table until it is done, so writes
+wait. An EIN that is only in the metadata stays there. It reverts the later migrations first, `AddEntityRowVersion`
+among them, and they stay reverted when it stops, so this API version can't run against the database until they
+are applied again. When run as a generated script, use `Invoke-Sqlcmd` with
+`-AbortOnError -ErrorAction Stop`, so that nothing runs after an error.
+
+Resolve the entities described below first, while the app is running. Then stop the Function App, check that no
+instance is running and run the queries again. Take a backup, or note the restore point, just before the revert. If
+the app is started again before the revert is done, stop it and take a new one. This version doesn't work without the
+columns, so deploy the version before it, then start the app. The backup holds full account numbers and EINs that the
+application doesn't encrypt: restrict access to it and delete it when it is no longer needed.
+
+To revert the asset migrations as well, revert this one first and follow
+[Reverting the asset and entity EIN migrations](05-assets-portfolio.md#reverting-the-asset-and-entity-ein-migrations).
+
+It stops before it changes anything in two cases, because the value it doesn't write back is lost with the column:
+
+- **The metadata holds a different EIN.** That one is usually newer, but not if both versions saved at the same
+  moment, so the migration doesn't choose. Resolve the entities as described in
+  [Entities that the script lists](#entities-that-the-script-lists).
+- **The entity has no metadata to write the EIN into.** An EIN can be saved for a business or trust before its
+  metadata is. The migration doesn't add metadata itself, because it would have to make up a formation type or a
+  trust category. This query lists the entities:
+
+```sql
+-- Entities with an EIN and no metadata
+SELECT [e].[Id], [e].[Type]
+FROM [Entities] AS [e]
+CROSS APPLY OPENJSON([e].[ProtectedValues]) AS [j]
+WHERE [j].[key] = N'ein' AND [j].[value] IS NOT NULL
+  AND NOT (([e].[Type] = N'Business' AND [e].[Business] IS NOT NULL)
+        OR ([e].[Type] = N'Trust' AND [e].[Trust] IS NOT NULL));
+```
+
+Ask the owner for the formation type or the trust category. If the EIN isn't needed any more, clear it instead of
+saving metadata. Read the entity's version with `GET /api/entities/{id}`, then send `PUT /api/entities/{id}` with
+`If-Match: "<version>"`, its `name`, and the type in `business` or `trust`, or `"sensitive": { "ein": { "op": "clear" } }`.
+
+**After a revert that has stopped**, `AddEntityRowVersion` is already reverted, and the API can't run. For any
+change with a `PUT`, also of a different EIN:
+
+1. Apply the migrations again.
+2. Start this API version and make the change.
+3. Stop the app and check that no instance is running.
+4. Take a new backup, then revert again.

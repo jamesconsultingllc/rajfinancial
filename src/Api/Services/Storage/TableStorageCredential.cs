@@ -13,9 +13,12 @@ namespace RajFinancial.Api.Services.Storage;
 /// <para>
 /// <b>No implicit credentials:</b> production wraps
 /// <c>new ManagedIdentityCredential(ManagedIdentityId.SystemAssigned)</c> — never
-/// <c>DefaultAzureCredential</c>, chained, environment or developer credentials — so the path
-/// cannot silently pick up a secret, a developer login or another identity. Enforced by
-/// <c>TableStorageCredentialInvariantsTests</c>.
+/// <c>DefaultAzureCredential</c>, chained, environment or developer credentials — so this application
+/// adds no credential chain that could silently pick up a secret or a developer login. Enforced by
+/// <c>TableStorageCredentialInvariantsTests</c>. On the supported Function App host, the one traced way the
+/// identity client itself can use another identity is the workload-identity token exchange described below;
+/// identity sources it may select in other host environments (for example Service Fabric, where the cluster
+/// configuration determines the identity) are not traced.
 /// </para>
 /// <para>
 /// <b>Sanitized failures:</b> any failure to create the inner credential or obtain a token (for example
@@ -35,6 +38,34 @@ namespace RajFinancial.Api.Services.Storage;
 /// tokens for other Azure resources even if it were reused.
 /// </para>
 /// <para>
+/// <b>No token exchange:</b> while <see cref="TableStorageTokenExchangeGuard.FederatedTokenFileVariable"/>
+/// is set, the system-assigned identity client can exchange a workload-identity token instead
+/// (<see cref="TableStorageTokenExchangeGuard"/>). Every storage-scope token request then fails with a
+/// <see cref="RequestFailedException"/> with status 401, error code <see cref="WorkloadIdentityRefusedErrorCode"/>,
+/// the fixed <see cref="WorkloadIdentityRefusedMessage"/> (which names the variable, never its value) and no
+/// inner exception, without creating the inner credential or contacting the identity endpoint. The variable
+/// is checked on every token request, after the scope check, not on every storage request: the Tables client
+/// reuses a cached token, so a refusal may reach the stores, and their logs, only when a request needs a new
+/// token; how Azure.Core's token cache handles and reports a refused refresh is not traced here. Startup
+/// validation reads the variable once per host for each options
+/// type (<see cref="TableStorageTokenExchangeStartupCheck"/>), so configuration reloads do not re-check it; this
+/// per-request check is what refuses a variable that appears after startup, and startup validation rejects it
+/// at the next start. The check is not atomic with the identity client's own read of the environment: a change
+/// between the two is not detected. An identity client that sees the variable, with its tenant and client variables,
+/// in that window creates its token-exchange source and keeps it for its own life (Azure.Core 1.62), so this wrapper
+/// creates a new identity client for every token request: the exchange ends with that request, but the token it
+/// obtained may come from a workload identity, which the Tables client may reuse, at most until it expires. A
+/// token is known to come from the system-assigned identity only if the variable stayed unset from this check until
+/// the identity client read the environment. Changing a running process's environment requires code running in that
+/// process. Each identity client builds its own HTTP pipeline over Azure.Core's shared default transport and gives
+/// MSAL an HttpClient over that pipeline (Azure.Core 1.62, MSAL 4.84), so, on that path, no connection pool is
+/// created per request. MSAL replaces that transport for its Service Fabric identity source's server-certificate
+/// check, and on a host that supports mTLS proof of possession Azure.Core does not give MSAL the pipeline for the token
+/// request, so MSAL uses an HTTP client of its own for it (not traced). The Tables client asks for a new token when it
+/// holds none, when the one it holds is due for refresh, or when the service answers 401 with an authentication
+/// challenge (per the SDK documentation, not traced).
+/// </para>
+/// <para>
 /// Azure.Identity's own <c>Azure-Identity</c> EventSource and its activity still observe the raw
 /// failure. Neither is exported by this application; filter them before ever forwarding Azure SDK
 /// logs or traces. The identity endpoint is called over <c>HttpClient</c>, so the existing HttpClient
@@ -52,30 +83,42 @@ internal sealed class TableStorageCredential : TokenCredential
         "Managed-identity token for Azure Table Storage is unavailable. Identity details are omitted; " +
         "check that the Function App's system-assigned identity is enabled and its identity endpoint is reachable.";
 
+    /// <summary>Error code carried by the refusal while the token-exchange setting is present.</summary>
+    public const string WorkloadIdentityRefusedErrorCode = "TableStorageWorkloadIdentityRefused";
+
+    /// <summary>The only message carried by that refusal. It names the variable, never its value.</summary>
+    public const string WorkloadIdentityRefusedMessage =
+        "Managed-identity token for Azure Table Storage was refused because " +
+        TableStorageTokenExchangeGuard.FederatedTokenFileVariable + " is set, which can make the identity client " +
+        "exchange a workload-identity token instead of using the Function App's system-assigned identity. " +
+        "Unset that variable for this host, or switch the store back to connection-string authentication; " +
+        "the variable's value is not shown.";
+
     /// <summary>The only token scope served: the Azure Storage data plane.</summary>
     public const string StorageScope = "https://storage.azure.com/.default";
 
-    private const int UnauthorizedStatus = 401;
+    private const int UNAUTHORIZED_STATUS = 401;
 
-    private readonly Lazy<TokenCredential> inner;
+    private readonly Func<TokenCredential> createInner;
 
     /// <summary>
-    /// Defers creating the inner credential to the first token request, so a failure while
-    /// creating it (for example an identity setting the SDK constructor rejects) is sanitized like
-    /// any other token failure instead of escaping from dependency resolution. A failed creation is
-    /// not cached; the next token request tries again.
+    /// Keeps the factory and creates a new inner credential for every storage-scope token request that the
+    /// token-exchange check lets through, so whatever an identity client decides from the environment lasts only for
+    /// that request. A failure while creating it (for example an identity setting the SDK constructor rejects) is
+    /// sanitized like any other token failure instead of escaping from dependency resolution, and the next token
+    /// request tries again.
     /// </summary>
     /// <param name="createInner">Creates the credential that actually acquires tokens.</param>
     public TableStorageCredential(Func<TokenCredential> createInner)
     {
         ArgumentNullException.ThrowIfNull(createInner);
-        inner = new Lazy<TokenCredential>(createInner, LazyThreadSafetyMode.PublicationOnly);
+        this.createInner = createInner;
     }
 
     /// <summary>
     /// Production default: the Function App's system-assigned managed identity. Resolving it
-    /// creates no identity client and performs no I/O; the identity client is created, and a token
-    /// requested, only when a keyless store first sends a request.
+    /// creates no identity client and performs no I/O; an identity client is created, and a token
+    /// requested, only when a keyless store needs a new token.
     /// </summary>
     /// <param name="services">Unused; matches the DI factory signature.</param>
     /// <remarks>
@@ -94,9 +137,12 @@ internal sealed class TableStorageCredential : TokenCredential
         if (!IsStorageScope(requestContext))
             throw Unavailable();
 
+        if (TableStorageTokenExchangeGuard.IsTokenExchangeConfigured())
+            throw Refused();
+
         try
         {
-            return inner.Value.GetToken(requestContext, cancellationToken);
+            return createInner().GetToken(requestContext, cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -116,9 +162,12 @@ internal sealed class TableStorageCredential : TokenCredential
         if (!IsStorageScope(requestContext))
             throw Unavailable();
 
+        if (TableStorageTokenExchangeGuard.IsTokenExchangeConfigured())
+            throw Refused();
+
         try
         {
-            return await inner.Value.GetTokenAsync(requestContext, cancellationToken).ConfigureAwait(false);
+            return await createInner().GetTokenAsync(requestContext, cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -136,5 +185,8 @@ internal sealed class TableStorageCredential : TokenCredential
         requestContext.Scopes is [StorageScope];
 
     private static RequestFailedException Unavailable() =>
-        new(UnauthorizedStatus, TokenUnavailableMessage, TokenUnavailableErrorCode, innerException: null);
+        new(UNAUTHORIZED_STATUS, TokenUnavailableMessage, TokenUnavailableErrorCode, innerException: null);
+
+    private static RequestFailedException Refused() =>
+        new(UNAUTHORIZED_STATUS, WorkloadIdentityRefusedMessage, WorkloadIdentityRefusedErrorCode, innerException: null);
 }

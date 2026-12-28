@@ -19,7 +19,7 @@ internal static class AiToolServiceCollectionExtensions
     /// <remarks>
     /// <para>
     /// The <paramref name="factory"/> is invoked exactly once at registry construction time
-    /// (i.e., the first time <see cref="IAiToolRegistry"/> is resolved) with the
+    /// (as the host starts, see <see cref="AiToolRegistryStartup"/>) with the
     /// <i>root</i> <see cref="IServiceProvider"/>. The factory must return an
     /// <see cref="AIFunction"/> whose <see cref="AIFunction.Name"/> exactly matches
     /// <paramref name="name"/>; otherwise registry construction will throw.

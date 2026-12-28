@@ -1,4 +1,4 @@
-using FluentAssertions;
+using AwesomeAssertions;
 using RajFinancial.Api.Services.Ai.Ask;
 
 namespace RajFinancial.Api.Tests.Services.Ai.Ask;

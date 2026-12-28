@@ -1,4 +1,4 @@
-using FluentAssertions;
+using AwesomeAssertions;
 using RajFinancial.Api.Middleware;
 using RajFinancial.Api.Middleware.Exception;
 

@@ -8,13 +8,14 @@ import { Given, When, Then } from "@cucumber/cucumber";
 import { expect } from "@playwright/test";
 import { CustomWorld } from "../support/world";
 import { config } from "../support/config";
+import { describePageKind } from "../support/helpers/entra-auth";
+import { openApp, assertAppLoaded } from "../support/helpers/app-navigation";
+import { SafeDiagnosticError, describeRoute, withSafeFailure } from "../support/helpers/safe-diagnostics";
 
 // ── Background / Setup ──────────────────────────────────────────────────────
 
 Given("the application is running", async function (this: CustomWorld) {
-  const response = await this.page.goto(config.baseUrl);
-  expect(response).not.toBeNull();
-  expect(response!.ok()).toBe(true);
+  assertAppLoaded(await openApp(this.page));
 });
 
 Given(
@@ -41,16 +42,21 @@ Given(
 // ── Page / content assertions ───────────────────────────────────────────────
 
 Then("the page should load successfully", async function (this: CustomWorld) {
-  const response = await this.page.goto(config.baseUrl);
-  expect(response).not.toBeNull();
-  expect(response!.ok()).toBe(true);
+  assertAppLoaded(await openApp(this.page));
 });
 
 Then(
   "the page title should contain {string}",
   async function (this: CustomWorld, expectedTitle: string) {
-    const title = await this.page.title();
-    expect(title).toContain(expectedTitle);
+    await withSafeFailure("Checking the page title", async () => {
+      const title = await this.page.title();
+      // Plain check: expect() would print the page title, which can be dynamic.
+      if (!title.includes(expectedTitle)) {
+        throw new SafeDiagnosticError(
+          `The page title does not contain '${expectedTitle}' (${describePageKind(this.page.url(), config.baseUrl)}).`
+        );
+      }
+    });
   }
 );
 
@@ -67,24 +73,29 @@ Then(
 Then(
   "I should see a {string} button",
   async function (this: CustomWorld, buttonText: string) {
-    await this.page.waitForLoadState("networkidle");
     const button = this.page
       .locator("a, button")
       .filter({ hasText: buttonText })
       .first();
-    await expect(button).toBeVisible({ timeout: 10000 });
+    // Playwright's call log can preview the matched element's markup.
+    await withSafeFailure(`Checking the '${buttonText}' button is shown`, async () => {
+      await this.page.waitForLoadState("networkidle");
+      await expect(button).toBeVisible({ timeout: 10000 });
+    });
   }
 );
 
 Then(
   "I should see the {string} button",
   async function (this: CustomWorld, buttonText: string) {
-    await this.page.waitForLoadState("networkidle");
     const button = this.page
       .locator("a, button")
       .filter({ hasText: buttonText })
       .first();
-    await expect(button).toBeVisible({ timeout: 10000 });
+    await withSafeFailure(`Checking the '${buttonText}' button is shown`, async () => {
+      await this.page.waitForLoadState("networkidle");
+      await expect(button).toBeVisible({ timeout: 10000 });
+    });
   }
 );
 
@@ -95,7 +106,9 @@ Then(
       .locator("a, button")
       .filter({ hasText: buttonText })
       .first();
-    await expect(button).not.toBeVisible();
+    await withSafeFailure(`Checking the '${buttonText}' button is not shown`, () =>
+      expect(button).not.toBeVisible()
+    );
   }
 );
 
@@ -107,9 +120,16 @@ When(
         `[data-testid*='${buttonText.replace(/ /g, "-").toLowerCase()}'], button:has-text('${buttonText}'), a:has-text('${buttonText}')`
       )
       .first();
-    await button.waitFor({ state: "visible", timeout: 15000 });
-    await button.click();
-    await this.page.waitForTimeout(1000);
+    // A wait that times out previews the matched element in its call log.
+    await withSafeFailure(`Waiting for the '${buttonText}' button`, () =>
+      button.waitFor({ state: "visible", timeout: 15000 })
+    );
+    // Clicks such as Sign In or Log out can navigate to the sign-in provider,
+    // and Playwright's failure log then names the full provider URL.
+    await withSafeFailure(`Clicking the '${buttonText}' button`, async () => {
+      await button.click();
+      await this.page.waitForTimeout(1000);
+    });
   }
 );
 
@@ -118,34 +138,50 @@ When(
 Then(
   "I should see the {string} section",
   async function (this: CustomWorld, sectionName: string) {
-    await this.page.waitForLoadState("networkidle");
+    await withSafeFailure(`Checking the '${sectionName}' section is shown`, async () => {
+      await this.page.waitForLoadState("networkidle");
 
-    const dataTestId = sectionName.toLowerCase().replace(/ /g, "-");
-    const testIdLocator = this.page.locator(`[data-testid='${dataTestId}']`);
-    const textLocator = this.page.getByText(sectionName);
+      const dataTestId = sectionName.toLowerCase().replace(/ /g, "-");
+      const testIdLocator = this.page.locator(`[data-testid='${dataTestId}']`);
+      const textLocator = this.page.getByText(sectionName);
 
-    let found = false;
-    for (let i = 0; i < 10 && !found; i++) {
-      await this.page.waitForTimeout(500);
-      if (
-        ((await testIdLocator.count()) > 0 &&
-          (await testIdLocator.first().isVisible())) ||
-        ((await textLocator.count()) > 0 &&
-          (await textLocator.first().isVisible()))
-      ) {
-        found = true;
+      let found = false;
+      for (let i = 0; i < 10 && !found; i++) {
+        await this.page.waitForTimeout(500);
+        if (
+          ((await testIdLocator.count()) > 0 &&
+            (await testIdLocator.first().isVisible())) ||
+          ((await textLocator.count()) > 0 &&
+            (await textLocator.first().isVisible()))
+        ) {
+          found = true;
+        }
       }
-    }
 
-    expect(found).toBe(true);
+      // Plain check: expect() would print only true or false, with Cucumber's
+      // absolute-path stack; the page kind shows a bounce to sign-in.
+      if (!found) {
+        throw new SafeDiagnosticError(
+          `The '${sectionName}' section is not shown (${describePageKind(this.page.url(), config.baseUrl)}).`
+        );
+      }
+    });
   }
 );
 
 Then(
   "I should not see the {string} section",
   async function (this: CustomWorld, sectionName: string) {
-    const content = await this.page.content();
-    expect(content).not.toContain(sectionName);
+    await withSafeFailure(`Checking the '${sectionName}' section is not shown`, async () => {
+      const content = await this.page.content();
+      // Plain check: expect() would print the whole page, including the
+      // signed-in user's details.
+      if (content.includes(sectionName)) {
+        throw new SafeDiagnosticError(
+          `The '${sectionName}' section is shown (${describePageKind(this.page.url(), config.baseUrl)}).`
+        );
+      }
+    });
   }
 );
 
@@ -189,33 +225,52 @@ When(
   "I navigate to {string}",
   async function (this: CustomWorld, urlPath: string) {
     const fullUrl = config.baseUrl.replace(/\/$/, "") + urlPath;
-    await this.page.goto(fullUrl, { waitUntil: "networkidle" });
-    await this.page.waitForLoadState("networkidle");
-    await this.page.waitForTimeout(1000);
+    // A protected route can redirect to sign-in mid-load; Playwright's
+    // navigation error would then print the full sign-in URL.
+    await withSafeFailure(`Opening the '${describeRoute(urlPath)}' page`, async () => {
+      await this.page.goto(fullUrl, { waitUntil: "networkidle" });
+      await this.page.waitForLoadState("networkidle");
+      await this.page.waitForTimeout(1000);
+    });
   }
 );
 
 Then(
   "I should be on the {string} page",
   async function (this: CustomWorld, urlPath: string) {
-    expect(this.page.url()).toContain(urlPath);
+    // Plain check: expect() would print a provider URL with its parameters
+    // when the session bounced to sign-in, and drops a custom message outside
+    // the Playwright test runner.
+    if (!this.page.url().includes(urlPath)) {
+      throw new SafeDiagnosticError(
+        `Expected the '${describeRoute(urlPath)}' page (${describePageKind(this.page.url(), config.baseUrl)}).`
+      );
+    }
   }
 );
 
 Then(
   "I should be redirected to the login page",
   async function (this: CustomWorld) {
-    const url = this.page.url();
-    const content = await this.page.content();
+    await withSafeFailure("Checking the redirect to sign-in", async () => {
+      const url = this.page.url();
+      const content = await this.page.content();
 
-    const isLoginPage =
-      url.includes("login") ||
-      url.includes("auth") ||
-      url.includes("signin") ||
-      content.includes("Sign In") ||
-      content.includes("Get Started");
+      const isLoginPage =
+        url.includes("login") ||
+        url.includes("auth") ||
+        url.includes("signin") ||
+        content.includes("Sign In") ||
+        content.includes("Get Started");
 
-    expect(isLoginPage).toBe(true);
+      // Plain check: expect() would print only true or false; the page kind
+      // shows where the session landed instead.
+      if (!isLoginPage) {
+        throw new SafeDiagnosticError(
+          `Expected a sign-in page (${describePageKind(url, config.baseUrl)}).`
+        );
+      }
+    });
   }
 );
 

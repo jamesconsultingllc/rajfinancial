@@ -24,9 +24,12 @@ public sealed class RateLimitOptions
     ///     How the rate-limit store authenticates to Table Storage. Default
     ///     <see cref="TableStorageAuthentication.ConnectionString" /> (unchanged behaviour). In
     ///     <see cref="TableStorageAuthentication.SystemAssignedManagedIdentity" /> mode
-    ///     <see cref="StorageConnectionName" /> is ignored (never read), not rejected, because it defaults
-    ///     to <c>AzureWebJobsStorage</c>; remove an explicit setting once rollback to the connection
-    ///     string is no longer needed.
+    ///     <see cref="StorageConnectionName" /> is still bound but never used to look up a connection string, and is not
+    ///     rejected, because it defaults to <c>AzureWebJobsStorage</c>; remove an explicit setting once rollback to the
+    ///     connection string is no longer needed. Change this setting, <see cref="StorageTableServiceUri" /> and
+    ///     <see cref="TableName" /> only together, as one deployment configuration, and restart the host: changing
+    ///     them in place while the host runs, or switching mode live, is unsupported (one validated options value is
+    ///     not an atomic snapshot of the configuration keys). The other rate-limit options still reload and validate.
     /// </summary>
     public TableStorageAuthentication StorageAuthentication { get; set; } = TableStorageAuthentication.ConnectionString;
 
@@ -37,7 +40,16 @@ public sealed class RateLimitOptions
     /// </summary>
     public string? StorageTableServiceUri { get; set; }
 
-    /// <summary>Azure Table name. 3-63 alphanumerics per Azure naming rules.</summary>
+    /// <summary>
+    ///     Azure Table name. 3-63 alphanumerics per Azure naming rules. In
+    ///     <see cref="TableStorageAuthentication.SystemAssignedManagedIdentity" /> mode the reserved name
+    ///     <c>Tables</c> (any letter case) is also rejected, the name is validated even when <see cref="Enabled" />
+    ///     is <c>false</c>, and the store keeps the name from the same options value as
+    ///     <see cref="StorageTableServiceUri" /> until the host restarts. In connection-string mode it is read at
+    ///     first use, as before AB#674, so a reload after the store's client is built and before its first use can
+    ///     change the table but not the account. See <see cref="StorageAuthentication" /> for the supported way to
+    ///     change these settings.
+    /// </summary>
     public string TableName { get; set; } = "RateLimitCounters";
 
     /// <summary>Maximum optimistic-concurrency retry attempts on 412 conflicts.</summary>

@@ -1,0 +1,7 @@
+// Type-checks the accessibility scan self-test only:
+//   npx tsc --noEmit -p self-tests/accessibility-scan/tsconfig.json
+// The shared tests/e2e/tsconfig.json is unchanged.
+{
+  "extends": "../../tsconfig.json",
+  "include": ["./**/*.ts"]
+}

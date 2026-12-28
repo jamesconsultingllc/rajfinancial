@@ -117,3 +117,7 @@ src/Api/http-client.env.json
 
 # Local AI review reports (copilot-review, PR review exports) - never commit
 .github/reviews/
+
+# Literal backslash folders that the EF tool creates on macOS
+bin\\*/
+obj\\*/
