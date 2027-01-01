@@ -427,7 +427,7 @@ public async Task<Order> PlaceOrderAsync(OrderRequest request)
 }
 ```
 
-Every recording site calls `RecordExceptionOutcome` (`src/Api/Observability/ActivityExceptionExtensions.cs`). It decides whether the span becomes `Error` (handled client exceptions stay non-error; cancellation is left off) and keeps exception text off the span. Never call `activity.SetStatus(...)`, `activity.RecordException(...)` or `activity.AddException(...)` directly, and never pass `ex.Message` to a span. See [ADR 0003: layered exception recording](../../docs/adr/0003-layered-exception-recording.md).
+Every normal exception-recording site calls `RecordExceptionOutcome` (`src/Api/Observability/ActivityExceptionExtensions.cs`); only `ExceptionMiddleware` also uses `RecordErrorResponseFailure`, when an error response could not be sent. `RecordExceptionOutcome` decides whether the span becomes `Error` (handled client exceptions stay non-error; cancellation is left off) and keeps exception text off the span. Never call `activity.SetStatus(...)`, `activity.RecordException(...)` or `activity.AddException(...)` directly, and never pass `ex.Message` to a span. See [ADR 0003: layered exception recording](../../docs/adr/0003-layered-exception-recording.md).
 
 ### C# Metrics
 
