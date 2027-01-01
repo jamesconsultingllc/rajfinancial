@@ -323,7 +323,7 @@ Advisor) created and password-set.
 The provisioning is one-time, and the existing PowerShell scripts in
 `scripts/` handle it:
 
-- `scripts/setup-entra-oidc.ps1` — high-level orchestration.
+- `scripts/add-entra-federated-credentials.ps1` — GitHub Actions sign-in to the SPA app registration.
 - `scripts/configure-user-flows.ps1` — user-flow configuration.
 - `scripts/infra/register-entra-apps.ps1` — app registrations and app roles.
 - `scripts/check-user-flows.ps1` — verify a tenant is wired up correctly.

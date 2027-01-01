@@ -93,7 +93,7 @@ UI Component → API Client / Hook → API Endpoint → Service Layer → Data A
 |--------|---------|
 | `register-entra-apps.ps1` | App registrations, API permissions, user flow linkage |
 | `create-test-users.ps1` | Test user provisioning, role assignment, MFA exclusion |
-| `setup-entra-oidc.ps1` | OIDC federated credentials for GitHub Actions |
+| `add-entra-federated-credentials.ps1` | OIDC federated credential and `Application.ReadWrite.OwnedBy` for GitHub Actions |
 | `entra-config-{env}.json` | Per-environment configuration (generated output) |
 
 ### Anti-Patterns

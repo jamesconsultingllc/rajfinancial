@@ -343,14 +343,15 @@ VITE_MSAL_CACHE_LOCATION=sessionStorage
 GitHub Actions authenticates to Azure via OIDC — no stored secrets:
 
 ```powershell
-# scripts/setup-entra-oidc.ps1
-# Creates federated identity credentials for GitHub Actions workflows
+# scripts/add-entra-federated-credentials.ps1
+# Creates the federated identity credential for the GitHub Actions environment
+# (preview for dev, production for prod) and grants Application.ReadWrite.OwnedBy
 az ad app federated-credential create `
     --id <app-object-id> `
     --parameters '{
-        "name": "github-actions-deploy",
+        "name": "github-oidc-preview",
         "issuer": "https://token.actions.githubusercontent.com",
-        "subject": "repo:jamesconsultingllc/rajfinancial:ref:refs/heads/develop",
+        "subject": "repo:jamesconsultingllc/rajfinancial:environment:preview",
         "audiences": ["api://AzureADTokenExchange"]
     }'
 ```
