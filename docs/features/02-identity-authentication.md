@@ -348,8 +348,8 @@ GitHub Actions authenticates to Azure via OIDC — no stored secrets:
 # makes the service principal an owner of the app
 .\scripts\add-entra-federated-credentials.ps1 `
     -Environment dev `
-    -EntraTenantId <tenant-id> `
-    -AppClientId <app-client-id>
+    -EntraTenantId "<tenant-id>" `
+    -AppClientId "<app-client-id>"
 ```
 
 ---
