@@ -300,8 +300,12 @@ public class DocumentParser
         }
         catch (Exception ex)
         {
-            activity?.SetStatus(ActivityStatusCode.Error, ex.Message);
-            activity?.RecordException(ex);
+            // Shared cannot use RecordExceptionOutcome: it is internal to RajFinancial.Api.
+            // Add the exception without extra text and set a status with no description.
+            // Reaching this catch means an unexpected failure: validation, not-found and other
+            // expected outcomes are returned as results, so they never set Error here.
+            activity?.AddException(ex);
+            activity?.SetStatus(ActivityStatusCode.Error);
             throw;
         }
         finally
@@ -312,6 +316,8 @@ public class DocumentParser
     }
 }
 ```
+
+In the RajFinancial API host, library spans never carry exception text ([ADR 0003: layered exception recording](../../docs/adr/0003-layered-exception-recording.md)), because that host redacts them. `RecordExceptionOutcome` lives in `src/Api/Observability` as an `internal` helper, and Shared does not reference the API project, so library code cannot call it. Shared code calls `Activity.AddException` (.NET 9 and later, which both target frameworks provide) and `SetStatus(ActivityStatusCode.Error)` without a description, and never passes `ex.Message`. The API host's `SpanTextRedactionProcessor` rewrites what `AddException` records, so the event keeps only the exception type and redacted stack frames. Other hosts do not get that protection, so keep exception text out of tags and status descriptions. Set `Error` only for unexpected failures; the API's classification of handled client exceptions is not available to Shared.
 
 ### Document Registration for Consumers
 
