@@ -420,12 +420,14 @@ public async Task<Order> PlaceOrderAsync(OrderRequest request)
     }
     catch (Exception ex)
     {
-        activity?.SetStatus(ActivityStatusCode.Error, ex.Message);
-        activity?.RecordException(ex);
+        // Record through the helper only, never with SetStatus or RecordException directly.
+        activity?.RecordExceptionOutcome(ex);
         throw;
     }
 }
 ```
+
+Every recording site calls `RecordExceptionOutcome` (`src/Api/Observability/ActivityExceptionExtensions.cs`). It decides whether the span becomes `Error` (handled client exceptions stay non-error; cancellation is left off) and keeps exception text off the span. Never call `activity.SetStatus(...)`, `activity.RecordException(...)` or `activity.AddException(...)` directly, and never pass `ex.Message` to a span. See [ADR 0003: layered exception recording](../../docs/adr/0003-layered-exception-recording.md).
 
 ### C# Metrics
 
