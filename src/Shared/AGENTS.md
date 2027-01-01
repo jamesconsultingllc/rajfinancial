@@ -302,6 +302,8 @@ public class DocumentParser
         {
             // Shared cannot use RecordExceptionOutcome: it is internal to RajFinancial.Api.
             // Add the exception without extra text and set a status with no description.
+            // Reaching this catch means an unexpected failure: validation, not-found and other
+            // expected outcomes are returned as results, so they never set Error here.
             activity?.AddException(ex);
             activity?.SetStatus(ActivityStatusCode.Error);
             throw;
