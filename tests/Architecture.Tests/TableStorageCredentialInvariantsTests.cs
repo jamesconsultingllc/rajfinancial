@@ -1151,7 +1151,7 @@ public class TableStorageCredentialInvariantsTests
         var il = method.Body.GetILProcessor();
         il.Emit(OpCodes.Ldstr, OBSOLETE_FIXTURE_CLIENT_ID);
         il.Emit(OpCodes.Ldnull);
-        il.Emit(OpCodes.Newobj, module.ImportReference(constructor!));
+        il.Emit(OpCodes.Newobj, module.ImportReference(constructor));
         il.Emit(OpCodes.Ret);
 
         ManagedIdentityViolations(fixture.Methods).Should().Equal(OBSOLETE_FIXTURE_METHOD_NAME);

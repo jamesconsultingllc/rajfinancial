@@ -799,8 +799,8 @@ public sealed class RateLimitStorageAuthenticationTests : IDisposable
             TableStorageAuthenticationConverter.Unrecognized;
 
         Action act = storeResolvedFirst
-            ? () => provider.GetRequiredService<IRateLimitStore>()
-            : () => provider.GetRequiredService<TableServiceClient>();
+            ? provider.Invoking(p => { _ = p.GetRequiredService<IRateLimitStore>(); })
+            : provider.Invoking(p => { _ = p.GetRequiredService<TableServiceClient>(); });
 
         act.Should().Throw<InvalidOperationException>().Which.Message.Should().Contain(AUTHENTICATION_KEY)
             .And.NotContain(((int)TableStorageAuthenticationConverter.Unrecognized).ToString(CultureInfo.InvariantCulture));
@@ -900,7 +900,7 @@ public sealed class RateLimitStorageAuthenticationTests : IDisposable
     {
         var tableClient = TableStoreProbe.TableOf(store);
         tableClient.Should().NotBeNull("first use caches the table client before its first request");
-        tableClient!.AccountName.Should().Be(account);
+        tableClient.AccountName.Should().Be(account);
         tableClient.Name.Should().Be(table);
     }
 

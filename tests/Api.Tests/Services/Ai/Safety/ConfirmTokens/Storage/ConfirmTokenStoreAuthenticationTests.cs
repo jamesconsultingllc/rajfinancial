@@ -701,7 +701,7 @@ public sealed class ConfirmTokenStoreAuthenticationTests : IDisposable
     {
         var tableClient = TableStoreProbe.TableOf(store);
         tableClient.Should().NotBeNull("first use caches the table client before its first request");
-        tableClient!.AccountName.Should().Be(account);
+        tableClient.AccountName.Should().Be(account);
         tableClient.Name.Should().Be(table);
     }
 

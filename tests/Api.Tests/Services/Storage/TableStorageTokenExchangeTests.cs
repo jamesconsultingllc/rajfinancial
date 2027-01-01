@@ -311,8 +311,8 @@ public sealed class TableStorageTokenExchangeTests : IDisposable
         if (variableSet)
             Environment.SetEnvironmentVariable(TOKEN_FILE_VARIABLE, TOKEN_FILE_VALUE);
 
-        var reload = () => host.Reload((key, value));
-        var current = () => host.Services.GetRequiredService<IOptionsMonitor<RateLimitOptions>>().CurrentValue;
+        var reload = host.Invoking(h => h.Reload((key, value)));
+        var current = host.Invoking(h => h.Services.GetRequiredService<IOptionsMonitor<RateLimitOptions>>().CurrentValue);
 
         AssertOnlyOrdinaryFailure(ReloadFailure(reload), key);
         AssertOnlyOrdinaryFailure(current.Should().Throw<OptionsValidationException>().Which, key);
@@ -327,8 +327,8 @@ public sealed class TableStorageTokenExchangeTests : IDisposable
         if (variableSet)
             Environment.SetEnvironmentVariable(TOKEN_FILE_VARIABLE, TOKEN_FILE_VALUE);
 
-        var reload = () => host.Reload((key, value));
-        var current = () => host.Services.GetRequiredService<IOptionsMonitor<AiOptions>>().CurrentValue;
+        var reload = host.Invoking(h => h.Reload((key, value)));
+        var current = host.Invoking(h => h.Services.GetRequiredService<IOptionsMonitor<AiOptions>>().CurrentValue);
 
         AssertOnlyOrdinaryFailure(ReloadFailure(reload), key);
         AssertOnlyOrdinaryFailure(current.Should().Throw<OptionsValidationException>().Which, key);
