@@ -12,7 +12,6 @@ scripts/
 +-- sql/                                # Database scripts run by hand
 |   +-- copy-late-asset-account-numbers.sql # After the protected-values release; see docs/features/05-assets-portfolio.md
 |   +-- copy-late-entity-eins.sql       # After the entity EIN release; see docs/features/12-entity-structure.md
-+-- setup-entra-oidc.ps1                # Create GitHub Actions OIDC service principal
 +-- add-entra-federated-credentials.ps1 # Add OIDC credentials to existing app
 +-- configure-user-flows.ps1            # Check/configure Entra user flows & MFA
 +-- check-user-flows.ps1                # Quick check of current user flows
@@ -35,8 +34,7 @@ Scripts for configuring GitHub Actions authentication.
 
 | Script | Purpose | When to Use |
 |--------|---------|-------------|
-| `setup-entra-oidc.ps1` | Creates a **new** service principal for GitHub Actions OIDC | Setting up a new GitHub Actions ? Entra integration |
-| `add-entra-federated-credentials.ps1` | Adds OIDC credentials to an **existing** app registration | Adding GitHub Actions auth to existing apps |
+| `add-entra-federated-credentials.ps1` | Adds OIDC credentials to an **existing** app registration | Setting up GitHub Actions auth for the SPA app |
 
 ### Configuration & Operations
 
@@ -68,13 +66,16 @@ cd scripts
 # 1. Register the SPA and API applications in Entra, with their app roles
 .\infra\register-entra-apps.ps1 -Environment dev
 
-# 2. Setup GitHub Actions OIDC (for CI/CD)
-.\setup-entra-oidc.ps1 -EntraTenantId "<tenant-id>"
+# 2. Set up GitHub Actions OIDC (for CI/CD)
+.\add-entra-federated-credentials.ps1 `
+    -Environment dev `
+    -EntraTenantId "<tenant-id>" `
+    -AppClientId "<spa-app-client-id>"
 ```
 
 ### Adding GitHub Actions OIDC to Existing App
 
-If you already have an app registration and just need OIDC:
+To set up OIDC on an app registration that already exists:
 
 ```powershell
 .\add-entra-federated-credentials.ps1 `
@@ -108,32 +109,6 @@ Registers both the SPA (Blazor WASM) and API (Azure Functions) applications in E
 
 **Output:**
 - Creates `entra-config-dev.json` with all IDs and configuration
-
----
-
-### `setup-entra-oidc.ps1`
-
-Creates a **new** service principal specifically for GitHub Actions to manage Entra app registrations via OIDC.
-
-**Parameters:**
-- `-EntraTenantId` (Required): Your Entra External ID tenant ID
-- `-AppName` (Optional): Display name for the app (default: "GitHub Actions - RAJ Financial Entra Manager")
-
-**What it does:**
-1. Creates a new app registration
-2. Creates service principal
-3. Grants `Application.ReadWrite.All` permission
-4. Grants admin consent
-5. Creates federated credentials for production, development, preview environments
-
-**Example:**
-```powershell
-.\setup-entra-oidc.ps1 -EntraTenantId "496527a2-41f8-4297-a979-c916e7255a22"
-```
-
-**GitHub Secrets to add:**
-- `ENTRA_CLIENT_ID`: Application (Client) ID from output
-- `ENTRA_DEV_TENANT_ID`: Your tenant ID
 
 ---
 
@@ -230,7 +205,7 @@ These secrets are required for CI/CD workflows:
 | `AZURE_CLIENT_ID` | Azure subscription service principal | Azure Portal |
 | `AZURE_TENANT_ID` | Azure subscription tenant ID | Azure Portal |
 | `AZURE_SUBSCRIPTION_ID` | Azure subscription ID | Azure Portal |
-| `ENTRA_CLIENT_ID` | Entra OIDC app Client ID | `setup-entra-oidc.ps1` output |
+| `ENTRA_CLIENT_ID` | Entra OIDC app Client ID | `add-entra-federated-credentials.ps1` output |
 | `ENTRA_DEV_TENANT_ID` | Entra External ID tenant ID | Known value |
 | `ENTRA_SPA_APP_OBJECT_ID` | SPA app Object ID (for redirect URI management) | Entra Portal |
 | `AZURE_STATIC_WEB_APPS_API_TOKEN_*` | SWA deployment token | Azure Portal |
@@ -263,11 +238,8 @@ az ad app show --id "<client-id>"
 ### "Insufficient privileges"
 
 The identity needs its Microsoft Graph application permission granted, and to own the app it updates.
-For `add-entra-federated-credentials.ps1`, run it again. For `setup-entra-oidc.ps1`:
-
-1. Go to [Entra Admin Center](https://entra.microsoft.com)
-2. Find the app registration
-3. Go to **API permissions** ? **Grant admin consent**
+Run `add-entra-federated-credentials.ps1` again. It adds whichever is missing. It grants only
+`Application.ReadWrite.OwnedBy`, never tenant-wide consent.
 
 ### "Interactive authentication required"
 

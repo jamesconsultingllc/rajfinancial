@@ -175,7 +175,7 @@ The identity gets **Application.ReadWrite.OwnedBy** and owns the SPA app registr
 update that app. No long-lived secret is stored in GitHub. A branch policy on the GitHub environment limits
 which branches can use the credential.
 
-An app set up by an earlier version of the script may still hold **Application.ReadWrite.All** and the
+An app created by the removed `setup-entra-oidc.ps1`, or set up by an earlier version of the script, may still hold **Application.ReadWrite.All** and the
 `production`, `development` and `preview` credentials. The script lists these and leaves them. After the
 redirect URI sync has run successfully with the new setup, remove what is unused: the extra credentials
 under **Certificates & secrets**, and the permission both on the app registration and under
