@@ -19,7 +19,7 @@ In deployed dev, the [Functions workflow](../../.github/workflows/azure-function
 Run this opt-in check **before** the ordinary suite, under the same exclusive lease. Never copy a hostname from an existing instance.
 
 1. Generate a one-run name in PowerShell: `$sqlHostname = 'rf-' + [guid]::NewGuid().ToString('N').Substring(0, 12)`. Set `--hostname $sqlHostname` when creating the new disposable SQL container. Use fresh loopback ports, not SQL port `1433` or Functions ports `7071` and `443`.
-2. Migrate the empty database. Start its matching HTTPS Functions host. Supply `FunctionsHost__BaseUrl` and `ConnectionStrings__SqlConnectionString` as process environment variables, not in a file. The scratch SQL login must be able to see blocked requests in `sys.dm_exec_requests`.
+2. Migrate the empty database. Start its matching HTTPS Functions host. Supply `FunctionsHost__BaseUrl` and `ConnectionStrings__SqlConnectionString` as process environment variables, not in a file. For the host, also set `SqlConnectionString` to the same scratch connection string: the host reads that key first, and a `local.settings.json` seeded by `scripts/dev-up.ps1` points it at port `1433`. A process variable takes precedence over the file. The scratch SQL login must be able to see blocked requests in `sys.dm_exec_requests`.
 3. Run the following from the repository root. The tests verify the instance name and empty tables before seeding. A mismatch, a skipped case or fewer than two passing cases fails this command.
 
 ```powershell

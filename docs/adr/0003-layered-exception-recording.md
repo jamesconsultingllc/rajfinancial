@@ -42,7 +42,7 @@ catch (Exception ex)
 
 The recording is intentionally duplicated — service, function, authorization middleware, and `ExceptionMiddleware` each record on their own span. `ExceptionMiddleware` applies the same helper to the outer Functions Invoke span (captured via `Activity.Current` *before* it starts its own `Middleware.Exception` activity — see the [Consequences](#consequences) section), so the host-emitted invocation span carries the same classification. `ExceptionMiddleware` then converts the exception into the HTTP response body.
 
-Direct calls to `activity.SetStatus(...)`, `activity.RecordException(...)`, or `activity.AddException(...)` outside this helper are **not allowed** in call sites. All recording is routed through `RecordExceptionOutcome` so the classification rule lives in one place.
+Direct calls to `activity.SetStatus(...)`, `activity.RecordException(...)`, or `activity.AddException(...)` outside this helper are **not allowed** in call sites. All recording is routed through `RecordExceptionOutcome` so the classification rule lives in one place. The one exception is code that cannot reference the helper because it is `internal` to `RajFinancial.Api`, such as a library like `RajFinancial.Shared`: it calls `Activity.AddException(ex)` and `SetStatus(ActivityStatusCode.Error)` with no description and never passes exception text. `SpanTextRedactionProcessor` redacts what `AddException` records (see the 2026-12-24 amendment below).
 
 ## Amendment — 2026-12-21: only a cancelled invocation is left off the span (AB#1234)
 

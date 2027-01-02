@@ -10,7 +10,7 @@ using RajFinancial.Shared.Entities.Users;
 namespace RajFinancial.IntegrationTests.Support;
 
 /// <summary>Exercises the real cleanup transaction on an explicitly identified, empty scratch instance.</summary>
-[Trait("Category", "localJwtOnly")]
+[Trait(TestCategories.Key, TestCategories.LocalJwtOnly)]
 public sealed class EntityCleanupSqlTests
 {
     private const int LOCK_TIMEOUT_ERROR = 1222;
