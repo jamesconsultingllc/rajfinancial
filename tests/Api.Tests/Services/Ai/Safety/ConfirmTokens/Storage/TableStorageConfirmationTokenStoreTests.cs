@@ -5,11 +5,9 @@ using AwesomeAssertions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Moq;
-using RajFinancial.Api.Configuration;
 using RajFinancial.Api.Services.Ai.Safety;
 using RajFinancial.Api.Services.Ai.Safety.ConfirmTokens.Storage;
 using RajFinancial.Shared.Contracts.Ai;
-using RajFinancial.Api.Tests.Observability;
 
 namespace RajFinancial.Api.Tests.Services.Ai.Safety.ConfirmTokens.Storage;
 
@@ -67,7 +65,7 @@ public sealed class TableStorageConfirmationTokenStoreTests
         });
 
         activity.Should().NotBeNull();
-        activity!.Status.Should().Be(ActivityStatusCode.Error);
+        activity.Status.Should().Be(ActivityStatusCode.Error);
         activity.StatusDescription.Should().Be(TableInitFailedReason);
         activity.StatusDescription.Should().NotContain("foo123");
         activity.StatusDescription.Should().NotContain("user-AAA");
@@ -110,30 +108,23 @@ public sealed class TableStorageConfirmationTokenStoreTests
         logger.Exceptions.Should().Contain(loggedException => ReferenceEquals(loggedException, exception));
     }
 
-    private static async Task<Activity?> CaptureIssueActivityAsync(Func<Task> action)
+    // The store only tags Activity.Current. A private Activity (created by no named ActivitySource) on
+    // its own random trace carries only this test's tags; this helper reads no other test's spans.
+    private static async Task<Activity> CaptureIssueActivityAsync(Func<Task> action)
     {
-        var scope = new TelemetryTestScope();
-        Activity? captured = null;
-        using var listener = new ActivityListener
-        {
-            ShouldListenTo = source => source.Name == ObservabilityDomains.Ai,
-            Sample = (ref ActivityCreationOptions<ActivityContext> _) =>
-                scope.IsCurrent
-                    ? ActivitySamplingResult.AllDataAndRecorded
-                    : ActivitySamplingResult.None,
-            ActivityStopped = activity =>
-            {
-                if (scope.IsCurrent)
-                    captured = activity;
-            },
-        };
-        ActivitySource.AddActivityListener(listener);
-
-        using (AiSafetyTelemetry.ActivitySource!.StartActivity("Ai.Safety.IssueToken.Test"))
+        var activity = new Activity("Ai.Safety.IssueToken.Test")
+            .SetParentId(ActivityTraceId.CreateRandom(), ActivitySpanId.CreateRandom(), ActivityTraceFlags.Recorded)
+            .Start();
+        try
         {
             await action();
         }
-        return captured;
+        finally
+        {
+            activity.Stop();
+        }
+
+        return activity;
     }
 
     private sealed class TestOptionsMonitor<TOptions>(TOptions currentValue) : IOptionsMonitor<TOptions>

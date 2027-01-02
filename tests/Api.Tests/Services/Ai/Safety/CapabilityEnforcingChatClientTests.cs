@@ -11,6 +11,7 @@ using RajFinancial.Api.Services.Ai;
 using RajFinancial.Api.Services.Ai.Abstractions;
 using RajFinancial.Api.Services.Ai.Safety;
 using RajFinancial.Api.Tests.Services.Ai.Fakes;
+using RajFinancial.Api.Tests.Services.Storage;
 using RajFinancial.Shared.Contracts.Ai;
 using RajFinancial.Api.Tests.Observability;
 
@@ -499,15 +500,15 @@ public class CapabilityEnforcingChatClientTests
         var config = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
             {
-                ["Ai:DefaultProvider"] = "Anthropic",
-                ["Ai:Providers:Anthropic:Model"] = "claude-sonnet-4-5",
-                ["Ai:Providers:Anthropic:ApiKeyEnvVar"] = "ANTHROPIC_API_KEY",
-                ["Ai:ProviderCapabilities:Anthropic:0:Model"] = "claude-sonnet-4-5",
-                ["Ai:ProviderCapabilities:Anthropic:0:StructuredOutputMode"] = nameof(AiStructuredOutputMode.SchemaBoundStructuredOutput),
+                [RequiredAiSettings.DefaultProviderKey] = "Anthropic",
+                [RequiredAiSettings.ProviderModelKey] = RequiredAiSettings.Model,
+                [RequiredAiSettings.ProviderApiKeyEnvVarKey] = RequiredAiSettings.ApiKeyEnvironmentVariable,
+                [RequiredAiSettings.CapabilityModelKey] = RequiredAiSettings.Model,
+                [RequiredAiSettings.CapabilityStructuredOutputModeKey] = nameof(AiStructuredOutputMode.SchemaBoundStructuredOutput),
                 // AiTelemetryRedactorOptions requires a 32-char secret.
-                ["AiTelemetryRedactor:MerchantHashSecret"] = new string('p', 32),
-                ["AiTelemetryRedactor:HmacPrefixLength"] = "12",
-                ["Ai:Safety:Confirm:Storage:Type"] = nameof(AiConfirmTokenStorageType.InMemory),
+                [RequiredAiSettings.RedactorMerchantHashSecretKey] = new string('p', RequiredAiSettings.SecretLength),
+                [RequiredAiSettings.RedactorHmacPrefixLengthKey] = RequiredAiSettings.HmacPrefixLength,
+                [StorageConfigurationKeys.ConfirmStorageType] = nameof(AiConfirmTokenStorageType.InMemory),
             })
             .Build();
 

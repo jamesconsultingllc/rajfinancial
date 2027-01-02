@@ -39,6 +39,8 @@ public void Calculator_Add_ReturnsCorrectSum()
 - Validation logic
 - Pure functions
 
+**In-process BDD (narrow exception)**: `tests/Api.Tests/Features/` holds a few Reqnroll `.feature` files tagged `@inprocess`, for startup and configuration behavior that can't be safely observed over HTTP against the Functions host. They run in-process with the unit tests, with no host, network or real credentials. Anything observable over HTTP still belongs in IntegrationTests. The rules are in the [Api.Tests in-process exception](Api.Tests/AGENTS.md#in-process-bdd-exception).
+
 ### 2. IntegrationTests (`tests/IntegrationTests/`)
 
 **Purpose**: Test interactions between components, including database access, API calls, and external services.
@@ -113,6 +115,9 @@ dotnet test tests/Api.Tests --verbosity detailed
 
 # Run specific test
 dotnet test tests/Api.Tests --filter "FullyQualifiedName~Calculator_Add"
+
+# Run the in-process BDD scenarios only
+dotnet test tests/Api.Tests --filter "Category=inprocess"
 ```
 
 ### Integration Tests

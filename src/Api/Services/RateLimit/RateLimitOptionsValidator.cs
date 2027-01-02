@@ -1,5 +1,7 @@
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.Options;
+using RajFinancial.Api.Services.Storage;
+using RajFinancial.Shared.Contracts.Storage;
 using RajFinancial.Shared.Entities.Users;
 
 namespace RajFinancial.Api.Services.RateLimit;
@@ -10,8 +12,13 @@ internal sealed partial class RateLimitOptionsValidator : IValidateOptions<RateL
     // Azure Table naming rules: 3-63 characters, must start with a letter,
     // and contain only letters/digits. See:
     // https://learn.microsoft.com/rest/api/storageservices/understanding-the-table-service-data-model#table-names
-    [GeneratedRegex(@"^[A-Za-z][A-Za-z0-9]{2,62}$")]
+    [GeneratedRegex("^" + TableStorageAuthenticationRules.TableNamePattern + "$")]
     private static partial Regex AzureTableNameRegex();
+
+    private const string ENABLED_CONDITION = "when Enabled=true";
+
+    private const string KEYLESS_TABLE_NAME_CONDITION =
+        $"when StorageAuthentication={nameof(TableStorageAuthentication.SystemAssignedManagedIdentity)}, even with Enabled=false";
 
     public ValidateOptionsResult Validate(string? name, RateLimitOptions options)
     {
@@ -19,10 +26,11 @@ internal sealed partial class RateLimitOptionsValidator : IValidateOptions<RateL
 
         // Disabled is a valid configuration; skip remaining checks so a clean
         // "RateLimit:Enabled=false" toggles off all enforcement without forcing
-        // operators to also supply valid AiTierPolicies values.
+        // operators to also supply valid AiTierPolicies values. Only a keyless
+        // table name is still checked (AB#674).
         if (!options.Enabled)
         {
-            return ValidateOptionsResult.Success;
+            return ValidateKeylessTableNameWhileDisabled(options);
         }
 
         var failures = new List<string>();
@@ -35,13 +43,43 @@ internal sealed partial class RateLimitOptionsValidator : IValidateOptions<RateL
             : ValidateOptionsResult.Fail(failures);
     }
 
+    // AB#674 B1: the store is still built while enforcement is off (for the cleanup timer), and a keyless store keeps the
+    // table name read with its client, so a later reload cannot correct it. That name is validated even then.
+    private static ValidateOptionsResult ValidateKeylessTableNameWhileDisabled(RateLimitOptions options)
+    {
+        if (options.StorageAuthentication != TableStorageAuthentication.SystemAssignedManagedIdentity)
+            return ValidateOptionsResult.Success;
+
+        var failures = new List<string>();
+        ValidateTableName(options, failures, KEYLESS_TABLE_NAME_CONDITION);
+        return failures.Count == 0
+            ? ValidateOptionsResult.Success
+            : ValidateOptionsResult.Fail(failures);
+    }
+
     private static void ValidateConnection(RateLimitOptions options, List<string> failures)
     {
-        if (string.IsNullOrWhiteSpace(options.StorageConnectionName))
-            failures.Add($"{RateLimitOptions.SectionName}:StorageConnectionName is required when Enabled=true.");
+        // The connection name is only read on the connection-string path; the keyless path
+        // ignores it (and its AzureWebJobsStorage default), so it may be blank there.
+        if (options.StorageAuthentication == TableStorageAuthentication.ConnectionString
+            && string.IsNullOrWhiteSpace(options.StorageConnectionName))
+            failures.Add($"{RateLimitOptions.SectionName}:StorageConnectionName is required {ENABLED_CONDITION}.");
 
+        ValidateTableName(options, failures, ENABLED_CONDITION);
+    }
+
+    private static void ValidateTableName(RateLimitOptions options, List<string> failures, string requiredWhen)
+    {
         if (string.IsNullOrWhiteSpace(options.TableName))
-            failures.Add($"{RateLimitOptions.SectionName}:TableName is required when Enabled=true.");
+            failures.Add($"{RateLimitOptions.SectionName}:TableName is required {requiredWhen}.");
+        // A keyless store keeps the name it was given, so that name must follow every Azure table naming rule through its
+        // last character, the reserved name included; the connection-string check and message are unchanged from before
+        // AB#674 (its $ also accepts a final line feed).
+        else if (options.StorageAuthentication == TableStorageAuthentication.SystemAssignedManagedIdentity)
+        {
+            if (!TableStorageAuthenticationRules.IsKeylessTableName(options.TableName))
+                failures.Add($"{RateLimitOptions.SectionName}:TableName {TableStorageAuthenticationRules.KeylessTableNameRule}");
+        }
         else if (!AzureTableNameRegex().IsMatch(options.TableName))
             failures.Add(
                 $"{RateLimitOptions.SectionName}:TableName must be 3-63 characters, " +
@@ -70,7 +108,7 @@ internal sealed partial class RateLimitOptionsValidator : IValidateOptions<RateL
     {
         if (options.AiTierPolicies is null || options.AiTierPolicies.Count == 0)
         {
-            failures.Add($"{RateLimitOptions.SectionName}:AiTierPolicies is required when Enabled=true.");
+            failures.Add($"{RateLimitOptions.SectionName}:AiTierPolicies is required {ENABLED_CONDITION}.");
             return;
         }
 

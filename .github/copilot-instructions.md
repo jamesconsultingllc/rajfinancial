@@ -49,11 +49,12 @@ Apply this repository's [worktree and delivery rules](../docs/TEAM.md#worktree-a
 | Layer | Location | Framework | Gherkin? |
 |-------|----------|-----------|----------|
 | Unit tests | `tests/Api.Tests/` | xUnit + AwesomeAssertions | No |
+| In-process BDD (narrow exception) | `tests/Api.Tests/Features/` | Reqnroll + Gherkin (C#), in-process, tagged `@inprocess` | Yes |
 | API BDD integration | `tests/IntegrationTests/` | Reqnroll + Gherkin (C#) | Yes |
 | E2E BDD acceptance | `tests/e2e/` | Cucumber.js + Playwright + Gherkin (TypeScript) | Yes |
 | Component tests | `src/Client/src/**/__tests__/` | Vitest + Testing Library | No |
 
-**BDD is mandatory for all new features.** Write `.feature` files before implementation.
+**BDD is mandatory for all new features.** Write `.feature` files before implementation. In-process features are only for behavior that can't be safely observed over HTTP; see the [Api.Tests in-process exception](../tests/Api.Tests/AGENTS.md#in-process-bdd-exception).
 
 ---
 

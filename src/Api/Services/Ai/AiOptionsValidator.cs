@@ -1,7 +1,9 @@
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
+using RajFinancial.Api.Services.Storage;
 using RajFinancial.Shared.Contracts.Ai;
+using RajFinancial.Shared.Contracts.Storage;
 
 namespace RajFinancial.Api.Services.Ai;
 
@@ -39,6 +41,9 @@ internal sealed partial class AiOptionsValidator(IHostEnvironment env) : IValida
 {
     private readonly IHostEnvironment _env = env;
 
+    // AB#674: the confirm store's token-file check reads the variable once, when this validator is created.
+    private readonly TableStorageTokenExchangeStartupCheck tokenExchange = new();
+
     /// <summary>
     /// Providers that authenticate via a static API key read from an environment variable
     /// and therefore require <see cref="AiProviderOptions.ApiKeyEnvVar"/> to be set. Keyless
@@ -54,8 +59,20 @@ internal sealed partial class AiOptionsValidator(IHostEnvironment env) : IValida
         AiProviderId.Anthropic,
     ];
 
-    [GeneratedRegex(@"^[A-Za-z][A-Za-z0-9]{2,62}$")]
+    [GeneratedRegex("^" + TableStorageAuthenticationRules.TableNamePattern + "$")]
     private static partial Regex AzureTableNameRegex();
+
+    private const string CONFIRM_STORAGE_PREFIX =
+        AiOptions.SectionName + ":" + AiSafetyOptions.SectionName + ":" + AiConfirmOptions.SectionName + ":" +
+        nameof(AiConfirmOptions.Storage);
+
+    /// <summary>Configuration key of <see cref="AiConfirmStorageOptions.Authentication"/>.</summary>
+    internal const string ConfirmStorageAuthenticationKey =
+        CONFIRM_STORAGE_PREFIX + ":" + nameof(AiConfirmStorageOptions.Authentication);
+
+    /// <summary>Configuration key of <see cref="AiConfirmStorageOptions.TableServiceUri"/>.</summary>
+    internal const string ConfirmStorageTableServiceUriKey =
+        CONFIRM_STORAGE_PREFIX + ":" + nameof(AiConfirmStorageOptions.TableServiceUri);
 
     public ValidateOptionsResult Validate(string? name, AiOptions options)
     {
@@ -273,31 +290,72 @@ internal sealed partial class AiOptionsValidator(IHostEnvironment env) : IValida
                 "Use Type=Azure for non-Development hosts (AC6 distributed-store requirement).");
         }
 
-        // Deploy gate: Azure backend requires both a resolvable connection-string name
-        // and a non-blank table name. Validating at startup surfaces misconfiguration
-        // before the first confirm-token write rather than at runtime under load.
-        // Forward-defensive: Azure store impl lands in PR-C; until then DI throws
-        // NotSupportedException at resolve time (see AiServiceCollectionExtensions).
+        // The storage authentication settings are checked for every backend, so an explicitly
+        // configured malformed, keyless or half-applied setting is never silently ignored (AB#674).
+        TableStorageAuthenticationRules.Validate(
+            storage.Authentication,
+            storage.TableServiceUri,
+            ConfirmStorageAuthenticationKey,
+            ConfirmStorageTableServiceUriKey,
+            _env,
+            tokenExchange,
+            failures);
+
+        // Deploy gate: Azure backend requires a valid authentication setup (connection-string
+        // name, or keyless endpoint) and a non-blank table name. Validating at startup surfaces
+        // misconfiguration before the first confirm-token write rather than at runtime under load.
         if (storage.Type == AiConfirmTokenStorageType.Azure)
+        {
+            ValidateAzureStorage(storage, failures);
+        }
+    }
+
+    private static void ValidateAzureStorage(AiConfirmStorageOptions storage, List<string> failures)
+    {
+        if (storage.Authentication == TableStorageAuthentication.ConnectionString)
         {
             if (string.IsNullOrWhiteSpace(storage.ConnectionStringName))
             {
                 failures.Add(
-                    $"{AiOptions.SectionName}:{AiSafetyOptions.SectionName}:{AiConfirmOptions.SectionName}:Storage:ConnectionStringName " +
+                    $"{CONFIRM_STORAGE_PREFIX}:{nameof(AiConfirmStorageOptions.ConnectionStringName)} " +
                     "is required when Storage:Type=Azure (AC6).");
             }
-            if (string.IsNullOrWhiteSpace(storage.TableName))
+        }
+        else if (storage.Authentication == TableStorageAuthentication.SystemAssignedManagedIdentity
+                 && !string.IsNullOrWhiteSpace(storage.ConnectionStringName))
+        {
+            // No key path may stay configured beside the keyless one: the store never reads it,
+            // and leaving it set would hide which credential is actually in use.
+            failures.Add(
+                $"{CONFIRM_STORAGE_PREFIX}:{nameof(AiConfirmStorageOptions.ConnectionStringName)} must not be set when " +
+                $"{ConfirmStorageAuthenticationKey}=" +
+                $"{nameof(TableStorageAuthentication.SystemAssignedManagedIdentity)} (no connection-string or key fallback). " +
+                TableStorageAuthenticationRules.ValueNotShown);
+        }
+
+        if (string.IsNullOrWhiteSpace(storage.TableName))
+        {
+            failures.Add(
+                $"{CONFIRM_STORAGE_PREFIX}:{nameof(AiConfirmStorageOptions.TableName)} " +
+                "is required when Storage:Type=Azure (AC6).");
+        }
+        // A keyless store keeps the name it was given, so that name must follow every Azure table naming rule through its
+        // last character, the reserved name included; the connection-string check and message are unchanged from before
+        // AB#674 (its $ also accepts a final line feed).
+        else if (storage.Authentication == TableStorageAuthentication.SystemAssignedManagedIdentity)
+        {
+            if (!TableStorageAuthenticationRules.IsKeylessTableName(storage.TableName))
             {
                 failures.Add(
-                    $"{AiOptions.SectionName}:{AiSafetyOptions.SectionName}:{AiConfirmOptions.SectionName}:Storage:TableName " +
-                    "is required when Storage:Type=Azure (AC6).");
+                    $"{CONFIRM_STORAGE_PREFIX}:{nameof(AiConfirmStorageOptions.TableName)} " +
+                    TableStorageAuthenticationRules.KeylessTableNameRule);
             }
-            else if (!AzureTableNameRegex().IsMatch(storage.TableName))
-            {
-                failures.Add(
-                    $"{AiOptions.SectionName}:{AiSafetyOptions.SectionName}:{AiConfirmOptions.SectionName}:Storage:TableName " +
-                    "must be 3-63 characters, start with a letter, and contain only letters and digits (Azure table naming rules).");
-            }
+        }
+        else if (!AzureTableNameRegex().IsMatch(storage.TableName))
+        {
+            failures.Add(
+                $"{CONFIRM_STORAGE_PREFIX}:{nameof(AiConfirmStorageOptions.TableName)} " +
+                "must be 3-63 characters, start with a letter, and contain only letters and digits (Azure table naming rules).");
         }
     }
 }

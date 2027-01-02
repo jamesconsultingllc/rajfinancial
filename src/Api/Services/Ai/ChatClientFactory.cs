@@ -82,7 +82,13 @@ internal sealed partial class ChatClientFactory : IChatClientFactory, IDisposabl
         ArgumentNullException.ThrowIfNull(loggerFactory);
         ArgumentNullException.ThrowIfNull(logger);
 
-        _options = options.Value
+        // Read through the monitor: its value is the one startup validation, or the latest configuration reload,
+        // validated. IOptions<T> keeps a separate cache that binds and validates a second copy when its Value is first read,
+        // so the options parameter is not read; it stays so the constructor and its direct callers are unchanged.
+        // The factory keeps this value for its lifetime and caches the clients it builds from its provider
+        // settings, so reloads after the first Ask do not change them; the citation layer reads the monitor's
+        // current safety settings on each request.
+        _options = optionsMonitor.CurrentValue
             ?? throw new InvalidOperationException("AiOptions is null. Ensure AddRajFinancialAi(...) is called during startup.");
         _optionsMonitor = optionsMonitor;
         _toolRegistry = toolRegistry;

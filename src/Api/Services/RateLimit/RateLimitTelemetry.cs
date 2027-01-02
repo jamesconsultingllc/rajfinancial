@@ -49,7 +49,7 @@ internal static class RateLimitTelemetry
     // Instrument names (dotted lowercase per AGENTS.md).
     private const string RequestsAllowedInstrument = "ratelimit.requests.allowed.count";
     private const string RequestsRejectedInstrument = "ratelimit.requests.rejected.count";
-    private const string StoreErrorsInstrument = "ratelimit.store.errors.count";
+    internal const string StoreErrorsInstrument = "ratelimit.store.errors.count";
     private const string StoreDurationInstrument = "ratelimit.store.duration.ms";
     private const string CleanupDurationInstrument = "ratelimit.cleanup.duration.ms";
     private const string CleanupRowsDeletedInstrument = "ratelimit.cleanup.rows_deleted.count";

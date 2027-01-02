@@ -4,6 +4,7 @@ using Azure;
 using Azure.Data.Tables;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using RajFinancial.Api.Services.Storage;
 
 namespace RajFinancial.Api.Services.RateLimit.Storage;
 
@@ -34,19 +35,40 @@ internal sealed partial class TableStorageRateLimitStore : IRateLimitStore
 {
     private const string TableInitFailedReason = "table_init_failed";
     private const string RequestFailedReason = "request_failed";
+    private const string CLEANUP_TABLE_INIT_FAILED_REASON = "cleanup_table_init_failed";
 
     private readonly TableServiceClient tableServiceClient;
     private readonly IOptionsMonitor<RateLimitOptions> optionsMonitor;
     private readonly ILogger<TableStorageRateLimitStore> logger;
     private readonly TimeProvider timeProvider;
+    private readonly TableProvisioning provisioning;
+    private readonly string? boundTableName;
     private readonly SemaphoreSlim initLock = new(1, 1);
     private TableClient? cachedClient;
 
+    /// <param name="tableServiceClient">Client for the rate-limit storage account.</param>
+    /// <param name="optionsMonitor">Rate-limit options (table name, retry budget).</param>
+    /// <param name="logger">Store logger.</param>
+    /// <param name="timeProvider">Clock used for window keys.</param>
+    /// <param name="provisioning">
+    ///     Whether first use may create the table. Must come from the same options snapshot that
+    ///     built <paramref name="tableServiceClient" />; the keyless identity path passes
+    ///     <see cref="TableProvisioning.RequireExisting" />.
+    /// </param>
+    /// <param name="tableName">
+    ///     The keyless path's table name, read with <paramref name="tableServiceClient" /> and required with
+    ///     <see cref="TableProvisioning.RequireExisting" />. The connection-string path passes none and reads
+    ///     the current name from <paramref name="optionsMonitor" /> at first use, as before.
+    /// </param>
+    /// <exception cref="ArgumentNullException">A store that may not create its table is given no <paramref name="tableName" />.</exception>
+    /// <exception cref="ArgumentException">A store that may create its table is given a <paramref name="tableName" />.</exception>
     public TableStorageRateLimitStore(
         TableServiceClient tableServiceClient,
         IOptionsMonitor<RateLimitOptions> optionsMonitor,
         ILogger<TableStorageRateLimitStore> logger,
-        TimeProvider timeProvider)
+        TimeProvider timeProvider,
+        TableProvisioning provisioning = TableProvisioning.CreateIfMissing,
+        string? tableName = null)
     {
         ArgumentNullException.ThrowIfNull(tableServiceClient);
         ArgumentNullException.ThrowIfNull(optionsMonitor);
@@ -57,6 +79,12 @@ internal sealed partial class TableStorageRateLimitStore : IRateLimitStore
         this.optionsMonitor = optionsMonitor;
         this.logger = logger;
         this.timeProvider = timeProvider;
+        this.provisioning = provisioning;
+        // A keyless store keeps the name read with its client and never refills a missing one from later options.
+        if (provisioning != TableProvisioning.CreateIfMissing)
+            boundTableName = tableName ?? throw new ArgumentNullException(nameof(tableName), TableStorageConstraints.KeylessTableNameMissing);
+        else if (tableName is not null)
+            throw new ArgumentException(TableStorageConstraints.ConnectionStringTableNameGiven, nameof(tableName));
     }
 
     /// <summary>
@@ -135,9 +163,17 @@ internal sealed partial class TableStorageRateLimitStore : IRateLimitStore
                 }
                 catch (RequestFailedException ex)
                 {
+                    // The minute and hour reads run in parallel: a failure on one read while the other
+                    // observed the caller's cancellation is reported as that cancellation, not as a
+                    // policy decision.
+                    cancellationToken.ThrowIfCancellationRequested();
                     return HandleStoreFailure(activity, ex, policy, RequestFailedReason);
                 }
             }
+
+            // A last attempt that ended in a transient failure or conflict after the caller canceled
+            // (no jitter delay is left to observe the token) is reported as that cancellation.
+            cancellationToken.ThrowIfCancellationRequested();
 
             // Exhausted retry budget.
             RateLimitTelemetry.RecordStoreError("retry_exhausted");
@@ -294,9 +330,9 @@ internal sealed partial class TableStorageRateLimitStore : IRateLimitStore
 
     private async Task<TableClient> InitializeTableClientAsync(CancellationToken cancellationToken)
     {
-        var options = optionsMonitor.CurrentValue;
-        var client = tableServiceClient.GetTableClient(options.TableName);
-        await client.CreateIfNotExistsAsync(cancellationToken).ConfigureAwait(false);
+        var client = tableServiceClient.GetTableClient(boundTableName ?? optionsMonitor.CurrentValue.TableName);
+        if (provisioning == TableProvisioning.CreateIfMissing)
+            await client.CreateIfNotExistsAsync(cancellationToken).ConfigureAwait(false);
         return client;
     }
 
@@ -309,7 +345,7 @@ internal sealed partial class TableStorageRateLimitStore : IRateLimitStore
         }
         catch (RequestFailedException ex)
         {
-            RateLimitTelemetry.RecordStoreError("cleanup_table_init_failed");
+            RateLimitTelemetry.RecordStoreError(CLEANUP_TABLE_INIT_FAILED_REASON);
             LogStoreUnavailable(ex);
             return 0;
         }
@@ -327,21 +363,40 @@ internal sealed partial class TableStorageRateLimitStore : IRateLimitStore
 
         var batch = new List<TableTransactionAction>();
         string? currentPartition = null;
+        var firstPageRead = false;
 
-        await foreach (var entity in pages.ConfigureAwait(false))
+        try
         {
-            cancellationToken.ThrowIfCancellationRequested();
-
-            if (currentPartition is null) currentPartition = entity.PartitionKey;
-
-            if (entity.PartitionKey != currentPartition || batch.Count >= 100)
+            await foreach (var page in pages.AsPages().ConfigureAwait(false))
             {
-                deleted += await SubmitDeleteBatchAsync(client, batch, cancellationToken).ConfigureAwait(false);
-                batch.Clear();
-                currentPartition = entity.PartitionKey;
-            }
+                firstPageRead = true;
+                foreach (var entity in page.Values)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
 
-            batch.Add(new TableTransactionAction(TableTransactionActionType.Delete, entity, entity.ETag));
+                    currentPartition ??= entity.PartitionKey;
+
+                    if (entity.PartitionKey != currentPartition || batch.Count >= TableStorageConstraints.MaxTransactionActions)
+                    {
+                        deleted += await SubmitDeleteBatchAsync(client, batch, cancellationToken).ConfigureAwait(false);
+                        batch.Clear();
+                        currentPartition = entity.PartitionKey;
+                    }
+
+                    batch.Add(new TableTransactionAction(TableTransactionActionType.Delete, entity, entity.ETag));
+                }
+            }
+        }
+        catch (RequestFailedException ex) when (provisioning == TableProvisioning.RequireExisting && !firstPageRead)
+        {
+            // Keyless mode does no table I/O at initialization, so its first query page is the first
+            // table access: give a failure there (identity, permission or missing table) the same
+            // zero-result outcome as a failed legacy table init (AB#674). Caller cancellation that
+            // raced the failure, and failures after a page was read (even an empty one), still propagate.
+            cancellationToken.ThrowIfCancellationRequested();
+            RateLimitTelemetry.RecordStoreError(CLEANUP_TABLE_INIT_FAILED_REASON);
+            LogStoreUnavailable(ex);
+            return 0;
         }
 
         if (batch.Count > 0)

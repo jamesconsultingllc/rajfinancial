@@ -1,3 +1,4 @@
+using RajFinancial.Shared.Contracts.Storage;
 using RajFinancial.Shared.Entities.Users;
 
 namespace RajFinancial.Api.Services.RateLimit;
@@ -14,11 +15,41 @@ public sealed class RateLimitOptions
     /// <summary>
     ///     Name of the connection string the rate-limit Table Storage client should resolve.
     ///     Defaults to <c>AzureWebJobsStorage</c> for friction-free local dev (Azurite).
-    ///     Production MUST point at a separate Storage Account.
+    ///     Production MUST point at a separate Storage Account. Used only when
+    ///     <see cref="StorageAuthentication" /> is <see cref="TableStorageAuthentication.ConnectionString" />.
     /// </summary>
     public string StorageConnectionName { get; set; } = "AzureWebJobsStorage";
 
-    /// <summary>Azure Table name. 3-63 alphanumerics per Azure naming rules.</summary>
+    /// <summary>
+    ///     How the rate-limit store authenticates to Table Storage. Default
+    ///     <see cref="TableStorageAuthentication.ConnectionString" /> (unchanged behaviour). In
+    ///     <see cref="TableStorageAuthentication.SystemAssignedManagedIdentity" /> mode
+    ///     <see cref="StorageConnectionName" /> is still bound but never used to look up a connection string, and is not
+    ///     rejected, because it defaults to <c>AzureWebJobsStorage</c>; remove an explicit setting once rollback to the
+    ///     connection string is no longer needed. Change this setting, <see cref="StorageTableServiceUri" /> and
+    ///     <see cref="TableName" /> only together, as one deployment configuration, and restart the host: changing
+    ///     them in place while the host runs, or switching mode live, is unsupported (one validated options value is
+    ///     not an atomic snapshot of the configuration keys). The other rate-limit options still reload and validate.
+    /// </summary>
+    public TableStorageAuthentication StorageAuthentication { get; set; } = TableStorageAuthentication.ConnectionString;
+
+    /// <summary>
+    ///     Table service endpoint (<c>https://&lt;account&gt;.table.core.windows.net/</c>, no path,
+    ///     query or SAS) used only when <see cref="StorageAuthentication" /> is
+    ///     <see cref="TableStorageAuthentication.SystemAssignedManagedIdentity" />. Must be unset otherwise.
+    /// </summary>
+    public string? StorageTableServiceUri { get; set; }
+
+    /// <summary>
+    ///     Azure Table name. 3-63 alphanumerics per Azure naming rules. In
+    ///     <see cref="TableStorageAuthentication.SystemAssignedManagedIdentity" /> mode the reserved name
+    ///     <c>Tables</c> (any letter case) is also rejected, the name is validated even when <see cref="Enabled" />
+    ///     is <c>false</c>, and the store keeps the name from the same options value as
+    ///     <see cref="StorageTableServiceUri" /> until the host restarts. In connection-string mode it is read at
+    ///     first use, as before AB#674, so a reload after the store's client is built and before its first use can
+    ///     change the table but not the account. See <see cref="StorageAuthentication" /> for the supported way to
+    ///     change these settings.
+    /// </summary>
     public string TableName { get; set; } = "RateLimitCounters";
 
     /// <summary>Maximum optimistic-concurrency retry attempts on 412 conflicts.</summary>

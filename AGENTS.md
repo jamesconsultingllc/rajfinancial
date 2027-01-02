@@ -315,7 +315,7 @@ For every feature, follow this exact sequence:
 
 **Testing (.NET — `tests/Api.Tests/` + `tests/IntegrationTests/`):**
 - `xunit` 2.9.3 + `xunit.runner.visualstudio` - Unit test framework
-- `Reqnroll` 3.3.4 + `Reqnroll.xUnit` - BDD/Gherkin API integration tests
+- `Reqnroll` 3.3.4 + `Reqnroll.xUnit` - BDD/Gherkin API integration tests, and the in-process `@inprocess` features in `tests/Api.Tests/Features/` (see [In-process features](#bdd-feature-file-conventions))
 - `AwesomeAssertions` 9.6.0 - Assertion library
 - `Moq` 4.20.72 - Mocking framework
 - `coverlet.collector` 6.0.4 - Code coverage
@@ -529,7 +529,7 @@ rajfinancial/
 │   │   └── test/                                 # Test setup and mocks
 │   └── public/                                   # Static assets
 ├── src/Shared/RajFinancial.Shared.csproj        # Shared models (net9.0;net10.0)
-├── tests/Api.Tests/RajFinancial.Api.Tests.csproj           # API unit tests (net10.0)
+├── tests/Api.Tests/RajFinancial.Api.Tests.csproj           # API unit tests + in-process Reqnroll features (net10.0)
 ├── tests/IntegrationTests/RajFinancial.IntegrationTests.csproj  # BDD API integration (Reqnroll + Gherkin)
 └── tests/e2e/                                               # BDD E2E acceptance (Cucumber.js + Playwright)
     ├── features/                                            # Gherkin .feature files
@@ -573,7 +573,7 @@ src/
 │   ├── Entities/           # Domain entities (MemoryPackable, EF-mapped)
 │   └── Contracts/          # DTOs, request models, error codes (by feature)
 tests/
-├── Api.Tests/              # Unit tests (xUnit + AwesomeAssertions + InMemoryDb)
+├── Api.Tests/              # Unit tests (xUnit + AwesomeAssertions + InMemoryDb); in-process @inprocess features
 ├── IntegrationTests/       # BDD API integration tests (Reqnroll + Gherkin .feature)
 └── e2e/                    # BDD E2E acceptance tests (Cucumber.js + Playwright + Gherkin .feature)
 docs/
@@ -628,6 +628,7 @@ src/Client/public/images/brand/
 | Layer | Location | Framework | Purpose |
 |-------|----------|-----------|---------|
 | **Unit Tests** | `tests/Api.Tests/` | xUnit + AwesomeAssertions + InMemoryDb + Moq | Service logic, validators, middleware |
+| **In-process BDD (narrow exception)** | `tests/Api.Tests/Features/` | Reqnroll + Gherkin `.feature` (C#), in-process | Startup and configuration behavior that can't be safely observed over HTTP; no host, network or real credentials |
 | **API Integration (BDD)** | `tests/IntegrationTests/` | Reqnroll + Gherkin `.feature` (C#) | HTTP endpoints against live Functions host |
 | **E2E Acceptance (BDD)** | `tests/e2e/` | Cucumber.js + Playwright + Gherkin `.feature` (TypeScript) | Full browser flows, navigation, a11y |
 | **Component Tests** | `src/Client/src/**/__tests__/` | Vitest + Testing Library + jsdom | React component behavior |
@@ -645,6 +646,8 @@ src/Client/src/                    # React tests (colocated with source)
 
 tests/                             # .NET + E2E tests
 ├── Api.Tests/
+│   ├── Features/                  # In-process Gherkin .feature files (@inprocess, narrow exception)
+│   ├── StepDefinitions/           # C# step definitions for those features
 │   ├── Middleware/                # Middleware unit tests
 │   ├── Services/                  # Service unit tests (per feature)
 │   └── Serialization/            # MemoryPack round-trip tests
@@ -666,6 +669,12 @@ tests/                             # .NET + E2E tests
 - Test auth guard (401), CRUD operations, validation (400), IDOR prevention (403/404)
 - Use `@smoke` for happy path, `@security @A01` for OWASP scenarios
 
+**In-process features** (`tests/Api.Tests/Features/`), a narrow, owner-approved exception:
+- Only for behavior that can't be safely observed over HTTP against the Functions host, such as startup configuration validation, or a credential mode that the host rejects in Development
+- Run in-process inside `dotnet test tests/Api.Tests`: real DI with synthetic doubles, and no Functions host, network, real credentials or token acquisition
+- Tag with `@inprocess @{feature}`, plus `@security` where relevant. Add `@nonparallel` to a feature that changes process-wide state, such as an environment variable; `tests/Api.Tests/reqnroll.json` maps that tag to a non-parallel xUnit collection
+- Anything observable over HTTP still belongs in `tests/IntegrationTests/`
+
 **E2E features** (`tests/e2e/features/`):
 - Tag with `@{feature} @requires-auth` (or `@unauthenticated`)
 - Test UI navigation, form interactions, mobile responsiveness, keyboard accessibility
@@ -675,8 +684,9 @@ tests/                             # .NET + E2E tests
 
 ```bash
 # .NET unit tests
-dotnet test tests/Api.Tests                      # API unit tests only
+dotnet test tests/Api.Tests                      # API unit tests and in-process BDD scenarios
 dotnet test tests/Api.Tests --filter "FullyQualifiedName~EntityService"  # Specific service
+dotnet test tests/Api.Tests --filter "Category=inprocess"  # In-process BDD scenarios only
 
 # .NET BDD integration tests (use the local Ask launcher and printed port assignment below)
 dotnet test tests/IntegrationTests               # All integration scenarios

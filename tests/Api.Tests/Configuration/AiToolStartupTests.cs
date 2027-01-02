@@ -6,6 +6,7 @@ using Microsoft.Extensions.Hosting;
 using RajFinancial.Api.Configuration;
 using RajFinancial.Api.Services.Ai.Safety;
 using RajFinancial.Api.Services.Ai.Tools;
+using RajFinancial.Api.Tests.Services.Storage;
 using RajFinancial.Shared.Contracts.Ai;
 
 namespace RajFinancial.Api.Tests.Configuration;
@@ -54,9 +55,9 @@ public class AiToolStartupTests
     {
         using var host = BuildHost(_ => { }, new Dictionary<string, string?>
         {
-            ["Ai:Safety:Confirm:Storage:Type"] = nameof(AiConfirmTokenStorageType.Azure),
-            ["Ai:Safety:Confirm:Storage:ConnectionStringName"] = "SyntheticMissingConnection",
-            ["Ai:Safety:Confirm:Storage:TableName"] = "SyntheticTokens",
+            [StorageConfigurationKeys.ConfirmStorageType] = nameof(AiConfirmTokenStorageType.Azure),
+            [StorageConfigurationKeys.ConfirmConnectionStringName] = "SyntheticMissingConnection",
+            [StorageConfigurationKeys.ConfirmTableName] = "SyntheticTokens",
         });
 
         await host.StartAsync();
@@ -80,13 +81,13 @@ public class AiToolStartupTests
         });
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
         {
-            ["Ai:DefaultProvider"] = nameof(AiProviderId.Ollama),
+            [RequiredAiSettings.DefaultProviderKey] = nameof(AiProviderId.Ollama),
             ["Ai:Providers:Ollama:Model"] = "synthetic-model",
             ["Ai:ProviderCapabilities:Ollama:0:Model"] = "synthetic-model",
             ["Ai:ProviderCapabilities:Ollama:0:StructuredOutputMode"] =
                 nameof(AiStructuredOutputMode.JsonModeWithValidationRetry),
-            ["Ai:Safety:Confirm:Storage:Type"] = nameof(AiConfirmTokenStorageType.InMemory),
-            ["RateLimit:Enabled"] = "false",
+            [StorageConfigurationKeys.ConfirmStorageType] = nameof(AiConfirmTokenStorageType.InMemory),
+            [StorageConfigurationKeys.RateLimitEnabled] = "false",
         });
         if (overrides is not null)
             builder.Configuration.AddInMemoryCollection(overrides);

@@ -33,6 +33,9 @@ using RajFinancial.Api.Tests.Data;
 using RajFinancial.Api.Tests.Middleware;
 using RajFinancial.Shared.Entities.Assets;
 using RajFinancial.Shared.Entities.Users;
+using RequiredAiSettings = RajFinancial.Api.Tests.Services.Storage.RequiredAiSettings;
+using RequiredRateLimitSettings = RajFinancial.Api.Tests.Services.Storage.RequiredRateLimitSettings;
+using StorageConfigurationKeys = RajFinancial.Api.Tests.Services.Storage.StorageConfigurationKeys;
 using UserProfileEntity = RajFinancial.Shared.Entities.Users.UserProfile;
 
 namespace RajFinancial.Api.Tests.Services.Mcp;
@@ -81,12 +84,12 @@ internal sealed class McpTestHost : IAsyncDisposable
         ["Mcp:AllowedClientIds:0"] = ClientId,
         ["Mcp:AllowedOrigins:0"] = AllowedOrigin,
         ["Ai:Tools:Assets:Enabled"] = "true",
-        ["RateLimit:AiTierPolicies:Premium:RequestsPerMinute"] = "60",
-        ["Ai:DefaultProvider"] = "Ollama",
+        [StorageConfigurationKeys.RateLimitPremiumRequestsPerMinute] = RequiredRateLimitSettings.PremiumRequestsPerMinute,
+        [RequiredAiSettings.DefaultProviderKey] = "Ollama",
         ["Ai:Providers:Ollama:Model"] = "test-model",
         ["Ai:ProviderCapabilities:Ollama:0:Model"] = "test-model",
         ["Ai:ProviderCapabilities:Ollama:0:StructuredOutputMode"] = "JsonModeWithValidationRetry",
-        ["Ai:Safety:Confirm:Storage:Type"] = "InMemory",
+        [StorageConfigurationKeys.ConfirmStorageType] = "InMemory",
         ["EntraExternalId:ClientId"] = "api-test-client",
         ["EntraExternalId:TenantId"] = TenantId,
         ["EntraExternalId:ValidAudiences:0"] = "api://api-test-audience",

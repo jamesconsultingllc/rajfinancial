@@ -135,6 +135,7 @@ After every run, `LivingDoc.html` lands in
 | Concern | Goes here |
 |---------|-----------|
 | Service-layer logic in isolation | `tests/Api.Tests/` |
+| Startup or configuration behavior that can't be safely observed over HTTP, such as a credential mode the host rejects in Development | `tests/Api.Tests/Features/` ([in-process exception](../Api.Tests/AGENTS.md#in-process-bdd-exception)) |
 | Layering / dependency rules | `tests/Architecture.Tests/` |
 | Browser navigation / a11y | `tests/e2e/` |
 | React component tests | `src/Client/src/**/__tests__/` (Vitest) |
