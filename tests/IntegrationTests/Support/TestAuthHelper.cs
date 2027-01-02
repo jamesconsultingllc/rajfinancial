@@ -13,6 +13,8 @@ namespace RajFinancial.IntegrationTests.Support;
 /// </remarks>
 public class TestAuthHelper
 {
+    internal const string LocalAdminEmail = "admin@example.com";
+
     private readonly FunctionsHostFixture fixture;
     private readonly RopcTokenProvider ropcProvider;
     private readonly IConfiguration configuration;
@@ -92,7 +94,7 @@ public class TestAuthHelper
     /// <param name="email">The email to embed in unsigned JWTs (local mode only).</param>
     /// <param name="userId">Optional explicit user ID for the token's <c>oid</c> claim.</param>
     /// <returns>A Bearer token string.</returns>
-    public async Task<string> GetAdminTokenAsync(string email = "admin@example.com", string? userId = null)
+    public async Task<string> GetAdminTokenAsync(string email = LocalAdminEmail, string? userId = null)
     {
         return await GetTokenForRoleAsync(email, "Administrator", userId);
     }

@@ -50,7 +50,7 @@ public class AiAskMultimodalSteps
         this.fixture = fixture;
         this.authHelper = authHelper;
         client = fixture.Client;
-        localOnly = scenario.ScenarioInfo.Tags.Contains("localJwtOnly");
+        localOnly = scenario.ScenarioInfo.Tags.Contains(TestCategories.LocalJwtOnly);
     }
 
     // =========================================================================

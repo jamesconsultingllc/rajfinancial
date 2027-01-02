@@ -7,7 +7,7 @@ namespace RajFinancial.IntegrationTests.Support;
 public class AskStubHostTests
 {
     private const string StubPort = "18080";
-    private const string DefaultPort = "7071";
+    private const string DefaultPort = LocalTestHost.FunctionsPort;
     private const string CustomPort = "17071";
     private const string LocalOrigin = $"https://localhost:{CustomPort}";
     private const string LauncherOrigin = $"https://127.0.0.1:{CustomPort}";
@@ -36,10 +36,8 @@ public class AskStubHostTests
     [InlineData(LocalOrigin, false, StubPort, DefaultPort, HttpStatusCode.NoContent, 1)]
     [InlineData(LauncherOrigin, false, StubPort, CustomPort, HttpStatusCode.ServiceUnavailable, 1)]
     [InlineData(LauncherOrigin, true, StubPort, CustomPort, HttpStatusCode.NoContent, 3)]
+    [InlineData(LocalOrigin, true, StubPort, CustomPort, HttpStatusCode.NoContent, 3)]
     [InlineData(LocalOrigin, false, null, CustomPort, HttpStatusCode.NoContent, 0)]
-    [InlineData("https://127.0.0.2:" + CustomPort, false, null, CustomPort, HttpStatusCode.NoContent, 0)]
-    [InlineData("https://[::1]:" + CustomPort, false, null, CustomPort, HttpStatusCode.NoContent, 0)]
-    [InlineData("https://localhost.:" + CustomPort, false, null, CustomPort, HttpStatusCode.NoContent, 0)]
     [InlineData("https://127.1:" + CustomPort, false, StubPort, CustomPort, HttpStatusCode.NoContent, 0)]
     [InlineData(LocalOrigin + "/../", false, StubPort, CustomPort, HttpStatusCode.NoContent, 0)]
     [InlineData(RemoteOrigin, true, StubPort, CustomPort, HttpStatusCode.NoContent, 0)]

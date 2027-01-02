@@ -81,7 +81,7 @@ internal class TestClaimsBuilder
     /// Creates an administrator principal.
     /// </summary>
     public static ClaimsPrincipal Administrator(
-        string email = "admin@example.com",
+        string email = TestAuthHelper.LocalAdminEmail,
         string? userId = null)
     {
         return AuthenticatedUser(email, userId, "Administrator");
@@ -129,7 +129,7 @@ internal class TestClaimsBuilder
     /// Creates an unsigned JWT token for an administrator.
     /// </summary>
     public static string JwtForAdmin(
-        string email = "admin@example.com",
+        string email = TestAuthHelper.LocalAdminEmail,
         string? userId = null)
     {
         return JwtForUser(email, userId, "Administrator");
